@@ -15,6 +15,8 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   See the comment at the top of the source. It has no unload; a restart removes it.
 - `plloff/` is a test module: it switches off PLLs that no driver uses. `insmod` then says
   "No such device", which is correct: nothing stays loaded. The result is in `dmesg`.
+- `hooks/radio-off-test` is a test hook for one sleep: Wi-Fi and Bluetooth off, stage 3 of
+  `stocksleep`. See the comment at its top.
 
 The two test modules change the running system. Ask the user before you load one, and
 follow the test plan in `docs/issues/power.md`.

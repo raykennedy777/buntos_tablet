@@ -80,7 +80,22 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
    - 07:34:50 to 07:39:12: 262 s, 10 mAh, about 137 mA (1 mAh is 14 mA here). No refusal,
      normal return, sleep counters still 0, the new interrupt never came.
 5. **`stage=3`** (same boot, set the parameter to 3): also the state `0x020180ff`.
-   Highest risk of a freeze. Set on 2026-12-23 at 07:39. No sleep with it yet.
+   - 2026-12-23 at 07:41:20: the tablet woke by itself after 0.34 s and returned normally.
+     No freeze, no refusal.
+   - **First time that the firmware counts a system sleep:** `suspend ap` 93 entries, 821
+     ticks of 32 kHz (25 ms). The 26 MHz and core voltage counters stay 0.
+   - **Cause of the wake-up:** SPM stored the reason `0x20` (`SPM_BK_WAKE_EVENT`, 0x634),
+     which is `CONN2AP_SPM_WAKEUP_B`: Wi-Fi and Bluetooth. That signal was on just before
+     each recorded sleep of this day, and it is on while the tablet is awake. The state
+     `0x01010001` does not look at it, so the sleeps in stages 0 to 2 lasted.
+   - **Why the signal is on, probable:** the drivers never give their part of the chip
+     back to its firmware. For Bluetooth that is patch 0190, because the adapter did not
+     come back after a sleep; for Wi-Fi, `mt7921_soc_fw_own()` does nothing.
+   - Set back to stage 1 after the test, because with stage 3 the tablet does not stay
+     asleep.
+   - **Next:** one sleep with both radio drivers off, with `sleep/hooks/radio-off-test`.
+     It sets stage 3 only if the signal is gone. If the 26 MHz counter then rises, the
+     radio drivers are the next thing to repair.
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
 

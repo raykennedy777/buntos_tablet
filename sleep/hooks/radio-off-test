@@ -1,0 +1,30 @@
+#!/bin/sh
+# Test hook for one system sleep: Wi-Fi and Bluetooth drivers off, and stage 3 of stocksleep.
+# Arm it with `touch /run/radio-off-test`. The next sleep uses it up; later ones are normal.
+# Stage 3 is only set when the wake signal of connsys (bit 5 of SPM register 0x800) is gone:
+# with it the power controller wakes at once.
+R=${RUN:-/run} M=${MODPROBE:-/usr/sbin/modprobe}
+STAGE=${STAGE:-/sys/module/stocksleep/parameters/stage} SPM=${SPM:-/sys/kernel/debug/spmlog/state}
+L=${LOG:-/var/lib/sleep-log/radio-off}
+log() { echo "$(date '+%F %T') $*" >> $L; }
+raw() { awk '/^\[now/ { n = 1 } n && $2 == "800" { print $3; exit }' $SPM; }
+case $1 in
+pre)
+	[ -e $R/radio-off-test ] || exit 0
+	rm $R/radio-off-test; touch $R/radio-off-active
+	b=$(raw)
+	timeout 15 $M -r btmtkbeif mt7921soc || log "a driver stayed loaded"
+	sleep 1; a=$(raw)
+	case $a in ??????[2367abefABEF]?) s=1 ;; ????????) s=3 ;; *) s=1 ;; esac
+	echo $s > $STAGE
+	log "wake signals $b -> $a, stage $s, loaded: $(grep -oE '^(mt7921soc|btmtkbeif|mtk_connsys) ' ${MODS:-/proc/modules} | tr -d '\n')" ;;
+post)
+	[ -e $R/radio-off-active ] || exit 0
+	rm $R/radio-off-active
+	echo 1 > $STAGE
+	$M mt7921soc || log "Wi-Fi driver did not load"
+	# This loads the Bluetooth driver and sets the address, as at start-up
+	${SYSTEMCTL:-systemctl} restart --no-block buntos-bluetooth.service || log "Bluetooth did not start"
+	log "drivers back, stage $(cat $STAGE)" ;;
+esac
+exit 0
