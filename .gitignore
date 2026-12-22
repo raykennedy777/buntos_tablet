@@ -1,0 +1,14 @@
+# The BuntOS clone is its own git repository (branch `tablet`)
+/source/
+
+# Built images and private device data stay out of git
+*.img
+*.raw
+*.raw.gz
+*.deb
+*.log
+install_key*
+known_hosts
+tabletfw/
+.DS_Store
+__pycache__/

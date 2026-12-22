@@ -1,0 +1,2 @@
+#!/bin/bash
+exec ssh -i /home/ray/tb375fc/install_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/home/ray/tb375fc/known_hosts -o LogLevel=ERROR root@172.16.42.1 "$@"

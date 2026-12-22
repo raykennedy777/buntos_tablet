@@ -1,0 +1,192 @@
+From 53b4ff579a7f39c7ac8d7a23bf02d9ca5a14c7fc Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Tue, 22 Dec 2026 21:36:40 +1100
+Subject: [PATCH] comp: wait for the app to draw before the next resize size
+
+An interactive resize sent a configure for each pointer motion event. A mouse
+can send 1000 events per second, so an app that draws slowly got a queue of old
+sizes and continued to draw them after the drag ended.
+
+Keep only the newest size, and send it when the app commits the last one or
+after 250 ms. Send the final size at once when the drag ends.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/grabs.rs | 110 +++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 103 insertions(+), 7 deletions(-)
+
+diff --git a/comp/src/grabs.rs b/comp/src/grabs.rs
+index 240a563..2c334ef 100644
+--- a/comp/src/grabs.rs
++++ b/comp/src/grabs.rs
+@@ -7,7 +7,10 @@
+ //! 창 이동·크기 조절 그랩 (xdg_toplevel.move, xdg_toplevel.resize). 앱이 포인터로 누른 serial로 청하면 포인터 그랩이,
+ //! 손가락으로 누른 serial로 청하면 그 손가락의 터치 그랩이 받는다(touch.rs). 옮길 자리와 새 크기의 셈은 둘이 함께 쓴다
+ 
+-use std::cell::RefCell;
++use std::{
++    cell::RefCell,
++    time::{Duration, Instant},
++};
+ 
+ use smithay::{
+     desktop::{Space, Window},
+@@ -29,7 +32,10 @@ use smithay::{
+         wayland_server::protocol::wl_surface::WlSurface,
+     },
+     utils::{Logical, Point, Rectangle, Serial, Size},
+-    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
++    wayland::{
++        compositor::with_states,
++        shell::xdg::{SurfaceCachedState, ToplevelSurface, XdgToplevelSurfaceData},
++    },
+ };
+ 
+ use crate::state::BuntState;
+@@ -362,7 +368,13 @@ impl Resize {
+         toplevel.with_pending_state(|state| {
+             state.states.set(xdg_toplevel::State::Resizing);
+         });
+-        toplevel.send_pending_configure();
++        let sent = toplevel.send_pending_configure();
++        ResizePace::with(toplevel.wl_surface(), |pace| {
++            *pace = ResizePace {
++                wanted: None,
++                sent: sent.map(|serial| (serial, Instant::now())),
++            };
++        });
+         ResizeState::with(toplevel.wl_surface(), |state| {
+             *state = ResizeState::Resizing {
+                 edges,
+@@ -394,11 +406,10 @@ impl Resize {
+             limits,
+             data.window_top(at),
+         );
+-        toplevel.with_pending_state(|state| {
+-            state.states.set(xdg_toplevel::State::Resizing);
+-            state.size = Some(self.last_window_size);
++        ResizePace::with(toplevel.wl_surface(), |pace| {
++            pace.wanted = Some(self.last_window_size);
+         });
+-        toplevel.send_pending_configure();
++        send_paced_size(toplevel);
+     }
+ 
+     /// 끌기를 마친다: 마지막 크기를 알리고 resizing을 끈 뒤, 창의 마지막 커밋에서 반대쪽 가장자리를 제자리에 둔다
+@@ -412,6 +423,8 @@ impl Resize {
+         if !toplevel.alive() {
+             return;
+         }
++        // The final size always goes out at once, whatever the app is still drawing
++        ResizePace::with(toplevel.wl_surface(), |pace| *pace = ResizePace::default());
+         toplevel.with_pending_state(|state| {
+             state.states.unset(xdg_toplevel::State::Resizing);
+             state.size = Some(self.last_window_size);
+@@ -565,6 +578,66 @@ impl TouchGrab<BuntState> for TouchResizeSurfaceGrab {
+     }
+ }
+ 
++/// How long to wait for an app to draw a size before it is sent the next one anyway
++const RESIZE_WAIT: Duration = Duration::from_millis(250);
++
++/// Paces the sizes sent during a drag: one at a time, the newest one, once the app has drawn the last. A mouse moves up
++/// to 1000 times a second. An app that gets every size falls behind and is still drawing old ones after the drag ends.
++/// Kept in the surface's data map
++#[derive(Debug, Clone, Copy, Default)]
++struct ResizePace {
++    /// The newest size of the drag that the app has not been sent
++    wanted: Option<Size<i32, Logical>>,
++    /// The last configure sent in this drag, and when
++    sent: Option<(Serial, Instant)>,
++}
++
++impl ResizePace {
++    fn with<T>(surface: &WlSurface, f: impl FnOnce(&mut Self) -> T) -> T {
++        with_states(surface, |states| {
++            states.data_map.insert_if_missing(RefCell::<Self>::default);
++            let pace = states.data_map.get::<RefCell<Self>>().unwrap();
++            f(&mut pace.borrow_mut())
++        })
++    }
++
++    /// Whether the app is ready for the next size. `drawn` is the configure its last commit answered
++    fn ready(&self, drawn: Option<Serial>, now: Instant) -> bool {
++        self.sent.is_none_or(|(serial, at)| {
++            drawn.is_some_and(|drawn| drawn.is_no_older_than(&serial))
++                || now.saturating_duration_since(at) >= RESIZE_WAIT
++        })
++    }
++}
++
++/// Sends the newest size of the drag, if there is one and the app is ready for it
++fn send_paced_size(toplevel: &ToplevelSurface) {
++    let surface = toplevel.wl_surface();
++    let drawn = with_states(surface, |states| {
++        states
++            .data_map
++            .get::<XdgToplevelSurfaceData>()
++            .and_then(|data| data.lock().unwrap().current_serial)
++    });
++    let now = Instant::now();
++    let Some(size) = ResizePace::with(surface, |pace| {
++        if pace.ready(drawn, now) {
++            pace.wanted.take()
++        } else {
++            None
++        }
++    }) else {
++        return;
++    };
++    toplevel.with_pending_state(|state| {
++        state.states.set(xdg_toplevel::State::Resizing);
++        state.size = Some(size);
++    });
++    if let Some(serial) = toplevel.send_pending_configure() {
++        ResizePace::with(surface, |pace| pace.sent = Some((serial, now)));
++    }
++}
++
+ /// 크기 조절 진행 상태. 창 표면의 데이터 맵에 둔다.
+ #[derive(Debug, Clone, Copy, Default)]
+ enum ResizeState {
+@@ -627,6 +700,10 @@ pub fn handle_resize_commit(space: &mut Space<Window>, surface: &WlSurface) {
+     let Some((edges, initial_rect)) = ResizeState::with(surface, ResizeState::commit) else {
+         return;
+     };
++    // The app has drawn: send the size the drag has reached meanwhile. Nothing is waiting once the drag has ended
++    if let Some(toplevel) = window.toplevel() {
++        send_paced_size(toplevel);
++    }
+     if !edges.left && !edges.top {
+         return;
+     }
+@@ -680,6 +757,25 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn the_next_size_waits_until_the_app_has_drawn_the_last() {
++        let start = Instant::now();
++        let pace = ResizePace {
++            wanted: Some((400, 300).into()),
++            sent: Some((Serial::from(10), start)),
++        };
++        // Nothing sent yet in this drag
++        assert!(ResizePace::default().ready(None, start));
++        // The app has drawn nothing yet, or an older size
++        assert!(!pace.ready(None, start));
++        assert!(!pace.ready(Some(Serial::from(9)), start + RESIZE_WAIT / 2));
++        // It has drawn this one, or a later one sent for another reason
++        assert!(pace.ready(Some(Serial::from(10)), start));
++        assert!(pace.ready(Some(Serial::from(11)), start));
++        // An app that does not answer still gets the next size after a while
++        assert!(pace.ready(Some(Serial::from(9)), start + RESIZE_WAIT));
++    }
++
+     #[test]
+     fn resize_edges_come_from_the_protocol_bits() {
+         let corner = edges(xdg_toplevel::ResizeEdge::TopLeft);
+-- 
+2.54.0 (Apple Git-157)
+
