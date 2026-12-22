@@ -19,10 +19,11 @@ started since the install.
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
-| `helium-bin` from Helium's own apt source; default browser in `~/.config/mimeapps.list` | `apt remove helium-bin`, delete `/etc/apt/sources.list.d/helium.list`; the old file is `mimeapps.list.before-helium` |
-| `ardia` removed. Its data stays in `~/.config/ardia`, `~/.local/share/ardia` and `~/.local/share/ardia-gpui`; its AI skill is in `~/.local/share/ardia-removed` | Install the package again |
+| `helium-bin` from Helium's own apt source; default browser in `~/.config/mimeapps.list` | `apt remove helium-bin`, delete `/etc/apt/sources.list.d/helium.list` |
+| `ardia` and all its data removed. The Recovery Kit and sync folder stay in Dropbox | Install the package again |
 | Claude Code, Codex and Antigravity CLIs in `~/.local/bin` | Delete the files, `~/.local/share/claude` and `~/.codex/packages` |
 | AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |
+| Sign-ins: Claude and Codex have their own. Antigravity's token file is a copy of the Mac's | Sign out in T3 Code: Settings → Providers |
 | T3 Code providers, favourites and default model from the Mac | `~/.t3/userdata/settings.json.before-ai`, with T3 Code closed |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
