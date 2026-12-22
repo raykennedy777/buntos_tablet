@@ -2,8 +2,10 @@
 
 ## Sleep uses too much power
 
-- **State:** open. The baseline is **162 mA** (2026-12-23). Two test modules and one
-  kernel patch are ready; none of them has run.
+- **State:** open. The baseline is **162 mA** (2026-12-23). The tablet reaches the stock
+  sleep state with the radios off, but still draws about 134 mA, because the display and
+  audio power domains hold the core voltage. **Now:** build the kernel of
+  [step 6](#step-6-the-test-kernel) on the Mac.
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -31,11 +33,6 @@
 - **Research:** [`docs/research/mt6897-suspend-hwv.md`](../research/mt6897-suspend-hwv.md)
   compares the stock and the BuntOS code and gives a test order. Nothing in it was
   tried on hardware.
-- **PLLs without a user (seen awake on 2026-12-22 and 23):** `msdcpll`, `adsppll`,
-  `apll1`, `apll2` and `imgpll` run with 0 users, because the kernel starts with
-  `clk_ignore_unused`. The stock kernel switches off all unused PLLs, and three of
-  these (`adsppll`, `apll1`, `apll2`) are in its list of PLLs that must be off for
-  the deep states. The gain is not measured.
 - **Votes that count as done too early:** the stock kernel waits until a vote of a
   mux or gate shows, then for "done". BuntOS did not wait for the first part for the
   muxes and for three peripheral gates. `patches/to-apply/0003-*` (kernel patch 0277)
@@ -144,10 +141,8 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      with modules on this kernel has nothing more to give at low risk.
    - **Not tried:** `tvdpll` and `imgpll` have no user, but go through the hardware voter,
      which got stuck with `univpll` (patch 0187). Ask the user first.
-   - **After that, with a kernel from the Mac:** the two ADSP domains in the device tree, and
-     patch 0277. Then the display domains, one at a time (section 5 of the research).
-6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
-   previous kernel stays in the recovery menu.
+6. **[The test kernel](#step-6-the-test-kernel)**, 0187 still in. A kernel without 0187 comes
+   after it.
 
 A step is a success if the current falls, or if the 26 MHz or core voltage counter is
 more than 0. Record each result here, also a failure.
@@ -156,8 +151,50 @@ more than 0. Record each result here, also a failure.
 with the dock and charger, and returned normally. A scripted sleep at 23:37 did not
 start: polkit did not permit it.
 
-**On the Mac, for step 6:** `git am` the files in `patches/to-apply/` on branch
-`tablet`, export, then [build the kernel](../build.md#kernel).
+### Step 6: the test kernel
+
+- **State:** the patches are ready, not built. They compile, and all files in
+  `patches/to-apply/` apply in order. No tablet has run them.
+- **0277** (`to-apply/0003`): waits for each vote to show.
+- **0278** (`to-apply/0008`): a test switch. No domain goes off that stayed on before, until a
+  write to one of these. It logs the voter at each change, and votes again after a failed
+  switch-off. The device tree gets the two ADSP domains and the parent of `DP_TX`.
+
+| Switch (root) | Effect |
+|---|---|
+| `/sys/kernel/debug/mtk-power-test/always_on` | Lists the 5 domains. `<domain> 0`: may go off. `<domain> 1`: stays on |
+| `/sys/kernel/debug/mtk-power-test/off` | `adsp-top-dormant`, then `adsp-ao`: goes off now. Never the other order |
+| `/sys/module/mediatek_drm/parameters/keep_power` | `0`: the screen gives its domains back when it goes off, also awake |
+
+**On the Mac:** pull, then `git am` the files in `patches/to-apply/` on branch `tablet`, export
+and delete them there. [Build the kernel](../build.md#kernel) up to the package, and copy the
+package to the tablet. The user installs it and restarts.
+
+**On the tablet, before the restart** (`<n>` is the new build number):
+
+1. `scripts/module-tree.sh <n>`, then `N=<n> sleep/build.sh`.
+2. `KOUT=~/buntos-build/kbuild/tb375fc/out-<n> LOCALVERSION=-<n> fingerprint/build.sh modules`. Copy the
+   modules to `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`, with the same names as in the
+   folder of `-2`. Without them, only the password works.
+3. Copy `out-<n>/spmlog/spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
+
+Builds for `-3`, the probable next number, are ready in `~/buntos-build/out-3/`. Not
+installed.
+
+**Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
+in `dmesg`, also when it voted again with success.
+
+1. No switch: screen off and on, one normal sleep. Compare with 162 mA.
+2. `adsp-top-dormant` and `adsp-ao` off. Check that `ADSP_TOP` is gone in `spmlog`, and
+   that sound plays.
+3. Awake, `keep_power` 0: release `ovl1-shutdown`, screen off for 20 s, on. Look at both halves
+   of the screen for 2 minutes. Then `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`. An
+   agent that works keeps the tablet awake with the screen off.
+4. The same domains in a sleep.
+5. `mm-infra` last, only in a sleep: the display IOMMU keeps it on while awake. Its stock
+   driver also stops the command queue first, and this kernel does not.
+6. All of these with `clkoff`, `stocksleep` stage 3 and the radios off. Read `[last]` in the
+   newest `state-*` file.
 
 ## The first five attempts to sleep fail
 

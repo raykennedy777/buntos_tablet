@@ -229,6 +229,8 @@ It is for modules and programs. Kernels and images still come from the VM.
   `scripts/build-chroot-umount.sh` before you move or delete the folder.
 - Modules are built without the symbol list of the running kernel. Check that each
   unresolved name is in `/proc/kallsyms` before you load a changed module.
+- Modules for another kernel build: `scripts/module-tree.sh <n>` first. `LOCALVERSION`
+  alone does not change the version in a module, and the kernel then refuses it.
 - To replace the compositor from the tablet itself, install `compositor-guard/`
   first: keep the stock file as `/var/lib/bunt-comp-patch/stock`.
 - Test a compositor build on the real screen, without a restart of the desktop:

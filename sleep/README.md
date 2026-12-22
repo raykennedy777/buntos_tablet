@@ -23,5 +23,7 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
 The two test modules change the running system. Ask the user before you load one, and
 follow the test plan in `docs/issues/power.md`.
 
+For another kernel build `<n>`: `scripts/module-tree.sh <n>`, then `N=<n> sleep/build.sh`.
+
 Install the recorder: `sleep/build.sh`, then copy `sleep-log` to
 `/usr/lib/systemd/system-sleep/` and `~/buntos-build/out/spmlog/spmlog.ko` to `/var/lib/sleep-log/<kernel version>/`.
