@@ -80,7 +80,7 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
    - 07:34:50 to 07:39:12: 262 s, 10 mAh, about 137 mA (1 mAh is 14 mA here). No refusal,
      normal return, sleep counters still 0, the new interrupt never came.
 5. **`stage=3`** (same boot, set the parameter to 3): also the state `0x020180ff`.
-   Highest risk of a freeze. Set on 2026-12-23 at about 07:42. No sleep with it yet.
+   Highest risk of a freeze. Set on 2026-12-23 at 07:39. No sleep with it yet.
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
 
