@@ -1,0 +1,14 @@
+[Unit]
+Description=Trusted execution environment daemon
+# built for one kernel version: with another one, log in with the password
+ConditionPathExists=/var/lib/tb375fc-fp/modules/%v
+
+[Service]
+ExecStartPre=/usr/local/libexec/tb375fc-fp/setup
+ExecStart=/usr/local/libexec/tb375fc-fp/teei
+# the TEE does not accept a second start before the next boot
+Restart=no
+# it still answers the TEE while the other services stop
+KillMode=process
+StandardOutput=null
+StandardError=null

@@ -1,0 +1,505 @@
+From 32b4d9fc280251949d71d7e6e55fd136e93f8a6a Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:02:45 +1100
+Subject: [PATCH 2/2] greeter: sign in and unlock with a fingerprint
+
+The login screen and the lock screen ask the tb375fc-fp service for a scan
+while they are shown. A match signs in or unlocks. Without the service, or
+without a stored finger, nothing changes. After 5 wrong fingers only the
+password works.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/fingerprint.rs    | 183 ++++++++++++++++++++++++++++++++++
+ greeter/src/lock/main.rs      |   9 +-
+ greeter/src/lock/screen.rs    |  43 ++++++++
+ greeter/src/login.rs          |  54 +++++++++-
+ greeter/src/main.rs           |   1 +
+ i18n/en/bunt-greeter.ftl      |   2 +
+ i18n/ko/bunt-greeter.ftl      |   2 +
+ i18n/zh-Hans/bunt-greeter.ftl |   2 +
+ 8 files changed, 293 insertions(+), 3 deletions(-)
+ create mode 100644 greeter/src/fingerprint.rs
+
+diff --git a/greeter/src/fingerprint.rs b/greeter/src/fingerprint.rs
+new file mode 100644
+index 0000000..5024e5a
+--- /dev/null
++++ b/greeter/src/fingerprint.rs
+@@ -0,0 +1,183 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The fingerprint reader, for the login screen and the lock screen. The service that owns the
++//! sensor listens on a stream socket: one request, then one event per line. Without the service,
++//! or without a stored finger, nothing happens and the password works as before.
++//!
++//! The answer is trusted because only root can create a socket in /run/tb375fc-fp.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::{Rc, Weak},
++    time::Duration,
++};
++
++use gtk4::{gio, glib, prelude::*};
++
++const SOCKET: &str = "/run/tb375fc-fp/socket";
++/// The service starts late in a boot, and another program can take the sensor for a moment
++const AGAIN: Duration = Duration::from_secs(2);
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Event {
++    Match,
++    NoMatch,
++    /// Too many wrong fingers: the service wants the password first
++    Blocked,
++}
++
++pub struct Fingerprint {
++    on_event: Box<dyn Fn(Event)>,
++    /// Counts the watches, so that an old one can see that it is old
++    watch: Cell<u64>,
++    cancel: RefCell<gio::Cancellable>,
++}
++
++impl Fingerprint {
++    pub fn new(on_event: impl Fn(Event) + 'static) -> Rc<Self> {
++        Rc::new(Self {
++            on_event: Box::new(on_event),
++            watch: Cell::new(0),
++            cancel: RefCell::default(),
++        })
++    }
++
++    /// Watch the sensor for a finger of this user, until a match or `stop`
++    pub fn start(self: &Rc<Self>, user: &str) {
++        self.stop();
++        let cancel = gio::Cancellable::new();
++        self.cancel.replace(cancel.clone());
++        let watch = self.watch.get();
++        let weak = Rc::downgrade(self);
++        let user = user.to_owned();
++        glib::spawn_future_local(async move {
++            loop {
++                match verify(&weak, watch, &user, &cancel).await {
++                    Next::Again => glib::timeout_future(AGAIN).await,
++                    Next::Stop => return,
++                }
++                if !is_current(&weak, watch) {
++                    return;
++                }
++            }
++        });
++    }
++
++    pub fn stop(&self) {
++        self.watch.set(self.watch.get() + 1);
++        self.cancel.borrow().cancel();
++    }
++}
++
++impl Drop for Fingerprint {
++    fn drop(&mut self) {
++        self.stop();
++    }
++}
++
++/// The user gave the right password: the service forgets the wrong fingers. The lock screen
++/// calls this; the login screen leaves it to PAM
++#[allow(dead_code)]
++pub fn password_accepted(user: &str) {
++    use std::io::{Read, Write};
++    let Ok(mut socket) = std::os::unix::net::UnixStream::connect(SOCKET) else {
++        return;
++    };
++    let _ = socket.set_read_timeout(Some(Duration::from_millis(500)));
++    let _ = socket.write_all(format!("password {user}\n").as_bytes());
++    let _ = socket.read(&mut [0; 16]);
++}
++
++enum Next {
++    Again,
++    Stop,
++}
++
++fn is_current(weak: &Weak<Fingerprint>, watch: u64) -> bool {
++    weak.upgrade().is_some_and(|this| this.watch.get() == watch)
++}
++
++/// One connection to the service
++async fn verify(
++    weak: &Weak<Fingerprint>,
++    watch: u64,
++    user: &str,
++    cancel: &gio::Cancellable,
++) -> Next {
++    let address = gio::UnixSocketAddress::new(std::path::Path::new(SOCKET));
++    let Ok(connection) = gio::SocketClient::new().connect_future(&address).await else {
++        return Next::Again;
++    };
++    let request = format!("verify {user}\n").into_bytes();
++    if connection
++        .output_stream()
++        .write_all_future(request, glib::Priority::DEFAULT)
++        .await
++        .is_err()
++    {
++        return Next::Again;
++    }
++    // Closing the connection is how a client gives the sensor back
++    let closer = connection.clone();
++    let handler = cancel.connect_cancelled_local(move |_| {
++        let _ = closer.close(gio::Cancellable::NONE);
++    });
++    let input = gio::DataInputStream::new(&connection.input_stream());
++    let mut next = Next::Again;
++    while let Ok(Some(line)) = input.read_line_utf8_future(glib::Priority::DEFAULT).await {
++        if !is_current(weak, watch) {
++            next = Next::Stop;
++            break;
++        }
++        let event = event(&line);
++        if let (Some(event), Some(this)) = (event, weak.upgrade()) {
++            (this.on_event)(event);
++        }
++        if ends(&line) {
++            next = Next::Stop;
++            break;
++        }
++    }
++    if let Some(handler) = handler {
++        cancel.disconnect_cancelled(handler);
++    }
++    let _ = connection.close(gio::Cancellable::NONE);
++    next
++}
++
++fn event(line: &str) -> Option<Event> {
++    match line {
++        "match" => Some(Event::Match),
++        "nomatch" => Some(Event::NoMatch),
++        "blocked" => Some(Event::Blocked),
++        _ => None,
++    }
++}
++
++/// Another try would give the same answer
++fn ends(line: &str) -> bool {
++    matches!(line, "match" | "blocked" | "none" | "denied")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_the_exact_word_is_a_match() {
++        assert_eq!(event("match"), Some(Event::Match));
++        for line in ["", "nomatch", "match 1", "Match", "scan", "matchx"] {
++            assert_ne!(event(line), Some(Event::Match), "{line}");
++        }
++    }
++
++    #[test]
++    fn a_busy_sensor_is_tried_again() {
++        assert!(!ends("busy"));
++        assert!(!ends("scan"));
++        assert!(!ends("nomatch"));
++        assert!(ends("blocked"));
++        assert!(ends("none"));
++    }
++}
+diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
+index cd50cfd..3052046 100644
+--- a/greeter/src/lock/main.rs
++++ b/greeter/src/lock/main.rs
+@@ -21,6 +21,8 @@ mod background;
+ #[path = "../clock.rs"]
+ mod clock;
+ mod face;
++#[path = "../fingerprint.rs"]
++mod fingerprint;
+ mod pam;
+ mod screen;
+ mod session_lock;
+@@ -75,7 +77,10 @@ fn main() -> glib::ExitCode {
+             return;
+         }
+         if preview {
+-            LockScreen::new(app, tr.clone(), None).add_screen(None);
++            let screen = LockScreen::new(app, tr.clone(), None);
++            screen.add_screen(None);
++            // Nothing else keeps it here: the real lock holds it in the signals of SessionLock
++            std::mem::forget(screen);
+         } else {
+             lock(app, &tr);
+         }
+@@ -219,6 +224,8 @@ mod tests {
+                 "lock-failed",
+                 "lock-face-scanning",
+                 "lock-face-no-match",
++                "fingerprint-no-match",
++                "fingerprint-blocked",
+             ] {
+                 assert_ne!(tr.get(id), id, "{language} has no {id}");
+             }
+diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
+index a8104a0..7a43400 100644
+--- a/greeter/src/lock/screen.rs
++++ b/greeter/src/lock/screen.rs
+@@ -27,6 +27,7 @@ use crate::{
+     avatar, background,
+     clock::clock,
+     face::{self, Face},
++    fingerprint::{self, Fingerprint},
+     pam::{self, Outcome, Secret},
+     session_lock::SessionLock,
+ };
+@@ -99,6 +100,7 @@ pub struct LockScreen {
+     announced: Cell<bool>,
+     /// 얼굴 인식 (얼굴 확인 서비스에 묻는다)
+     face: Rc<Face>,
++    fingerprint: RefCell<Option<Rc<Fingerprint>>>,
+ }
+ 
+ /// 화면 하나의 창
+@@ -150,6 +152,7 @@ impl LockScreen {
+             locked: Cell::new(preview),
+             announced: Cell::new(false),
+             face: Face::new(tr_for_face),
++            fingerprint: RefCell::default(),
+         });
+         let weak = Rc::downgrade(&screen);
+         screen.face.on_match(move || {
+@@ -157,6 +160,16 @@ impl LockScreen {
+                 screen.face_matched();
+             }
+         });
++        let weak = Rc::downgrade(&screen);
++        let fingerprint = Fingerprint::new(move |event| {
++            if let Some(screen) = weak.upgrade() {
++                screen.fingerprint(event);
++            }
++        });
++        screen.fingerprint.replace(Some(fingerprint));
++        if preview {
++            screen.watch_fingerprint();
++        }
+         screen.load_details();
+         screen
+     }
+@@ -233,6 +246,7 @@ impl LockScreen {
+     pub fn locked(self: &Rc<Self>) {
+         self.locked.set(true);
+         self.face.locked();
++        self.watch_fingerprint();
+         let active = self
+             .main
+             .borrow()
+@@ -519,6 +533,7 @@ impl LockScreen {
+                 eprintln!("bunt-lock: the password was accepted; unlocking");
+                 self.failures.set(0);
+                 self.face.password_unlocked();
++                fingerprint::password_accepted(&self.user);
+                 match &self.lock {
+                     Some(lock) => lock.unlock(),
+                     None => self.app.quit(),
+@@ -550,6 +565,34 @@ impl LockScreen {
+         }
+     }
+ 
++    fn watch_fingerprint(&self) {
++        if let Some(fingerprint) = self.fingerprint.borrow().as_ref() {
++            fingerprint.start(&self.user);
++        }
++    }
++
++    /// A finger on the reader. A match opens the lock as the password does
++    fn fingerprint(&self, event: fingerprint::Event) {
++        match event {
++            fingerprint::Event::Match => {
++                eprintln!("bunt-lock: the fingerprint matched; unlocking");
++                self.failures.set(0);
++                match &self.lock {
++                    Some(lock) => lock.unlock(),
++                    None => self.app.quit(),
++                }
++            }
++            // The message of a password that must wait stays
++            _ if self.wait_until.get().is_some() => {}
++            fingerprint::Event::NoMatch => {
++                self.show_message(&self.tr.get("fingerprint-no-match"));
++            }
++            fingerprint::Event::Blocked => {
++                self.show_message(&self.tr.get("fingerprint-blocked"));
++            }
++        }
++    }
++
+     /// 얼굴로 인식했다: 암호와 같이 잠금을 푼다
+     fn face_matched(&self) {
+         self.failures.set(0);
+diff --git a/greeter/src/login.rs b/greeter/src/login.rs
+index 64cd3b7..bedbd54 100644
+--- a/greeter/src/login.rs
++++ b/greeter/src/login.rs
+@@ -20,7 +20,13 @@ use bunt_i18n::FluentArgs;
+ use gtk4::{self as gtk, gio, glib, prelude::*};
+ 
+ // 날짜·시각과 AccountsService 읽기는 잠금 화면(bunt-lock)과 함께 쓰려고 clock.rs, accounts.rs로 옮겼다
+-use crate::{Shared, accounts::account_details, avatar, clock::clock};
++use crate::{
++    Shared,
++    accounts::account_details,
++    avatar,
++    clock::clock,
++    fingerprint::{self, Fingerprint},
++};
+ 
+ const AVATAR_SIZE: i32 = 96;
+ /// 계정이 여럿일 때 늘어놓는 사진
+@@ -47,6 +53,7 @@ struct Login {
+     go: gtk::Button,
+     spinner: gtk::Spinner,
+     message: gtk::Label,
++    fingerprint: RefCell<Option<Rc<Fingerprint>>>,
+ }
+ 
+ pub fn build(shared: &Rc<Shared>, users: Vec<User>) -> gtk::Widget {
+@@ -125,7 +132,16 @@ pub fn build(shared: &Rc<Shared>, users: Vec<User>) -> gtk::Widget {
+         go,
+         spinner,
+         message,
++        fingerprint: RefCell::default(),
+     });
++    let weak = Rc::downgrade(&login);
++    login
++        .fingerprint
++        .replace(Some(Fingerprint::new(move |event| {
++            if let Some(login) = weak.upgrade() {
++                login.fingerprint(event);
++            }
++        })));
+ 
+     let account = gtk::Box::builder()
+         .orientation(gtk::Orientation::Vertical)
+@@ -233,6 +249,7 @@ impl Login {
+         self.entry.set_text("");
+         self.hide_message();
+         self.entry.grab_focus();
++        self.watch_fingerprint();
+     }
+ 
+     fn connect(self: &Rc<Self>) {
+@@ -272,14 +289,46 @@ impl Login {
+         self.entry.add_controller(escape);
+     }
+ 
++    fn watch_fingerprint(&self) {
++        if let (Some(fingerprint), Some(user)) = (
++            self.fingerprint.borrow().as_ref(),
++            self.users.get(self.selected.get()),
++        ) {
++            fingerprint.start(&user.name);
++        }
++    }
++
++    /// A finger on the reader. After a match the service lets PAM (/etc/pam.d/greetd) accept this
++    /// user once without a password
++    fn fingerprint(self: &Rc<Self>, event: fingerprint::Event) {
++        match event {
++            fingerprint::Event::Match => self.sign_in(String::new()),
++            fingerprint::Event::NoMatch => {
++                self.show_message(&self.shared.tr().get("fingerprint-no-match"));
++            }
++            fingerprint::Event::Blocked => {
++                self.show_message(&self.shared.tr().get("fingerprint-blocked"));
++            }
++        }
++    }
++
+     fn submit(self: &Rc<Self>) {
+         let password = self.entry.text().to_string();
++        if !password.is_empty() {
++            self.sign_in(password);
++        }
++    }
++
++    fn sign_in(self: &Rc<Self>, password: String) {
+         let Some(user) = self.users.get(self.selected.get()) else {
+             return;
+         };
+-        if password.is_empty() || self.spinner.is_visible() {
++        if self.spinner.is_visible() {
+             return;
+         }
++        if let Some(fingerprint) = self.fingerprint.borrow().as_ref() {
++            fingerprint.stop();
++        }
+         self.set_busy(true);
+         self.hide_message();
+         let user = user.name.clone();
+@@ -330,6 +379,7 @@ impl Login {
+         self.set_busy(false);
+         self.entry.set_text("");
+         self.entry.grab_focus();
++        self.watch_fingerprint();
+         match err {
+             LoginError::Auth => {
+                 eprintln!("bunt-greeter: authentication failed");
+diff --git a/greeter/src/main.rs b/greeter/src/main.rs
+index 0a5cf4a..a3c9e17 100644
+--- a/greeter/src/main.rs
++++ b/greeter/src/main.rs
+@@ -14,6 +14,7 @@ mod avatar;
+ mod background;
+ mod clock;
+ mod create;
++mod fingerprint;
+ mod first_run;
+ mod login;
+ mod startup_sound;
+diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
+index 4e6945b..366b807 100644
+--- a/i18n/en/bunt-greeter.ftl
++++ b/i18n/en/bunt-greeter.ftl
+@@ -9,6 +9,8 @@ login-submit = Log In
+ login-no-accounts = There are no accounts that can log in.
+ login-password-for = Password for { $name }
+ login-wrong-password = Incorrect password.
++fingerprint-no-match = Fingerprint not recognized. Try again or enter your password.
++fingerprint-blocked = Too many wrong fingerprints. Enter your password.
+ login-failed = Couldn’t log in: { $error }
+ # Clock (GLib date formats). The large clock has no AM/PM, like the macOS lock screen
+ clock-date-format = %A, %B %-d
+diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
+index 1dd4941..d30bde8 100644
+--- a/i18n/ko/bunt-greeter.ftl
++++ b/i18n/ko/bunt-greeter.ftl
+@@ -9,6 +9,8 @@ login-submit = 로그인
+ login-no-accounts = 로그인할 수 있는 계정이 없습니다.
+ login-password-for = { $name }의 암호
+ login-wrong-password = 암호가 올바르지 않습니다.
++fingerprint-no-match = 지문을 인식하지 못했습니다. 다시 시도하거나 암호를 입력하십시오.
++fingerprint-blocked = 지문이 여러 번 맞지 않았습니다. 암호를 입력하십시오.
+ login-failed = 로그인하지 못했습니다: { $error }
+ # 시각 (GLib 날짜 형식). 큰 시각에는 오전·오후를 붙이지 않는다 (macOS 잠금 화면)
+ clock-date-format = %B %-d일 %A
+diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
+index ac43053..27c5979 100644
+--- a/i18n/zh-Hans/bunt-greeter.ftl
++++ b/i18n/zh-Hans/bunt-greeter.ftl
+@@ -9,6 +9,8 @@ login-submit = 登录
+ login-no-accounts = 没有可以登录的账户。
+ login-password-for = { $name } 的密码
+ login-wrong-password = 密码不正确。
++fingerprint-no-match = 无法识别指纹。请重试或输入密码。
++fingerprint-blocked = 指纹多次不匹配。请输入密码。
+ login-failed = 无法登录：{ $error }
+ # 时钟（GLib 日期格式）。大时钟不显示上午/下午
+ clock-date-format = %-m月%-d日 %A
+-- 
+2.53.0
+

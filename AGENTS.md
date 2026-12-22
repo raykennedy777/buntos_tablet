@@ -30,8 +30,9 @@ each change that you make to it.
 - This repo is `raykennedy777/buntos_tablet` on GitHub (private), with a copy on
   the Mac in `~/projects` and on the tablet in `~/Projects`. Pull before you
   start, and push after each commit.
-- On the tablet there is no `source/`, no build VM and no key for the Legion. Edit
-  documents and test apps there; build and use `tablet-root.sh` on the Mac.
+- On the tablet there is no `source/`, no build VM and no key for the Legion.
+  `scripts/build-chroot.sh` builds there, in `~/buntos-build` (`docs/build.md`,
+  section 8). Root is `sudo` with the password of `ray`.
 - `scripts/legion/` is a copy. The scripts run from `~/tb375fc` on the Legion.
 
 ## Build
@@ -44,8 +45,25 @@ compositor.
 - Commits in `source/` need `git commit -s` and the header rules in
   `source/CONTRIBUTING.md`.
 
+- Commits made on the tablet go to `patches/to-apply/`. On the Mac, apply them to
+  branch `tablet` with `git am`, export, and delete them there.
+
+## Threads
+
+Fingerprint, power and speed each have a thread. They share one tablet.
+
+- Work in your own worktree. After each commit, rebase on `origin/main` and push
+  to `main`.
+- Ask the user before you load a driver, test sleep, or replace the compositor,
+  the login screen or a boot service.
+- Before you measure, check with `uptime` and `ps` that no other thread builds or
+  measures.
+
 ## Traps
 
+- **Never commit from `/var/lib/tb375fc-fp`, `~/buntos-build/android` or
+  `~/buntos-build/teeiroot`:** they hold vendor files, sensor calibration and
+  fingerprint templates.
 - **apt:** the tablet follows Debian `forky`, which changes daily. Simulate each
   install with `apt-get -s install` first. If it wants to upgrade system parts,
   ask the user.

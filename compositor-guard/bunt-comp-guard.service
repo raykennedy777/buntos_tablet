@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the patched compositor once
+After=greetd.service
+
+[Service]
+ExecStart=/var/lib/bunt-comp-patch/guard
+
+[Install]
+WantedBy=multi-user.target

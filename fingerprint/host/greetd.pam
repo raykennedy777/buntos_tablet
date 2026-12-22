@@ -1,0 +1,10 @@
+#%PAM-1.0
+# The login screen saw a finger of this user a moment ago: accept once, without a password.
+# (pam_exec has no setcred, so pam_permit gives the answer.)
+auth [success=ignore default=1] pam_exec.so quiet /usr/local/bin/tb375fc-fp claim
+auth sufficient pam_permit.so
+@include common-auth
+# The right password: the reader forgets the wrong fingers
+auth optional pam_exec.so quiet /usr/local/bin/tb375fc-fp password
+@include common-account
+@include common-session

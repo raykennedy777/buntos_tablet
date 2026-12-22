@@ -1,0 +1,6 @@
+#!/bin/sh
+# systemd sleep hook: the fingerprint sensor is off while the system sleeps
+case $1 in pre) s=USR1 ;; post) s=USR2 ;; *) exit 0 ;; esac
+systemctl is-active -q tb375fc-fp.service && systemctl kill --kill-whom=main -s $s tb375fc-fp.service
+[ $1 = post ] || sleep .2
+exit 0

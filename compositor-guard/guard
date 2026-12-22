@@ -1,0 +1,21 @@
+#!/bin/sh
+# After the install of the patched bunt-comp: at the next start, check that a compositor stays up.
+# If not, put the stock file back. In both cases this guard removes itself.
+D=${GUARD_DIR:-/var/lib/bunt-comp-patch} BIN=${GUARD_BIN:-/usr/bin/bunt-comp} WAIT=${GUARD_WAIT:-90} NEED=${GUARD_NEED:-20}
+log() { echo "$1"; echo "$(date '+%F %T') $1" >> $D/result; }
+i=0 up=0 last=
+while [ $i -lt $WAIT ]; do
+	p=$(pgrep -o -x "$(basename $BIN)")
+	if [ -n "$p" ] && [ "$p" = "$last" ]; then up=$((up + 1)); else up=0; fi
+	last=$p
+	[ $up -ge $NEED ] && break
+	sleep 1; i=$((i + 1))
+done
+if [ $up -ge $NEED ]; then
+	log "the patched compositor stays up"
+else
+	cp -a $D/stock $BIN.new && mv $BIN.new $BIN
+	log "the patched compositor did not stay up: the stock file is back"
+	[ -n "$GUARD_DIR" ] || systemctl restart greetd
+fi
+[ -n "$GUARD_DIR" ] || { systemctl disable bunt-comp-guard.service; rm -f /etc/systemd/system/bunt-comp-guard.service; }

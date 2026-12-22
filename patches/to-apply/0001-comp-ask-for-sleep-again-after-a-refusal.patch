@@ -1,0 +1,152 @@
+From 775d16fd2fcb894c126082778d29c15a15503f45 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:02:45 +1100
+Subject: [PATCH 1/2] comp: ask for sleep again after a refusal
+
+The idle check asked logind for sleep once. If a program held a block
+inhibitor at that moment, the device stayed awake with the screen off until
+the next input. Ask again every 60 seconds until logind accepts.
+
+A press of the power key had the same fault. If sleep is refused, turn the
+screen off now and sleep when the block is gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/idle.rs | 23 +++++++++++++++++++++++
+ comp/src/udev.rs | 29 ++++++++++++++++++++++++-----
+ 2 files changed, 47 insertions(+), 5 deletions(-)
+
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index 6d7c142..b22cf6c 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -49,6 +49,10 @@ use crate::state::BuntState;
+ /// 시계를 보는 간격. 끄는 시각이 이 간격만큼 늦을 수 있다
+ pub const TICK: Duration = Duration::from_secs(1);
+ 
++/// How long to wait before asking for sleep again after a refusal. A program can hold a block for hours
++/// (a download, an agent at work); the device must sleep soon after the block goes away
++pub const SLEEP_RETRY: Duration = Duration::from_secs(60);
++
+ /// 깨운 뒤 전원 키를 logind에 돌려주기까지 기다리는 시간. 깨운 누름을 logind가 늦게 읽어도 잠들지 않게 한다
+ pub const POWER_KEY_GRACE: Duration = Duration::from_millis(1500);
+ 
+@@ -195,6 +199,11 @@ pub fn should_sleep(
+     on_battery && !inhibited && !requested && now.saturating_duration_since(last_input) >= timeout
+ }
+ 
++/// Whether a refused request for sleep can be made again
++pub fn sleep_retry_due(refused_at: Option<Instant>, now: Instant) -> bool {
++    refused_at.is_some_and(|at| now.saturating_duration_since(at) >= SLEEP_RETRY)
++}
++
+ /// 기기를 움직이는 배터리인가. 무선 마우스나 키보드의 배터리(scope가 Device)는 아니다
+ fn system_battery(path: &std::path::Path) -> bool {
+     let read = |name| std::fs::read_to_string(path.join(name)).unwrap_or_default();
+@@ -285,6 +294,10 @@ pub struct Idle {
+     inhibitors: Vec<WlSurface>,
+     /// 이번 유휴에 잠자기를 청했다. 입력이 오면 지운다
+     pub sleep_requested: bool,
++    /// When logind refused that request. Cleared by input
++    pub sleep_refused_at: Option<Instant>,
++    /// The power key asked for sleep, so the time without input and the charger do not matter
++    pub sleep_by_key: bool,
+     /// 전원 키를 logind에 돌려줄 타이머
+     pub power_key_timer: Option<smithay::reexports::calloop::RegistrationToken>,
+     /// logind의 전원 키 처리를 막는 잠금. 닫으면 풀린다
+@@ -336,6 +349,8 @@ impl Default for Idle {
+             swallowed: HashSet::new(),
+             inhibitors: Vec::new(),
+             sleep_requested: false,
++            sleep_refused_at: None,
++            sleep_by_key: false,
+             power_key_timer: None,
+             power_key: None,
+             stay_awake: false,
+@@ -492,6 +507,14 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn asks_again_a_minute_after_a_refusal() {
++        let start = Instant::now();
++        assert!(!sleep_retry_due(None, at(start, 3600)), "not refused");
++        assert!(!sleep_retry_due(Some(start), at(start, 59)));
++        assert!(sleep_retry_due(Some(start), at(start, 60)));
++    }
++
+     fn supply(root: &std::path::Path, name: &str, kind: &str, online: Option<&str>) {
+         let dir = root.join(name);
+         std::fs::create_dir_all(&dir).unwrap();
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index a0761f0..17790ba 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2244,8 +2244,12 @@ impl BuntState {
+                             self.idle_blank();
+                         } else {
+                             tracing::info!("power key: sleep");
+-                            self.idle.sleep_requested = true;
+-                            crate::logind::suspend();
++                            self.idle.sleep_by_key = true;
++                            if !self.ask_for_sleep() {
++                                // A program blocks sleep. The screen goes off now, and the
++                                // device sleeps when the block is gone (idle check)
++                                self.idle_blank();
++                            }
+                         }
+                     }
+                     return true;
+@@ -2511,10 +2515,16 @@ impl BuntState {
+             crate::idle::Step::Blank => self.idle_blank(),
+         }
+         // 배터리로 쓰는 중 오래 쓰지 않으면 잠든다. 전원 장치는 화면이 꺼진 뒤에만 읽는다
++        if crate::idle::sleep_retry_due(self.idle.sleep_refused_at, now) {
++            self.idle.sleep_refused_at = None;
++            self.idle.sleep_requested = false;
++        }
+         if self.idle.blanked && !self.idle.sleep_requested {
+             let env = std::env::var(crate::idle::SLEEP_ENV).ok();
+             let limit = crate::idle::sleep_timeout(self.prefs.idle_sleep_secs, env.as_deref());
+-            if crate::idle::should_sleep(
++            if self.idle.sleep_by_key {
++                self.ask_for_sleep();
++            } else if crate::idle::should_sleep(
+                 self.idle.last_input,
+                 now,
+                 limit,
+@@ -2523,12 +2533,19 @@ impl BuntState {
+                 false,
+             ) {
+                 tracing::info!("idle: on battery and unused, asking logind to sleep");
+-                self.idle.sleep_requested = true;
+-                crate::logind::suspend();
++                self.ask_for_sleep();
+             }
+         }
+     }
+ 
++    /// Ask logind for sleep. False if it refused; the idle check then asks again later
++    fn ask_for_sleep(&mut self) -> bool {
++        self.idle.sleep_requested = true;
++        let accepted = crate::logind::suspend();
++        self.idle.sleep_refused_at = (!accepted).then(Instant::now);
++        accepted
++    }
++
+     /// 켜진 화면을 모두 끄고, 정한 시간이 지나면 잠근다(lock_when_blanked). 덮개가 끈 화면과 같은 길(set_output_power)이다
+     fn idle_blank(&mut self) {
+         let crtcs: Vec<CrtcId> = self
+@@ -2562,6 +2579,8 @@ impl BuntState {
+     pub(crate) fn idle_wake(&mut self) {
+         self.idle.last_input = Instant::now();
+         self.idle.sleep_requested = false;
++        self.idle.sleep_refused_at = None;
++        self.idle.sleep_by_key = false;
+         if let Some(token) = self.idle.lock_timer.take() {
+             self.loop_handle.remove(token);
+         }
+-- 
+2.53.0
+

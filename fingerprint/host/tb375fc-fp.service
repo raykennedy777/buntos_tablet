@@ -1,0 +1,18 @@
+[Unit]
+Description=Fingerprint reader
+Requires=tb375fc-teei.service
+After=tb375fc-teei.service
+
+[Service]
+ExecStart=/usr/local/libexec/tb375fc-fp/fpd
+# see setup: this boot was good
+ExecStartPost=/bin/sh -c "for i in $(seq 60); do [ -S /run/tb375fc-fp/socket ] && exec rm -f /var/lib/tb375fc-fp/starting; sleep .5; done; exit 1"
+RuntimeDirectory=tb375fc-fp
+Restart=on-failure
+RestartSec=3
+ProtectHome=yes
+# not PrivateNetwork: the driver reports each touch over netlink, in the first network namespace
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

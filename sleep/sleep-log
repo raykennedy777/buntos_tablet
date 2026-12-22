@@ -1,0 +1,22 @@
+#!/bin/sh
+# Records each system sleep: battery charge, time, wake-ups and the power controller state.
+# Installed as a systemd sleep hook. Stops by itself after 20 sleeps.
+D=/var/lib/sleep-log B=/sys/class/power_supply/mm8013
+[ -d $D ] || exit 0
+now() { echo "$(date +%s) $(cat $B/charge_now) $(cat $B/capacity) $(cat /sys/class/power_supply/mt6375-charger/online) $(cat /sys/power/suspend_stats/success)"; }
+case $1 in
+pre)
+	n=$(ls $D | grep -c '^state-'); [ "$n" -lt 20 ] || exit 0
+	[ -d /sys/module/spmlog ] || insmod $D/$(uname -r)/spmlog.ko 2>/dev/null
+	now > $D/pre ;;
+post)
+	[ -f $D/pre ] || exit 0
+	read t0 c0 p0 u0 n0 < $D/pre; read t1 c1 p1 u1 n1 <<X
+$(now)
+X
+	rm $D/pre; s=$((t1 - t0)); [ $s -gt 0 ] || s=1
+	echo "$(date -d @$t0 '+%F %T') slept ${s}s, battery $p0% -> $p1%, $(((c0 - c1) / 1000)) mAh, average $(((c0 - c1) * 36 / s / 10)) mA, usb $u0/$u1, kernel sleeps $((n1 - n0))" >> $D/log
+	cat /sys/kernel/debug/spmlog/state > $D/state-$t0 2>/dev/null
+	chmod 644 $D/log $D/state-$t0 ;;
+esac
+exit 0

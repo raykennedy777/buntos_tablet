@@ -1,0 +1,294 @@
+#!/usr/bin/python3 -I
+"""Fingerprint service of the TB375FC. It owns the sensor and knows whose finger is whose.
+
+Clients connect to a stream socket and send one request. They get one event per line.
+A client that closes its connection cancels its request.
+
+  verify USER     root, the login screen or USER   nomatch, blocked, busy, match
+  password USER   root or USER                     ok   (USER gave the password: forget the failures)
+  claim USER      root                             yes | no   (did the login screen just see a match?)
+  list USER       root or USER                     finger N ..., ok
+  enroll USER     root                             acquired N, progress N, enrolled
+  remove USER N   root                             ok   (N of "list")
+
+SIGUSR1: the system goes to sleep, scan no more. SIGUSR2: it is awake.
+"""
+import json, os, pwd, selectors, signal, socket, struct, subprocess, sys, time
+
+BASE = "/var/lib/tb375fc-fp"
+SOCKET = "/run/tb375fc-fp/socket"
+GREETER = "_greetd"
+MAX_FAILURES = 5
+CLAIM_SECONDS = 10
+SETTLE = 0.1            # from a cancel to the next scan
+REPLY_SECONDS = 15      # the sensor program answers each command long before this
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+class Client:
+    def __init__(self, conn):
+        self.conn, self.buf, self.user, self.op = conn, b"", None, None
+        self.uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+
+    def send(self, text):
+        try:
+            self.conn.send(text.encode() + b"\n", socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
+        except OSError:
+            pass
+
+
+class Service:
+    def __init__(self):
+        self.sel = selectors.DefaultSelector()
+        self.active = None      # the client that has the sensor
+        self.rearm = None       # when to start the next scan
+        self.asleep = False
+        self.unanswered, self.reply_by = 0, None
+        self.failures, self.grants = {}, {}
+        self.path = BASE + "/fingers.json"
+        try:
+            self.fingers = json.load(open(self.path))   # finger id -> user name
+        except FileNotFoundError:
+            self.fingers = {}
+        user = pwd.getpwnam("tb375fc-fp")
+        self.hal = subprocess.Popen(
+            ["/usr/sbin/chroot", f"--userspec={user.pw_uid}:{user.pw_gid}", "--groups=", BASE + "/root", "/vendor/bin/fphal"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=None if os.environ.get("FPD_DEBUG") else subprocess.DEVNULL, cwd="/",
+            env={"LD_PRELOAD": "/system/lib64/libfpshim.so"})
+        line = b""
+        while not line.startswith((b"ready", b"fatal")):
+            line = self.hal.stdout.readline()
+            if not line:
+                break
+        if not line.startswith(b"ready"):
+            sys.exit(f"the sensor did not start: {line.decode().strip()}")
+        self.halbuf = b""
+        a, b = socket.socketpair()
+        a.setblocking(False)
+        b.setblocking(False)
+        signal.set_wakeup_fd(b.fileno())
+        self.wakeup = b
+        for sig in (signal.SIGUSR1, signal.SIGUSR2):
+            signal.signal(sig, lambda *_: None)
+        self.sel.register(a, selectors.EVENT_READ, self.signalled)
+        self.sel.register(self.hal.stdout, selectors.EVENT_READ, self.hal_ready)
+        self.listener = socket.socket(socket.AF_UNIX)
+        if os.path.exists(SOCKET):
+            os.unlink(SOCKET)
+        self.listener.bind(SOCKET)
+        os.chmod(SOCKET, 0o666)
+        self.listener.listen(8)
+        self.sel.register(self.listener, selectors.EVENT_READ, self.accept)
+
+    # --- the HAL
+    def tell(self, command):
+        self.unanswered += 1
+        self.reply_by = time.monotonic() + REPLY_SECONDS
+        self.hal.stdin.write(command.encode() + b"\n")
+        self.hal.stdin.flush()
+
+    def signalled(self, sock):
+        for sig in sock.recv(16):
+            self.asleep = sig == signal.SIGUSR1
+            if not self.active:
+                continue
+            if self.asleep:
+                self.tell("cancel")
+                self.rearm = None
+            else:
+                self.rearm = time.monotonic() + SETTLE
+
+    def hal_ready(self, _):
+        data = os.read(self.hal.stdout.fileno(), 4096)
+        if not data:
+            sys.exit("the sensor program ended")
+        self.halbuf += data
+        *lines, self.halbuf = self.halbuf.split(b"\n")
+        for l in lines:
+            word, *args = l.decode().split() or [""]
+            if word in ("ok", "error"):
+                self.unanswered = max(0, self.unanswered - 1)
+                self.reply_by = time.monotonic() + REPLY_SECONDS if self.unanswered else None
+            self.event(word, args)
+
+    def event(self, word, args):
+        c = self.active
+        if c is None or word in ("ok", "removed", "list"):
+            return
+        if word == "acquired":
+            c.send("acquired " + args[0])
+        elif c.op == "verify" and word == "match":
+            if self.fingers.get(args[0]) != c.user:
+                self.rearm = time.monotonic()   # a match ends the scan
+                return self.failed(c)
+            self.failures.pop(c.user, None)
+            if c.uid == self.greeter():
+                self.grants[c.user] = time.monotonic() + CLAIM_SECONDS
+            log(f"match for {c.user}")
+            c.send("match")
+            self.active = None
+            self.drop(c)
+        elif c.op == "verify" and word == "nomatch":
+            self.failed(c)
+        elif c.op == "enroll" and word == "progress":
+            c.send("progress " + args[1])
+        elif c.op == "enroll" and word == "enrolled":
+            self.tell("enroll-done")
+            self.fingers[args[0]] = c.user
+            self.save()
+            log(f"new finger for {c.user}")
+            c.send("enrolled")
+            self.active = None
+            self.drop(c)
+        elif word in ("hal-error", "error") and args[0] != "5":     # 5: our own cancel
+            log(f"{c.op}: {word} {args[0]}")
+            if c.op == "enroll":
+                c.send("error " + args[0])
+                self.release(c)
+            else:
+                self.rearm = time.monotonic() + 1
+
+    def failed(self, c):
+        n = self.failures[c.user] = self.failures.get(c.user, 0) + 1
+        log(f"no match for {c.user} ({n})")
+        if n >= MAX_FAILURES:
+            c.send("blocked")
+            self.release(c)
+        else:
+            c.send("nomatch")
+
+    # --- clients
+    @staticmethod
+    def greeter():
+        try:
+            return pwd.getpwnam(GREETER).pw_uid
+        except KeyError:
+            return -1
+
+    def accept(self, listener):
+        conn, _ = listener.accept()
+        conn.setblocking(False)
+        self.sel.register(conn, selectors.EVENT_READ, Client(conn))
+
+    def drop(self, c):
+        try:
+            self.sel.unregister(c.conn)
+        except (KeyError, ValueError):
+            return
+        c.conn.close()
+
+    def release(self, c):
+        """End a scan that is still on."""
+        self.active = self.rearm = None
+        self.tell("cancel")
+        if c.op == "enroll":
+            self.tell("enroll-done")
+        self.drop(c)
+
+    def client_ready(self, c):
+        try:
+            data = c.conn.recv(256)
+        except OSError:
+            data = b""
+        if not data:
+            if c is self.active:
+                self.release(c)
+            return self.drop(c)
+        c.buf += data
+        if b"\n" in c.buf and c.op is None:
+            words = c.buf.split(b"\n")[0].decode(errors="replace").split()
+            self.request(c, words)
+        elif len(c.buf) > 256 and c is not self.active:
+            self.drop(c)
+
+    def request(self, c, words):
+        c.op, c.user = (words + ["", ""])[:2]
+        try:
+            owner = pwd.getpwnam(c.user).pw_uid
+        except KeyError:
+            owner = None
+        allowed = {0}
+        if c.op in ("verify", "password", "list"):
+            allowed.add(owner)
+        if c.op == "verify":
+            allowed.add(self.greeter())
+        if owner is None or c.uid not in allowed:
+            c.send("denied")
+            return self.drop(c)
+        mine = [f for f, u in self.fingers.items() if u == c.user]
+        if c.op == "verify":
+            if not mine:
+                c.send("none")
+            elif self.failures.get(c.user, 0) >= MAX_FAILURES:
+                c.send("blocked")
+            elif self.active and self.active.op == "enroll":
+                c.send("busy")
+            else:
+                return self.scan(c)
+        elif c.op == "enroll":
+            if len(mine) >= 5:
+                c.send("full")
+            else:
+                return self.scan(c)
+        elif c.op == "password":
+            self.failures.pop(c.user, None)
+            c.send("ok")
+        elif c.op == "claim":
+            c.send("yes" if self.grants.pop(c.user, 0) > time.monotonic() else "no")
+        elif c.op == "list":
+            for n in range(len(mine)):
+                c.send(f"finger {n + 1}")
+            c.send("ok")
+        elif c.op == "remove" and len(words) == 3 and words[2].isdigit() and 0 < int(words[2]) <= len(mine):
+            f = mine[int(words[2]) - 1]
+            self.tell("remove " + f)
+            del self.fingers[f]
+            self.save()
+            c.send("ok")
+        else:
+            c.send("error")
+        self.drop(c)
+
+    def scan(self, c):
+        """The newest request gets the sensor."""
+        old = self.active
+        if old:
+            old.send("busy")
+            self.release(old)
+        self.active = c
+        c.send("scan")
+        self.rearm = time.monotonic() + (SETTLE if old else 0)
+
+    def save(self):
+        tmp = self.path + ".new"
+        with open(tmp, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+            json.dump(self.fingers, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+
+    def run(self):
+        while True:
+            wait = None
+            if self.active and self.rearm is not None and not self.asleep:
+                wait = self.rearm - time.monotonic()
+                if wait <= 0:
+                    self.rearm = wait = None
+                    self.tell("auth" if self.active.op == "verify" else "enroll")
+            if self.reply_by is not None and not self.asleep:
+                left = self.reply_by - time.monotonic()
+                if left <= 0:
+                    sys.exit("the sensor program does not answer")
+                wait = left if wait is None else min(wait, left)
+            for key, _ in self.sel.select(wait):
+                if isinstance(key.data, Client):
+                    self.client_ready(key.data)
+                else:
+                    key.data(key.fileobj)
+
+
+if __name__ == "__main__":
+    Service().run()

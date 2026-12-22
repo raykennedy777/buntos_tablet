@@ -26,6 +26,12 @@ started since the install.
 | AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |
 | Sign-ins: Claude and Codex have their own. Antigravity's token file is a copy of the Mac's | Sign out in T3 Code: Settings → Providers |
 | T3 Code providers, favourites and default model from the Mac | `~/.t3/userdata/settings.json.before-ai`, with T3 Code closed |
+| Fingerprint reader: services `tb375fc-teei` and `tb375fc-fp`, user `tb375fc-fp`, `/var/lib/tb375fc-fp` (stock files, modules, fingers), `/etc/pam.d/greetd`, patched `bunt-lock` and `bunt-greeter`, sleep hook `tb375fc-fp` | `sudo /usr/local/libexec/tb375fc-fp/uninstall`, restart |
+| Secure world counters written to the RPMB of the storage, by the fingerprint service | None |
+| Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal | Copy `/var/lib/bunt-comp-patch/stock` over it, restart |
+| `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU clocks for 1.5 s after a key or touch | `systemctl disable --now input-boost`, delete both files |
+| Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; stops after 20 sleeps | Delete the file and the folder |
+| Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
 to the release start-up image.

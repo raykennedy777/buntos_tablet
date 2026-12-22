@@ -7,6 +7,8 @@ and its state.
 |---|---|
 | [kernel.md](kernel.md) | Crashes and drivers |
 | [desktop.md](desktop.md) | Compositor, windows, speed |
+| [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
+| [power.md](power.md) | Sleep and battery |
 | [apps.md](apps.md) | Problems in one app |
 | [system.md](system.md) | Packages, updates, network, start-up |
 | [untested.md](untested.md) | Parts that nobody has checked on this tablet |

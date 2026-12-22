@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * The fingerprint reader of the Lenovo TB375FC and the TEE that drives it, as in
+ * the stock tree. The sensor on SPI1 belongs to the secure world. Linux powers it,
+ * resets it and takes its interrupt.
+ *
+ * The base tree has no symbols. PIO stands for the phandle of the pin controller,
+ * and tb375fc_fp_hw.c writes the real value over it.
+ */
+/dts-v1/;
+/plugin/;
+#include "mt6897-pinfunc.h"
+#define PIO 0xfee1de01
+
+/ {
+	fragment@0 {
+		target-path = "/soc/pinctrl@10005000";
+		__overlay__ {
+			fp_spi_pins: fp-spi-pins {
+				pins-spi {
+					pinmux = <PINMUX_GPIO52__FUNC_SPI1_MI>,
+						 <PINMUX_GPIO51__FUNC_SPI1_CSB>,
+						 <PINMUX_GPIO53__FUNC_SPI1_MO>,
+						 <PINMUX_GPIO50__FUNC_SPI1_CLK>;
+				};
+			};
+		};
+	};
+
+	fragment@1 {
+		target-path = "/";
+		__overlay__ {
+			utos {
+				compatible = "microtrust,utos";
+				interrupts = <0 154 1 0>;	/* GIC_SPI 154, rising edge */
+				microtrust,real-drv = <1>;	/* without it the driver does nothing */
+			};
+
+			fp_vdd: fingerprint-supply {
+				compatible = "lenovo,tb375fc-fp-supply";
+				regulator-name = "fp_vdd";
+			};
+
+			fingerprint {
+				compatible = "mediatek,goodix-fp";
+				goodix_rst = <PIO 134 0>;
+				gf,gpio_irq = <PIO 8 0>;
+				vdd-supply = <&fp_vdd>;
+			};
+		};
+	};
+
+	fragment@2 {
+		target-path = "/soc/spi@11011000";
+		__overlay__ {
+			#address-cells = <1>;
+			#size-cells = <0>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&fp_spi_pins>;
+			status = "okay";
+
+			goodix_tee@0 {
+				compatible = "mediatek,finger-goodix";
+				reg = <0>;
+				spi-max-frequency = <8000000>;
+			};
+		};
+	};
+};

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Loads the fingerprint drivers and fills the device directory of the Android runtime.
+set -e
+P=/var/lib/tb375fc-fp R=/var/lib/tb375fc-fp/root M=/var/lib/tb375fc-fp/modules/$(uname -r) U=tb375fc-fp
+# The service removes this file when it runs. After two boots that did not get there, stop trying.
+n=$(cat $P/starting 2>/dev/null || echo 0)
+[ "$n" -lt 2 ] || { echo "two starts failed; to try again: rm $P/starting" >&2; exit 1; }
+echo $((n + 1)) > $P/starting; sync $P/starting
+for m in ffa-core ffa-module tb375fc_fp_hw isee-ffa gf_tee; do
+	n=$(echo $m | tr - _)
+	[ -d /sys/module/$n ] || insmod "$M/$m.ko"
+done
+for i in $(seq 50); do [ -e /dev/goodix_fp ] && [ -e /dev/tz_vfs ] && break; sleep .1; done
+
+node() { rm -f "$R/dev/$1"; mknod -m "$3" "$R/dev/$1" c $((0x$(stat -c %t "$2"))) $((0x$(stat -c %T "$2"))); }
+for n in null zero urandom random; do node $n /dev/$n 666; done
+node binder /dev/zero 666	# see shim.c
+for n in teei_config tz_vfs teei_client isee_tee0 ut_keymaster teei_fp goodix_fp uinput; do
+	node $n /dev/$n 600; chown $U:$U "$R/dev/$n"
+done
+# the replay protected memory of the UFS, which keeps the counters of the TEE
+node 0:0:0:49476 /dev/bsg/0:0:0:49476 600; chown $U:$U "$R/dev/0:0:0:49476"
+chown -R $U:$U "$R/data"
+mountpoint -q $R/proc || mount -t proc -o nosuid,nodev,noexec proc $R/proc
+mountpoint -q $R/sys || mount -o bind,ro /sys $R/sys

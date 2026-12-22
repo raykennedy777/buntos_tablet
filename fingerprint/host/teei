@@ -1,0 +1,5 @@
+#!/bin/sh
+# The TEE daemon. The TEE accepts it once in each boot.
+R=/var/lib/tb375fc-fp/root
+export FP_UID=$(id -u tb375fc-fp) LD_PRELOAD=/system/lib64/libfpshim.so
+exec chroot $R /vendor/bin/teei_daemon $(sed -n '/^service teei_daemon/,/class core/p' $R/vendor/etc/init/microtrust.rc | grep -oE '\-[rt] [0-9a-f]{32}') 2>/dev/null

@@ -1,0 +1,55 @@
+#!/usr/bin/python3 -I
+"""tb375fc-fp: the fingerprint reader. The sensor is in the power button.
+
+  tb375fc-fp list                show your fingers
+  sudo tb375fc-fp enroll         add a finger
+  sudo tb375fc-fp remove N       remove finger N
+  tb375fc-fp verify              try it
+"""
+import os, pwd, socket, sys
+
+HINT = {1: "Cover more of the sensor.", 2: "Not clear. Keep the finger there a little longer.", 3: "Clean the sensor.",
+        4: "Too slow.", 5: "Too fast. Keep the finger there a little longer."}
+
+
+def ask(*words):
+    s = socket.socket(socket.AF_UNIX)
+    s.connect("/run/tb375fc-fp/socket")
+    s.sendall(" ".join(words).encode() + b"\n")
+    for line in s.makefile():
+        yield line.split()
+
+
+def main():
+    op = sys.argv[1] if len(sys.argv) > 1 else ""
+    # PAM: pam_exec gives the user in the environment
+    user = os.environ.get("PAM_USER") or os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name
+    if op == "claim":
+        return 0 if ["yes"] in ask("claim", user) else 1
+    if op == "password":
+        return 0 if ["ok"] in ask("password", user) else 1
+    if op not in ("list", "enroll", "remove", "verify"):
+        sys.exit(__doc__.strip())
+    last = None
+    if op == "enroll":
+        print("The sensor is in the power button. Rest your finger on it, but do not push the button in.\nLift the finger and touch again, many times. Move it a little each time.", flush=True)
+    for e in ask(op, user, *sys.argv[2:3]):
+        last = e[0]
+        if last == "progress":
+            print(f"Good. {e[1]} more.", flush=True)
+        elif last == "acquired":
+            if int(e[1]) in HINT:
+                print(HINT[int(e[1])], flush=True)
+        elif last == "finger":
+            print("finger", e[1])
+        elif last == "scan":
+            print("The sensor is on.", flush=True)
+        else:
+            print({"denied": "This needs sudo.", "none": "No finger is stored.", "enrolled": "The finger is stored."}.get(last, " ".join(e)), flush=True)
+    return 0 if last in ("ok", "match", "enrolled") else 1
+
+
+try:
+    sys.exit(main())
+except (OSError, KeyboardInterrupt) as e:
+    sys.exit(f"tb375fc-fp: {e}")

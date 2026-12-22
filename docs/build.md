@@ -17,6 +17,7 @@ Upstream has its own guides, in Korean:
 5. [Rebuild after a change](#5-rebuild-after-a-change)
 6. [Tests](#6-tests)
 7. [Traps](#7-traps)
+8. [Build on the tablet](#8-build-on-the-tablet)
 
 ## 1. Build VM
 
@@ -207,3 +208,26 @@ closes all apps. A BuntOS package update replaces the file again.
 - **greetd logs the test user in once per start.** Remove `/run/greetd.run`
   before you restart `greetd`.
 - **A VM process stops with its shell.** Start it with `systemd-run --user`.
+
+## 8. Build on the tablet
+
+`~/buntos-build` on the tablet holds a Debian chroot (`root/`), the patched kernel
+tree of `7.2.12-tb375fc-2` (`kbuild/tb375fc/`), a clone of the source on branch
+`tablet-local` (`repo/`) and the stock Android files (`teeiroot/`, `android/`).
+It is for modules and programs. Kernels and images still come from the VM.
+
+| Part | Command | Result in `~/buntos-build` |
+|---|---|---|
+| Fingerprint modules and programs | `fingerprint/build.sh` (00:00:20) | `out/fingerprint/` |
+| Sleep recorder | `sleep/build.sh` | `out/spmlog/` |
+| Compositor, login and lock screens | `scripts/build-chroot.sh 'cd ~/repo && CARGO_HOME=~/cargo-home CARGO_TARGET_DIR=~/target cargo build --release --locked -j 6 -p bunt-comp -p bunt-greeter'` | `target/release/` |
+
+- In the chroot, `~` is `~/buntos-build`.
+- `sudo` needs a terminal. An agent without one puts the password in a private file
+  and sets `SUDO_FILE` to its path.
+- The chroot holds mounts of `/dev` and of this repo. Run
+  `scripts/build-chroot-umount.sh` before you move or delete the folder.
+- Modules are built without the symbol list of the running kernel. Check that each
+  unresolved name is in `/proc/kallsyms` before you load a changed module.
+- To replace the compositor from the tablet itself, install `compositor-guard/`
+  first: keep the stock file as `/var/lib/bunt-comp-patch/stock`.

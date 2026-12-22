@@ -1,0 +1,17 @@
+[Unit]
+Description=Raise the CPU clocks for 1.5 s after a key, button or touch
+
+[Service]
+ExecStart=/usr/local/sbin/input-boost -t 1500 0=1800000 4=2200000 7=2200000
+Restart=on-failure
+RestartSec=2
+ProtectSystem=strict
+ReadWritePaths=/sys/devices/system/cpu
+ProtectHome=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_DAC_OVERRIDE
+MemoryDenyWriteExecute=yes
+
+[Install]
+WantedBy=multi-user.target
