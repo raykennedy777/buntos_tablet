@@ -36,6 +36,7 @@ started since the install.
 | `~/.config/gtk-4.0/gtk.css` (one line: the app drawer only fades) and `~/.config/systemd/user/files-ready.*` (loads Files once, 8 s after a login), since 2026-12-23 | `speed/install-user.sh undo`, then log out |
 | Corrected `gf_tee.ko` in `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-2`: no false wake-up event (2026-12-23 06:57). Active since the restart at 07:32 | Copy `~/buntos-build/fp/gf/gf_tee.ko` over it, restart |
 | Test module `stocksleep`, loaded by hand on 2026-12-23 07:33 with stages up to 3, set to 1 since 07:43 | Restart |
+| Unused clocks switched off with `clkoff` (2026-12-23 08:17): MSDC, SPI 3 to 7, PWM, UART 0 to 2, 4 PLLs | Restart |
 | Test hook `/usr/lib/systemd/system-sleep/radio-off-test` (2026-12-23): does nothing unless `/run/radio-off-test` exists | Delete the file |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |

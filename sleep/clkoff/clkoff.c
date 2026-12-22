@@ -12,7 +12,7 @@
 #define PLL	"mediatek,mt6897-apmixedsys"
 #define PERI	"mediatek,mt6897-pericfg-ao"
 
-/* No clock here goes through the hardware voter */
+#define LOOK	9	/* only report: used, or behind the hardware voter */
 static const struct { u8 group, id; const char *of, *name; } clks[] = {
 	{ 0, 2, PLL, "msdcpll" }, { 1, 4, PLL, "adsppll" },
 	{ 2, 6, PLL, "apll1" }, { 3, 7, PLL, "apll2" },
@@ -27,10 +27,18 @@ static const struct { u8 group, id; const char *of, *name; } clks[] = {
 	{ 6, 8, PERI, "peri_ao_pwm_fbclk3" }, { 6, 9, PERI, "peri_ao_pwm_fbclk4" },
 	{ 7, 1, PERI, "peri_ao_uart1" }, { 7, 2, PERI, "peri_ao_uart2" },
 	{ 8, 0, PERI, "peri_ao_uart0" },
+	{ LOOK, 0, PLL, "mainpll" }, { LOOK, 1, PLL, "univpll" }, { LOOK, 3, PLL, "mmpll" },
+	{ LOOK, 5, PLL, "tvdpll" }, { LOOK, 10, PLL, "imgpll" },
 };
 static uint mask;
 module_param(mask, uint, 0444);
 MODULE_PARM_DESC(mask, "bit 0 msdcpll, 1 adsppll, 2 apll1, 3 apll2, 4 msdc, 5 spi3-7, 6 pwm, 7 uart1-2, 8 uart0");
+
+/* A PLL has no is_enabled, so __clk_is_enabled() and clk_summary do not show its hardware state */
+static bool is_on(int i, struct clk *clk)
+{
+	return strcmp(clks[i].of, PLL) ? __clk_is_enabled(clk) : clk_hw_is_prepared(__clk_get_hw(clk));
+}
 
 static int __init clkoff_init(void)
 {
@@ -47,16 +55,16 @@ static int __init clkoff_init(void)
 			pr_err("clkoff: %s: %ld\n", clks[i].name, PTR_ERR(clk));
 			continue;
 		}
-		was = __clk_is_enabled(clk);
+		was = is_on(i, clk);
 		if (strcmp(__clk_get_name(clk), clks[i].name)) {
 			pr_err("clkoff: %s is %s here\n", clks[i].name, __clk_get_name(clk));
-		} else if (mask & BIT(clks[i].group)) {
+		} else if (clks[i].group != LOOK && mask & BIT(clks[i].group)) {
 			ret = clk_prepare_enable(clk);
 			if (!ret)
 				clk_disable_unprepare(clk);
 		}
 		pr_info("clkoff: group %u %s on %d -> %d (%d)\n", clks[i].group, clks[i].name,
-			was, __clk_is_enabled(clk), ret);
+			was, is_on(i, clk), ret);
 		clk_put(clk);
 	}
 	return -ENODEV;	/* done, nothing stays loaded */

@@ -61,7 +61,8 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
 1. **Baseline.** Done, 162 mA. For each later sleep, read `/var/lib/sleep-log/log`, the
    newest `state-*` file and the journal. Check that Wi-Fi, the fingerprint reader and the
    screen came back.
-2. **`clkoff.ko`** (was `plloff`), not done yet: see "Next" in step 5.
+2. **`clkoff.ko`** (was `plloff`): done awake on 2026-12-23, see step 5. Not measured in a
+   sleep yet.
 3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state. Loaded on
    2026-12-23 at 06:57, before step 2. At 06:59:21 one sleep of 20 ms, ended by the
    power key: each CPU entered one time, no refusal, normal return, counters still 0. Too
@@ -113,19 +114,30 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      | `DP_TX` | the same | On while awake with no display; whether it goes off later in the sleep is not known |
      | `ADSP_TOP` (audio processor) | VCORE, 26 MHz | From the bootloader. Our device tree does not list the domain; Android switches it off |
      | `EMI0`, `EMI1` (memory) | the same as the display | Normal while the CPUs run |
-     | Group 2, bits 1 to 4 | VCORE, 26 MHz | Not known |
+     | Group 2, bits 1 to 4 | VCORE, 26 MHz | PLLs. Bit 3 is `msdcpll` (tested). Bits 1, 2 and 4 are probably from `univpll`, `mmpll`, `tvdpll` and `imgpll`, which are all on |
      | Peripheral clocks | 26 MHz, PMIC, infra, memory | About 20 gates of `pericfg_ao` with no user: MSDC 1 and 2, SPI 3 to 7, PWM, UART 0 to 2. Android switches off all of them |
 
    - **So VCORE stays on until the display domains, `ADSP_TOP` and group 2 are off.** One
      change alone will probably save little.
    - **The reading came too early:** the recorder looked before the power domains go off.
-     The new `spmlog` looks again when the last CPU goes to sleep (`[last]`). Not loaded yet.
+     The new `spmlog` looks again when the last CPU goes to sleep (`[last]`). Loaded and
+     installed since 08:17, not used in a sleep yet.
    - **Second opinion by Gemini Neon, 2026-12-23:** it found the power domains and
      `ADSP_TOP`. Its proposal to use syscore operations is wrong: s2idle does not call them.
-   - **Next, awake, no sleep needed:** load the new `spmlog`, then `clkoff.ko` group by
-     group (`mask=16`, `32`, `64`, `128`, `256`, then `15`), and read `peri` and `pericg`
-     after each. Check storage, touch, fingerprint reader and sound. Then a sleep with stage
-     3 and the radios off.
+   - **`clkoff`, awake, 2026-12-23 08:17:** all groups off (`mask` 16, 32, 64, 128, 256, 1,
+     2, 4, 8, one at a time). The blocking peripheral bits went from `0x3be7c` to `0x20070`.
+     After each group, storage, Wi-Fi, Bluetooth and the fingerprint service worked, with no
+     kernel error. A sound stream of silence played after it, and its PLL came on again by
+     itself. Not tested: a finger on the reader. Log: `/var/lib/sleep-log/clkoff-test`.
+   - **Peripheral bits:** 1 to 3 are UART 0 to 2, 9 to 13 are SPI 3 to 7, 15 and 16 are
+     MSDC 1 and 2 (tested). From the order, 4 is UART 3, 5 the backlight PWM, 6 SPI 0 and
+     17 USB. These four are left. The PWM group has no bit.
+   - **Trap:** `clk_summary` always shows `Y` for a PLL, also when it is off. `clkoff.ko
+     mask=0` shows the real state: `msdcpll`, `adsppll`, `apll1` and `apll2` are off.
+   - **Next:** a sleep with stage 3, the radios off and these clocks off, in this boot. A
+     restart switches the clocks on again.
+   - **Not tried:** `tvdpll` and `imgpll` have no user, but go through the hardware voter,
+     which got stuck with `univpll` (patch 0187). Ask the user first.
    - **After that, with a kernel from the Mac:** the two ADSP domains in the device tree, and
      patch 0277. Then the display domains, one at a time (section 5 of the research).
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
