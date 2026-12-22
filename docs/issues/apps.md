@@ -12,7 +12,7 @@
 
 ## T3 Code refuses to link the tablet
 
-- **State:** cause found; link not confirmed yet.
+- **State:** solved on 2026-12-22. The Mac is linked with full access.
 - **Seen:** "plain http, which would send the link's credentials unencrypted", for
   the Wi-Fi address and for the Tailscale number `100.x`.
 - **Cause:** over plain `http`, T3 Code accepts only the same machine, a name that
