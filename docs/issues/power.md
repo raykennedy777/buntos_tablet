@@ -128,7 +128,7 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      2, 4, 8, one at a time). The blocking peripheral bits went from `0x3be7c` to `0x20070`.
      After each group, storage, Wi-Fi, Bluetooth and the fingerprint service worked, with no
      kernel error. A sound stream of silence played after it, and its PLL came on again by
-     itself. Not tested: a finger on the reader. Log: `/var/lib/sleep-log/clkoff-test`.
+     itself. The user checked the touchscreen and the fingerprint reader: both work. Log: `/var/lib/sleep-log/clkoff-test`.
    - **Peripheral bits:** 1 to 3 are UART 0 to 2, 9 to 13 are SPI 3 to 7, 15 and 16 are
      MSDC 1 and 2 (tested). From the order, 4 is UART 3, 5 the backlight PWM, 6 SPI 0 and
      17 USB. These four are left. The PWM group has no bit.
