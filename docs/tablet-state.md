@@ -18,6 +18,7 @@ started since the install.
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
+| `gh` signed in as `raykennedy777`; Git uses it for GitHub; this repo in `~/Projects/buntos_tablet` | `gh auth logout`, delete the folder |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
 | `helium-bin` from Helium's own apt source; default browser in `~/.config/mimeapps.list` | `apt remove helium-bin`, delete `/etc/apt/sources.list.d/helium.list` |
 | `ardia` and all its data removed. The Recovery Kit and sync folder stay in Dropbox | Install the package again |

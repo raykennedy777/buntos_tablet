@@ -27,6 +27,11 @@ each change that you make to it.
 
 - Root on the tablet: `scripts/tablet-root.sh <<'E' … E`. It goes through the
   Legion, which holds the temporary install key.
+- This repo is `raykennedy777/buntos_tablet` on GitHub (private), with a copy on
+  the Mac in `~/projects` and on the tablet in `~/Projects`. Pull before you
+  start, and push after each commit.
+- On the tablet there is no `source/`, no build VM and no key for the Legion. Edit
+  documents and test apps there; build and use `tablet-root.sh` on the Mac.
 - `scripts/legion/` is a copy. The scripts run from `~/tb375fc` on the Legion.
 
 ## Build
