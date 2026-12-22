@@ -7,7 +7,8 @@ one comment at the top of each file. "New" is the build with
 
 **Installed on 2026-12-23, after a yes from the user.** `input-boost` runs. The new
 `bunt-comp` runs since the login at 05:59, and the guard reports that it stays up. The user:
-"not perfect but a substantial improvement". What is still not smooth is not known yet. To take it back: `sudo speed/install.sh undo-boost`, or
+"not perfect but a substantial improvement". Still slow for the user: the app drawer and the
+first start of Files (both below). To take it back: `sudo speed/install.sh undo-boost`, or
 `undo-comp` and then `restart`. `restart` closes all apps.
 
 ## Window resize is not smooth
@@ -85,6 +86,44 @@ one comment at the top of each file. "New" is the build with
   second. A small spinner costs 332 → 239 ms CPU time per second. Idle is the same. The GPU
   cost was not measured.
 
+## The app drawer opens slowly
+
+- **State:** fix ready, not installed: `patches/to-apply/0007`, and the same as a line in
+  the user's `gtk.css` by `speed/install-user.sh install` (from the next login).
+- **Cause:** the panel fades in and grows from 97% to 100%. GTK draws text, icons and
+  shadows again for each new size, so one frame takes 60 ms or more.
+- **Fix:** fade only.
+- **Measured** (9 openings each, interleaved, with `input-boost`, in a `sway` without a
+  screen, so without the blur of `bunt-comp`):
+
+  | | Now | New |
+  |---|---|---|
+  | First visible frame | 92 ms | 50 ms |
+  | Finished panel | 329 ms | 181 ms |
+  | Frames of the fade | 5 | 10 |
+  | CPU time of the shell | 250 ms | 130 ms |
+  | First opening after a login (3 runs), finished | 318 ms | 216 ms |
+
+- **No gain:** a longer life of the GTK image cache (`GSK_CACHE_TIMEOUT`).
+- **Next:** install, then ask the user.
+
+## The first start of Files is slow
+
+- **State:** fix ready, not installed: `speed/files-ready.timer`, by
+  `speed/install-user.sh install` (from the next login).
+- **Cause:** at its first start in a session, Files starts five helper services of gvfs
+  (disks, MTP, cameras, online accounts, Apple devices), one after the other, and waits.
+  In the user's own start on 2026-12-23 at 05:59:41 that took 380 ms. Reading its files from
+  the disk takes the most of the rest. Later starts need about 300 ms.
+- **Fix:** 8 seconds after a login, D-Bus loads Files once without a window. It ends by
+  itself; the helpers stay, as they do after each use of Files.
+- **Measured** (time to the first picture, 6 runs each, cold cache, new session bus, same
+  test place): 598 → 411 ms.
+- **Cost:** the helpers use about 50 MB from the login on instead of from the first use. No CPU
+  time and no wake-ups idle, but the Apple helper wakes once a second, so the unit stops it.
+- **Not tested:** the unit in a real login.
+- **Next:** install, then ask the user.
+
 ## Apps open slowly
 
 - **State:** `input-boost` is installed since 2026-12-22. A better version is ready, not
@@ -128,5 +167,5 @@ one comment at the top of each file. "New" is the build with
   1216–1478 ms (Files). `gl` is already the default.
 - **Tried:** an app that already runs opens a window in about 200 ms. Files ends
   itself after less than 40 seconds idle, so nothing was installed for this.
-- **Not measured:** the first start of an app after a restart of the tablet.
+- **Not measured:** the first start of other apps than Files after a restart of the tablet.
 - **Next:** ask the user.

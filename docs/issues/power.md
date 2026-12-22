@@ -78,3 +78,12 @@ start: polkit did not permit it.
   the screen off, and the tablet sleeps when the block is gone.
 - **T3 Code blocks sleep while an agent works.** That is its design. See
   `systemd-inhibit --list`.
+
+## The shell asks for the sound volume every 3 seconds
+
+- **State:** found by the speed thread on 2026-12-23, not fixed.
+- **Cause:** `POLL_INTERVAL` in `shell/src/sound.rs` starts `wpctl` and `pw-dump` each 3 seconds,
+  all the time.
+- **Measured** (30 s, user's desktop, one sample): 550 ms CPU time in these commands and 520 ms in
+  `bunt-shell` itself, together 3.6% of one core. How much of the 520 ms is from this is not known.
+- **Possible fix:** wait for a change event from PipeWire instead of a poll.

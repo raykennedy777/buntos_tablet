@@ -1,0 +1,11 @@
+# User unit, started by files-ready.timer after each login. The first start of Files waits for five helper services of
+# gvfs, one after the other, and for the disk. A ping makes D-Bus load Files without a window; it ends by itself.
+# The helper for Apple devices wakes up once a second, so it stops again until Files needs it.
+[Unit]
+Description=Load Files and its helpers once, so that its first window opens fast
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gdbus call --session --timeout 20 --dest org.gnome.Nautilus --object-path /org/gnome/Nautilus --method org.freedesktop.DBus.Peer.Ping
+ExecStart=/usr/bin/sleep 4
+ExecStart=-/usr/bin/systemctl --user stop gvfs-afc-volume-monitor.service

@@ -1,0 +1,9 @@
+[Unit]
+Description=Load Files once, 8 seconds after the login
+
+[Timer]
+OnStartupSec=8
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

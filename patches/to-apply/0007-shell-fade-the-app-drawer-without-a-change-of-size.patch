@@ -1,0 +1,41 @@
+From 867a5933e87c165b46910a6c5b0f255e0b4885e8 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:17:42 +1100
+Subject: [PATCH] shell: fade the app drawer without a change of size
+
+The panel of all apps faded in and grew from 97% to 100%. GTK draws text,
+icons and shadows again for each new size, so on the Lenovo TB375FC a
+frame of this took 60 ms or more, and only 5 frames showed.
+
+Fade only. From the request to the finished panel, 9 openings each:
+329 -> 181 ms, 5 -> 10 frames, 250 -> 130 ms CPU time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ shell/data/style.css | 5 ++---
+ 1 file changed, 2 insertions(+), 3 deletions(-)
+
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 2f172d0..8dd8a2f 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -485,13 +485,12 @@ image.dock-window {
+   box-shadow: var(--shadow-panel), 0 0 0 1px var(--glass-outline);
+   color: var(--label);
+   opacity: 0;
+-  transform: scale(0.97);
+-  transition: opacity 140ms ease-out, transform var(--duration) ease-out;
++  /* 크기를 바꾸는 전환은 넣지 않는다. 크기가 바뀔 때마다 GTK가 글자·아이콘·그림자를 새로 그려 프레임이 빠진다 */
++  transition: opacity 140ms ease-out;
+ }
+ 
+ .launcher-panel.shown {
+   opacity: 1;
+-  transform: none;
+ }
+ 
+ .launcher-header {
+-- 
+2.53.0
+
