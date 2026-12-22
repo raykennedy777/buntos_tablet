@@ -63,7 +63,8 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
    screen came back.
 2. **`plloff.ko mask=1`**, then `mask=14`. No sleep is needed to see if a device fails.
    Play a sound after `mask=14`.
-3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state.
+3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state. Loaded on
+   2026-12-23 at 06:57, before step 2. No sleep with it yet.
 4. **`stage=2`** (after a restart): also the interrupt of the power controller.
 5. **`stage=3`** (after a restart): also the state `0x020180ff`. Highest risk of a
    freeze.
@@ -83,7 +84,7 @@ start: polkit did not permit it.
 ## The first five attempts to sleep fail
 
 - **State:** cause found on 2026-12-23. The fix is in `fingerprint/kernel/gf` and
-  compiles. It is not installed, and it needs a restart.
+  compiles. Installed on 2026-12-23 at 06:57; it is active after the next restart.
 - **Seen:** after the power key, five attempts ended with "Device or resource busy". The
   sixth one slept, 5 s later.
 - **Cause:** the sleep hook tells the fingerprint service to turn the sensor off. For
