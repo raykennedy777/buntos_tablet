@@ -15,6 +15,8 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   See the comment at the top of the source. It has no unload; a restart removes it.
 - `plloff/` is a test module: it switches off PLLs that no driver uses. `insmod` then says
   "No such device", which is correct: nothing stays loaded. The result is in `dmesg`.
+- `spm-requests.py` shows who asks the power controller for clocks and voltages, from a
+  `state-*` file.
 - `hooks/radio-off-test` is a test hook for one sleep: Wi-Fi and Bluetooth off, stage 3 of
   `stocksleep`. See the comment at its top.
 

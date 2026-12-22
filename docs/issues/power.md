@@ -93,9 +93,25 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      come back after a sleep; for Wi-Fi, `mt7921_soc_fw_own()` does nothing.
    - Set back to stage 1 after the test, because with stage 3 the tablet does not stay
      asleep.
-   - **Next:** one sleep with both radio drivers off, with `sleep/hooks/radio-off-test`.
-     It sets stage 3 only if the signal is gone. If the 26 MHz counter then rises, the
-     radio drivers are the next thing to repair.
+   - **Radios off, 07:46:18 to 07:55:41: 563 s in the deep state, 21 mAh, 134 mA.** With
+     both drivers unloaded the signal went off (`0x820` to `0x800`). The tablet stayed in
+     the state the whole time (18456963 ticks, 1 entry). The power key woke it (reason
+     `0x40`, EINT). Wi-Fi, Bluetooth and the fingerprint reader came back.
+   - **Result: the deep state alone saves nothing.** The 26 MHz and core voltage counters
+     are still 0, because other parts still ask for them.
+   - **Who asks, just before the sleep** (`sleep/spm-requests.py`; not masked):
+     `CG_CHECK` (clocks that are on) for 26 MHz, infra, PMIC, VCORE and VRF18. `DISP0` for
+     PMIC, VRF18, APSRC and EMI. `DISP1` for APSRC and EMI. `PERISYS`, `SSPM` and `MCUPM`
+     for 26 MHz and more. `CG_CHECK` is the only one that asks for the core voltage. The
+     CPUs are awake at that reading, so `MCUPM` and `PERISYS` can change later.
+   - **Clocks behind `CG_CHECK`** (status and setting from the firmware): for 26 MHz,
+     group 0 bit 12; group 1 bits 7 to 11, 13, 27, 28; groups 2 and 3 bits 1 to 4;
+     peripheral requests bits 2 to 6, 9 to 13, 15, 16. VCORE: the same without the
+     peripherals. What each bit means is not known yet.
+   - **Clocks on in the hardware with no user:** 6 PLLs and many muxes (camera, audio,
+     codec, spare SPI, MSDC, SCP), because of `clk_ignore_unused`. The stock kernel
+     switches unused clocks off.
+   - **Next:** find what the bits mean, then switch those clocks off in groups.
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
 
