@@ -78,13 +78,24 @@ class Channel:
 
     def scan(self, challenge):
         self.send(b"auth %d" % challenge)
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 60
+        misses = 0
         while True:
             fields = self.read(deadline)
             if fields[:1] in ([b"ok"], [b"acquired"]):
                 continue
+            if fields == [b"nomatch"]:
+                misses += 1
+                if misses == 3:
+                    raise Failure("Three rejected scans.")
+                print("No match. Lift and try again.", flush=True)
+                continue
+            if fields[:1] == [b"hal-error"]:
+                raise Failure("Sensor reported an error during the scan.")
+            if fields[:1] == [b"error"]:
+                raise Failure("The sensor rejected the scan command.")
             if len(fields) != 3 or fields[0] != b"match":
-                raise Failure("No fingerprint match.")
+                raise Failure("Unexpected sensor response.")
             return number(fields[1]), binary(fields[2])
 
 

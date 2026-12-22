@@ -61,11 +61,11 @@ static void out(const char *fmt, ...)
 }
 
 #ifdef KEYRING_PROBE
-/* Only the separate probe has a private token channel. The Goodix callback
- * copies 69 bytes after the two 32-bit fields at message offset 8. */
+/* Only the separate probe has a private token channel. fingerprint_notify
+ * drops the group ID. The 69 bytes follow the finger ID at offset 12. */
 static void matched(const int32_t *d)
 {
-	const uint8_t *token = (const uint8_t *)(d + 2);
+	const uint8_t *token = (const uint8_t *)(d + 1);
 	const char digits[] = "0123456789abcdef";
 	char hex[139];
 

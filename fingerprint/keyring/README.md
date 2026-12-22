@@ -7,7 +7,8 @@ and installer leave it out. Never redirect either Android helper to a log.
 ## What counts as success
 
 1. Ask for a real match with a random nonzero operation ID. In this Goodix ABI,
-   message 5 has a 69-byte token at byte 16. Check the challenge, version,
+   message 5 has a 69-byte token at byte 12. The wrapper drops the group ID
+   from the internal message. Check the challenge, version,
    fingerprint type, timestamp and presence of a MAC. Report only whether the
    user ID is set. Require a nonzero, separate authenticator ID.
 2. Ask the stock KeyMint 3 service for a disposable RSA-2048 key restricted to
@@ -39,7 +40,11 @@ overwrite an existing `~/buntos-build/out/keyring/extra`. Keep that private
 directory outside git. It contains the stock service, extra libraries and
 probe binaries. Move it aside before preparing a new build.
 
-## Attended test, pending
+## Attended test
+
+Passed on 2026-12-23 with the enrolled finger and a disposable test value.
+A non-match leaves the scan running. Each stage allows up to three misses
+within one minute. A sensor error stops the test immediately.
 
 Agree on a time with the owner first. This temporarily takes the reader
 away from login and lock. Keep an open terminal and password access. Check

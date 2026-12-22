@@ -100,6 +100,21 @@ class Protocol(unittest.TestCase):
             with self.assertRaises(probe.Failure):
                 probe.binary(raw)
 
+    def test_missed_touch_does_not_end_scan(self):
+        channel = probe.Channel(Mock())
+        channel.read = Mock(side_effect=[[b"nomatch"], [b"match", b"7", token(123).hex().encode()]])
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(channel.scan(123), (7, token(123)))
+        channel.proc.stdin.write.assert_called_once_with(b"auth 123\n")
+
+    def test_failed_scans(self):
+        for events, reason in [([[b"nomatch"]] * 3, "Three"), ([[b"hal-error", b"1"]], "Sensor"),
+                               ([[b"error", b"1"]], "command"), ([], "Unexpected")]:
+            channel = probe.Channel(Mock())
+            channel.read = Mock(side_effect=events or [[]])
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(probe.Failure, reason):
+                channel.scan(123)
+
     def test_pipe(self):
         with contextlib.ExitStack() as stack:
             r, w = os.pipe()
@@ -107,7 +122,7 @@ class Protocol(unittest.TestCase):
             writer = stack.enter_context(os.fdopen(w, "wb"))
             proc = Mock(stdin=io.BytesIO(), stdout=reader)
             channel = probe.Channel(proc)
-            writer.write(b"ok\nacquired 0\nmatch 7 " + token(123).hex().encode() + b"\nnomatch\n")
+            writer.write(b"ok\nacquired 0\nmatch 7 " + token(123).hex().encode() + b"\nhal-error 1\n")
             writer.flush()
             self.assertEqual(channel.scan(123), (7, token(123)))
             self.assertEqual(proc.stdin.getvalue(), b"auth 123\n")

@@ -27,7 +27,8 @@ int main(void)
 	struct device dev = { .authenticate = auth };
 	int32_t msg[24] = { MSG_AUTHENTICATED, 0, 7, 0 };
 
-	memset(msg + 4, 0xab, 69);
+	/* The public callback has only a 32-bit finger ID before the token. */
+	memset(msg + 3, 0xab, 69);
 	notify(msg);
 #ifdef KEYRING_PROBE
 	assert(strlen(result) == 8 + 138 + 1 && !strncmp(result, "match 7 ", 8));

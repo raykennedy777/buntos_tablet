@@ -5,8 +5,8 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## The reader has no Linux driver
 
-- **State:** installed on 2026-12-22. Enrol, match and login work with a real
-  finger.
+- **State:** installed on 2026-12-22. Enrol, match, login and lock-screen
+  unlock work with a real finger.
 - **Cause:** the sensor hangs on SPI1, and only the secure world (Microtrust ISEE
   5.1.0) can read it. Images and templates never reach Linux.
 - **Fix:** five kernel modules, the stock Android programs in a chroot, and a
@@ -14,13 +14,30 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Proof:** enrol took 20 touches; the first match took 70 ms (score 73). After a
   restart, the login screen accepted the finger 4 seconds after the service
   started. The service rules pass 62 checks with a simulated sensor.
-- **Not tested:** unlock of the lock screen with a real finger; a scan after a
-  real sleep; more than one finger.
-- **After 5 wrong fingers** only the password works, until a correct password.
+- **Lock screen:** the owner unlocked it with a finger on 2026-12-23.
+  Both `tb375fc-fp` and `bunt-lock` logged the match at 06:07:38.
+- **Not tested:** a scan after a real sleep or more than one finger.
+- **After 5 rejected scans** only the password works, until a correct password.
+
+## Five rejected scans at the login screen
+
+- **Seen on 2026-12-23:** `tb375fc-fp` recorded five non-matches between
+  05:58:49 and 05:58:54. The last two were 263 ms apart. That is a count
+  of scan results. The log cannot tell how many times the finger touched
+  the button or why the scans failed.
+- **Confirmed:** the fifth rejection disabled fingerprint login as designed.
+  The password login at 05:59 opened the session. A subsequent `verify`
+  returned `scan`, confirming the block had cleared. Both services had
+  stayed up since boot. No reader errors appeared in that interval.
+- **Retest:** the normal service matched the enrolled finger at 06:04:12.
+  In the separate KeyMint test, each of the two successful matches was
+  preceded by a non-match. The owner lifted and tried again for the last
+  prompt. A single touch counting twice is unproven. The cause of the
+  missed matches remains open. No changes to the five-failure limit.
 
 ## The keyring asks for the password after a fingerprint login
 
-- **State:** open. A two-touch KeyMint test is ready as of 2026-12-23.
+- **State:** open. The hardware test passed on 2026-12-23.
   The installed login path is unchanged.
 - **Seen:** `gkr-pam: couldn't unlock the login keyring`, then a password window
   when T3 Code opened the keyring.
@@ -33,8 +50,8 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Options:**
   1. *Sealed by the secure world.* Encrypt the keyring password with a Keymaster
      key whose private operation requires a fresh finger match. The stock
-     KeyMint service works with Gatekeeper. Goodix compatibility and protection
-     after a change of enrolled fingers are still unconfirmed.
+     KeyMint service accepted a real Goodix match. Protection after a
+     change of enrolled fingers is still unconfirmed.
   2. *Password in a root-only file.* Simple. Anybody who can read the disk can
      open the keyring.
   3. *Keyring with an empty password.* Simplest. Same weakness, and each program
@@ -45,17 +62,16 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   Gatekeeper token. This observation is specific to that run. The owner
   approved the KeyMint trial. A password-type token cannot demonstrate a
   fingerprint match.
-- **Prepared:** [isolated probe and login proposal](../../fingerprint/keyring/README.md).
-  The Goodix callback copies 69 bytes at offset 16. The normal build no longer
-  dumps message fields to stderr. Both HAL variants built. Three C test
-  programs, six Python tests and 62 simulated service checks passed. The
-  private runtime bundle resolved all dependencies. No hardware test this
-  session, no changes to PAM or the services.
-- **Next:** with the owner present, run the two-touch probe, check that the
-  previous token is refused for a fresh challenge, then confirm lock-screen
-  unlock separately with the service restored and check its system journal.
-  The unprivileged journal here could not show service events. Before using
-  a real password, check enrolment invalidation and persistence across boots.
+- **Goodix trial at 06:06:** the owner approved the
+  [isolated probe](../../fingerprint/keyring/README.md). The wrapper removes
+  the group ID, moving the token from byte 16 to byte 12. The first build
+  read four bytes too late. After correction, Goodix returned the requested
+  challenge, a user ID and a distinct authenticator ID. A fresh match
+  authorised decryption of 32 random bytes using a TEE fingerprint-only key.
+  KeyMint rejected the same token on a new challenge with `-26`. No login
+  password was involved. RPMB writes were not measured in this trial.
+- **Next:** before using a real password, check enrolment invalidation and
+  persistence across boots with disposable data and the owner's consent.
   Show the design before installation. Options 2 and 3 require an explicit
   choice by the owner.
 
