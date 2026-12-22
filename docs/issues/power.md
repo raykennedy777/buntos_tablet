@@ -67,8 +67,15 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
    2026-12-23 at 06:57, before step 2. At 06:59:21 one sleep of 20 ms, ended by the
    power key: each CPU entered one time, no refusal, normal return, counters still 0. Too
    short for a result. T3 Code had blocked the sleep for the first minute.
-4. **`stage=2`** (after a restart): also the interrupt of the power controller.
-5. **`stage=3`** (after a restart): also the state `0x020180ff`. Highest risk of a
+   - **07:05:32 to 07:25:49: 1217 s, 46 mAh, 136 mA**, against 162 mA in the baseline. The
+     gain is **not proven**: it is one sleep of each kind, at a different charge (8658
+     against 8929 mAh), and upstream measured 132 to 156 mA without this change.
+   - All firmware counters are still 0, so the firmware does not count this as a system
+     sleep either. No call was refused. The votes are the same as in the baseline.
+   - Screen, fingerprint reader (1 s) and Wi-Fi (7 s) came back.
+   - To prove the gain, sleep again with stage 0 and stage 1 in the same boot.
+4. **`stage=2`** (after a restart; load with `stage=3`, then set the parameter to 2): also the interrupt of the power controller.
+5. **`stage=3`** (same boot, set the parameter to 3): also the state `0x020180ff`. Highest risk of a
    freeze.
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
