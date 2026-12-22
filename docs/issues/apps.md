@@ -22,3 +22,21 @@
   ends in `.ts.net`, or a Tailscale IPv6 address (`isTailnetHost` in its source).
 - **Use:** `http://xiaoxin-pad.<tailnet>.ts.net:3773`. `tailscale status --json`
   shows the full name.
+
+## Browser trade-offs
+
+- **Firefox (Debian package):** currently the best option for video on battery.
+  Uses `buntos-tb375fc-vaapi` via system `libavcodec63` for hardware VP9 decode
+  (set `media.av1.enabled = false` in `about:config` so YouTube serves VP9).
+  WebRender on `panthor` is predictable on Wayland; JS is slower on heavy SPAs.
+- **Helium (`helium-bin`, default):** faster V8/JS, 10-point touch, Mali GPU
+  rendering, and 120 Hz via `wp_presentation`. No hardware video decode yet
+  (can pair with `mpv` for YouTube/video; check `chrome://gpu` for Mali
+  rasterization flags).
+- **Other options worth checking:**
+  - **GNOME Web / Epiphany (WebKitGTK):** native GTK4, good touch gestures,
+    lower RAM, and GStreamer may talk to the kernel V4L2 decoder directly; weak
+    extension support and slower on heavy web apps.
+  - **Zen Browser (Gecko):** compact vertical-tab UI suited to 12.7", same
+    WebRender engine, though ARM64 VA-API via system `libavcodec63` needs
+    verification.

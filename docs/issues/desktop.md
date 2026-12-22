@@ -170,3 +170,55 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   itself after less than 40 seconds idle, so nothing was installed for this.
 - **Not measured:** the first start of other apps than Files after a restart of the tablet.
 - **Next:** ask the user.
+
+## Next speed leads (not yet tested)
+
+Notes from 2026-12-23 on where the largest remaining speed gains sit once
+hardware bring-up and sleep are done:
+
+- **Distro / kernel version:** switching to Arch/Omarchy would not give a newer
+  kernel (already on `7.2.12-tb375fc-2` + Debian `forky`, and MT6897 still needs
+  the `tb375fc` patchset). Perceived speed on Omarchy comes mainly from the
+  compositor, lightweight apps and animations, not kernel version.
+- **Display overlay `swiotlb` (`mediatek-disp-ovl: swiotlb buffer is full`):**
+  check sysfs `dma_mask` and `iommu_group` on `mtk_disp_ovl`. If 21 MB
+  framebuffers (`2944×1840×4`) above 4 GB RAM bounce through `swiotlb` or miss
+  the display IOMMU, it may block direct scanout / hardware overlays and force
+  GPU compositing on every 120 Hz frame.
+- **T3 Code latency (slower than MacBook and Intel L380 Yoga):**
+  1. *big.LITTLE placement:* without `uclamp`, EAS wakes idle Electron V8 bursts
+     on the in-order Cortex-A510 cores (`policy0`), and `input-boost` only raises
+     clocks rather than migrating threads to Cortex-A715 (`policy4`/`policy7`).
+     Test: `taskset -apc 4-7` on `t3code` + `bunt-comp` with `t3-settings.py`.
+  2. *Chromium GPU blocklist on Mali `panthor`:* `100–190 ms` CPU draw commands
+     and `239 ms/s` CPU for a 16×16 spinner suggest CPU rasterization or heavy
+     compositor work (`buntOS` has no XWayland, so T3 Code is already native
+     Wayland). Test: run `gpu-users.py` while scrolling T3 Code, inspect
+     `chrome://gpu`, split `bunt-comp` vs `t3code` CPU in `t3-frames.py`, and
+     test `--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist`.
+  3. *Pixel rate:* `2944×1840 @ 120 Hz` is 5.2× the pixel throughput of 1080p60.
+- **Kernel config & scheduler:** enable `CONFIG_UCLAMP_TASK` /
+  `CONFIG_UCLAMP_TASK_GROUP`, test `CONFIG_SCHED_CLASS_EXT` (`scx_lavd`), check
+  `PREEMPT` / `PREEMPT_LAZY` and `HZ=1000`, and check DRAM/EMI `devfreq`
+  (`mtk-dvfsrc`) as a candidate for the unexplained ~65 ms stall at drag start.
+- **Compositor, scaling & blur:**
+  - Measure `bunt-comp` background blur cost at 120 Hz (option to toggle,
+    downsample, or cache static blurred regions).
+  - Test integer `2.0×` scaling (+ font scale) vs `2.25×` fractional scaling to
+    avoid 3× oversampling and help direct scanout.
+  - Cache/scale app-drawn custom cursors (`CursorImageStatus::Surface`) onto the
+    hardware cursor plane.
+  - Option to test alternative Wayland compositors (`niri`, `sway`/`labwc`,
+    `hyprland`) on the existing rootfs via `second-console.sh` on VT3 without
+    changing distros.
+- **Apps, daemonization & targeted rebuilds:**
+  - Biggest app-open gain is bypassing GTK4/gvfs cold start: `fuzzel`/`walker`
+    for launcher, `foot --server` + `footclient` for terminal, lighter or
+    resident file manager (`--gapplication-service` / `pcmanfm-qt` / `Thunar` /
+    `yazi`).
+  - Targeted ARMv9 rebuilds of the hot path (kernel, `buntos-mesa`, `bunt-comp`)
+    with `-march=armv9-a -mtune=cortex-a715` + ThinLTO/PGO (avoid A715-only
+    instructions so threads on A510 never hit SIGILL).
+  - Check btrfs mount options (`compress=zstd:1,noatime,discard=async`), optional
+    `vmtouch` pinning of hot libraries, or an A/B second btrfs subvolume sharing
+    the same kernel/modules/firmware if testing another userspace.

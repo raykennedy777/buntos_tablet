@@ -25,18 +25,63 @@
 
 ## Long gap at restart
 
-- **State:** open. Seen once.
+- **State:** open. Seen multiple times (2026-12-22 and later).
 - **Seen:** on 2026-12-22 BuntOS finished its shutdown at 22:22:42, and the next
-  kernel started at 22:25:31.
+  kernel started at 22:25:31. The owner also reports that `reboot` does not
+  power back on by itself and takes two long presses (~15 s) to get back up
+  (likely both plugged in and unplugged; not re-checked yet).
 - **Known:** the shutdown itself was clean and took a few seconds. The last line
-  is `reboot: Restarting system`, so the delay is after Linux.
-- **Not known:** if the bootloader was slow, or if the tablet stayed off until a
-  key was pressed. The dock was connected.
+  is `reboot: Restarting system`, so the hang is after Linux (in `psci_sys_reset`
+  / TF-A, `TOPRGU`, or Preloader/LK). Needing two long presses confirms the
+  tablet is wedged powered-on with a black screen: the first ~10–15 s hold
+  triggers the PMIC forced power-off, and the second press turns it back on.
+- **Note:** upstream `offmode-charging.md` notes a normal reboot stays on a
+  black screen for ~8 s during Preloader before the Lenovo logo (~30 s total).
+- **Next** (when back at the tablet):
+  - Test `systemctl reboot` unplugged vs docked, waiting 20–30 s first.
+  - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
+    in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
+  - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
+  - Test one unplugged reboot with `tb375fc-teei` disabled for that boot, to rule
+    out secure-world SMC interaction with `PSCI_SYSTEM_RESET`.
 
 ## Wi-Fi connects late after a start
 
 - **State:** known upstream fault, with a workaround in BuntOS.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
-- **Cause:** the Wi-Fi chip does not answer the first connection attempts.
-  `buntos-wifi-boot-kick.service` waits 75 seconds, then reloads the driver.
-- **Option:** a shorter wait. Not tried.
+- **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
+  `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
+  then reloads `mt7921soc`, `btmtkbeif` and `buntos-bluetooth.service` if
+  `wlan0` has no IPv4 address.
+- **Option:** replace the blind 75 s wait with an earlier check (~15–20 s or on
+  auth timeouts), while keeping a safe boot-health delay for
+  `buntos-slot-keep.service`. Not tried.
+
+## Missing drivers and hardware limits (upstream + board)
+
+Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
+2026-12-23:
+
+- **Not working yet:**
+  - Deep sleep (tracked in [power.md](power.md)).
+  - Auto-rotation (accelerometer/gyro behind the SCP sensor hub; manual rotation
+    works in Settings). Note: upstream added patch `0276` for the SCP ambient
+    light sensor.
+  - Rear camera (held in reset in DT; only front camera `SC820CS` is enabled).
+  - Active pen in `bunt-comp` (kernel driver reports position/pressure/tilt/hover
+    at 120 Hz, not 144 Hz; compositor does not handle pen events yet).
+  - MicroSD card slot (`vmc`/`vmch`, `MSDC 1/2`) and vibration motor (`vibr`),
+    both omitted from DT.
+  - USB-C headphones, external monitor touchscreens, and idle screen-off.
+- **Working with quirks:**
+  - **USB-C dock:** a **4K@60Hz** external monitor worked with no issues on the
+    owner's dock (upstream only held 1440p@60Hz on their dock). Remaining
+    upstream limits: a dock plugged in before boot needs replugging
+    (`tcpci_mt6375` initial CC/VBUS state), and `mtu3` has a hardware USB
+    endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
+  - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
+    H.264/HEVC/VP9/AV1, but `mt6897_va.c` currently exposes only VP9 (tested in
+    Firefox with `media.av1.enabled = false`). Adding H.264/HEVC/AV1 in
+    `mt6897_va.c` is medium work; wiring Chromium/Helium is harder (may try
+    Chromium's native V4L2 stateful path).
+  - **Display overlay DMA (`swiotlb`):** see [desktop.md](desktop.md#mouse-input-is-late).
