@@ -88,8 +88,9 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The app drawer opens slowly
 
-- **State:** fix ready, not installed: `patches/to-apply/0007`, and the same as a line in
-  the user's `gtk.css` by `speed/install-user.sh install` (from the next login).
+- **State:** installed on 2026-12-23 as a line in the user's `gtk.css` by
+  `speed/install-user.sh install`, active from the next login. `patches/to-apply/0007` does the
+  same in the source.
 - **Cause:** the panel fades in and grows from 97% to 100%. GTK draws text, icons and
   shadows again for each new size, so one frame takes 60 ms or more.
 - **Fix:** fade only.
@@ -105,12 +106,12 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | First opening after a login (3 runs), finished | 318 ms | 216 ms |
 
 - **No gain:** a longer life of the GTK image cache (`GSK_CACHE_TIMEOUT`).
-- **Next:** install, then ask the user.
+- **Next:** check after the next login, then ask the user.
 
 ## The first start of Files is slow
 
-- **State:** fix ready, not installed: `speed/files-ready.timer`, by
-  `speed/install-user.sh install` (from the next login).
+- **State:** `speed/files-ready.timer` installed on 2026-12-23 by
+  `speed/install-user.sh install`, active from the next login.
 - **Cause:** at its first start in a session, Files starts five helper services of gvfs
   (disks, MTP, cameras, online accounts, Apple devices), one after the other, and waits.
   In the user's own start on 2026-12-23 at 05:59:41 that took 380 ms. Reading its files from
@@ -122,7 +123,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Cost:** the helpers use about 50 MB from the login on instead of from the first use. No CPU
   time and no wake-ups idle, but the Apple helper wakes once a second, so the unit stops it.
 - **Not tested:** the unit in a real login.
-- **Next:** install, then ask the user.
+- **Next:** check after the next login, then ask the user.
 
 ## Apps open slowly
 
