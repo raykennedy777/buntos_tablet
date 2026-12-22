@@ -17,6 +17,7 @@ started since the install.
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
+| `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
 | Default browser `ardia.desktop` in `~/.config/mimeapps.list` | Edit the file |
 
