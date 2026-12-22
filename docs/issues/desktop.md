@@ -6,13 +6,13 @@ one comment at the top of each file. "New" is the build with
 "Installed" in the tables is the build before it.
 
 **Installed on 2026-12-23, after a yes from the user.** `input-boost` runs. The new
-`bunt-comp` runs from the next login; the guard writes its result to
-`/var/lib/bunt-comp-patch/result`. To take it back: `sudo speed/install.sh undo-boost`, or
+`bunt-comp` runs since the login at 05:59, and the guard reports that it stays up. The user:
+"not perfect but a substantial improvement". What is still not smooth is not known yet. To take it back: `sudo speed/install.sh undo-boost`, or
 `undo-comp` and then `restart`. `restart` closes all apps.
 
 ## Window resize is not smooth
 
-- **State:** fixed and installed, not yet confirmed by the user.
+- **State:** fixed and installed. The user confirms a large improvement of the desktop as a whole.
 - **Cause:** three small delays add up, so an app misses the refresh cycle.
   1. `bunt-comp` told an app to draw its next frame only after its own draw (2–3 ms
      of a cycle of 8.3 ms). An app that needs 4–6 ms came too late, each time.
@@ -67,11 +67,16 @@ one comment at the top of each file. "New" is the build with
 - **Not checked:** how the pointer looks. A screenshot does not show the hardware
   cursor, so a person must look. A pointer image that an app draws itself still takes the
   slow path.
-- **Next:** look at the pointer and count the reports in the log.
+- **After the install:** 0 late reports in the first 2 minutes of use. The old build had 13
+  in 6 hours, so this proves nothing yet.
+- **Lead, not examined:** the kernel logs `mediatek-disp-ovl: swiotlb buffer is full` when
+  the display cannot map a buffer. It is not new (702 in one hour of tests, 431 in the boot
+  before). Possibly app buffers cannot go directly to the display, so the GPU must draw them.
+- **Next:** count the reports after a day of use: `journalctl -b | grep 'lagging behind'`.
 
 ## Chromium apps draw at 60 Hz
 
-- **State:** fixed and installed, not yet confirmed by the user. Applies to T3 Code; Helium uses the same engine but
+- **State:** fixed and installed. The user confirms a large improvement of the desktop as a whole. Applies to T3 Code; Helium uses the same engine but
   was not measured.
 - **Cause:** Chromium learns the refresh rate only from the protocol `wp_presentation`.
   `bunt-comp` did not have it.
