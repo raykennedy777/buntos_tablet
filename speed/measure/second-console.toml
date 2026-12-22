@@ -1,0 +1,17 @@
+# bunt-comp for a test on the second console: no shell, no input method, no lock screen
+[wallpaper]
+top = "#1d2433"
+bottom = "#3b3550"
+
+[keyboard]
+layout = "us"
+repeat-delay = 400
+repeat-rate = 25
+
+[cursor]
+theme = "Adwaita"
+size = 24
+
+[session]
+startup = []
+terminal = []

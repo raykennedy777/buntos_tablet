@@ -1,0 +1,431 @@
+From c188f49b1fe2fb4e16d8d110f856974c6120d735 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:46:53 +1100
+Subject: [PATCH] comp: use the hardware cursor at a fractional scale
+
+At a scale of 2.25 the cursor image was made at scale 3 and drawn
+smaller. The cursor plane takes only an image that needs no scaling, so
+each move of the pointer allocated a 512x512 buffer, dropped it, and drew
+the screen again with the GPU on the main thread.
+
+Make the image at its size in screen pixels, and keep the finished images,
+so that a shape that comes back is not copied again.
+
+Lenovo TB375FC, moving pointer, empty desktop, 8 samples: compositor
+300 -> 78 ms CPU time per second, GPU 10 -> 0.5 Mcycles per second.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/cursor.rs | 252 ++++++++++++++++++++++++++++++++++++++-------
+ comp/src/render.rs |   2 +
+ comp/src/udev.rs   |  32 +-----
+ 3 files changed, 221 insertions(+), 65 deletions(-)
+
+diff --git a/comp/src/cursor.rs b/comp/src/cursor.rs
+index 7df83af..c096bde 100644
+--- a/comp/src/cursor.rs
++++ b/comp/src/cursor.rs
+@@ -7,9 +7,19 @@
+ use std::{cell::RefCell, collections::HashMap, io::Read, rc::Rc};
+ 
+ use smithay::{
+-    backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer},
++    backend::{
++        allocator::Fourcc,
++        renderer::{
++            element::{
++                Element, Id, Kind, RenderElement, UnderlyingStorage,
++                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
++            },
++            gles::{GlesError, GlesFrame, GlesRenderer},
++            utils::{CommitCounter, DamageSet, OpaqueRegions},
++        },
++    },
+     input::pointer::CursorIcon,
+-    utils::{Logical, Point, Transform},
++    utils::{Buffer, Physical, Point, Rectangle, Scale, Size, Transform},
+ };
+ use xcursor::{
+     CursorTheme,
+@@ -19,12 +29,23 @@ use xcursor::{
+ /// 고를 수 있는 커서 크기 (논리 픽셀)
+ pub const SIZE_RANGE: (u32, u32) = (16, 64);
+ 
++/// A cursor image at the size of the screen pixels
++#[derive(Clone)]
++struct Shape {
++    buffer: MemoryRenderBuffer,
++    size: Size<i32, Physical>,
++    hotspot: Point<f64, Physical>,
++}
++
+ pub struct Cursor {
+     theme: CursorTheme,
+     size: u32,
+     /// 커서 이름마다 읽은 이미지. 테마에 없는 이름은 기본 화살표를 쓴다
+     images: RefCell<HashMap<CursorIcon, Rc<Vec<Image>>>>,
+     default: Rc<Vec<Image>>,
++    /// Finished images by shape and size in screen pixels. A shape that comes back (arrow, text, arrow) keeps
++    /// its buffer and its texture
++    shapes: RefCell<HashMap<(CursorIcon, u32), Shape>>,
+ }
+ 
+ impl Cursor {
+@@ -39,15 +60,13 @@ impl Cursor {
+             size: size.clamp(SIZE_RANGE.0, SIZE_RANGE.1),
+             images: RefCell::default(),
+             default: Rc::new(default),
++            shapes: RefCell::default(),
+         }
+     }
+ 
+-    pub fn size(&self) -> u32 {
+-        self.size
+-    }
+-
+     pub fn set_size(&mut self, size: u32) {
+         self.size = size.clamp(SIZE_RANGE.0, SIZE_RANGE.1);
++        self.shapes.borrow_mut().clear();
+     }
+ 
+     fn images(&self, icon: CursorIcon) -> Rc<Vec<Image>> {
+@@ -67,39 +86,152 @@ impl Cursor {
+             .clone()
+     }
+ 
+-    /// 커서 이미지를 크기 × 배율 픽셀로 맞춘 버퍼와 논리 좌표의 핫스폿. 테마에 그 크기가 없으면
+-    /// 가까운 큰 이미지를 줄여(없으면 큰 쪽으로 늘려) 만든다. 버퍼가 화면 픽셀과 같은 크기여야
+-    /// DRM이 커서를 합성 없이 커서 평면에 올린다. 애니메이션 커서는 첫 프레임만 쓴다
+-    pub fn buffer(
++    /// The image of `icon` at size × scale screen pixels. If the theme does not have that size, the nearest
++    /// larger image is made smaller (or the largest one larger). An animated cursor shows its first frame.
++    ///
++    /// The scale is the real one of the output (2.25), not a whole number: the cursor plane of the display
++    /// takes only an image that needs no scaling. With the image at scale 3, the GPU had to draw the screen
++    /// again for each move of the pointer
++    fn shape(&self, icon: CursorIcon, scale: f64) -> Shape {
++        let wanted = pixel_size(self.size, scale);
++        self.shapes
++            .borrow_mut()
++            .entry((icon, wanted))
++            .or_insert_with(|| {
++                let images = self.images(icon);
++                let image = nearest(&images, wanted);
++                let factor = f64::from(wanted) / f64::from(image.size.max(1));
++                let (pixels, width, height) = if image.size == wanted {
++                    (image.pixels_rgba.clone(), image.width, image.height)
++                } else {
++                    resample(image, factor)
++                };
++                // xcursor의 pixels_rgba는 파일의 바이트 그대로(리틀 엔디언 ARGB, 곧 B, G, R, A 순서)다.
++                // 커서 평면과 같은 Argb8888이어야 DRM이 커서를 화면 합성 없이 커서 평면에 올린다
++                let buffer = MemoryRenderBuffer::from_slice(
++                    &pixels,
++                    Fourcc::Argb8888,
++                    (width as i32, height as i32),
++                    1,
++                    Transform::Normal,
++                    None,
++                );
++                Shape {
++                    buffer,
++                    size: (width as i32, height as i32).into(),
++                    hotspot: (
++                        f64::from(image.xhot) * factor,
++                        f64::from(image.yhot) * factor,
++                    )
++                        .into(),
++                }
++            })
++            .clone()
++    }
++
++    /// The cursor with its hotspot at `at`, in pixels of the output
++    pub fn element(
+         &self,
++        renderer: &mut GlesRenderer,
+         icon: CursorIcon,
+-        scale: i32,
+-    ) -> (MemoryRenderBuffer, Point<f64, Logical>) {
+-        let scale = scale.max(1);
+-        let wanted = self.size * scale as u32;
+-        let images = self.images(icon);
+-        let image = nearest(&images, wanted);
+-        let factor = f64::from(wanted) / f64::from(image.size.max(1));
+-        let (pixels, width, height) = if image.size == wanted {
+-            (image.pixels_rgba.clone(), image.width, image.height)
+-        } else {
+-            resample(image, factor)
+-        };
+-        // xcursor의 pixels_rgba는 파일의 바이트 그대로(리틀 엔디언 ARGB, 곧 B, G, R, A 순서)다.
+-        // 커서 평면과 같은 Argb8888이어야 DRM이 커서를 화면 합성 없이 커서 평면에 올린다
+-        let buffer = MemoryRenderBuffer::from_slice(
+-            &pixels,
+-            Fourcc::Argb8888,
+-            (width as i32, height as i32),
+-            scale,
+-            Transform::Normal,
++        scale: f64,
++        at: Point<f64, Physical>,
++    ) -> Result<CursorElement, GlesError> {
++        let shape = self.shape(icon, scale);
++        let geometry = Rectangle::new((at - shape.hotspot).to_i32_round(), shape.size);
++        let image = MemoryRenderBufferRenderElement::from_buffer(
++            renderer,
++            geometry.loc.to_f64(),
++            &shape.buffer,
+             None,
+-        );
+-        let hotspot = Point::from((
+-            f64::from(image.xhot) * factor / f64::from(scale),
+-            f64::from(image.yhot) * factor / f64::from(scale),
+-        ));
+-        (buffer, hotspot)
++            None,
++            None,
++            Kind::Cursor,
++        )?;
++        Ok(CursorElement { image, geometry })
++    }
++}
++
++/// The size of a cursor in screen pixels
++fn pixel_size(size: u32, scale: f64) -> u32 {
++    (f64::from(size) * scale).round().max(1.0) as u32
++}
++
++/// A cursor image that covers exactly its own pixels. The image element of smithay has a size in whole logical
++/// pixels, which cannot say "54 screen pixels" at each fractional scale
++pub struct CursorElement {
++    image: MemoryRenderBufferRenderElement<GlesRenderer>,
++    geometry: Rectangle<i32, Physical>,
++}
++
++impl std::fmt::Debug for CursorElement {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("CursorElement")
++            .field("geometry", &self.geometry)
++            .finish_non_exhaustive()
++    }
++}
++
++impl Element for CursorElement {
++    fn id(&self) -> &Id {
++        self.image.id()
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.image.current_commit()
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        self.image.src()
++    }
++
++    fn transform(&self) -> Transform {
++        self.image.transform()
++    }
++
++    fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        self.geometry
++    }
++
++    fn damage_since(
++        &self,
++        _scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        if commit == Some(self.current_commit()) {
++            DamageSet::default()
++        } else {
++            DamageSet::from_slice(&[Rectangle::from_size(self.geometry.size)])
++        }
++    }
++
++    fn opaque_regions(&self, _scale: Scale<f64>) -> OpaqueRegions<i32, Physical> {
++        OpaqueRegions::default()
++    }
++
++    fn alpha(&self) -> f32 {
++        self.image.alpha()
++    }
++
++    fn kind(&self) -> Kind {
++        self.image.kind()
++    }
++}
++
++impl RenderElement<GlesRenderer> for CursorElement {
++    fn draw(
++        &self,
++        frame: &mut GlesFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        opaque_regions: &[Rectangle<i32, Physical>],
++    ) -> Result<(), GlesError> {
++        self.image.draw(frame, src, dst, damage, opaque_regions)
++    }
++
++    fn underlying_storage(&self, renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
++        self.image.underlying_storage(renderer)
+     }
+ }
+ 
+@@ -219,6 +351,54 @@ mod tests {
+         assert_eq!(nearest(&images, 96).size, 48);
+     }
+ 
++    /// The cursor plane takes an image only when its pixels are the pixels on the screen: at each scale that the
++    /// settings offer, the geometry must be the size of the image, whatever the position is
++    #[test]
++    fn the_cursor_needs_no_scaling_at_any_scale() {
++        let _gl = crate::testing::gl_lock();
++        let Some(mut renderer) = crate::testing::software_renderer() else {
++            eprintln!("no software EGL device; skipping");
++            return;
++        };
++        let cursor = Cursor::load("no such theme", 24);
++        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.75, 3.0] {
++            for at in [(100.0, 100.0), (33.4, 7.7)] {
++                let element = cursor
++                    .element(&mut renderer, CursorIcon::Default, scale, at.into())
++                    .expect("cursor");
++                let size = element.geometry(Scale::from(scale)).size;
++                assert_eq!(size.w, pixel_size(24, scale) as i32, "scale {scale}");
++                assert_eq!(element.src().size, (f64::from(size.w), f64::from(size.h)).into());
++                assert_eq!(element.src().loc, (0.0, 0.0).into());
++            }
++        }
++    }
++
++    /// The same shape keeps its buffer: a new one makes smithay copy the image to the plane again
++    #[test]
++    fn a_shape_that_comes_back_keeps_its_buffer() {
++        let _gl = crate::testing::gl_lock();
++        let Some(mut renderer) = crate::testing::software_renderer() else {
++            eprintln!("no software EGL device; skipping");
++            return;
++        };
++        let mut cursor = Cursor::load("no such theme", 24);
++        let mut id = |cursor: &Cursor, icon, scale| {
++            cursor
++                .element(&mut renderer, icon, scale, (5.0, 5.0).into())
++                .expect("cursor")
++                .id()
++                .clone()
++        };
++        let arrow = id(&cursor, CursorIcon::Default, 2.25);
++        let text = id(&cursor, CursorIcon::Text, 2.25);
++        assert_ne!(arrow, text);
++        assert_eq!(arrow, id(&cursor, CursorIcon::Default, 2.25));
++        assert_ne!(arrow, id(&cursor, CursorIcon::Default, 1.5));
++        cursor.set_size(32);
++        assert_ne!(arrow, id(&cursor, CursorIcon::Default, 2.25));
++    }
++
+     #[test]
+     fn resampling_keeps_flat_colors_and_scales_the_size() {
+         let (pixels, width, height) = resample(&square(24, 200), 16.0 / 24.0);
+diff --git a/comp/src/render.rs b/comp/src/render.rs
+index a9162ac..225f696 100644
+--- a/comp/src/render.rs
++++ b/comp/src/render.rs
+@@ -30,6 +30,7 @@ smithay::backend::renderer::element::render_elements! {
+     Space = SpaceRenderElements<GlesRenderer, WaylandSurfaceRenderElement<GlesRenderer>>,
+     Memory = MemoryRenderBufferRenderElement<GlesRenderer>,
+     Surface = WaylandSurfaceRenderElement<GlesRenderer>,
++    Cursor = crate::cursor::CursorElement,
+     Blur = BlurElement,
+     // 흐림 요소 위의 불투명한 요소 (blur.rs, 흐릴 범위에서 불투명 영역을 뺀다)
+     Uncovered = Uncovered,
+@@ -49,6 +50,7 @@ impl std::fmt::Debug for OutputRenderElements {
+             Self::Space(element) => f.debug_tuple("Space").field(element).finish(),
+             Self::Memory(element) => f.debug_tuple("Memory").field(element).finish(),
+             Self::Surface(element) => f.debug_tuple("Surface").field(element).finish(),
++            Self::Cursor(element) => f.debug_tuple("Cursor").field(element).finish(),
+             Self::Blur(element) => f.debug_tuple("Blur").field(element).finish(),
+             Self::Uncovered(element) => f.debug_tuple("Uncovered").field(element).finish(),
+             Self::Solid(element) => f.debug_tuple("Solid").field(element).finish(),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 17790ba..9c633f1 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -57,7 +57,7 @@ use smithay::{
+     },
+     input::{
+         keyboard::LedState,
+-        pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
++        pointer::{CursorImageStatus, CursorImageSurfaceData},
+     },
+     output::{Mode as WlMode, Output, PhysicalProperties, Scale as OutputScale},
+     reexports::{
+@@ -205,11 +205,6 @@ pub struct UdevData {
+     render_formats: Vec<Format>,
+     outputs: HashMap<CrtcId, OutputSurface>,
+     cursor: Cursor,
+-    /// 컴포지터가 그리는 커서(기본 화살표, 앱이 모양으로 고른 커서). 모양, 출력 배율, 크기가 바뀌면
+-    /// 다시 만든다
+-    cursor_buffer: MemoryRenderBuffer,
+-    cursor_hotspot: Point<f64, Logical>,
+-    cursor_key: Option<(CursorIcon, i32, u32)>,
+     /// 연결된 포인터 장치(마우스, 터치패드). 시스템 설정의 마우스 설정을 쓴다
+     pointer_devices: Vec<InputDevice>,
+     /// 연결된 키보드. Caps Lock 같은 불을 키보드 상태에 맞춘다
+@@ -595,7 +590,6 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+     let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+ 
+     let cursor = Cursor::load(&config.cursor.theme, config.cursor.size);
+-    let (cursor_buffer, cursor_hotspot) = cursor.buffer(CursorIcon::Default, 1);
+ 
+     let card_name = card_name(&path);
+     let backend = UdevData {
+@@ -616,9 +610,6 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+         render_formats: render_formats.into_iter().collect(),
+         outputs: HashMap::new(),
+         cursor,
+-        cursor_buffer,
+-        cursor_hotspot,
+-        cursor_key: None,
+         pointer_devices: Vec::new(),
+         keyboard_devices: Vec::new(),
+         blur: Blur::default(),
+@@ -3126,9 +3117,6 @@ impl BuntState {
+             renderer,
+             outputs,
+             cursor,
+-            cursor_buffer,
+-            cursor_hotspot,
+-            cursor_key,
+             blur,
+             background_effects,
+             rendering,
+@@ -3181,22 +3169,8 @@ impl BuntState {
+                     );
+                 }
+                 CursorImageStatus::Named(icon) => {
+-                    let key = (*icon, output.current_scale().integer_scale(), cursor.size());
+-                    if *cursor_key != Some(key) {
+-                        (*cursor_buffer, *cursor_hotspot) = cursor.buffer(key.0, key.1);
+-                        *cursor_key = Some(key);
+-                    }
+-                    let location = (local - *cursor_hotspot).to_physical(scale);
+-                    match MemoryRenderBufferRenderElement::from_buffer(
+-                        renderer,
+-                        location,
+-                        cursor_buffer,
+-                        None,
+-                        None,
+-                        None,
+-                        Kind::Cursor,
+-                    ) {
+-                        Ok(element) => elements.push(OutputRenderElements::Memory(element)),
++                    match cursor.element(renderer, *icon, scale.x, local.to_physical(scale)) {
++                        Ok(element) => elements.push(OutputRenderElements::Cursor(element)),
+                         Err(err) => tracing::warn!("failed to draw cursor: {err}"),
+                     }
+                 }
+-- 
+2.53.0
+

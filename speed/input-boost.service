@@ -1,12 +1,12 @@
 [Unit]
-Description=Raise the CPU clocks for 1.5 s after a key, button or touch
+Description=Raise the CPU and GPU clocks for 1.5 s after a key, button or touch
 
 [Service]
-ExecStart=/usr/local/sbin/input-boost -t 1500 0=1800000 4=2200000 7=2200000
+ExecStart=/usr/local/sbin/input-boost -t 1500 -g /sys/class/devfreq/13000000.gpu=800 0=1800000 4=2200000,2800000 7=2200000,2800000
 Restart=on-failure
 RestartSec=2
 ProtectSystem=strict
-ReadWritePaths=/sys/devices/system/cpu
+ReadWritePaths=/sys/devices/system/cpu /sys/devices/platform/soc/13000000.gpu/devfreq
 ProtectHome=yes
 PrivateNetwork=yes
 NoNewPrivileges=yes
