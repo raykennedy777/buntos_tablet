@@ -30,7 +30,7 @@ started since the install.
 | Secure world counters written to the RPMB of the storage, by the fingerprint service | None |
 | Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal | Copy `/var/lib/bunt-comp-patch/stock` over it, restart |
 | `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU clocks for 1.5 s after a key or touch | `systemctl disable --now input-boost`, delete both files |
-| Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; stops after 20 sleeps | Delete the file and the folder |
+| Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
