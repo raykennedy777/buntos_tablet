@@ -16,7 +16,10 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   started. The service rules pass 62 checks with a simulated sensor.
 - **Lock screen:** the owner unlocked it with a finger on 2026-12-23.
   Both `tb375fc-fp` and `bunt-lock` logged the match at 06:07:38.
-- **Not tested:** a scan after a real sleep or more than one finger.
+- **After a sleep:** a finger unlocked the screen 1 s after a sleep of 30 minutes, on
+  2026-12-23 at 06:53:22.
+- **Not tested:** more than one finger.
+- **Stops the sleep five times:** see [power.md](power.md#the-first-five-attempts-to-sleep-fail).
 - **After 5 rejected scans** only the password works, until a correct password.
 
 ## Five rejected scans at the login screen

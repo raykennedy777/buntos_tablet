@@ -2,8 +2,19 @@
 
 ## Sleep uses too much power
 
-- **State:** open. Nothing is measured on this tablet yet. The recorder, two test
-  modules and one kernel patch are ready; none of them has run in a real sleep.
+- **State:** open. The baseline is **162 mA** (2026-12-23). Two test modules and one
+  kernel patch are ready; none of them has run.
+- **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
+  screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
+  8 hours. It is one sleep, just after a full charge.
+  - Each CPU entered the idle state one time and stayed there until the power key. So
+    wake-ups of the CPUs are not the cause.
+  - All firmware counters stayed 0, also the one for "CPUs asleep" of the suspend
+    scenario. The firmware does not see a system sleep. That supports the test of
+    `stocksleep` first.
+  - PLL votes and display domain votes at the last reading before the sleep: `0x7` and
+    `0x79`.
+  - After the sleep: screen on, fingerprint matched after 1 s, Wi-Fi connected after 8 s.
 - **Known from upstream**
   ([issue 56](https://github.com/blackmallangcow/buntos-TB375FC/issues/56), the
   same model): 132 mA asleep over a night, 119 mA in the best test, about 270 mA
@@ -47,8 +58,9 @@ restarts. Which volume key is not checked.
 Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the modules with
 `sleep/build.sh` and load them with `insmod` as root.
 
-1. **Baseline.** No module. Read `/var/lib/sleep-log/log`, the newest `state-*` file and
-   the journal. Check that Wi-Fi, the fingerprint reader and the screen came back.
+1. **Baseline.** Done, 162 mA. For each later sleep, read `/var/lib/sleep-log/log`, the
+   newest `state-*` file and the journal. Check that Wi-Fi, the fingerprint reader and the
+   screen came back.
 2. **`plloff.ko mask=1`**, then `mask=14`. No sleep is needed to see if a device fails.
    Play a sound after `mask=14`.
 3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state.
@@ -67,6 +79,24 @@ start: polkit did not permit it.
 
 **On the Mac, for step 6:** `git am` the files in `patches/to-apply/` on branch
 `tablet`, export, then [build the kernel](../build.md#kernel).
+
+## The first five attempts to sleep fail
+
+- **State:** cause found on 2026-12-23. The fix is in `fingerprint/kernel/gf` and
+  compiles. It is not installed, and it needs a restart.
+- **Seen:** after the power key, five attempts ended with "Device or resource busy". The
+  sixth one slept, 5 s later.
+- **Cause:** the sleep hook tells the fingerprint service to turn the sensor off. For
+  that, the service switches on the clock of the sensor, and the driver reports a
+  wake-up event for it (`GF_IOC_ENABLE_SPI_CLK`). `charge-sleep` stops a sleep when such
+  an event comes. After five attempts it sleeps without this check, so a press of the
+  power key in that moment can be lost.
+- **With a charger** the tablet wakes each 10 s, and the same code can fail five times in
+  each cycle. This was not measured.
+- **Fix:** no event when the clock goes on. A touch still reports its own event.
+- **Install:** copy `~/buntos-build/out/fingerprint/kernel/gf/gf_tee.ko` to
+  `/var/lib/tb375fc-fp/modules/<kernel version>/`, then restart. The old file is
+  `~/buntos-build/fp/gf/gf_tee.ko`.
 
 ## The tablet stays awake with the screen off
 

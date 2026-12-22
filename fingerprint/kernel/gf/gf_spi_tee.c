@@ -956,7 +956,8 @@ static long gf_ioctl(struct file *filp, unsigned int cmd, unsigned long arg)
 
 	case GF_IOC_ENABLE_SPI_CLK:
 		gf_debug(INFO_LOG, "%s: GF_IOC_ENABLE_SPI_CLK ======\n", __func__);
-        __pm_wakeup_event(gf_dev->fp_wakesrc, 500);
+		/* TB375FC: no wakeup event here. The service uses the clock to turn the sensor off
+		 * before a system sleep, and the event stopped that sleep. gf_irq() has its own. */
 		gf_spi_clk_enable(gf_dev);
 		break;
 
