@@ -5,19 +5,22 @@
  * requests to the firmware.
  */
 #include <linux/arm-smccc.h>
+#include <linux/cpu_pm.h>
+#include <linux/cpumask.h>
 #include <linux/debugfs.h>
 #include <linux/io.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/seq_file.h>
+#include <linux/suspend.h>
 #include <linux/timekeeping.h>
 
 #define LPM_CONTROL	0xc2000507
 #define DBG_GET(uid)	(0xda010000 | (uid))
 
 static const u16 spm_regs[] = {
-	0x110, 0x600, 0x608, 0x620, 0x62c, 0x630, 0x634, 0x638, 0x63c, 0x640, 0x800, 0x818,
+	0x110, 0x600, 0x608, 0x618, 0x61c, 0x620, 0x624, 0x628, 0x62c, 0x630, 0x634, 0x638, 0x63c, 0x640, 0x800, 0x818,
 	0x81c, 0x820, 0x824, 0x828, 0x82c, 0x830, 0x834, 0x838, 0x83c, 0x840, 0x844, 0x848,
 	0x84c, 0x850, 0x854, 0x858, 0x85c, 0x860, 0x864, 0x868, 0x86c, 0x870, 0x874, 0x878,
 	0x978, 0x97c,
@@ -28,9 +31,9 @@ static const u16 hwv_regs[] = {
 struct snap {
 	u64 ns;
 	u32 spm[ARRAY_SIZE(spm_regs)], hwv[ARRAY_SIZE(hwv_regs)];
-	u64 stat[2][3][2], usage[10], hwcg[8][4][2], peri[8][4][2];
+	u64 stat[2][3][2], usage[10], hwcg[6][3][2], peri[5][2], raw[2];
 };
-static struct snap now, before, after;
+static struct snap now, before, last, after;
 static void __iomem *spm, *hwv;
 static struct platform_device *pdev;
 static u64 last_get;
@@ -58,13 +61,15 @@ static void take(struct snap *s)
 				s->stat[i][j][k] = get(42 + i, j, k);
 	for (i = 0; i < 9; i++)
 		s->usage[i] = get(13, i, 0);
-	for (i = 0; i < 8; i++)
-		for (j = 0; j < 4; j++) {
-			s->hwcg[i][j][0] = get(27, i, j);
-			s->hwcg[i][j][1] = get(28, i, j);
-			s->peri[i][j][0] = get(37, i, j);
-			s->peri[i][j][1] = get(38, i, j);
-		}
+	for (i = 0; i < 6; i++)			/* dram, vrf18, infra, pmic, 26m, vcore */
+		for (j = 0; j < 3; j++)		/* power domains 0-31, 32-63, unknown */
+			for (k = 0; k < 2; k++)	/* on, blocks the resource */
+				s->hwcg[i][j][k] = get(27 + k, i, j);
+	for (i = 0; i < 5; i++)			/* 26m and pmic, infra, syspll, apsrc and emi, ddren */
+		for (k = 0; k < 2; k++)
+			s->peri[i][k] = get(37 + k, i, 0);
+	for (i = 0; i < 2; i++)			/* PERICG0, PERICG1: 1 is on */
+		s->raw[i] = get(41, 0, 32 + i);
 }
 
 static void show(struct seq_file *m, const char *name, const struct snap *s)
@@ -82,10 +87,12 @@ static void show(struct seq_file *m, const char *name, const struct snap *s)
 				   (const char *[]){ "ap", "26m", "vcore" }[j], s->stat[i][j][0], s->stat[i][j][1]);
 	for (i = 0; i < 9; i++)
 		seq_printf(m, "usage %d %llx\n", i, s->usage[i]);
-	for (i = 0; i < 8; i++)
-		for (j = 0; j < 4; j++)
-			seq_printf(m, "hw %d %d hwcg %llx/%llx peri %llx/%llx\n", i, j, s->hwcg[i][j][0],
-				   s->hwcg[i][j][1], s->peri[i][j][0], s->peri[i][j][1]);
+	for (i = 0; i < 6; i++)
+		for (j = 0; j < 3; j++)
+			seq_printf(m, "hwcg %d %d %llx/%llx\n", i, j, s->hwcg[i][j][0], s->hwcg[i][j][1]);
+	for (i = 0; i < 5; i++)
+		seq_printf(m, "peri %d %llx/%llx\n", i, s->peri[i][0], s->peri[i][1]);
+	seq_printf(m, "pericg %llx %llx\n", s->raw[0], s->raw[1]);
 }
 
 static int state_show(struct seq_file *m, void *v)
@@ -93,6 +100,7 @@ static int state_show(struct seq_file *m, void *v)
 	take(&now);
 	show(m, "now", &now);
 	show(m, "asleep", &before);
+	show(m, "last", &last);
 	show(m, "awake", &after);
 	return 0;
 }
@@ -124,6 +132,24 @@ static const struct file_operations get_fops = {
 	.llseek = seq_lseek, .release = single_release,
 };
 
+/*
+ * The driver callback below comes before the power domains go off. So look again when the
+ * last CPU goes to sleep. Syscore operations do not run in s2idle.
+ */
+static struct cpumask cpus_in;
+static int cpu_event(struct notifier_block *nb, unsigned long event, void *unused)
+{
+	if (event != CPU_PM_ENTER) {
+		cpumask_clear_cpu(smp_processor_id(), &cpus_in);
+		return NOTIFY_OK;
+	}
+	cpumask_set_cpu(smp_processor_id(), &cpus_in);
+	if (pm_suspend_target_state != PM_SUSPEND_ON && cpumask_equal(&cpus_in, cpu_online_mask))
+		take(&last);
+	return NOTIFY_OK;
+}
+static struct notifier_block cpu_nb = { .notifier_call = cpu_event };
+
 static int spmlog_suspend(struct device *d) { take(&before); return 0; }
 static int spmlog_resume(struct device *d) { take(&after); return 0; }
 static const struct dev_pm_ops pm = { .suspend_noirq = spmlog_suspend, .resume_noirq = spmlog_resume };
@@ -143,6 +169,7 @@ static int __init spmlog_init(void)
 	ret = platform_driver_register(&drv);
 	if (ret)
 		return ret;
+	cpu_pm_register_notifier(&cpu_nb);
 	pdev = platform_device_register_simple("spmlog", -1, NULL, 0);
 	dir = debugfs_create_dir("spmlog", NULL);
 	debugfs_create_file("state", 0400, dir, NULL, &state_fops);
@@ -153,6 +180,7 @@ static int __init spmlog_init(void)
 static void __exit spmlog_exit(void)
 {
 	debugfs_remove(dir);
+	cpu_pm_unregister_notifier(&cpu_nb);
 	platform_device_unregister(pdev);
 	platform_driver_unregister(&drv);
 	iounmap(spm);

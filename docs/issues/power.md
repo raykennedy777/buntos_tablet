@@ -61,8 +61,7 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
 1. **Baseline.** Done, 162 mA. For each later sleep, read `/var/lib/sleep-log/log`, the
    newest `state-*` file and the journal. Check that Wi-Fi, the fingerprint reader and the
    screen came back.
-2. **`plloff.ko mask=1`**, then `mask=14`. No sleep is needed to see if a device fails.
-   Play a sound after `mask=14`.
+2. **`clkoff.ko`** (was `plloff`), not done yet: see "Next" in step 5.
 3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state. Loaded on
    2026-12-23 at 06:57, before step 2. At 06:59:21 one sleep of 20 ms, ended by the
    power key: each CPU entered one time, no refusal, normal return, counters still 0. Too
@@ -104,14 +103,31 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      PMIC, VRF18, APSRC and EMI. `DISP1` for APSRC and EMI. `PERISYS`, `SSPM` and `MCUPM`
      for 26 MHz and more. `CG_CHECK` is the only one that asks for the core voltage. The
      CPUs are awake at that reading, so `MCUPM` and `PERISYS` can change later.
-   - **Clocks behind `CG_CHECK`** (status and setting from the firmware): for 26 MHz,
-     group 0 bit 12; group 1 bits 7 to 11, 13, 27, 28; groups 2 and 3 bits 1 to 4;
-     peripheral requests bits 2 to 6, 9 to 13, 15, 16. VCORE: the same without the
-     peripherals. What each bit means is not known yet.
-   - **Clocks on in the hardware with no user:** 6 PLLs and many muxes (camera, audio,
-     codec, spare SPI, MSDC, SCP), because of `clk_ignore_unused`. The stock kernel
-     switches unused clocks off.
-   - **Next:** find what the bits mean, then switch those clocks off in groups.
+   - **What is behind `CG_CHECK`** (`HWCG` in the firmware, `sleep/spm-requests.py`). It is
+     mostly power domains, not clocks: bit = (offset of `xxx_PWR_CON` - 0xE00) / 4.
+     Checked: bit 1 (`CONN`) went off when the radio drivers were unloaded.
+
+     | On before the sleep | Blocks | Why it is on |
+     |---|---|---|
+     | `DIS0`, `DIS1`, `OVL0`, `OVL1`, `MM_INFRA` | VCORE, 26 MHz, PMIC, infra, VRF18 | Patches 0153 and 0188 |
+     | `DP_TX` | the same | On while awake with no display; whether it goes off later in the sleep is not known |
+     | `ADSP_TOP` (audio processor) | VCORE, 26 MHz | From the bootloader. Our device tree does not list the domain; Android switches it off |
+     | `EMI0`, `EMI1` (memory) | the same as the display | Normal while the CPUs run |
+     | Group 2, bits 1 to 4 | VCORE, 26 MHz | Not known |
+     | Peripheral clocks | 26 MHz, PMIC, infra, memory | About 20 gates of `pericfg_ao` with no user: MSDC 1 and 2, SPI 3 to 7, PWM, UART 0 to 2. Android switches off all of them |
+
+   - **So VCORE stays on until the display domains, `ADSP_TOP` and group 2 are off.** One
+     change alone will probably save little.
+   - **The reading came too early:** the recorder looked before the power domains go off.
+     The new `spmlog` looks again when the last CPU goes to sleep (`[last]`). Not loaded yet.
+   - **Second opinion by Gemini Neon, 2026-12-23:** it found the power domains and
+     `ADSP_TOP`. Its proposal to use syscore operations is wrong: s2idle does not call them.
+   - **Next, awake, no sleep needed:** load the new `spmlog`, then `clkoff.ko` group by
+     group (`mask=16`, `32`, `64`, `128`, `256`, then `15`), and read `peri` and `pericg`
+     after each. Check storage, touch, fingerprint reader and sound. Then a sleep with stage
+     3 and the radios off.
+   - **After that, with a kernel from the Mac:** the two ADSP domains in the device tree, and
+     patch 0277. Then the display domains, one at a time (section 5 of the research).
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
 
