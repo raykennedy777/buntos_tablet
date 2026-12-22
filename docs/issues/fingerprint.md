@@ -20,7 +20,8 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## The keyring asks for the password after a fingerprint login
 
-- **State:** open. Seen by the user on 2026-12-22.
+- **State:** open. A two-touch KeyMint test is ready as of 2026-12-23.
+  The installed login path is unchanged.
 - **Seen:** `gkr-pam: couldn't unlock the login keyring`, then a password window
   when T3 Code opened the keyring.
 - **Cause:** GNOME Keyring encrypts its file with the login password. A finger
@@ -31,14 +32,32 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   the tablet.
 - **Options:**
   1. *Sealed by the secure world.* Encrypt the keyring password with a Keymaster
-     key that the secure world releases only after a finger match. It keeps the
-     protection. Not known if the stock Keymaster accepts this from our chroot.
-     The match message already holds the signed token that such a key needs.
+     key whose private operation requires a fresh finger match. The stock
+     KeyMint service works with Gatekeeper. Goodix compatibility and protection
+     after a change of enrolled fingers are still unconfirmed.
   2. *Password in a root-only file.* Simple. Anybody who can read the disk can
      open the keyring.
   3. *Keyring with an empty password.* Simplest. Same weakness, and each program
      of the user can read the file.
-- **Next:** find out if option 1 is possible. Ask the user before option 2 or 3.
+- **Evidence on 2026-12-23:** the earlier hardware trial reported successful
+  decryption with a Gatekeeper token and error `-26` for invalid tokens.
+  It observed no RPMB counter increase for KeyMint and four writes per
+  Gatekeeper token. This observation is specific to that run. The owner
+  approved the KeyMint trial. A password-type token cannot demonstrate a
+  fingerprint match.
+- **Prepared:** [isolated probe and login proposal](../../fingerprint/keyring/README.md).
+  The Goodix callback copies 69 bytes at offset 16. The normal build no longer
+  dumps message fields to stderr. Both HAL variants built. Three C test
+  programs, six Python tests and 62 simulated service checks passed. The
+  private runtime bundle resolved all dependencies. No hardware test this
+  session, no changes to PAM or the services.
+- **Next:** with the owner present, run the two-touch probe, check that the
+  previous token is refused for a fresh challenge, then confirm lock-screen
+  unlock separately with the service restored and check its system journal.
+  The unprivileged journal here could not show service events. Before using
+  a real password, check enrolment invalidation and persistence across boots.
+  Show the design before installation. Options 2 and 3 require an explicit
+  choice by the owner.
 
 ## Solved during the work
 

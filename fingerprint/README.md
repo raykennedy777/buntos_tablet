@@ -15,6 +15,7 @@ login / lock screen ─ socket ─ fpd ─ fphal ─ stock Goodix HAL ─ gf_tee
 | `user/fphal.c` | Runs the stock HAL; commands on stdin, events on stdout |
 | `user/shim.c` | Gives the Android programs what Android would: properties, log, a silent binder |
 | `user/gkhat.c` | Gets the token from the stock Gatekeeper that a new finger needs |
+| [`keyring/`](keyring/README.md) | Separate Goodix and KeyMint test with disposable data. Excluded from installation |
 | `host/fpd` | The service. Its head lists the requests and who can make them |
 | `host/setup`, `host/teei` | Load the modules, fill the chroot, start the TEE daemon. After two failed boots, `setup` stops trying |
 | `host/greetd.pam` | One finger match on the login screen counts as one password |

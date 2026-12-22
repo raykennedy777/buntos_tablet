@@ -7,6 +7,7 @@
 
 int open(const char *, int, ...);
 int close(int);
+int isatty(int);
 ssize_t read(int, void *, size_t);
 ssize_t write(int, const void *, size_t);
 int ioctl(int, int, ...);

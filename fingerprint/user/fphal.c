@@ -60,13 +60,33 @@ static void out(const char *fmt, ...)
 	write(1, b, n);
 }
 
+#ifdef KEYRING_PROBE
+/* Only the separate probe has a private token channel. The Goodix callback
+ * copies 69 bytes after the two 32-bit fields at message offset 8. */
+static void matched(const int32_t *d)
+{
+	const uint8_t *token = (const uint8_t *)(d + 2);
+	const char digits[] = "0123456789abcdef";
+	char hex[139];
+
+	for (int i = 0; i < 69; i++) {
+		hex[2 * i] = digits[token[i] >> 4];
+		hex[2 * i + 1] = digits[token[i] & 15];
+	}
+	hex[138] = 0;
+	out("match %u %s\n", d[0], hex);
+}
+#else
+static void matched(const int32_t *d)
+{
+	out("match %u\n", d[0]);
+}
+#endif
+
 static void notify(const int32_t *m)
 {
 	const int32_t *d = m + 2;	/* the union starts at 8 */
-	char b[160];
-
-	write(2, b, snprintf(b, sizeof b, "fphal: message %d: %d %d %d %d %d %d\n",
-			     m[0], d[0], d[1], d[2], d[3], d[4], d[5]));
+	/* The union can contain an authentication token. Never log its words. */
 	switch (m[0]) {
 	case MSG_ERROR:
 		out("hal-error %d\n", d[0]);
@@ -82,7 +102,7 @@ static void notify(const int32_t *m)
 		break;
 	case MSG_AUTHENTICATED:
 		if (d[0])
-			out("match %u\n", d[0]);
+			matched(d);
 		else
 			out("nomatch\n");
 		break;
@@ -95,6 +115,7 @@ static void notify(const int32_t *m)
 	}
 }
 
+#ifndef KEYRING_PROBE
 /* The fingerprint TA accepts a new finger only with a token from the Gatekeeper */
 static int get_token(uint64_t ch, uint8_t *hat)
 {
@@ -144,11 +165,24 @@ static int enroll(struct device *dev)
 		return -1;
 	return dev->enroll(dev, hat, 0, ENROLL_SECONDS);
 }
+#endif
 
 static void command(struct device *dev, const char *c)
 {
 	int ret;
 
+#ifdef KEYRING_PROBE
+	if (!strncmp(c, "auth ", 5)) {
+		char *end;
+		uint64_t op = strtoull(c + 5, &end, 10);
+
+		ret = op && !*end ? dev->authenticate(dev, op, 0) : -22;
+	} else if (!strcmp(c, "cancel")) {
+		ret = dev->cancel(dev);
+	} else {
+		ret = -22;
+	}
+#else
 	if (!strcmp(c, "auth")) {
 		ret = dev->authenticate(dev, 0, 0);
 	} else if (!strcmp(c, "enroll")) {
@@ -166,6 +200,7 @@ static void command(struct device *dev, const char *c)
 	} else {
 		ret = -22;
 	}
+#endif
 	if (ret)
 		out("error %d\n", ret);
 	else
@@ -180,6 +215,10 @@ int main(void)
 	char buf[128];
 	int n = 0, r, i;
 
+#ifdef KEYRING_PROBE
+	if (isatty(1))
+		return 1;
+#endif
 	if (!mod) {
 		out("fatal %s\n", dlerror());
 		return 1;
@@ -210,6 +249,7 @@ int main(void)
 	return 0;
 }
 
+#if !__STDC_HOSTED__
 struct structors { void (**preinit)(void), (**init)(void), (**fini)(void); size_t n[3]; };
 void __libc_init(void *, void (*)(void), int (*)(void), const struct structors *) __attribute__((noreturn));
 
@@ -220,3 +260,4 @@ __attribute__((used, noreturn)) static void start(void *raw)
 	__libc_init(raw, 0, main, &none);
 }
 asm(".globl _start\n_start: mov x29, #0\nmov x30, #0\nmov x0, sp\nb start\n");
+#endif

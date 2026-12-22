@@ -36,6 +36,12 @@ static const char *const props[][2] = {
 	{ "ro.property_service.version", "2" },
 	{ "sys.boot_completed", "1" },
 	{ "vendor.soter.teei.logini", "start" },
+#ifdef KEYRING_PROBE
+	{ "vendor.soter.teei.init", "start" },
+	/* Match the properties used by the disposable Gatekeeper trial. */
+	{ "ro.build.version.security_patch", "2024-09-05" },
+	{ "ro.vendor.build.security_patch", "2024-09-05" },
+#endif
 	{ "init.svc.servicemanager", "running" },
 	{ 0, 0 },
 };
