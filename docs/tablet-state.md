@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-1`. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-2`. Kernel `-1` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -14,6 +14,10 @@ started since the install.
 | `systemd-timesyncd` 262-1 (clock sync) | `apt remove` |
 | Dropbox in `~/.dropbox-dist`, user service `dropbox.service`, CLI `~/.local/bin/dropbox` | Disable the service, delete the files |
 | `ardia` nightly, `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
+| Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
+| `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
+| `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad` | T3 Code: Settings → Sharing & access; `apt remove` |
+| `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
 | Default browser `ardia.desktop` in `~/.config/mimeapps.list` | Edit the file |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change

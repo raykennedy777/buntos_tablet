@@ -1,0 +1,11 @@
+#!/bin/busybox sh
+/bin/busybox --install -s /bin; export PATH=/bin
+mount -t proc p /proc; mount -t sysfs s /sys; mount -t devtmpfs d /dev; mount -t cgroup2 c /sys/fs/cgroup
+echo "KERNEL $(uname -r) cpus $(nproc)"; C=/sys/fs/cgroup; echo +cpu > $C/cgroup.subtree_control
+TG=$(sed -n 's/.*tg=\([0-9a-f]*\).*/\1/p' /proc/cmdline)
+mkdir $C/top; echo +cpu > $C/top/cgroup.subtree_control
+one(){ d=$C/top/$1; mkdir $d; sh -c "echo \$\$ > $d/cgroup.procs; n=0; while [ \$n -lt 12 ]; do usleep 300 | cat | cat; n=\$((n+1)); done"; until rmdir $d 2>/dev/null; do usleep 1000; done; }
+w(){ i=0; e=$(($(cut -d. -f1 /proc/uptime)+$2)); while [ $(cut -d. -f1 /proc/uptime) -lt $e ]; do one w$1.$i; i=$((i+1)); done; echo "worker $1 groups $i"; }
+one a; insmod /hcheck.ko groups=0x$TG 2>/dev/null
+for r in 1 2 3; do for k in 1 2 3 4 5 6 7 8; do w $k 12 >/dev/null & done; wait; insmod /hcheck.ko groups=0x$TG 2>/dev/null; done
+w 9 2; dmesg | grep -cE "Oops|Unable to handle|BUG" | sed 's/^/OOPSES /'; echo TESTEND; poweroff -f

@@ -1,7 +1,8 @@
 # buntos_tablet
 
-Read `docs/issues.md` before you work on a fix. Read `docs/tablet-state.md`
-before you change the tablet, and add each change that you make to it.
+Read the matching file in `docs/issues/` before you work on a fix, and update its
+state after. Read `docs/tablet-state.md` before you change the tablet, and add
+each change that you make to it.
 
 ## Guardrails
 
@@ -21,36 +22,30 @@ before you change the tablet, and add each change that you make to it.
 | Machine | Job | Access |
 |---|---|---|
 | Mac | Builds, in the Lima VM `buntos-dev` | `limactl shell --workdir /home/raykennedy.guest buntos-dev bash -lc '…'` |
-| Tablet | Tests on real hardware | `ssh ray@192.168.31.202` |
+| Tablet | Tests on real hardware | `ssh ray@xiaoxin-pad` (Tailscale) or `ssh ray@192.168.31.202` |
 | Legion | Root access and USB flash | `ssh ray@192.168.31.59`, folder `~/tb375fc` |
 
 - Root on the tablet: `scripts/tablet-root.sh <<'E' … E`. It goes through the
   Legion, which holds the temporary install key.
-- Put several checks in one SSH login. A login makes and removes cgroups, which
-  can trigger the scheduler crash until the kernel fix is installed.
 - `scripts/legion/` is a copy. The scripts run from `~/tb375fc` on the Legion.
 
 ## Build
 
-The VM mounts this repo at the same path as on the Mac. It builds from its own
-clone, `~/compsrc`, because `source/` is on a slower shared mount.
+Read `docs/build.md` before you build, install or test a kernel, an image or the
+compositor.
 
-- Compositor: in `~/compsrc`,
-  `CARGO_TARGET_DIR=~/buntos-build/cargo-target cargo build --release -p bunt-comp`.
-  About 00:00:21 when the cache is warm.
-- Kernel source as built: `~/buntos-build/tb375fc/linux-7.2.12-tb375fc/`.
-- Start-up images: `source/kernel/tb375fc/test-kernel`.
-- After a commit on `source` branch `tablet`, export it:
-  `git -C source format-patch origin/main -o ../patches`.
+- After a commit on `source` branch `tablet`, delete `patches/*.patch` and export
+  again: `git -C source format-patch origin/main -o ../patches`.
 - Commits in `source/` need `git commit -s` and the header rules in
   `source/CONTRIBUTING.md`.
 
 ## Traps
 
-- **apt:** the tablet's `forky` source is newer than the BuntOS base, so a plain
-  `apt install` can upgrade systemd and Mesa. Use the snapshot
-  `http://snapshot.debian.org/archive/debian/20261027T083111Z`, simulate first,
-  and require "0 upgraded".
+- **apt:** the tablet follows Debian `forky`, which changes daily. Simulate each
+  install with `apt-get -s install` first. If it wants to upgrade system parts,
+  ask the user.
+- **After an upgrade by the user,** follow `docs/issues/system.md` before a
+  restart.
 - **SSH ports:** 22 is normal SSH. The USB-only server is on
   `172.16.42.1:2222`.
 - **`sshd -T` reads stdin** and swallows the rest of a piped script. Add

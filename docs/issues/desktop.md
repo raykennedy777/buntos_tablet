@@ -1,0 +1,33 @@
+# Desktop issues
+
+## Window resize is not smooth
+
+- **State:** open. The first fix was rejected.
+- **Seen:** the user reports that resizing windows is janky. The app was not
+  recorded.
+- **Ruled out:** the GPU ran at full speed and the compositor used 20–60% of one
+  core during a resize.
+- **Rejected fix:** `patches/rejected/`, branch `resize-pacing`. It sent the next
+  size only after the app had drawn the last one. The idea was that apps fall
+  behind and draw old sizes. Measured in two VMs (3-second drag, software
+  graphics, 3 runs):
+
+  | WordCraft | Original | With the fix |
+  |---|---|---|
+  | Sizes sent | 795–818 | 130–135 |
+  | Sizes drawn | 373–419 | 130–135 |
+  | Median time between sizes | 7–8 ms | 23 ms |
+  | Last size after release | 10–16 ms | 3–8 ms |
+
+  The original has no backlog, so the fix removes smoothness and gives nothing
+  back. A plain GTK app showed no difference.
+- **Next:** record a resize of Ardia on the tablet with `WAYLAND_DEBUG=1`. The VM
+  shows only Ardia's setup window, which does not resize.
+
+## Mouse input is late
+
+- **State:** better since the GPU limit was removed; not solved.
+- **Seen:** libinput reports `event processing lagging behind by 23–55 ms`. Still
+  in the log after the change (34 ms).
+- **Meaning:** the compositor's main thread was busy for that long. This is the
+  best lead for the resize problem.

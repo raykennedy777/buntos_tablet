@@ -1,0 +1,209 @@
+# Build and install BuntOS for the TB375FC
+
+How this tablet was built and installed on 2026-12-22. It covers a full build
+from nothing, the parts to rebuild after a change, and the install.
+
+Upstream has its own guides, in Korean:
+`source/kernel/tb375fc/README.md` (kernel),
+`source/bsp/lenovo-tb375fc/README.md` (board) and
+`source/docs/tb375fc/bringup-checklist.md` (unlock, flash, first start).
+
+## Contents
+
+1. [Build VM](#1-build-vm)
+2. [Full build](#2-full-build)
+3. [Root image for the tablet](#3-root-image-for-the-tablet)
+4. [First install](#4-first-install)
+5. [Rebuild after a change](#5-rebuild-after-a-change)
+6. [Tests](#6-tests)
+7. [Traps](#7-traps)
+
+## 1. Build VM
+
+You need an arm64 Linux machine. On an Apple Silicon Mac, use Lima. The build
+needs about 60 GB of disk in the VM.
+
+```bash
+brew install lima
+git clone https://github.com/blackmallangcow/buntos-TB375FC source
+cd source
+limactl create --name=buntos-dev --tty=false --cpus=12 --memory=14 --disk=100 \
+  --mount-only "$PWD:w" tools/devvm/buntos-dev.yaml
+limactl start --tty=false buntos-dev
+limactl shell buntos-dev bash tools/devvm/setup.sh
+limactl shell buntos-dev bash -c 'sudo apt-get install -y --no-install-recommends \
+  flex bison bc libssl-dev libelf-dev dwarves cpio kmod lz4 device-tree-compiler \
+  debhelper libdw-dev docker.io docker-cli rsync xxd mkbootimg busybox-static; \
+  sudo usermod -aG docker "$USER"'
+limactl stop buntos-dev; limactl start buntos-dev
+limactl shell buntos-dev bash -c 'sudo fallocate -l 8G /swapfile; \
+  sudo chmod 600 /swapfile; sudo mkswap /swapfile; sudo swapon /swapfile; \
+  mkdir -p ~/buntos-build/logs'
+```
+
+`mkbootimg` and `busybox-static` are not in the upstream list, but the build
+stops without them. `swapon` does not survive a VM restart.
+
+Done when `docker info` works in the VM and `/dev/kvm` exists.
+
+`--mount-only` shows the source in the VM at the same path as on the Mac. In this
+repo the mount is the parent folder. To move it, change `mounts:` in
+`~/.lima/buntos-dev/lima.yaml` while the VM is stopped.
+
+## 2. Full build
+
+Run each command from `source/`, in this form:
+
+```bash
+limactl shell --workdir "$PWD" buntos-dev -- bash -lc '<command>'
+```
+
+Output goes to `~/buntos-build/` in the VM. Steps in the same row can run at the
+same time.
+
+| Step | Command | Result |
+|---|---|---|
+| 1 | `kernel/tb375fc/build.sh image` | Kernel package for the root image, `tb375fc/deb/` |
+| 1 | `bsp/lenovo-tb375fc/mesa/build.sh` | Graphics driver, `tb375fc/mesa-deb/` |
+| 1 | `bsp/lenovo-tb375fc/{upower,vaapi,libcamera}/build.sh` | Power, video and camera packages |
+| 2 | `kernel/tb375fc/build.sh all` | Start-up kernel and modules, `tb375fc/out/`, `tb375fc/modules/` |
+| 3 | [Start-up images](#start-up-images) | `boot.img`, `boot-release.img`, kernel package |
+| 4 | `export PATH=$PATH:/usr/sbin; tools/image/build.sh lenovo-tb375fc` | Root image, `lenovo-tb375fc/buntos.root-arm64.raw` |
+
+Step 4 needs the results of step 1. Two different kernels are normal:
+`7.2.12-tb375fc` belongs to the root image, and `7.2.12-tb375fc-<n>` is the one
+that the tablet starts.
+
+### Start-up images
+
+```bash
+export PATH=$PATH:/usr/sbin
+bsp/lenovo-tb375fc/initramfs/mkinitramfs.sh --modules ~/buntos-build/tb375fc/modules
+kernel/tb375fc/test-kernel/build-test.sh
+BUNTOS_BOOT_PROFILE=release kernel/tb375fc/test-kernel/build-test.sh
+kernel/tb375fc/package.sh
+```
+
+This gives `.handoff/tb375fc-test-kernel/images/boot.img` (profile `dev`: a root
+shell over USB, no password), `boot-release.img` (no shell), and
+`~/buntos-build/tb375fc/kernel-deb/buntos-tb375fc-kernel-<n>_*.deb`, which holds
+both images and the modules.
+
+## 3. Root image for the tablet
+
+The plain image from step 4 does not have the layout that the start-up image
+expects. Convert it:
+
+1. Extract the private firmware from your own tablet. Inputs: the `vendor`
+   partition of firmware 16.0.20.091 and your `nvdata` partition backup.
+
+   ```bash
+   mkdir -p ~/tabletfw/src/partitions ~/tabletfw/mnt; chmod 700 ~/tabletfw
+   # copy vendor_a.img to ~/tabletfw/ and nvdata.img to ~/tabletfw/src/partitions/nvdata.bin
+   sudo modprobe erofs; sudo mount -t erofs -o ro,loop ~/tabletfw/vendor_a.img ~/tabletfw/mnt
+   sudo mkdir -p ~/tabletfw/src/vendor
+   sudo cp -a ~/tabletfw/mnt/firmware ~/tabletfw/src/vendor/; sudo umount ~/tabletfw/mnt
+   sudo chown -R "$(id -u):$(id -g)" ~/tabletfw/src/vendor
+   sudo env PATH="$PATH:/usr/sbin" bsp/lenovo-tb375fc/firmware/extract.sh ~/tabletfw/src ~/tabletfw/out
+   ```
+
+   The result contains Wi-Fi calibration for one tablet. Keep it private.
+
+2. Run [`scripts/install/rootprep.sh`](../scripts/install/rootprep.sh):
+
+   ```bash
+   sudo env PATH=$PATH:/usr/sbin rootprep.sh \
+     ~/buntos-build/lenovo-tb375fc/buntos.root-arm64.raw \
+     ~/buntos-build/tb375fc/kernel-deb/buntos-tb375fc-kernel-<n>_*.deb \
+     ~/tabletfw/out/lenovo/tb375fc <ssh public key> ~/final.raw
+   ```
+
+   It makes the btrfs subvolumes `buntos-full` and `@home`, installs the kernel
+   package and firmware, and adds the SSH key for root.
+
+Done when `btrfs check` at the end reports no error.
+
+## 4. First install
+
+This step erases Android's data. It is written as a record, not as a script to
+run blind: each check compares against values from this one tablet.
+
+1. **Back up all partitions** except `userdata`, and check each hash.
+2. **Get firmware 16.0.20.091 on slot A.** Newer firmware cannot be unlocked with
+   the public method. Leave `preloader_a` and `preloader_b` out of the write.
+3. **Unlock the bootloader** as in `bringup-checklist.md`.
+4. **Write slot B** with `scripts/legion/flash.sh <boot image> --activate`. It
+   writes `dtbo_b`, `boot_b` and `vendor_boot_b` only.
+5. **Turn off verification for slot B:** set byte 123 of `vbmeta_b` to 3, then
+   `fastboot --slot=b flash vbmeta`. Without this, slot B does not start.
+6. **Start the installer image.** It is the `dev` profile without `root=`, so it
+   stays in a RAM shell on USB (`172.16.42.1`, telnet). `waittab.sh` waits for
+   it and stops its restart timer; `tabsh.py` runs a command in it.
+7. **Write the new partition table** (`scripts/install/gptplan.py` computes it):
+   a smaller `userdata` and a new 80 GiB partition named `buntos`. Test it on a
+   mock disk first. Save the old table.
+8. **Copy `final.raw`** to the new partition and compare the hash on the tablet.
+9. **Write `boot.img`** to `boot_b` and restart.
+
+Done when SSH answers on `172.16.42.1` and `systemctl is-system-running` prints
+`running`.
+
+## 5. Rebuild after a change
+
+Build from a clone inside the VM, because the shared mount is slower:
+
+```bash
+git clone -b tablet /Users/raykennedy/projects/buntos_tablet/source ~/compsrc   # first time
+cd ~/compsrc && git fetch && git checkout -B tablet origin/tablet               # later
+```
+
+### Kernel
+
+1. Add the patch to `source/kernel/tb375fc/patches/` and its name to `series`.
+2. Commit, update the clone in the VM, and run `kernel/tb375fc/build.sh all`
+   there. The build number
+   goes up by 1. About 00:00:40 when only a few files changed.
+3. Make the [start-up images](#start-up-images). About 00:02:00.
+4. Copy the package to the tablet and install it as root:
+   `apt-get install ./buntos-tb375fc-kernel-<n>_*.deb`. It makes a snapshot, writes `boot_b`, reads it back,
+   and keeps the running kernel as the previous kernel.
+5. Check with `buntos-bootimg status`, then restart.
+
+**Go back:** in the recovery menu, select the previous kernel. If the tablet
+cannot reach that menu, start fastboot and run
+`fastboot flash boot_b <old boot.img>`. `flash.sh` refuses, because it is only
+for the first install, when slot A is active.
+
+### Compositor
+
+```bash
+cd ~/compsrc
+export CARGO_TARGET_DIR=~/buntos-build/cargo-target
+cargo test --release -p bunt-comp
+cargo build --release -p bunt-comp
+strip -o comp.new $CARGO_TARGET_DIR/release/bunt-comp
+```
+
+Keep a copy of `/usr/bin/bunt-comp`, replace it, and restart `greetd`. That
+closes all apps. A BuntOS package update replaces the file again.
+
+## 6. Tests
+
+| What | How |
+|---|---|
+| Whole system | Start `final.raw` in QEMU with `~/buntos-build/lenovo-tb375fc/buntos.vmlinuz` and `buntos.initrd`, KVM on. Four services fail there, because the tablet's hardware is missing. |
+| Scheduler fix | `scripts/kernel-test/`: makes and removes groups under load, then counts dangling pointers. Run it after `build.sh` and before the start-up image step, or set `OUT=` to a kernel build folder. |
+| Window resize | `scripts/resize-test/`: drags a window corner in two VMs, old and new. |
+
+## 7. Traps
+
+- **`Image` changes after the start-up image step.** `build-test.sh` puts the
+  tablet's device tree into it, and QEMU cannot start it. Copy it first.
+- **A restored source file is not compiled again if its date is old.** After you
+  swap a kernel file for a test, `touch` it, and check the result in `vmlinux`.
+- **Mounts in a chroot can hide the VM's own `/run`.** Use `unshare -m` first.
+- **`prepare` resets the kernel tree.** Edits made there are lost; use a patch.
+- **QEMU cannot open a disk file that `root` owns.** `chown` it after `sudo cp`.
+- **greetd logs the test user in once per start.** Remove `/run/greetd.run`
+  before you restart `greetd`.
+- **A VM process stops with its shell.** Start it with `systemd-run --user`.

@@ -1,0 +1,26 @@
+# System issues
+
+## Upgrades replace parts that BuntOS was built with
+
+- **State:** works; check after each large upgrade.
+- **Seen:** `apt upgrade` on 2026-12-22 replaced 342 packages, with systemd and
+  the Debian Mesa libraries. The tablet started normally.
+- **Protection:** BuntOS holds its own kernel, Mesa and firmware packages, and
+  makes a btrfs snapshot before an install. No new snapshot was made for that
+  upgrade, because one from 4 minutes earlier existed.
+- **Check before a restart:** `/usr/libexec/buntos/apt-guard check`. For more
+  certainty, apply the same upgrade to a copy of `final.raw` in the VM and start
+  it.
+- **Go back:** `apt-guard list`, then `apt-guard rollback <snapshot>`. `/home` is
+  not part of the snapshot.
+
+## Tailscale cannot set its firewall rules
+
+- **State:** installed (workaround).
+- **Seen:** `router config failed ... unknown option "--nfmask"`. The tablet was
+  not reachable over Tailscale after a restart.
+- **Cause:** the kernel has no `CONFIG_NETFILTER_XT_CONNMARK`.
+- **Workaround:** `tailscale set --netfilter-mode=off`. The tablet then cannot be
+  an exit node or subnet router.
+- **Better fix:** add that option to
+  `source/kernel/tb375fc/config/tb375fc.config` in the next kernel build.
