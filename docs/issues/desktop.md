@@ -1,18 +1,18 @@
 # Desktop issues
 
 Measured on the tablet on 2026-12-23, on the panel at 120 Hz. Tools: `speed/measure/`,
-one comment at the top of each file. "New" is the build that waits for an install:
+one comment at the top of each file. "New" is the build with
 `patches/to-apply/0004` to `0006` for `bunt-comp`, and `speed/input-boost.c`.
+"Installed" in the tables is the build before it.
 
-**Install, after a yes from the user** (`undo-boost` and `undo-comp` take it back):
-
-1. `sudo speed/install.sh boost ~/buntos-build/speed/input-boost`. No restart.
-2. `sudo speed/install.sh comp ~/buntos-build/speed/bin/final/bunt-comp`, then
-   `sudo systemctl restart greetd`. This closes all apps.
+**Installed on 2026-12-23, after a yes from the user.** `input-boost` runs. The new
+`bunt-comp` runs from the next login; the guard writes its result to
+`/var/lib/bunt-comp-patch/result`. To take it back: `sudo speed/install.sh undo-boost`, or
+`undo-comp` and then `restart`. `restart` closes all apps.
 
 ## Window resize is not smooth
 
-- **State:** fixed, not installed.
+- **State:** fixed and installed, not yet confirmed by the user.
 - **Cause:** three small delays add up, so an app misses the refresh cycle.
   1. `bunt-comp` told an app to draw its next frame only after its own draw (2–3 ms
      of a cycle of 8.3 ms). An app that needs 4–6 ms came too late, each time.
@@ -49,11 +49,11 @@ one comment at the top of each file. "New" is the build that waits for an instal
 
   The original has no backlog, so the fix removes smoothness and gives nothing
   back. A plain GTK app showed no difference.
-- **Next:** install, then ask the user.
+- **Next:** ask the user.
 
 ## Mouse input is late
 
-- **State:** the largest cost is fixed, not installed. The late reports are open.
+- **State:** the largest cost is fixed and installed. The late reports are open.
 - **Seen:** libinput reports `event processing lagging behind by 23–106 ms`.
 - **Cause of the load:** at scale 2.25 the pointer image was made at scale 3 and made
   smaller. The hardware cursor takes only an image in its exact size. So each move
@@ -67,11 +67,11 @@ one comment at the top of each file. "New" is the build that waits for an instal
 - **Not checked:** how the pointer looks. A screenshot does not show the hardware
   cursor, so a person must look. A pointer image that an app draws itself still takes the
   slow path.
-- **Next:** after the install, look at the pointer and count the reports in the log.
+- **Next:** look at the pointer and count the reports in the log.
 
 ## Chromium apps draw at 60 Hz
 
-- **State:** fixed, not installed. Applies to T3 Code; Helium uses the same engine but
+- **State:** fixed and installed, not yet confirmed by the user. Applies to T3 Code; Helium uses the same engine but
   was not measured.
 - **Cause:** Chromium learns the refresh rate only from the protocol `wp_presentation`.
   `bunt-comp` did not have it.
@@ -124,4 +124,4 @@ one comment at the top of each file. "New" is the build that waits for an instal
 - **Tried:** an app that already runs opens a window in about 200 ms. Files ends
   itself after less than 40 seconds idle, so nothing was installed for this.
 - **Not measured:** the first start of an app after a restart of the tablet.
-- **Next:** install the new version.
+- **Next:** ask the user.

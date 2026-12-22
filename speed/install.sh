@@ -1,6 +1,7 @@
 #!/bin/sh
 # Root. Install the new input-boost and the new bunt-comp, or put the old ones back.
-# install.sh boost <input-boost> | comp <bunt-comp> | undo-boost | undo-comp
+# install.sh boost <input-boost> | comp <bunt-comp> | restart | undo-boost | undo-comp
+# "restart" logs the user out (all apps close), starts the login screen and runs the guard, which otherwise runs only at boot.
 # ROOT=<folder> works in a copy, for a test.
 # "comp" takes effect at the next start of the desktop. compositor-guard then puts the stock file back if it does not stay up.
 set -e
@@ -23,6 +24,12 @@ comp)
 	cp "$H/../compositor-guard/bunt-comp-guard.service" "$R/etc/systemd/system/"
 	sys daemon-reload; sys enable bunt-comp-guard.service
 	swap "$2" "$R/usr/bin/bunt-comp"; echo "installed; it starts with the next start of the desktop";;
+restart)
+	old=$(pgrep -o -x bunt-comp || true)
+	loginctl list-sessions --no-legend | awk '$4 == "seat0" {print $1}' | xargs -r -n1 loginctl terminate-session
+	i=0; while [ -n "$old" ] && [ -e "/proc/$old" ] && [ $i -lt 20 ]; do sleep 1; i=$((i + 1)); done
+	if [ -n "$old" ] && [ -e "/proc/$old" ]; then systemctl restart greetd; fi
+	[ ! -e /etc/systemd/system/bunt-comp-guard.service ] || systemctl start bunt-comp-guard.service;;
 undo-comp) swap "$P/previous" "$R/usr/bin/bunt-comp"; echo "the previous file is back; it starts with the next start of the desktop";;
-*) sed -n 2,5p "$0"; exit 1;;
+*) sed -n 2,6p "$0"; exit 1;;
 esac

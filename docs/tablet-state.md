@@ -30,10 +30,10 @@ started since the install.
 | Secure world counters written to the RPMB of the storage, by the fingerprint service | None |
 | KeyMint trial (2026-12-23): earlier Gatekeeper tests reported four RPMB writes per token, none observed from KeyMint itself | Counter changes cannot be undone |
 | Offline fingerprint test in `~/buntos-build/out/keyring` with private Android dependencies in `extra/`. No login, service or driver changes | Delete just `~/buntos-build/out/keyring` |
-| Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal | Copy `/var/lib/bunt-comp-patch/stock` over it, restart |
-| `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU clocks for 1.5 s after a key or touch | `systemctl disable --now input-boost`, delete both files |
+| Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal; since 2026-12-23 also the speed patches 0004 to 0006 | Only the speed patches: `sudo speed/install.sh undo-comp`. All: copy `/var/lib/bunt-comp-patch/stock` over it. Then log out |
+| `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU and GPU clocks for 1.5 s after a key or touch, and while a button or finger is down | Old version: `sudo speed/install.sh undo-boost`. None: `systemctl disable --now input-boost`, delete both files and `/var/lib/input-boost-old` |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
-| `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace`. Not installed | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
+| `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
