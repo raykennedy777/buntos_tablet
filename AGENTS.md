@@ -50,4 +50,5 @@ compositor.
   `172.16.42.1:2222`.
 - **`sshd -T` reads stdin** and swallows the rest of a piped script. Add
   `</dev/null`.
-- **Ardia has no touchscreen input on Linux.** Use a mouse.
+- **Start T3 Code over SSH** with the command in `docs/issues/apps.md`. Links from
+  the Mac fail while the app is closed.

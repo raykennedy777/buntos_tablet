@@ -21,8 +21,8 @@
 
   The original has no backlog, so the fix removes smoothness and gives nothing
   back. A plain GTK app showed no difference.
-- **Next:** record a resize of Ardia on the tablet with `WAYLAND_DEBUG=1`. The VM
-  shows only Ardia's setup window, which does not resize.
+- **Next:** record a resize on the tablet with `WAYLAND_DEBUG=1`, in the app that
+  the user names. Ardia, the first app with this fault, is removed.
 
 ## Mouse input is late
 

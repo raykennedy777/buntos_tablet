@@ -2,13 +2,16 @@
 
 ## Ardia ignores touch
 
-- **State:** open. The user has a keyboard and mouse for now.
-- **Seen:** no tap works in Ardia's setup. A mouse works.
+- **State:** closed on 2026-12-22. Helium replaces Ardia.
 - **Cause:** Ardia's Linux window code (gpui) reads only the pointer and the
   keyboard. Checked in the source of v0.2.53-nightly.5.
-- **Options:** (1) a compositor change that sends touch as mouse events to apps
-  without touch support; (2) Firefox as the default browser. The user has not
-  chosen.
+- **Helium 0.23.4.1:** reports 10 touch points, and draws pages with the Mali
+  GPU. No person has confirmed a tap yet.
+
+## T3 Code does not stay open when it is started over SSH
+
+- **Cause:** `systemd-run --user gio launch …` ends the app when `gio` exits.
+- **Use:** `systemd-run --user --unit=t3code-desktop "/opt/T3 Code (Nightly)/t3code"`.
 
 ## T3 Code refuses to link the tablet
 

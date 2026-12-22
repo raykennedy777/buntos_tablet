@@ -13,13 +13,17 @@ started since the install.
 | Mac key in `/home/ray/.ssh/authorized_keys` | Remove the line |
 | `systemd-timesyncd` 262-1 (clock sync) | `apt remove` |
 | Dropbox in `~/.dropbox-dist`, user service `dropbox.service`, CLI `~/.local/bin/dropbox` | Disable the service, delete the files |
-| `ardia` nightly, `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
+| `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
-| Default browser `ardia.desktop` in `~/.config/mimeapps.list` | Edit the file |
+| `helium-bin` from Helium's own apt source; default browser in `~/.config/mimeapps.list` | `apt remove helium-bin`, delete `/etc/apt/sources.list.d/helium.list`; the old file is `mimeapps.list.before-helium` |
+| `ardia` removed. Its data stays in `~/.config/ardia`, `~/.local/share/ardia` and `~/.local/share/ardia-gpui`; its AI skill is in `~/.local/share/ardia-removed` | Install the package again |
+| Claude Code, Codex and Antigravity CLIs in `~/.local/bin` | Delete the files, `~/.local/share/claude` and `~/.codex/packages` |
+| AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |
+| T3 Code providers, favourites and default model from the Mac | `~/.t3/userdata/settings.json.before-ai`, with T3 Code closed |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
 to the release start-up image.
