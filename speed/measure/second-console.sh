@@ -17,6 +17,7 @@ back() {
 	# only the sessions of console 3
 	for s in $(loginctl list-sessions --no-legend | awk '/ tty3 /{print $1}'); do loginctl kill-session -s KILL $s; done
 	for i in 1 2 3 4 5; do sleep .3; [ "$(active)" = tty1 ] && break; chvt 1; done
+	systemctl unmask -q --runtime getty@tty3 autovt@tty3 2>/dev/null
 	systemctl stop $U-watch.timer 2>/dev/null; systemctl reset-failed $U 2>/dev/null; echo "active: $(active)"
 }
 case $1 in
@@ -27,6 +28,8 @@ start)
 	# same pointer settings, no monitor positions; nothing is written to the user's own settings
 	cp /home/ray/.config/buntos/comp-state.toml $R/config/buntos/ 2>/dev/null; chown -R ray $R
 	systemctl stop $U-watch.timer 2>/dev/null; systemctl reset-failed $U-watch 2>/dev/null
+	# a login prompt on console 3 hangs up the console when it restarts, and that ends the test build
+	systemctl mask -q --runtime --now getty@tty3 autovt@tty3 2>/dev/null
 	systemd-run -q --unit=$U-watch --on-active=$3 --timer-property=AccuracySec=500ms /bin/bash "$(readlink -f "$0")" stop || exit 1
 	systemd-run -q --unit=$U --uid=ray -p PAMName=login -p TTYPath=/dev/tty3 -p TTYReset=yes -p StandardInput=tty-force -p StandardOutput=journal -p StandardError=journal \
 		-E XDG_SESSION_TYPE=wayland -E XDG_SESSION_CLASS=user -E XDG_SEAT=seat0 -E XDG_VTNR=3 -E XDG_CONFIG_HOME=$R/config -E BUNT_COMP_CONFIG=$R/comp.toml -E XDG_CURRENT_DESKTOP=buntOS:GNOME -E RUST_LOG=${LOG:-info} \

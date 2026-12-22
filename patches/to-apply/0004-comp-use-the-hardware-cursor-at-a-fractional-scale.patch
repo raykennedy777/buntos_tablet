@@ -1,7 +1,7 @@
-From c188f49b1fe2fb4e16d8d110f856974c6120d735 Mon Sep 17 00:00:00 2001
+From da08685b4d98d320fc509a1bc90d539cee3f5ef4 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:46:53 +1100
-Subject: [PATCH] comp: use the hardware cursor at a fractional scale
+Subject: [PATCH 4/6] comp: use the hardware cursor at a fractional scale
 
 At a scale of 2.25 the cursor image was made at scale 3 and drawn
 smaller. The cursor plane takes only an image that needs no scaling, so
@@ -17,13 +17,13 @@ Lenovo TB375FC, moving pointer, empty desktop, 8 samples: compositor
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
- comp/src/cursor.rs | 252 ++++++++++++++++++++++++++++++++++++++-------
+ comp/src/cursor.rs | 255 ++++++++++++++++++++++++++++++++++++++-------
  comp/src/render.rs |   2 +
  comp/src/udev.rs   |  32 +-----
- 3 files changed, 221 insertions(+), 65 deletions(-)
+ 3 files changed, 224 insertions(+), 65 deletions(-)
 
 diff --git a/comp/src/cursor.rs b/comp/src/cursor.rs
-index 7df83af..c096bde 100644
+index 7df83af..b412cd6 100644
 --- a/comp/src/cursor.rs
 +++ b/comp/src/cursor.rs
 @@ -7,9 +7,19 @@
@@ -273,7 +273,7 @@ index 7df83af..c096bde 100644
      }
  }
  
-@@ -219,6 +351,54 @@ mod tests {
+@@ -219,6 +351,57 @@ mod tests {
          assert_eq!(nearest(&images, 96).size, 48);
      }
  
@@ -294,7 +294,10 @@ index 7df83af..c096bde 100644
 +                    .expect("cursor");
 +                let size = element.geometry(Scale::from(scale)).size;
 +                assert_eq!(size.w, pixel_size(24, scale) as i32, "scale {scale}");
-+                assert_eq!(element.src().size, (f64::from(size.w), f64::from(size.h)).into());
++                assert_eq!(
++                    element.src().size,
++                    (f64::from(size.w), f64::from(size.h)).into()
++                );
 +                assert_eq!(element.src().loc, (0.0, 0.0).into());
 +            }
 +        }

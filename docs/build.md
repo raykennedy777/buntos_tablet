@@ -231,3 +231,6 @@ It is for modules and programs. Kernels and images still come from the VM.
   unresolved name is in `/proc/kallsyms` before you load a changed module.
 - To replace the compositor from the tablet itself, install `compositor-guard/`
   first: keep the stock file as `/var/lib/bunt-comp-patch/stock`.
+- Test a compositor build on the real screen, without a restart of the desktop:
+  `speed/measure/second-console.sh start <bunt-comp> <seconds>` (root). It runs on
+  console 3 and goes back by itself. The desktop is hidden in that time, so ask first.

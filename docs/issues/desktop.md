@@ -1,12 +1,40 @@
 # Desktop issues
 
+Measured on the tablet on 2026-12-23, on the panel at 120 Hz. Tools: `speed/measure/`,
+one comment at the top of each file. "New" is the build that waits for an install:
+`patches/to-apply/0004` to `0006` for `bunt-comp`, and `speed/input-boost.c`.
+
+**Install, after a yes from the user** (`undo-boost` and `undo-comp` take it back):
+
+1. `sudo speed/install.sh boost ~/buntos-build/speed/input-boost`. No restart.
+2. `sudo speed/install.sh comp ~/buntos-build/speed/bin/final/bunt-comp`, then
+   `sudo systemctl restart greetd`. This closes all apps.
+
 ## Window resize is not smooth
 
-- **State:** open. The first fix was rejected.
-- **Seen:** the user reports that resizing windows is janky. The app was not
-  recorded.
-- **Ruled out:** the GPU ran at full speed and the compositor used 20–60% of one
-  core during a resize.
+- **State:** fixed, not installed.
+- **Cause:** three small delays add up, so an app misses the refresh cycle.
+  1. `bunt-comp` told an app to draw its next frame only after its own draw (2–3 ms
+     of a cycle of 8.3 ms). An app that needs 4–6 ms came too late, each time.
+  2. The pointer was drawn in software (next entry), on the same thread.
+  3. `input-boost` ended 1.5 s after the press, in the middle of a drag.
+- **Fix:** patch 0005 tells apps before the draw. Patch 0004 repairs the pointer.
+  `input-boost` keeps its clocks while a mouse button or a finger is down, for 15 s
+  at most.
+- **Measured** (Text Editor, 1.8–3.4 s after the press, median of 6 interleaved runs):
+
+  | `bunt-comp` | `input-boost` | New sizes per second | 95% of the gaps below |
+  |---|---|---|---|
+  | installed | installed | 33 | 45 ms |
+  | installed | new | 54 | 25 ms |
+  | new | installed | 50 | 21 ms |
+  | new | new | 86 | 10 ms |
+
+  Frames per second of a test app that needs N ms per frame (`pace.py`, 6 runs), with
+  patch 0005: 2 ms 82 → 118, 5 ms 60 → 118, 8 ms 58 → 60, 12 ms 40 → 60, 16 ms 39 → 40.
+- **No effect:** a GPU minimum of 800 MHz or a CPU minimum above 2.2 GHz in a drag;
+  a draw at once when a commit comes just after an empty frame (dropped).
+- **Not explained:** one gap of about 65 ms at the start of most drags.
 - **Rejected fix:** `patches/rejected/`, branch `resize-pacing`. It sent the next
   size only after the app had drawn the last one. The idea was that apps fall
   behind and draw old sizes. Measured in two VMs (3-second drag, software
@@ -21,37 +49,79 @@
 
   The original has no backlog, so the fix removes smoothness and gives nothing
   back. A plain GTK app showed no difference.
-- **Next:** record a resize on the tablet with `WAYLAND_DEBUG=1`, in the app that
-  the user names. Ardia, the first app with this fault, is removed.
+- **Next:** install, then ask the user.
 
 ## Mouse input is late
 
-- **State:** better since the GPU limit was removed; not solved.
-- **Seen:** libinput reports `event processing lagging behind by 23–55 ms`. Still
-  in the log after the change (34 ms).
-- **Meaning:** the compositor's main thread was busy for that long. This is the
-  best lead for the resize problem.
+- **State:** the largest cost is fixed, not installed. The late reports are open.
+- **Seen:** libinput reports `event processing lagging behind by 23–106 ms`.
+- **Cause of the load:** at scale 2.25 the pointer image was made at scale 3 and made
+  smaller. The hardware cursor takes only an image in its exact size. So each move
+  allocated a 512×512 buffer and drew the screen again, with blur.
+- **Fix:** patch 0004 makes the image in its exact size.
+- **Measured** (moving pointer, empty desktop, 6 runs): 388 → 82 ms CPU time per second,
+  GPU 12.3 → below 1 Mcycles per second. Still pointer: 0.1 ms per second and 1 wake-up per
+  second, the same as before. With the shell, the installed build uses 484 ms per second.
+- **Not proven:** that this ends the late reports. In a test with app starts and a moving
+  pointer, the installed build had 0 reports in 5 runs, the new one 1 of 28 ms in 6.
+- **Not checked:** how the pointer looks. A screenshot does not show the hardware
+  cursor, so a person must look. A pointer image that an app draws itself still takes the
+  slow path.
+- **Next:** after the install, look at the pointer and count the reports in the log.
+
+## Chromium apps draw at 60 Hz
+
+- **State:** fixed, not installed. Applies to T3 Code; Helium uses the same engine but
+  was not measured.
+- **Cause:** Chromium learns the refresh rate only from the protocol `wp_presentation`.
+  `bunt-comp` did not have it.
+- **Fix:** patch 0006 adds it.
+- **Measured** (T3 Code, 6 runs each): a scroll of the settings page 62 → 109 frames per
+  second. A small spinner costs 332 → 239 ms CPU time per second. Idle is the same. The GPU
+  cost was not measured.
 
 ## Apps open slowly
 
-- **State:** installed on 2026-12-22 (`input-boost`). The user has not said yet if
-  it is fast enough.
+- **State:** `input-boost` is installed since 2026-12-22. A better version is ready, not
+  installed.
 - **Cause:** new work starts on the small cores at a low clock, and the governor
-  needs time to react. This kernel has no uclamp.
+  needs time to react. This kernel has no uclamp. The GPU has the same fault: it
+  looks at its load each 50 ms and goes up in steps, from 265 MHz.
 - **Fix:** [`speed/input-boost.c`](../../speed/input-boost.c) raises the minimum
-  clocks for 1.5 seconds after a key, a button or the start of a touch.
-- **Measured** (time to the first window, median of 6, interleaved runs):
+  clocks for 1.5 seconds after a key, a button or the start of a touch. The new version
+  also sets a GPU minimum of 800 MHz and 2.8 GHz on the big cores. A letter key gets
+  only the old CPU values, so typing costs no more than now.
+- **Measured** (time to the first window, median of 6 interleaved runs or more):
 
-  | App | Without | 2.2 GHz (installed) | 2.8 GHz |
+  | | No boost | Installed | New |
   |---|---|---|---|
-  | Files | 1497 ms | 894 ms | 817 ms |
-  | Text Editor | 1144 ms | 663 ms | 627 ms |
+  | Files (2026-12-22) | 1497 ms | 894 ms | |
+  | Files | | 937 ms | 792 ms |
+  | Text Editor | 421 ms | 367 ms | 326 ms |
+  | Text Editor, pointer moved before | | 377 ms | 340 ms |
+  | T3 Code settings, second visit, click to picture, user's desktop (8 runs) | | 244 ms | 140 ms |
+  | The same on an empty desktop | | 168 ms | 136 ms |
+  | Dropped frames there (of 60 per second) | | 6 | 3 |
 
-- **Cost:** 1.4 MB memory and no CPU time in 20 seconds idle. Its effect on the
-  battery was not measured.
+- **Cost:** 1.4 MB memory, no CPU time and no wake-ups in 20 s idle. The same GPU work costs
+  about 1.6 times the energy at 800 MHz (from the voltages, not measured).
+- **T3 Code settings page:** all of the time is CPU work in T3 Code itself. About 200 ms
+  is the page script, 100–190 ms the draw commands. No disk, no network. The
+  first visit after a start needs about 390 ms until its last change.
+- **Text Editor at full clocks, 350 ms:** 46 ms linking, 167 ms GTK start, 38 ms OpenGL
+  start, 81 ms first frame, 19 ms to the screen. One thread is busy all the time and waits for
+  nothing. The work is spread: Mesa 49 ms, kernel 26, GTK 23, linker 23, libc 20.
+- **The compositor adds nothing:** 357 ms on the installed build, 349 ms on the new one.
+- **Animations:** `bunt-comp` shows a new window at once. Omarchy moves it for 410 ms (from
+  87% of its size, fast at first) and fades it in for 173 ms. So there is no time to save.
+  An open animation could make it look smoother, but not faster.
+- **No gain:** a fixed core; Mesa 26.3.2 instead of the packaged version (365 and 362 ms);
+  the `cairo` renderer (323 ms, but slow later); GPU above 800 MHz.
+- **Slow by design:** the first start of an app after a Mesa update takes about 1290 ms,
+  because the shader cache is empty.
 - **Renderers, with the boost:** `gl` 862–871 ms, `cairo` 824–836 ms, `vulkan`
   1216–1478 ms (Files). `gl` is already the default.
 - **Tried:** an app that already runs opens a window in about 200 ms. Files ends
   itself after less than 40 seconds idle, so nothing was installed for this.
-- **Not measured:** the settings page of T3 Code, which the user named first.
-- **Next:** measure T3 Code settings, then find where the remaining 600–900 ms go.
+- **Not measured:** the first start of an app after a restart of the tablet.
+- **Next:** install the new version.

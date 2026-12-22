@@ -33,6 +33,7 @@ started since the install.
 | Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal | Copy `/var/lib/bunt-comp-patch/stock` over it, restart |
 | `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU clocks for 1.5 s after a key or touch | `systemctl disable --now input-boost`, delete both files |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
+| `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace`. Not installed | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change

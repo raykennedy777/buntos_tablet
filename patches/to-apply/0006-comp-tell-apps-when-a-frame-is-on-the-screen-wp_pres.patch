@@ -1,0 +1,283 @@
+From 6b370fe3ca61705df726c8bb41a12994212f7118 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:37:48 +1100
+Subject: [PATCH 6/6] comp: tell apps when a frame is on the screen
+ (wp_presentation)
+
+Chromium learns the refresh rate only from this protocol. Without it,
+Chromium and Electron apps draw at 60 Hz, also on a 120 Hz panel.
+
+Collect the feedback of the surfaces seen in a queued frame, and answer it
+at its page flip with the time and sequence number from the kernel.
+
+Lenovo TB375FC, Electron app, 6 runs: a scroll goes from 62 to 109 frames
+per second. A small CSS spinner costs 239 instead of 332 ms CPU time per
+second. An idle screen costs the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/state.rs           |  10 +++-
+ comp/src/udev.rs            | 109 +++++++++++++++++++++++++++++++-----
+ docs/dev/app-development.md |   1 +
+ 3 files changed, 104 insertions(+), 16 deletions(-)
+
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index a352f90..857a618 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -23,8 +23,8 @@ use smithay::{
+     backend::renderer::utils::{on_commit_buffer_handler, with_renderer_surface_state},
+     delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device,
+     delegate_ext_data_control, delegate_fractional_scale, delegate_keyboard_shortcuts_inhibit,
+-    delegate_output, delegate_seat, delegate_security_context, delegate_shm, delegate_viewporter,
+-    delegate_xdg_dialog, delegate_xdg_shell,
++    delegate_output, delegate_presentation, delegate_seat, delegate_security_context, delegate_shm,
++    delegate_viewporter, delegate_xdg_dialog, delegate_xdg_shell,
+     desktop::{
+         LayerSurface, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
+         PopupUngrabStrategy, Space, Window, WindowSurfaceType, find_popup_root_surface,
+@@ -56,7 +56,7 @@ use smithay::{
+             protocol::{wl_buffer, wl_output, wl_seat, wl_surface::WlSurface},
+         },
+     },
+-    utils::{Logical, Point, Rectangle, Serial, Size, Transform},
++    utils::{ClockSource, Logical, Monotonic, Point, Rectangle, Serial, Size, Transform},
+     wayland::{
+         buffer::BufferHandler,
+         compositor::{
+@@ -76,6 +76,7 @@ use smithay::{
+             KeyboardShortcutsInhibitor,
+         },
+         output::{OutputHandler, OutputManagerState},
++        presentation::PresentationState,
+         selection::{
+             SelectionHandler, SelectionTarget,
+             data_device::{
+@@ -296,6 +297,8 @@ impl BuntState {
+         // Firefox는 배율이 1이 아니면 viewporter 없이는 본문을 제 크기로 보이지 못한다
+         ViewporterState::new::<Self>(&dh);
+         FractionalScaleManagerState::new::<Self>(&dh);
++        // 프레임이 화면에 나간 시각과 주사율 (udev.rs). Chromium은 이것이 없으면 60Hz로 그린다
++        PresentationState::new::<Self>(&dh, Monotonic::ID as u32);
+         let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(&dh);
+ 
+         let prefs = Prefs::load();
+@@ -2767,6 +2770,7 @@ delegate_security_context!(BuntState);
+ delegate_output!(BuntState);
+ delegate_viewporter!(BuntState);
+ delegate_fractional_scale!(BuntState);
++delegate_presentation!(BuntState);
+ 
+ /// 표면에 버퍼가 붙어 화면에 보이는지
+ fn has_buffer(surface: &WlSurface) -> bool {
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 7ea7386..88e8627 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -27,7 +27,8 @@ use smithay::{
+             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
+         },
+         drm::{
+-            DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmNode, NodeType, Planes,
++            DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode,
++            NodeType, Planes,
+             compositor::{DrmCompositor, FrameError, FrameFlags, PrimaryPlaneElement},
+             exporter::{ExportFramebuffer, gbm::GbmFramebufferExporter},
+         },
+@@ -51,8 +52,10 @@ use smithay::{
+         LayerSurface, Window, layer_map_for_output,
+         space::space_render_elements,
+         utils::{
+-            send_frames_surface_tree, surface_primary_scanout_output,
+-            update_surface_primary_scanout_output, with_surfaces_surface_tree,
++            OutputPresentationFeedback, send_frames_surface_tree,
++            surface_presentation_feedback_flags_from_states, surface_primary_scanout_output,
++            take_presentation_feedback_surface_tree, update_surface_primary_scanout_output,
++            with_surfaces_surface_tree,
+         },
+     },
+     input::{
+@@ -73,12 +76,19 @@ use smithay::{
+         },
+         input::{ClickMethod, Device as InputDevice, DeviceCapability, Libinput, TapButtonMap},
+         rustix::fs::OFlags,
+-        wayland_protocols::xdg::shell::server::xdg_toplevel,
++        wayland_protocols::{
++            wp::presentation_time::server::wp_presentation_feedback,
++            xdg::shell::server::xdg_toplevel,
++        },
+         wayland_server::{Display, backend::GlobalId, protocol::wl_surface::WlSurface},
+     },
+-    utils::{DeviceFd, IsAlive, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
++    utils::{
++        Clock, DeviceFd, IsAlive, Logical, Monotonic, Physical, Point, Rectangle, Scale, Size,
++        Transform,
++    },
+     wayland::{
+         compositor::{SurfaceAttributes, SurfaceData, with_states},
++        presentation::Refresh,
+         shell::wlr_layer::Layer,
+     },
+ };
+@@ -433,6 +443,8 @@ struct OutputSurface {
+     wallpaper: MemoryRenderBuffer,
+     /// 페이지 플립을 기다리는 프레임이 있다
+     frame_pending: bool,
++    /// 그 프레임에 실린 표면들의 wp_presentation 알림. 페이지 플립 때 화면에 나간 시각을 알린다
++    presentation: Option<OutputPresentationFeedback>,
+     /// 마지막으로 프레임을 내보낸 때 (소프트웨어 렌더러의 60Hz 제한)
+     rendered_at: Option<Instant>,
+     /// 마지막으로 그려 본 때(바뀐 것이 없어 내보내지 않은 프레임 포함). 다시 그리기를 한 프레임 간격 넘게 띄운다
+@@ -632,11 +644,14 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+ 
+     event_loop
+         .handle()
+-        .insert_source(drm_notifier, move |event, _, state| match event {
+-            DrmEvent::VBlank(handle) => state.frame_finish(CrtcId {
+-                card: primary_id,
+-                handle,
+-            }),
++        .insert_source(drm_notifier, move |event, meta, state| match event {
++            DrmEvent::VBlank(handle) => state.frame_finish(
++                CrtcId {
++                    card: primary_id,
++                    handle,
++                },
++                meta.take(),
++            ),
+             DrmEvent::Error(err) => tracing::error!("DRM error: {err:?}"),
+         })
+         .map_err(|err| err.error)?;
+@@ -1078,6 +1093,7 @@ impl BuntState {
+                 description,
+                 wallpaper,
+                 frame_pending: false,
++                presentation: None,
+                 rendered_at: None,
+                 tried_at: None,
+                 idle_frames: 0,
+@@ -1189,8 +1205,10 @@ impl BuntState {
+         let exporter = GbmFramebufferExporter::new(gbm.clone(), None);
+         let token = self
+             .loop_handle
+-            .insert_source(notifier, move |event, _, state| match event {
+-                DrmEvent::VBlank(handle) => state.frame_finish(CrtcId { card, handle }),
++            .insert_source(notifier, move |event, meta, state| match event {
++                DrmEvent::VBlank(handle) => {
++                    state.frame_finish(CrtcId { card, handle }, meta.take());
++                }
+                 DrmEvent::Error(err) => tracing::error!("DRM error: {err:?}"),
+             })
+             .map_err(|err| err.error)?;
+@@ -2727,8 +2745,9 @@ impl BuntState {
+         }
+     }
+ 
+-    fn frame_finish(&mut self, crtc: CrtcId) {
++    fn frame_finish(&mut self, crtc: CrtcId, meta: Option<DrmEventMetadata>) {
+         self.frame_floor_frame(crtc);
++        let cpu_composited = self.backend.rendering.cpu_composited;
+         let Some(surface) = self.backend.outputs.get_mut(&crtc) else {
+             return;
+         };
+@@ -2736,6 +2755,29 @@ impl BuntState {
+             tracing::warn!("frame submission failed: {err:?}");
+         }
+         surface.frame_pending = false;
++        if let Some(mut presentation) = surface.presentation.take() {
++            // Chromium은 앱이 그리는 주사율을 이 알림에서만 배운다. 없으면 60Hz로 그린다
++            let refresh = Refresh::fixed(surface.frame_interval(cpu_composited));
++            let sequence = meta.map_or(0, |meta| u64::from(meta.sequence));
++            let vsync = wp_presentation_feedback::Kind::Vsync;
++            match meta.map(|meta| meta.time) {
++                Some(DrmEventTime::Monotonic(at)) => presentation.presented::<_, Monotonic>(
++                    at,
++                    refresh,
++                    sequence,
++                    vsync
++                        | wp_presentation_feedback::Kind::HwClock
++                        | wp_presentation_feedback::Kind::HwCompletion,
++                ),
++                // 커널이 단조 시계로 알리지 않았다
++                _ => presentation.presented::<_, Monotonic>(
++                    Clock::<Monotonic>::new().now(),
++                    refresh,
++                    sequence,
++                    vsync,
++                ),
++            }
++        }
+         // 소프트웨어 렌더러는 화면 주사율(QEMU 창은 Mac 화면을 따라 120~144Hz)과 상관없이 60Hz로
+         // 그린다. 프레임마다 CPU로 합성하므로 그보다 자주 그리면 CPU만 쓴다. 앱도 프레임 알림을
+         // 그만큼 받으므로 애니메이션을 60Hz로 그린다
+@@ -2980,6 +3022,41 @@ impl BuntState {
+         }
+     }
+ 
++    /// 이번 프레임에 보인 표면들이 바란 wp_presentation 알림을 모은다. 페이지 플립 때 보낸다
++    fn presentation_feedback(
++        &self,
++        output: &Output,
++        states: &RenderElementStates,
++    ) -> OutputPresentationFeedback {
++        let mut feedback = OutputPresentationFeedback::new(output);
++        let flags = |surface: &WlSurface, _: &SurfaceData| {
++            surface_presentation_feedback_flags_from_states(surface, states)
++        };
++        for window in self.space.elements() {
++            window.take_presentation_feedback(&mut feedback, surface_primary_scanout_output, flags);
++        }
++        for layer in layer_map_for_output(output).layers() {
++            layer.take_presentation_feedback(&mut feedback, surface_primary_scanout_output, flags);
++        }
++        if let CursorImageStatus::Surface(cursor_surface) = &self.cursor_status {
++            take_presentation_feedback_surface_tree(
++                cursor_surface,
++                &mut feedback,
++                surface_primary_scanout_output,
++                flags,
++            );
++        }
++        if let Some(icon) = &self.dnd_icon {
++            take_presentation_feedback_surface_tree(
++                &icon.surface,
++                &mut feedback,
++                surface_primary_scanout_output,
++                flags,
++            );
++        }
++        feedback
++    }
++
+     /// 셸의 배경화면(Background 레이어)이나 창이 버퍼를 올렸는지, 또는 화면이 잠겼는지
+     fn output_has_content(&self, output: &Output) -> bool {
+         let drawn = |surface: &WlSurface| {
+@@ -3408,6 +3485,12 @@ impl BuntState {
+         let idle_frames = surface.idle_frames;
+         if let Some(states) = &states {
+             self.note_visible_surfaces(&output, states);
++            if queued {
++                let presentation = self.presentation_feedback(&output, states);
++                if let Some(surface) = self.backend.outputs.get_mut(&crtc) {
++                    surface.presentation = Some(presentation);
++                }
++            }
+         }
+         // 잠긴 장면을 모든 화면에 낸 뒤에야 잠금 화면에 잠겼다고 알린다 (session_lock.rs)
+         self.lock_frame_done(&output, queued);
+diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
+index 2223161..9da8b27 100644
+--- a/docs/dev/app-development.md
++++ b/docs/dev/app-development.md
+@@ -45,6 +45,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는
+ | `xdg_wm_base`(xdg-shell), `xdg_wm_dialog_v1` | 창과 팝업, 모달 대화 상자 |
+ | `zwp_linux_dmabuf_v1`(5판) | GPU 버퍼를 복사 없이 넘긴다. 기본 피드백은 컴포지터가 그리는 GPU다 |
+ | `wp_viewporter`, `wp_fractional_scale_manager_v1` | 분수 배율. 배율은 화면의 물리 크기와 해상도로 정한다 |
++| `wp_presentation` | 프레임이 화면에 나간 시각과 화면 주사율. Chromium은 이것으로 60Hz보다 빠른 화면에 맞춘다 |
+ | `wp_cursor_shape_manager_v1` | 커서 모양을 이름으로 고른다 |
+ | `zwp_text_input_manager_v3` | 글 입력(한글 입력기, 화면 키보드) |
+ | `zwp_keyboard_shortcuts_inhibit_manager_v1` | 단축키를 막고 키를 그대로 받는다(5.4절) |
+-- 
+2.53.0
+
