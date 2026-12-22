@@ -13,7 +13,6 @@
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/seq_file.h>
-#include <linux/suspend.h>
 #include <linux/timekeeping.h>
 
 #define LPM_CONTROL	0xc2000507
@@ -134,7 +133,8 @@ static const struct file_operations get_fops = {
 
 /*
  * The driver callback below comes before the power domains go off. So look again when the
- * last CPU goes to sleep. Syscore operations do not run in s2idle.
+ * last CPU goes to sleep. Syscore operations do not run in s2idle. SYSTEM_SUSPEND is set
+ * only while the timekeeping is stopped, so the idle CPUs during the wake-up do not count.
  */
 static struct cpumask cpus_in;
 static int cpu_event(struct notifier_block *nb, unsigned long event, void *unused)
@@ -144,7 +144,7 @@ static int cpu_event(struct notifier_block *nb, unsigned long event, void *unuse
 		return NOTIFY_OK;
 	}
 	cpumask_set_cpu(smp_processor_id(), &cpus_in);
-	if (pm_suspend_target_state != PM_SUSPEND_ON && cpumask_equal(&cpus_in, cpu_online_mask))
+	if (system_state == SYSTEM_SUSPEND && cpumask_equal(&cpus_in, cpu_online_mask))
 		take(&last);
 	return NOTIFY_OK;
 }

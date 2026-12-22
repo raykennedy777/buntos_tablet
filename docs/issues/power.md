@@ -61,8 +61,8 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
 1. **Baseline.** Done, 162 mA. For each later sleep, read `/var/lib/sleep-log/log`, the
    newest `state-*` file and the journal. Check that Wi-Fi, the fingerprint reader and the
    screen came back.
-2. **`clkoff.ko`** (was `plloff`): done awake on 2026-12-23, see step 5. Not measured in a
-   sleep yet.
+2. **`clkoff.ko`** (was `plloff`): done awake on 2026-12-23, see step 5. No gain
+   in a sleep.
 3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state. Loaded on
    2026-12-23 at 06:57, before step 2. At 06:59:21 one sleep of 20 ms, ended by the
    power key: each CPU entered one time, no refusal, normal return, counters still 0. Too
@@ -120,8 +120,9 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
    - **So VCORE stays on until the display domains, `ADSP_TOP` and group 2 are off.** One
      change alone will probably save little.
    - **The reading came too early:** the recorder looked before the power domains go off.
-     The new `spmlog` looks again when the last CPU goes to sleep (`[last]`). Loaded and
-     installed since 08:17, not used in a sleep yet.
+     The new `spmlog` looks again when the last CPU goes to sleep (`[last]`).
+     In its first sleep (08:22) the idle CPUs of the wake-up overwrote that reading, so it is
+     not valid. Corrected, loaded and installed at 08:29. Not used in a sleep yet.
    - **Second opinion by Gemini Neon, 2026-12-23:** it found the power domains and
      `ADSP_TOP`. Its proposal to use syscore operations is wrong: s2idle does not call them.
    - **`clkoff`, awake, 2026-12-23 08:17:** all groups off (`mask` 16, 32, 64, 128, 256, 1,
@@ -134,8 +135,13 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      17 USB. These four are left. The PWM group has no bit.
    - **Trap:** `clk_summary` always shows `Y` for a PLL, also when it is off. `clkoff.ko
      mask=0` shows the real state: `msdcpll`, `adsppll`, `apll1` and `apll2` are off.
-   - **Next:** a sleep with stage 3, the radios off and these clocks off, in this boot. A
-     restart switches the clocks on again.
+   - **Sleep with stage 3, radios off and these clocks off, 08:22:24 to 08:28:22: 358 s,
+     14 mAh, 140 mA (130 to 150, because the gauge counts whole mAh).** No gain against 134
+     mA. `suspend ap` rose by 11734504 ticks, all of the sleep. 26 MHz and VCORE stay 0. The
+     requesters did not change. Before the sleep, bits 4 to 6 were left of the peripherals.
+     Wi-Fi, Bluetooth and the fingerprint service came back.
+   - **So the display domains and `ADSP_TOP` are next, and both need a new kernel.** A test
+     with modules on this kernel has nothing more to give at low risk.
    - **Not tried:** `tvdpll` and `imgpll` have no user, but go through the hardware voter,
      which got stuck with `univpll` (patch 0187). Ask the user first.
    - **After that, with a kernel from the Mac:** the two ADSP domains in the device tree, and
