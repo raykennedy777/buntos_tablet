@@ -10,6 +10,22 @@
 
 **Reported observations.** [Issue 56](https://github.com/blackmallangcow/buntos-TB375FC/issues/56), [maintainer's test](https://github.com/blackmallangcow/buntos-TB375FC/issues/56#issuecomment-7708597529), [contributor's later test](https://github.com/blackmallangcow/buntos-TB375FC/issues/56#issuecomment-7808717305). Battery-only estimates differ by build and method. The last report gives 132 mA over 5.7 hours, 123 mA with wireless drivers removed and 119 mA with SYSTEM_VCORE as well. It reports zero 26M-off events with MMUP PLL votes cleared. The 10–20 mA reference is another tablet on the same SoC. The reset attribution and firmware fallback are field reports. There is no independent trace here of EL3, SSPM or an internal sequencer. No new hardware measurements were made.
 
+### Check on 2026-12-22
+
+Checked against the stock LPM sources, the stock device tree and the BuntOS kernel source,
+and found correct: the SUSPEND_SRC wrapper and its IDs, state 0x020180ff, the SPM_DBG
+numbers, the SODI5 bracket with its 1.5 ms pauses, the SPM interrupt setup, the UNIVPLL
+voter sequence, and the missing wait for a vote on muxes and on the PWM and SPI gates.
+The rest was not checked again.
+
+Addition: the stock list of interrupts that stay on matters for edge interrupts, and only
+the keypad is one of those with a wake source. The power key and the clock arrive through
+the PMIC and EINT, which is a wake source of SPM. So a wake from the deep state is
+plausible (**inference**, not tested).
+
+`sleep/stocksleep` is step 5 of section 5 as a module. Test order:
+[`docs/issues/power.md`](../issues/power.md#test-plan-for-sleep).
+
 ### Evidence key
 
 All paths are relative to `~/buntos-build` on the tablet. F denotes a code, DT, binary or supplied-file fact. I denotes an inference or proposed test. Patch numbers identify unique filenames in repo/kernel/tb375fc/patches/. Stock source establishes the implemented path subject to config and binding, not a runtime trace.

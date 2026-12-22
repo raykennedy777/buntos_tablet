@@ -11,6 +11,13 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
     first 330 mAh after a full charge.
 - `spmlog/` is a module that only reads: power controller registers, hardware voter
   and firmware counters, in `/sys/kernel/debug/spmlog/`.
+- `stocksleep/` is a test module: system sleep in the way of the stock kernel, in 3 stages.
+  See the comment at the top of the source. It has no unload; a restart removes it.
+- `plloff/` is a test module: it switches off PLLs that no driver uses. `insmod` then says
+  "No such device", which is correct: nothing stays loaded. The result is in `dmesg`.
 
-Install: `sleep/build.sh`, then copy `sleep-log` to `/usr/lib/systemd/system-sleep/`
-and `spmlog.ko` to `/var/lib/sleep-log/<kernel version>/`.
+The two test modules change the running system. Ask the user before you load one, and
+follow the test plan in `docs/issues/power.md`.
+
+Install the recorder: `sleep/build.sh`, then copy `sleep-log` to
+`/usr/lib/systemd/system-sleep/` and `~/buntos-build/out/spmlog/spmlog.ko` to `/var/lib/sleep-log/<kernel version>/`.

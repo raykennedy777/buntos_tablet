@@ -1,0 +1,172 @@
+From 688175a2b9c0432897921295f7f5cf699fc91a15 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 00:14:22 +1100
+Subject: [PATCH] kernel: wait for every voter vote on MT6897 to show before
+ done
+
+The clock driver took a stale done bit as the answer to a new vote for the
+muxes and three peripheral gates. The stock kernel waits for the vote to
+show first. univpll, which the voter does not release (0187), feeds the
+backlight and I2C muxes. The patch compiles; no tablet has run it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...every-voter-vote-to-show-before-done.patch | 134 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 136 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0277-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
+
+diff --git a/kernel/tb375fc/patches/0277-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch b/kernel/tb375fc/patches/0277-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
+new file mode 100644
+index 0000000..a56db07
+--- /dev/null
++++ b/kernel/tb375fc/patches/0277-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
+@@ -0,0 +1,134 @@
++From: buntOS contributors
++Subject: [PATCH] clk: mediatek: mt6897: wait for every voter vote to show before done
++
++Right after a vote the done bit may still read as set from the request
++before it. 0101 made the display and codec gates wait for the vote to
++show in the vote register first, as the MediaTek driver does. The three
++pericfg_ao gates and the muxes without a FENC still look at done only.
++Their disable can then return while the voter is still at work, and the
++clock core goes on to drop the parent, up to univpll.
++
++Give them the same order, and say when the voter does not finish. The
++muxes ignored that before.
++
++This may be why the voter does not release univpll (0187). The disp_pwm
++and i2c muxes and the backlight PWM gate all run from it, and i2c is the
++last to go in a system sleep. Not proven, so 0187 stays. MT8196 keeps its
++own ops and does not change.
++
++---
++--- a/drivers/clk/mediatek/clk-gate.c
+++++ b/drivers/clk/mediatek/clk-gate.c
++@@ -200,6 +200,7 @@
++ {
++ 	if (ops == &mtk_clk_gate_hwv_ops_setclr ||
++ 	    ops == &mtk_clk_gate_hwv_ops_setclr_inv ||
+++	    ops == &mtk_clk_gate_hwv_ops_setclr_vote ||
++ 	    ops == &mtk_clk_gate_hwv_ops_setclr_no_status)
++ 		return true;
++ 
++@@ -234,6 +235,14 @@
++ };
++ EXPORT_SYMBOL_GPL(mtk_clk_gate_hwv_ops_setclr_inv);
++ 
+++/* For a block that always answers, with the voter order of the MediaTek driver */
+++const struct clk_ops mtk_clk_gate_hwv_ops_setclr_vote = {
+++	.is_enabled	= mtk_cg_bit_is_cleared,
+++	.enable		= mtk_cg_hwv_vote_enable,
+++	.disable	= mtk_cg_hwv_vote_disable,
+++};
+++EXPORT_SYMBOL_GPL(mtk_clk_gate_hwv_ops_setclr_vote);
+++
++ /*
++  * For gates in a block that only answers while its power domain is on, where
++  * runtime PM is no option: the power domain needs the gate to come up, or
++--- a/drivers/clk/mediatek/clk-gate.h
+++++ b/drivers/clk/mediatek/clk-gate.h
++@@ -21,6 +21,7 @@
++ extern const struct clk_ops mtk_clk_gate_ops_no_setclr_inv;
++ extern const struct clk_ops mtk_clk_gate_hwv_ops_setclr;
++ extern const struct clk_ops mtk_clk_gate_hwv_ops_setclr_inv;
+++extern const struct clk_ops mtk_clk_gate_hwv_ops_setclr_vote;
++ extern const struct clk_ops mtk_clk_gate_ops_setclr_no_status;
++ extern const struct clk_ops mtk_clk_gate_ops_setclr_inv_no_status;
++ extern const struct clk_ops mtk_clk_gate_hwv_ops_setclr_no_status;
++--- a/drivers/clk/mediatek/clk-mt6897-peri_ao.c
+++++ b/drivers/clk/mediatek/clk-mt6897-peri_ao.c
++@@ -55,7 +55,7 @@
++ 		.regs = &peri_ao0_cg_regs,			\
++ 		.hwv_regs = &peri_ao0_hwv_regs,			\
++ 		.shift = _shift,				\
++-		.ops = &mtk_clk_gate_hwv_ops_setclr,		\
+++		.ops = &mtk_clk_gate_hwv_ops_setclr_vote,	\
++ 	}
++ 
++ #define GATE_PERI_AO1(_id, _name, _parent, _shift) {	\
++--- a/drivers/clk/mediatek/clk-mux.c
+++++ b/drivers/clk/mediatek/clk-mux.c
++@@ -153,6 +153,36 @@
++ }
++ 
++ /*
+++ * Right after a vote, done may still read as set from the request before it.
+++ * So wait for the vote to show in the vote register first, as the MediaTek
+++ * driver does.
+++ */
+++static int mtk_clk_mux_hwv_vote_wait(struct mtk_clk_mux *mux, bool enable)
+++{
+++	const struct mtk_mux *data = mux->data;
+++	u32 bit = BIT(data->gate_shift);
+++	u32 val;
+++	int ret;
+++
+++	regmap_write(mux->regmap_hwv,
+++		     enable ? data->hwv_set_ofs : data->hwv_clr_ofs, bit);
+++
+++	ret = regmap_read_poll_timeout_atomic(mux->regmap_hwv, data->hwv_set_ofs,
+++					      val, !!(val & bit) == enable, 1,
+++					      MTK_WAIT_HWV_DONE_US);
+++	if (!ret)
+++		ret = regmap_read_poll_timeout_atomic(mux->regmap_hwv,
+++						      data->hwv_sta_ofs, val,
+++						      val & bit, 1,
+++						      MTK_WAIT_HWV_DONE_US);
+++	if (ret)
+++		pr_warn_ratelimited("%s: hardware voter did not finish the vote: %d\n",
+++				    clk_hw_get_name(&mux->hw), ret);
+++
+++	return ret;
+++}
+++
+++/*
++  * Without a FENC, the clock is running once the voter has opened the gate
++  * in the mux register itself.
++  */
++@@ -162,7 +192,7 @@
++ 	u32 val;
++ 	int ret;
++ 
++-	ret = mtk_clk_mux_hwv_vote(hw);
+++	ret = mtk_clk_mux_hwv_vote_wait(mux, true);
++ 	if (ret)
++ 		return ret;
++ 
++@@ -173,6 +203,11 @@
++ 
++ static void mtk_clk_mux_hwv_disable(struct clk_hw *hw)
++ {
+++	mtk_clk_mux_hwv_vote_wait(to_mtk_clk_mux(hw), false);
+++}
+++
+++static void mtk_clk_mux_hwv_fenc_disable(struct clk_hw *hw)
+++{
++ 	struct mtk_clk_mux *mux = to_mtk_clk_mux(hw);
++ 	u32 val;
++ 
++@@ -291,7 +326,7 @@
++ 
++ const struct clk_ops mtk_mux_gate_hwv_fenc_clr_set_upd_ops = {
++ 	.enable = mtk_clk_mux_hwv_fenc_enable,
++-	.disable = mtk_clk_mux_hwv_disable,
+++	.disable = mtk_clk_mux_hwv_fenc_disable,
++ 	.is_enabled = mtk_clk_mux_fenc_is_enabled,
++ 	.get_parent = mtk_clk_mux_get_parent,
++ 	.set_parent = mtk_clk_mux_set_parent_setclr_lock,
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 536d66d..9b328f7 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -378,3 +378,5 @@
+ 0275-wifi-mt76-mt7921-send-the-RX-filter-again-after-a-SoC-restart.patch
+ # 0276: SCP 센서 허브의 빛 센서(IIO tb375fc-als). 화면 밝기 자동 조절이 쓴다
+ 0276-iio-light-add-the-Lenovo-TB375FC-SCP-sensor-hub-ambient-light.patch
++# 0277: wait for the vote to show before the done bit, also for the PWM/SPI gates and the muxes (sleep power, issue 56)
++0277-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
+-- 
+2.53.0
+
