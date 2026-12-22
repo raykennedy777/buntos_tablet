@@ -34,8 +34,8 @@ started since the install.
 | Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal; since 2026-12-23 also the speed patches 0004 to 0006 | Only the speed patches: `sudo speed/install.sh undo-comp`. All: copy `/var/lib/bunt-comp-patch/stock` over it. Then log out |
 | `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU and GPU clocks for 1.5 s after a key or touch, and while a button or finger is down | Old version: `sudo speed/install.sh undo-boost`. None: `systemctl disable --now input-boost`, delete both files and `/var/lib/input-boost-old` |
 | `~/.config/gtk-4.0/gtk.css` (one line: the app drawer only fades) and `~/.config/systemd/user/files-ready.*` (loads Files once, 8 s after a login), since 2026-12-23 | `speed/install-user.sh undo`, then log out |
-| Corrected `gf_tee.ko` in `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-2`: no false wake-up event (2026-12-23 06:57). Active after the next restart | Copy `~/buntos-build/fp/gf/gf_tee.ko` over it, restart |
-| Test module `stocksleep`, stage 1, loaded by hand on 2026-12-23 06:57 | Restart |
+| Corrected `gf_tee.ko` in `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-2`: no false wake-up event (2026-12-23 06:57). Active since the restart at 07:32 | Copy `~/buntos-build/fp/gf/gf_tee.ko` over it, restart |
+| Test module `stocksleep`, loaded by hand on 2026-12-23 07:33 with stages up to 3, set to 2 | Restart |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |

@@ -74,9 +74,11 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      sleep either. No call was refused. The votes are the same as in the baseline.
    - Screen, fingerprint reader (1 s) and Wi-Fi (7 s) came back.
    - To prove the gain, sleep again with stage 0 and stage 1 in the same boot.
-4. **`stage=2`** (after a restart; load with `stage=3`, then set the parameter to 2): also the interrupt of the power controller.
-5. **`stage=3`** (same boot, set the parameter to 3): also the state `0x020180ff`. Highest risk of a
-   freeze.
+4. **`stage=2`** (after a restart; load with `stage=3`, then set the parameter to 2):
+   also the interrupt of the power controller. Loaded on 2026-12-23 at 07:33; the
+   firmware accepted the interrupt (GIC 352). No sleep with it yet.
+5. **`stage=3`** (same boot, set the parameter to 3): also the state `0x020180ff`.
+   Highest risk of a freeze.
 6. **Kernel with patch 0277**, 0187 still in. Then a second kernel without 0187. The
    previous kernel stays in the recovery menu.
 
@@ -93,7 +95,7 @@ start: polkit did not permit it.
 ## The first five attempts to sleep fail
 
 - **State:** cause found on 2026-12-23. The fix is in `fingerprint/kernel/gf` and
-  compiles. Installed on 2026-12-23 at 06:57; it is active after the next restart.
+  compiles. Installed on 2026-12-23 at 06:57; it is active since the restart at 07:32.
 - **Seen:** after the power key, five attempts ended with "Device or resource busy". The
   sixth one slept, 5 s later.
 - **Cause:** the sleep hook tells the fingerprint service to turn the sensor off. For
