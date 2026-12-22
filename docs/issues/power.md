@@ -64,7 +64,9 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
 2. **`plloff.ko mask=1`**, then `mask=14`. No sleep is needed to see if a device fails.
    Play a sound after `mask=14`.
 3. **`stocksleep.ko stage=1`:** the call on each CPU, same idle state. Loaded on
-   2026-12-23 at 06:57, before step 2. No sleep with it yet.
+   2026-12-23 at 06:57, before step 2. At 06:59:21 one sleep of 20 ms, ended by the
+   power key: each CPU entered one time, no refusal, normal return, counters still 0. Too
+   short for a result. T3 Code had blocked the sleep for the first minute.
 4. **`stage=2`** (after a restart): also the interrupt of the power controller.
 5. **`stage=3`** (after a restart): also the state `0x020180ff`. Highest risk of a
    freeze.
@@ -101,8 +103,9 @@ start: polkit did not permit it.
 
 ## The tablet stays awake with the screen off
 
-- **State:** installed on 2026-12-22 (`patches/to-apply/0001-*`). The retry itself
-  was not seen on the tablet yet.
+- **State:** solved. Installed on 2026-12-22 (`patches/to-apply/0001-*`). Seen on
+  2026-12-23: T3 Code blocked the sleep at 06:58:15, the screen went off, and the retry
+  at 06:59:16 put the tablet to sleep.
 - **Cause:** the compositor asked for sleep one time. If a program blocked sleep at
   that moment, it did not ask again. Upstream saw 8.8 hours awake at 285 mA.
 - **Fix:** it asks again each 60 seconds. A refused press of the power key turns
