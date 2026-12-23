@@ -170,9 +170,16 @@ cd ~/compsrc && git fetch && git checkout -B tablet origin/tablet               
    and keeps the running kernel as the previous kernel.
 5. Check with `buntos-bootimg status`, then restart.
 
-**Trap:** step 3 links the kernel again. With BTF on, the modules of step 2 then do not load, and the tablet stops in the
-recovery menu. Do not install a package until `btrfs` from the package loads on the final `Image`
-(`docs/issues/kernel.md`, "Kernels 3 and 4 load no modules").
+**Test the package before step 4** (about 00:00:30). It starts the final image in QEMU with a root on btrfs, and loads the
+modules. Copy `out/System.map` after each `build-test.sh`, because the next one replaces it:
+
+```bash
+scripts/kernel-test/package.sh <package>.deb dev <System.map of dev> ~/buntos-build/modules-<n>
+scripts/kernel-test/package.sh <package>.deb release <System.map of release> ~/buntos-build/modules-<n>
+```
+
+Install only after two `PASS` lines. Kernel `-4` was installed without this test, loaded no modules, and stopped in the
+recovery menu (`docs/issues/kernel.md`).
 
 **Go back:** in the recovery menu, select the previous kernel. If the tablet
 cannot reach that menu, start fastboot and run
@@ -228,12 +235,13 @@ simulated upgrade.
 |---|---|
 | Whole system | Start `final.raw` in QEMU with `~/buntos-build/lenovo-tb375fc/buntos.vmlinuz` and `buntos.initrd`, KVM on. Four services fail there, because the tablet's hardware is missing. |
 | Scheduler fix | `scripts/kernel-test/`: makes and removes groups under load, then counts dangling pointers. Run it after `build.sh` and before the start-up image step, or set `OUT=` to a kernel build folder. |
+| Start of the finished kernel package | `scripts/kernel-test/package.sh`, see section 5. |
 | Window resize | `scripts/resize-test/`: drags a window corner in two VMs, old and new. |
 
 ## 7. Traps
 
 - **`Image` changes after the start-up image step.** `build-test.sh` puts the
-  tablet's device tree into it, and QEMU cannot start it. Copy it first.
+  tablet's device tree into it, and QEMU cannot start it. Copy it first, or use `scripts/kernel-test/package.sh`.
 - **A restored source file is not compiled again if its date is old.** After you
   swap a kernel file for a test, `touch` it, and check the result in `vmlinux`.
 - **Mounts in a chroot can hide the VM's own `/run`.** Use `unshare -m` first.

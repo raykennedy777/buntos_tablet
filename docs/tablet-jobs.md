@@ -20,10 +20,11 @@ and the matching `docs/issues/*.md` file after each change.
 - [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
   `CONNMARK`) and Job 15 (dock). Built as `-4` on 2026-12-23, with the restart fix. The package is in
-  `~/buntos-build/debs/` on the tablet. Installed on 2026-12-23 at 20:57. Open: the first start.
-  - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. They are in `~/buntos-build/modules-4/`.
+  `~/buntos-build/debs/` on the tablet. `-5` installed on 2026-12-23 at 21:39. Open: the first start.
+  - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. They are in `~/buntos-build/modules-5/`.
     Do not use the ones in `out-3/` (`docs/issues/power.md`).
-- [ ] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). Build the next one with the BTF fix and new modules.
+- [ ] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). `-5` is installed instead, not started yet: package in `~/buntos-build/debs/`, modules in
+  `~/buntos-build/modules-5/`. It passes the start test in QEMU.
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
@@ -60,7 +61,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [x] Cause found (2026-12-23): Linux switches off VCC of the storage. Workaround installed.
 - [x] (2026-12-23) Build a kernel with the fix (`patches/0027`): `-4`.
-- [ ] `-4` is installed. The first restart still runs on `-2`, so it needs the workaround. From `-4`: `sudo touch /run/normal-restart` and restart, two or three
+- [ ] `-5` is installed. The first restart still runs on `-2`, so it needs the workaround. From `-5`:
+  `sudo touch /run/normal-restart` and restart, two or three
   times, once with the USB-C dock in. If each one comes back by itself, remove `scripts/restart-fix`.
 
 ---

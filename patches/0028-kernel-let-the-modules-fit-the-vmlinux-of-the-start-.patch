@@ -1,0 +1,83 @@
+From a52bca42c869b46ecbbfd188eb49a9363f359ada Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 21:11:51 +1100
+Subject: [PATCH 28/28] kernel: let the modules fit the vmlinux of the start-up
+ image
+
+Kernel 7.2.12-tb375fc-4 did not start on the tablet: it refused btrfs, and
+so had no root. build-test.sh adds code to setup.c and links vmlinux again
+after the modules are built, so the type numbers in their BTF were wrong.
+With patch 0283 each module carries the types it uses, and the kernel finds
+them by name. CONFIG_MODULE_ALLOW_BTF_MISMATCH is the safety net: a mismatch
+then costs the type data, not the module.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/config/tb375fc.config          |  3 ++
+ ...let-each-module-carry-its-base-types.patch | 30 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 ++
+ 3 files changed, 35 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
+
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index 0bfaccb..7a6266f 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -247,4 +247,7 @@ CONFIG_ZRAM_BACKEND_ZSTD=y
+ # defconfig asks for the reduced form. pahole (package dwarves) must be on the build machine
+ # CONFIG_DEBUG_INFO_REDUCED is not set
+ CONFIG_DEBUG_INFO_BTF=y
++# If the type data of a module does not fit this vmlinux, load the module without it. Without this the kernel refuses the
++# module, and with btrfs refused the tablet has no root
++CONFIG_MODULE_ALLOW_BTF_MISMATCH=y
+ CONFIG_SCHED_CLASS_EXT=y
+diff --git a/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch b/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
+new file mode 100644
+index 0000000..9b0c34f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
+@@ -0,0 +1,30 @@
++From: buntOS contributors
++Subject: [PATCH] kbuild, btf: let each module carry its base types
++
++The BTF of a module in the tree refers to the types of vmlinux by number.
++The numbers fit only the vmlinux of the module build. Our start-up image is
++another one: test-kernel/builtin-dtb.py adds code to setup.c after the
++modules are built, and that adds types. The kernel then refused every module
++with BTF, on a Lenovo TB375FC:
++
++  BPF: [153405] ENUM (anon)
++  BPF: Invalid name
++  failed to validate module [zstd_compress] BTF: -22
++
++Modules from outside the tree have an answer to this: .BTF.base, a small copy
++of the vmlinux types that the module uses. The kernel finds them by name when
++it loads the module. Make it for the modules in the tree too. For vmlinux
++itself the flag has no effect, as it has no base.
++---
++--- a/scripts/Makefile.btf
+++++ b/scripts/Makefile.btf
++@@ -29,7 +29,8 @@ export PAHOLE_FLAGS := $(pahole-flags-y)
++ 
++ resolve-btfids-flags-y :=
++ resolve-btfids-flags-$(CONFIG_WERROR) += --fatal_warnings
++-resolve-btfids-flags-$(if $(KBUILD_EXTMOD),y) += --distill_base
+++# For modules in the tree too: they must also fit a vmlinux that is linked again with more code
+++resolve-btfids-flags-y += --distill_base
++ resolve-btfids-flags-$(if $(KBUILD_VERBOSE),y) += --verbose
++ 
++ export RESOLVE_BTFIDS_FLAGS := $(resolve-btfids-flags-y)
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 03c382b..dd857f7 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -390,3 +390,5 @@
+ 0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
+ # 0282: keep the UFS supply on over a restart. Without it the tablet stays at a black screen
+ 0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
++# 0283: the start-up image adds code to vmlinux after the modules are built. Without its own base types each module is refused
++0283-kbuild-btf-let-each-module-carry-its-base-types.patch
+-- 
+2.54.0 (Apple Git-157)
+
