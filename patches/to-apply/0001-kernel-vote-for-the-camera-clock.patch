@@ -1,0 +1,93 @@
+From 70d8743bc113d343a0f5bed92fed5a5dcdf7b455 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 22:07:51 +1100
+Subject: [PATCH] kernel: vote for the camera clock
+
+The camera clock has its gate behind the hardware voter, and nobody voted
+for it. The firmware of the video coprocessor closes the gate when a video
+starts. A camera start during a video then crashed the tablet (SError in
+scpsys_power_on).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...tek-mt6897-vote-for-the-camera-clock.patch | 56 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 58 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
+
+diff --git a/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch b/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
+new file mode 100644
+index 0000000..b28875f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
+@@ -0,0 +1,56 @@
++From: buntOS contributors
++Subject: [PATCH] clk: mediatek: mt6897: vote for the camera clock
++
++The gate of the "cam" mux is behind the hardware voter, and the VCP
++firmware votes too. The MediaTek driver votes for it as the kernel (CG 26,
++MUX_IPI in clk-mt6897.c). Here the mux had no gate at all.
++
++When a video starts, the decoder driver has the firmware set up its clock
++scaling. The firmware then closes every gate that nobody votes for. Read
++on a Lenovo TB375FC while a video started, with the camera off:
++
++  CLK_CFG_21 0x00878109 -> 0x00878189 (bit 7: gate closed)
++
++It stays closed until the VCP starts again. So a camera that starts while
++a video plays writes to CAM_MAIN without a clock:
++
++  SError Interrupt on CPU5, code 0x00000000be000011 -- SError
++   scpsys_power_on
++   camsv_runtime_resume [mt6897_camsv]
++
++A camera that starts after the video works, because it is then the first
++user of the VCP and starts it again.
++
++Give the mux its gate and its vote. The CAM_VCORE domain already takes
++this clock before it switches its power on.
++
++---
++--- a/drivers/clk/mediatek/clk-mt6897-topckgen.c
+++++ b/drivers/clk/mediatek/clk-mt6897-topckgen.c
++@@ -194,6 +194,9 @@
++ #define HWV_CG_22_SET	0x00b0
++ #define HWV_CG_22_CLR	0x00b4
++ #define HWV_CG_22_DONE	0x1c58
+++#define HWV_CG_26_SET	0x00d0
+++#define HWV_CG_26_CLR	0x00d4
+++#define HWV_CG_26_DONE	0x1c68
++ 
++ static DEFINE_SPINLOCK(mt6897_top_clk_lock);
++ 
++@@ -1170,11 +1173,11 @@
++ 		CLK_CFG_20_CLR, 16, 1,
++ 		CLK_CFG_UPDATE2, TOP_MUX_DBGAO_26M_SHIFT),
++ 	/* CLK_CFG_21 */
++-	/* Gated by the VCP through IPI, so only the parent is handled here */
++-	MUX_CLR_SET_UPD(CLK_TOP_CAM, "cam",
++-		cam_parents, CLK_CFG_21, CLK_CFG_21_SET,
++-		CLK_CFG_21_CLR, 0, 4,
++-		CLK_CFG_UPDATE2, TOP_MUX_CAM_SHIFT),
+++	/* The VCP firmware closes this gate when a video starts, unless we vote for it */
+++	MUX_GATE_HWV_CLR_SET_UPD(CLK_TOP_CAM, "cam", cam_parents,
+++		CLK_CFG_21, CLK_CFG_21_SET, CLK_CFG_21_CLR,
+++		HWV_CG_26_DONE, HWV_CG_26_SET, HWV_CG_26_CLR,
+++		0, 4, 7, CLK_CFG_UPDATE2, TOP_MUX_CAM_SHIFT),
++ 	MUX_GATE_CLR_SET_UPD(CLK_TOP_CAMTM, "camtm",
++ 		camtm_parents, CLK_CFG_21, CLK_CFG_21_SET,
++ 		CLK_CFG_21_CLR, 8, 3,
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index dd857f7..27f574b 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -392,3 +392,5 @@
+ 0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
+ # 0283: the start-up image adds code to vmlinux after the modules are built. Without its own base types each module is refused
+ 0283-kbuild-btf-let-each-module-carry-its-base-types.patch
++# 0284: the VCP firmware closes the camera clock when a video starts. A camera start during a video then stops the kernel (SError)
++0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
+-- 
+2.53.0
+

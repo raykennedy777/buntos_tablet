@@ -23,33 +23,39 @@
 - **Still affected:** `7.2.12-tb375fc`, the kernel of the root image. The tablet
   does not start it, but the test VMs do.
 
-## Crash when the camera starts after a video
+## Crash when the camera starts during a video
 
-- **State:** repeated on purpose two times on 2026-12-23 with kernel `-5`. Not fixed. First seen at 20:37 with kernel `-2`.
-- **Trigger: the camera and a video start in the same moment.** The same trace each time:
+- **State:** cause measured on 2026-12-23, fix written, not tested: `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`
+  (kernel patch 0284). It needs a new kernel. First seen at 20:37 with kernel `-2`, repeated two times with `-5`.
+- **Seen:** the tablet restarts by itself. Kernel panic `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume`
+  ← `camsv_start_streaming`, in the process `CameraManager`. At 20:37 that was the face service (root), with Firefox active.
+- **Cause:** when a video starts, the decoder driver lets the coprocessor firmware (VCP) set up its clock scaling. The
+  firmware then closes the gate of the camera clock (`CLK_CFG_21` bit 7), because nobody votes for it. The next write to the
+  camera hardware has no clock. The stock driver votes (`HW_CCF_CG_26`, `MUX_IPI` in `clk-mt6897.c`). BuntOS gave this clock no gate.
+- **Measured without a crash** (`watch.py`, 115000 readings per second):
+
+  | Event | Gate of the camera clock |
+  |---|---|
+  | After the start of the tablet | Open |
+  | A video starts, camera off | Closes, and stays closed after the video |
+  | Camera starts after the video: it starts the VCP again | Opens |
+
+- **Tests with the camera:**
 
   | Test | Result |
   |---|---|
-  | Video 2 s, ends, pause of 0 to 6 s, camera: 12 rounds | No crash |
-  | Camera and video start together, VCP not held | Crash in the first round |
+  | Video ends, pause of 0 to 6 s, camera: 12 rounds | No crash |
+  | Camera and video start together | Crash in the first round |
   | The same, VCP held on, no video before in that boot | Crash in the first round |
 
-- **So the VCP hold is not a fix,** and "the VCP was stopped after a video" is not the full cause here.
-- **Seen:** the tablet restarted by itself. The log shows a kernel panic 529 s after the start:
-  `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume` ← `camsv_start_streaming`,
-  in the process `CameraManager` (libcamera).
-- **Cause (upstream knows the fault):** `source/docs/tb375fc/camera.md`, section 5.3. After the video decoder
-  has started the clock scaling part (MMDVFS) of the coprocessor firmware (VCP), a write into the camera power domain fails while
-  the VCP is stopped. The camera drivers therefore start the VCP first (patches 0249 and 0253). That was not
-  sufficient here: the trace is in this code path, after `mt6897_vcp_start()` had returned without an error.
-- **Before it:** the decoder ran at 331 s. After it, the decoder stops the VCP, and the
-  camera starts it again without the clock scaling part. That this is the gap is not proven: face
-  recognition after a video usually works.
-- **Less risk since 2026-12-23 20:42:** the user switched off "sudo in Terminal" for face recognition. Each `sudo` of an
-  agent had started the camera, up to 133 times that day. The lock screen still uses the camera.
-- **The face service opened the camera at 20:37:** the process ran as root. Firefox was busy with a video in the same minute.
-- **Next:** find what the start of the decoder changes while `CAM_MAIN` gets its power, and let the drivers do it one after the
-  other. Test scripts: `~/buntos-build/k5/cam/` on the tablet (`race.sh` crashes the tablet: ask the user first).
+- **Fix:** the clock gets its gate and its vote, as the video encoder clock has. The power domain of the camera already asks for
+  this clock before it goes on. The changed files compile with `W=1` without a warning.
+- **The text of upstream is not complete:** `source/docs/tb375fc/camera.md`, section 5.3, says that the VCP must run. It helps only
+  because a new start of the VCP opens the gate.
+- **Next:** hold the vote by hand (`vote.py on`, root, writes one register; user's yes), start a video and see if the gate stays
+  open. If yes, run `race.sh`. Then build the kernel. Scripts: `~/buntos-build/k5/cam/` on the tablet. `race.sh` without the vote
+  crashes the tablet.
+- **Until then:** no face unlock while a video plays. "sudo in Terminal" is off for face recognition since 20:42.
 
 ## Kernels 3 and 4 load no modules: do not install them
 
