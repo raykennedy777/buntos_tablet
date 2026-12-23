@@ -1,0 +1,19 @@
+#!/bin/busybox sh
+# Runs as /sbin/init on the test root of package.sh: loads each module of the package and counts what the kernel refuses.
+# Drivers without their hardware answer "No such device", which is right here. "Invalid" type data or symbols are not.
+/bin/busybox --install -s /bin; ln -sf /bin/busybox /sbin/modprobe; export PATH=/bin;	# the kernel itself calls /sbin/modprobe
+R=$(uname -r)
+exec >/dev/console 2>&1
+echo "ROOT $R on $(grep ' / ' /proc/mounts | cut -d' ' -f3) btrfs-module $(grep -c '^btrfs ' /proc/modules)"
+n=0; : > /tmp/e; BAD='nvalid argument|nvalid module|nknown symbol|xec format|nvalid parameters'
+# modules that test the kernel by a crash, a stall or a load for minutes, and the watchdog drivers
+for m in $(find /lib/modules/$R -name '*.ko*' | grep -vE 'test|torture|lkdtm|kunit|tcrypt|scftorture|wdt|watchdog|/ras/|crash|hang|smoke' | sed 's|.*/||; s|\.ko.*||'); do
+	n=$((n+1)); dmesg -c >>/tmp/d; timeout 10 modprobe $m 2>/tmp/1 && continue
+	cat /tmp/1 >>/tmp/e; ! grep -qE "$BAD" /tmp/1 || { cat /tmp/1; dmesg | tail -n 8; }
+done
+bad=$(grep -cE "$BAD" /tmp/e)
+echo "MODULES tried $n loaded $(wc -l < /proc/modules) with-btf $(ls /sys/kernel/btf | grep -vc '^vmlinux$')"; echo "REFUSED $bad"
+for k in /own/*.ko; do [ -e $k ] || continue; case $k in *wdtreset*|*clkoff*|*stocksleep*) continue;; esac
+	echo "OWN ${k##*/}: $(insmod $k 2>&1 && echo loaded)"; done
+dmesg >>/tmp/d; grep -E "failed to validate|BTF mismatch" /tmp/d; grep -cE "Oops|Unable to handle|BUG:" /tmp/d | sed 's/^/OOPSES /'
+echo TESTEND; sync; sleep 2; poweroff -f

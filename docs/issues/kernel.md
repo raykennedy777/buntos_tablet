@@ -46,20 +46,23 @@
 
 ## Kernels 3 and 4 load no modules: do not install them
 
-- **State:** cause found on 2026-12-23. The tablet is back on `-2`. The build is not corrected yet.
+- **State:** cause found on 2026-12-23. Fixed in `-5`, which passes the start test in QEMU. The tablet
+  is back on `-2`; `-5` is on it, not installed.
 - **Seen:** the first start of `-4` stopped in the recovery menu (Korean text). The log: `failed to validate module
   [zstd_compress] BTF: -22`, then `modules: none / failed: btrfs`. Without `btrfs` there is no root, and the menu cannot
   show "previous kernel" either.
-- **Cause:** the modules refer by number to the type data (BTF) in the kernel. `build-test.sh` links the kernel
-  again for the start-up image, after the modules are built. `pahole` runs with several threads, so the numbers
-  come out different. The kernel then refuses each module that has BTF. `-2` has no BTF, so it is not affected. The build
-  steps of `-3` were the same.
+- **Cause:** a module refers to the type data (BTF) of the kernel by number. `builtin-dtb.py` adds code to `setup.c` for the
+  start-up image, after the modules are built. That adds types, all later numbers move, and the kernel refuses each
+  module that has BTF. `-2` has no BTF, so it is not affected. The build steps of `-3` were the same.
+- **Not the cause:** the order of the threads of `pahole`, which stood here first. The images of `-4` and of the first try
+  of `-5` have the same type data, byte for byte.
 - **Proof:** the same five modules load on the running `-4` after their `.BTF` section gets another name.
-- **Not found before the install:** `scripts/kernel-test/` runs before the start-up image is made, on another link of the kernel,
-  and loads no packaged module.
-- **Fix to make, in the next kernel:** `--btf_features=reproducible_build` for `pahole`, and
-  `CONFIG_MODULE_ALLOW_BTF_MISMATCH=y`, so that a mismatch costs only the type data. Before packaging, start the final `Image` in
-  QEMU and load `btrfs` from the packaged modules.
+- **Not found before the install:** `scripts/kernel-test/run.sh` runs before the start-up image is made, and loads no packaged
+  module.
+- **Fix:** kernel patch 0283. Each module carries a copy of the types that it uses (`.BTF.base`), and the kernel finds
+  them by name. `CONFIG_MODULE_ALLOW_BTF_MISMATCH=y` is the safety net: a mismatch then costs the type data, not the module.
+- **Test:** `scripts/kernel-test/package.sh` starts the images of the finished package in QEMU, from its own start-up files to a
+  root on btrfs, and loads its modules. With `-4` it fails with the same messages as the tablet.
 - **Way back that worked:** in the menu, open `터미널 (개발자용)` (last entry). Over USB, the Legion gets a shell on `/dev/ttyACM0`
   (`sudo setfacl -m u:ray:rw /dev/ttyACM0`). Load the five modules with `.BTF` renamed
   (`xor`, `libblake2b`, `raid6_pq`, `zstd_compress`, `btrfs`), then run
@@ -72,7 +75,7 @@
 ## Long gap at restart
 
 - **State:** cause found on 2026-12-23, workaround installed. The kernel fix is in kernel
-  `7.2.12-tb375fc-4`, built but not installed.
+  `7.2.12-tb375fc-5`, built but not installed.
 - **Seen:** after a restart the screen stayed black until the owner used the power button several times, with
   `buntos.lk_bootreason=PowerKey`. The shutdown itself was clean, up to `reboot: Restarting system`.
 - **Cause:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
@@ -82,7 +85,7 @@
 - **Workaround, installed:** `scripts/restart-fix/`, a last step of the shutdown that restarts by SysRq `b` before Linux
   switches off its devices. A restart with an argument (`recovery`, `bootloader`) stays a normal one, because a
   skipped kernel step passes the argument on. For one normal restart: `sudo touch /run/normal-restart`.
-- **Next:** install kernel `-4`, do two or three normal restarts, then remove the workaround
+- **Next:** install kernel `-5`, do two or three normal restarts, then remove the workaround
   (`sudo scripts/restart-fix/install.sh undo`). Upstream may want the patch: ask the user.
 
 | Restart on 2026-12-23, unplugged | Result |

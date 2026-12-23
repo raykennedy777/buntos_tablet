@@ -37,7 +37,7 @@
   mux or gate shows, then for "done". BuntOS did not wait for the first part for the
   muxes and for three peripheral gates. `patches/0024-*` (kernel patch 0279)
   adds it. This may be why the voter does not release `univpll`; that is not proven,
-  so 0187 stays. It is in kernel `-4`, which has not run yet.
+  so 0187 stays. It is in kernel `-5`, which has not run on the tablet yet.
 - **Next:** the [test plan](#test-plan-for-sleep).
 - **Danger:** a write to a vote slot of another processor restarts the tablet
   after about 30 seconds (upstream, `0xEC4`/`0xECC`/`0xED4`). A failed switch-off
@@ -170,7 +170,7 @@ start: polkit did not permit it.
 | `/sys/kernel/debug/mtk-power-test/off` | `adsp-top-dormant`, then `adsp-ao`: goes off now. Never the other order |
 | `/sys/module/mediatek_drm/parameters/keep_power` | `0`: the screen gives its domains back when it goes off, also awake |
 
-**On the Mac:** done for `-4`. It replaces `-3`, which was never installed and has no restart fix. For a later kernel, [build it](../build.md#kernel) up to the package, and copy
+**On the Mac:** done for `-5`. It replaces `-3` and `-4`, which load no modules. For a later kernel, [build it](../build.md#kernel) up to the package, and copy
 the package to the tablet. The user installs it and restarts.
 
 **On the tablet, before the restart** (`<n>` is the new build number):
@@ -181,7 +181,7 @@ the package to the tablet. The user installs it and restarts.
    `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`. Without them, only the password works.
 3. Copy `spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
 
-- **For `-4`:** built on 2026-12-23, on the tablet in `~/buntos-build/modules-4/`. Never loaded.
+- **For `-5`:** built on 2026-12-23, on the tablet in `~/buntos-build/modules-5/`. Loaded in QEMU only.
 - **Do not use the older builds in `~/buntos-build/out-3/`.** They have the configuration of `-2`, and `-3`
   and later refuse them: `struct module` has 0x440 bytes there, 0x480 is right. `module-tree.sh` copies that old
   configuration, so it works only for a kernel with the same options.
