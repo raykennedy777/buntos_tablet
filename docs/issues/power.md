@@ -234,3 +234,6 @@ in `dmesg`, also when it voted again with success.
 - **Measured** (30 s, user's desktop, one sample): 550 ms CPU time in these commands and 520 ms in
   `bunt-shell` itself, together 3.6% of one core. How much of the 520 ms is from this is not known.
 - **Possible fix:** wait for a change event from PipeWire instead of a poll.
+- **Installed on 2026-12-23** (patch 0011, `pw-dump --monitor`): the shell and its children used 230 ms of CPU
+  time in 30 s on the user's desktop, 0.8% of one core. The 3.6% before were measured on another desktop state.
+  Not checked: a change of the Bluetooth output in the menu bar.
