@@ -153,8 +153,8 @@ start: polkit did not permit it.
 
 ### Step 6: the test kernel
 
-- **State:** built on 2026-12-23 as `7.2.12-tb375fc-4`, on upstream `aa0831c`. The package is for
-  `~/buntos-build/debs/` on the tablet: check that it is there. Not installed. No tablet has run it.
+- **State:** built on 2026-12-23 as `7.2.12-tb375fc-4`, on upstream `aa0831c`. The package is on the tablet in
+  `~/buntos-build/debs/`, not installed. No tablet has run it.
 - **Read the display MMU bits before and after a display domain goes off and on.** They
   probably come up as 1, and nothing clears them. That can give a gray or black half of the
   screen ([research, step 4](../research/mt6897-disp-ovl-iommu.md#step-4-the-same-bits-around-a-power-cycle)).
@@ -181,7 +181,7 @@ the package to the tablet. The user installs it and restarts.
    `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`. Without them, only the password works.
 3. Copy `spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
 
-- **For `-4`:** built on 2026-12-23, for `~/buntos-build/modules-4/` on the tablet: check that they are there. Never loaded.
+- **For `-4`:** built on 2026-12-23, on the tablet in `~/buntos-build/modules-4/`. Never loaded.
 - **Do not use the older builds in `~/buntos-build/out-3/`.** They have the configuration of `-2`, and `-3`
   and later refuse them: `struct module` has 0x440 bytes there, 0x480 is right. `module-tree.sh` copies that old
   configuration, so it works only for a kernel with the same options.
