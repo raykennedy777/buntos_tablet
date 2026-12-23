@@ -226,6 +226,8 @@ commands. The rules below stay the same.
      - Danger: the video decoder and the camera share this page table, and it has no permission bits. So they can also write there.
      - Module: `sleep/idmap/`, built for `-5` as `~/buntos-build/modules-5/idmap.ko`, not loaded yet. It takes the range out of the address
        allocator, and refuses if a part is in use. `check=1` (default) only looks. `check=0` maps. A restart removes it.
+     - **Control, 2026-12-23 23:08:** screen off and on with only `keep_power` 0 and all domains held: 0 faults. So the fault needs the power cycle
+       of `ovl1`. `insmod idmap.ko` (look only): 9 address ranges in use, none of them in the picture memory.
      - Order: `~/buntos-build/k5/power/control.sh`, then `insmod idmap.ko` (look), `insmod idmap.ko check=0`, then `disp.sh ovl1-shutdown`.
    - Until then, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
