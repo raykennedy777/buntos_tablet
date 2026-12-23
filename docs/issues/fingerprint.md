@@ -86,7 +86,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   2. After a new finger was added, the old key refused the new and the old finger with
      `-26`, and the authenticator ID had changed (19:38). So a thief who adds a finger
      cannot open a password that was sealed before.
-- **Next:** the owner agrees to `keyring/install.sh --owner-agreed`, then the login tests in the README.
+- **Installed (2026-12-23 19:39),** with the owner's yes. All three services run, and the new `/etc/pam.d/greetd`
+  still refuses a wrong password.
+- **Next:** the owner runs `sudo tb375fc-fp keyring enable`, then the login tests in the README.
 - **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
   `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
   `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the
