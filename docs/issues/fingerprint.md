@@ -88,7 +88,12 @@ The sensor is a Goodix GF3956 in the power button. The code is in
      cannot open a password that was sealed before.
 - **Installed (2026-12-23 19:39),** with the owner's yes. All three services run, and the new `/etc/pam.d/greetd`
   still refuses a wrong password.
-- **Next:** the owner runs `sudo tb375fc-fp keyring enable`, then the login tests in the README.
+- **Enabled (19:42) and one finger login (19:43):** the log says `match for ray`, then `gkr-pam: unlocked login
+  keyring`. The keyring is open, and the user saw no password window.
+- **Not proven yet:** the keyring daemon of the previous session (PID 1402, opened with a typed password at 19:36:57)
+  survived the log out. So the missing window alone proves nothing, only the log line does. The log also shows no
+  login with a typed password after the installation.
+- **Next:** a finger login after a restart, with a new keyring daemon, and one login with the password.
 - **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
   `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
   `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the
