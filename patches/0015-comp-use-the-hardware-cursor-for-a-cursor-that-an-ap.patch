@@ -1,7 +1,7 @@
-From 3a634802e38df75d366b53b3ea2c7d708c36e81b Mon Sep 17 00:00:00 2001
+From f4c1e2aa1c9ed559c5bcf549a0d4d45a8f02e54b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:29:31 +0000
-Subject: [PATCH 17/18] comp: use the hardware cursor for a cursor that an app
+Subject: [PATCH 15/26] comp: use the hardware cursor for a cursor that an app
  draws
 
 At scale 2.25, each move of the pointer over an app that draws its own cursor (wl_pointer.set_cursor) made the
@@ -1297,5 +1297,5 @@ index 88e8627..6ca31bf 100644
              Err(err) => {
                  tracing::warn!("failed to render frame: {err:?}");
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

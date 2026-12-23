@@ -1,7 +1,7 @@
-From 3152e7af308b762fa5a23d409ccb2fd755be8a49 Mon Sep 17 00:00:00 2001
+From 6a9fdfba7df74e93c567278dc5f38a03ca88d563 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:17:00 +1100
-Subject: [PATCH 5/6] comp: tell apps to draw the next frame before drawing
+Subject: [PATCH 04/26] comp: tell apps to draw the next frame before drawing
  this one
 
 Frame callbacks went out after the compositor had drawn the frame. On the
@@ -129,5 +129,5 @@ index 9c633f1..7ea7386 100644
  
      /// 프레임 알림을 기다리는 표면이 남았으면 다음 알림까지 기다릴 시간. 이번 프레임에 보인 표면은 늘 알림을
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

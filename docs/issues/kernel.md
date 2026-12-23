@@ -11,7 +11,7 @@
   it walked through. When that group is removed, the pointer stays. A later
   wake-up on another CPU can follow it into freed memory. `0x130` is the offset
   of `h_load_next`, read through a group pointer that was NULL.
-- **Fix:** `source/kernel/tb375fc/patches/0277-*`. It clears the pointer when the
+- **Fix:** `source/kernel/tb375fc/patches/0278-*` (0277 in kernel `-2`). It clears the pointer when the
   group is removed. This is our own patch. The same bug was
   [reported upstream](https://lkml.org/lkml/2025/10/24/371) in 2025-10, but the
   upstream patch text could not be read, so the two were not compared.
@@ -88,13 +88,13 @@
 ## Wi-Fi connects late after a start
 
 - **State:** known upstream fault, with a workaround in BuntOS. A faster one is
-  `patches/to-apply/0014`, not on the tablet yet.
+  `patches/0012`, not on the tablet yet.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
 - **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
   `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
   then reloads `mt7921soc`, `btmtkbeif` and `buntos-bluetooth.service` if
   `wlan0` has no IPv4 address.
-- **Fix in 0014:** the service watches the kernel log and reloads the driver after three
+- **Fix in 0012:** the service watches the kernel log and reloads the driver after three
   `authentication timed out`. It does nothing while Wi-Fi is off or no network is saved. It
   still ends after 75 s, so `buntos-slot-keep.service` waits as long as before. Three is an
   estimate: a weak network can also cause timeouts.
@@ -132,7 +132,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Video decode of H.264 and HEVC
 
-- **State:** `patches/to-apply/0015` and `0016` are installed (2026-12-23) and work.
+- **State:** `patches/0013` and `0014` are installed (2026-12-23) and work.
 - **What they do:** VA-API gives the driver no parameter sets. The driver writes them again
   from what the application parsed. Offered: H.264 Constrained Baseline, Main and High, and
   HEVC Main, all 8-bit.
@@ -146,7 +146,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   | H.264 | 720p Baseline, 720p Main and 1080p High with B-frames, 854×480, 720p with weighted prediction, scaling lists and 4 slices, 2160p |
   | HEVC | 720p and 1080p with B-frames, 720p with open GOP and 2 slices, 2160p |
   | VP9, stock and new driver | 720p |
-  | AV1 (0023) | 720p, 1080p and 2160p from SVT-AV1, 1080p from libaom with 4 tiles |
+  | AV1 (0021) | 720p, 1080p and 2160p from SVT-AV1, 1080p from libaom with 4 tiles |
 
 - **Speed** (decode only, 300 frames, order hardware, software, software, hardware):
 
@@ -184,7 +184,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## AV1 video is decoded on the CPU
 
-- **State:** `patches/to-apply/0023` works on the tablet with `ffmpeg` (2026-12-23, results
+- **State:** `patches/0021` works on the tablet with `ffmpeg` (2026-12-23, results
   [above](#video-decode-of-h264-and-hevc)) and in Firefox. Installed.
 - **What it does:** offers 8-bit AV1 in the same VA-API driver. 10-bit is refused.
 - **Cost:** VA-API does not say which pictures are kept as a reference. The driver sometimes decodes a
@@ -199,16 +199,19 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Kernel options for memory, scheduling and Tailscale
 
-- **State:** `patches/to-apply/0012` and `0013`, not on the tablet yet.
-- **0012:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
-- **0013:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build.
+- **State:** `patches/0010` and `0011` are in kernel `7.2.12-tb375fc-3`, built on 2026-12-23. Not installed.
+- **0010:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
+- **0011:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build.
 - **Checked without the tablet:** `Image` 7.2.12 cross-compiles without a warning. BTF adds
   7 MB. With LZ4, as in `mkimages.sh`, it has 23 MB of the 64 MB that `boot` allows. The code
-  of zram and `xt_connmark` compiles; the full set of modules was not built.
+  of zram and `xt_connmark` compiles.
+- **Checked in the build of `-3`:** all options are set, all 1684 modules build, and `scripts/kernel-test/` finds
+  0 dangling pointers and no Oops.
 - **Not changed:** `PREEMPT=y` and `HZ=250` are already right for this use.
 - **Order for zram:** this kernel, then the package `systemd-zram-generator`, then
   `sudo speed/zram-setup.sh install`.
-- **Before the restart:** build the `fingerprint` and `spmlog` modules again for the new kernel.
+- **Before the restart:** build the `fingerprint` and `spmlog` modules again, with the new configuration. The builds
+  in `out-3/` on the tablet have the old one: [power.md](power.md#step-6-the-test-kernel).
 
 ## A dock plugged in before the start is not found
 
@@ -220,13 +223,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   `sudo sh -c 'cat /sys/kernel/debug/usb/tcpm-*/log' | grep -E 'mismatch|HARD_RESET|TOGGLING'`.
   `Data role mismatch` supports this cause.
 - **Then:** a workaround without a new kernel, and a draft kernel patch that is off by default
-  (`patches/rebased/0004`). Both cut the power of the dock for about a second: with an empty
+  (`patches/0026`). Both cut the power of the dock for about a second: with an empty
   battery the tablet turns off. Both worked in a model only. Steps, risks and the other
   causes: [research](../research/mt6375-preboot-dock.md).
 
 ## The pen does nothing on the desktop
 
-- **State:** `patches/to-apply/0020` and `0021`, installed on 2026-12-23. Not checked by hand yet.
+- **State:** `patches/0018` and `0019`, installed on 2026-12-23. Not checked by hand yet.
   The button of the pen gives no event at the touch driver (`untested.md`).
 - **Cause:** the kernel reports the pen, but `bunt-comp` ignored it.
 - **Fix:** apps that know the tablet protocol (GTK 4, Chromium) get position, pressure, tilt,

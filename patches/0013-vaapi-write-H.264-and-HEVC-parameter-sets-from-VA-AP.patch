@@ -1,7 +1,7 @@
-From 0d9e5af6311de8bc98ad5075d492c10dce15edba Mon Sep 17 00:00:00 2001
+From 2661e10bf947fc0299b4cb7fcc47859a8212b9c3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:44:39 +0000
-Subject: [PATCH 15/18] vaapi: write H.264 and HEVC parameter sets from VA-API
+Subject: [PATCH 13/26] vaapi: write H.264 and HEVC parameter sets from VA-API
  buffers
 
 The decoder of the MT6897 reads whole streams, but a VA-API driver gets
@@ -1951,5 +1951,5 @@ index 0000000..0bb82c8
 +	return 0;
 +}
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

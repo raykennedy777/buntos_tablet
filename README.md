@@ -5,7 +5,7 @@ BuntOS on a Lenovo Xiaoxin Pad Pro 12.7 (TB375FC): fixes, scripts and notes.
 | Path | Content |
 |---|---|
 | `source/` | Clone of [buntos-TB375FC](https://github.com/blackmallangcow/buntos-TB375FC), branch `tablet`. A separate git repository, not tracked here. |
-| `patches/` | The commits of branch `tablet`, exported. This is the copy that this repo keeps. `to-apply/` holds commits made on the tablet that branch `tablet` does not have yet. `rebased/` holds our kernel patches with new numbers for current upstream. `rejected/` holds tried ideas that did not help. |
+| `patches/` | The commits of branch `tablet`, exported. This is the copy that this repo keeps. `to-apply/` holds commits made on the tablet that branch `tablet` does not have yet; the folder is gone while there are none. `rejected/` holds tried ideas that did not help. |
 | `fingerprint/` | Fingerprint reader: kernel modules, Android runtime, service, install script. |
 | `sleep/` | Recorder for sleep power, and the module that reads the power controller. |
 | `speed/` | CPU clock boost, and the scripts that measure how fast apps open. |

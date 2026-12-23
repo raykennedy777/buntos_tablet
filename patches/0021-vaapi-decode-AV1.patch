@@ -1,7 +1,7 @@
-From b5667cef6072bcd9ed0d305c562df11b0b19054f Mon Sep 17 00:00:00 2001
+From 04c3d0defeae15ee84ba9d2f8f1ecd5c91fb8894 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:38:10 +0000
-Subject: [PATCH] vaapi: decode AV1
+Subject: [PATCH 21/26] vaapi: decode AV1
 
 The driver had no AV1, so players decoded it on the CPU. Offer AV1 Main,
 8-bit.
@@ -2643,5 +2643,5 @@ index 7e93836..cb13723 100644
  
  ## 8. 위험
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

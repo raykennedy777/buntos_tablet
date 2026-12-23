@@ -1,7 +1,8 @@
-From 357fa5e0be56fbf2d665d00f20edeb057ea5060c Mon Sep 17 00:00:00 2001
+From 76c1dfb53282869b12906a5917564c2e40480ae9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:45:26 +0000
-Subject: [PATCH] shell: open the app drawer immediately and reset on close
+Subject: [PATCH 08/26] shell: open the app drawer immediately and reset on
+ close
 
 Opening the app drawer presented an invisible frame, waited 16 ms, then
 ran a 140 ms opacity fade across the blurred 860x620 panel, and ran
@@ -196,5 +197,5 @@ index ac17035..a203290 100644
  }
  
 -- 
-2.56.1
+2.54.0 (Apple Git-157)
 

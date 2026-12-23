@@ -1,7 +1,7 @@
-From 6b370fe3ca61705df726c8bb41a12994212f7118 Mon Sep 17 00:00:00 2001
+From 51b40bff0fd29b36f1d94ba9b4336dd3cb8c653b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:37:48 +1100
-Subject: [PATCH 6/6] comp: tell apps when a frame is on the screen
+Subject: [PATCH 05/26] comp: tell apps when a frame is on the screen
  (wp_presentation)
 
 Chromium learns the refresh rate only from this protocol. Without it,
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 104 insertions(+), 16 deletions(-)
 
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index a352f90..857a618 100644
+index 696a816..72547b2 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -23,8 +23,8 @@ use smithay::{
@@ -54,7 +54,7 @@ index a352f90..857a618 100644
          selection::{
              SelectionHandler, SelectionTarget,
              data_device::{
-@@ -296,6 +297,8 @@ impl BuntState {
+@@ -298,6 +299,8 @@ impl BuntState {
          // Firefox는 배율이 1이 아니면 viewporter 없이는 본문을 제 크기로 보이지 못한다
          ViewporterState::new::<Self>(&dh);
          FractionalScaleManagerState::new::<Self>(&dh);
@@ -63,7 +63,7 @@ index a352f90..857a618 100644
          let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(&dh);
  
          let prefs = Prefs::load();
-@@ -2767,6 +2770,7 @@ delegate_security_context!(BuntState);
+@@ -2771,6 +2774,7 @@ delegate_security_context!(BuntState);
  delegate_output!(BuntState);
  delegate_viewporter!(BuntState);
  delegate_fractional_scale!(BuntState);
@@ -279,5 +279,5 @@ index 2223161..9da8b27 100644
  | `zwp_text_input_manager_v3` | 글 입력(한글 입력기, 화면 키보드) |
  | `zwp_keyboard_shortcuts_inhibit_manager_v1` | 단축키를 막고 키를 그대로 받는다(5.4절) |
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

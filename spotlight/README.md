@@ -20,7 +20,7 @@ setting on each open and picks `light.ini` or `dark.ini` (colors from upstream
    ```
    You can test the look right away from a terminal before rebuilding the
    compositor by running `bunt-spotlight`.
-3. Apply `patches/to-apply/0009-comp-allow-an-external-command-for-the-launcher-shor.patch`
+3. Apply `patches/0007-comp-allow-an-external-command-for-the-launcher-shor.patch`
    to `bunt-comp`, rebuild it (`docs/build.md`), and install it with
    `sudo speed/install.sh comp <bunt-comp>`.
 4. Log out and back in (note: closes open apps) so `bunt-comp` picks up both

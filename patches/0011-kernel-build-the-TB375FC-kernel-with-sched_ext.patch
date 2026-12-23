@@ -1,7 +1,7 @@
-From 7efaf01663df0a42b2fe94821a2f719299c6a956 Mon Sep 17 00:00:00 2001
+From 9437e3e8f873846bf0d60a26dfd290be0fa27a9e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:16:06 +0000
-Subject: [PATCH 13/18] kernel: build the TB375FC kernel with sched_ext
+Subject: [PATCH 11/26] kernel: build the TB375FC kernel with sched_ext
 
 SCHED_CLASS_EXT lets a scheduler run as a BPF program (for example
 scx_lavd), so another scheduler can be tried without a new kernel. While no
@@ -35,5 +35,5 @@ index adba41a..0bfaccb 100644
 +CONFIG_DEBUG_INFO_BTF=y
 +CONFIG_SCHED_CLASS_EXT=y
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

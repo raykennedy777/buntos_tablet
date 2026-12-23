@@ -1,7 +1,7 @@
-From 19ab29699c1aec56c189c36c2ccf6c3b415ba6b2 Mon Sep 17 00:00:00 2001
+From 6eb040492c1fd4ea84a53862ade72a45483b7be9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:14:22 +1100
-Subject: [PATCH 2/3] kernel: wait for every voter vote on MT6897 to show
+Subject: [PATCH 24/26] kernel: wait for every voter vote on MT6897 to show
  before done
 
 The clock driver took a stale done bit as the answer to a new vote for the
@@ -168,5 +168,5 @@ index 7a0d5b1..01cfa75 100644
 +# 0279: wait for the vote to show before the done bit, also for the PWM/SPI gates and the muxes (sleep power, issue 56)
 +0279-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

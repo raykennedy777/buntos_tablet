@@ -1,8 +1,8 @@
-From cf814d010bca645bc41225cc9fc6de6245348c52 Mon Sep 17 00:00:00 2001
+From c12005ffda9e5e6f9a03b28afd94d01e540adc61 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 08:34:44 +1100
-Subject: [PATCH 3/3] kernel: add a test switch for the power domains that stay
- on in sleep
+Subject: [PATCH 25/26] kernel: add a test switch for the power domains that
+ stay on in sleep
 
 The display domains (0153, 0188) and the audio processor keep the core
 voltage on in a system sleep. Patch 0280 lets a test turn them off one at
@@ -443,5 +443,5 @@ index 0ff7435..c7801c0 100644
  };
  
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

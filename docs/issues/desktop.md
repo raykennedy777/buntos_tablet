@@ -2,7 +2,7 @@
 
 Measured on the tablet on 2026-12-23, on the panel at 120 Hz. Tools: `speed/measure/`,
 one comment at the top of each file. "New" is the build with
-`patches/to-apply/0004` to `0006` for `bunt-comp`, and `speed/input-boost.c`.
+`patches/0003` to `0005` for `bunt-comp`, and `speed/input-boost.c`.
 "Installed" in the tables is the build before it.
 
 **Installed on 2026-12-23, after a yes from the user.** `input-boost` runs. The new
@@ -19,7 +19,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
      of a cycle of 8.3 ms). An app that needs 4–6 ms came too late, each time.
   2. The pointer was drawn in software (next entry), on the same thread.
   3. `input-boost` ended 1.5 s after the press, in the middle of a drag.
-- **Fix:** patch 0005 tells apps before the draw. Patch 0004 repairs the pointer.
+- **Fix:** patch 0004 tells apps before the draw. Patch 0003 repairs the pointer.
   `input-boost` keeps its clocks while a mouse button or a finger is down, for 15 s
   at most.
 - **Measured** (Text Editor, 1.8–3.4 s after the press, median of 6 interleaved runs):
@@ -32,7 +32,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | new | new | 86 | 10 ms |
 
   Frames per second of a test app that needs N ms per frame (`pace.py`, 6 runs), with
-  patch 0005: 2 ms 82 → 118, 5 ms 60 → 118, 8 ms 58 → 60, 12 ms 40 → 60, 16 ms 39 → 40.
+  patch 0004: 2 ms 82 → 118, 5 ms 60 → 118, 8 ms 58 → 60, 12 ms 40 → 60, 16 ms 39 → 40.
 - **No effect:** a GPU minimum of 800 MHz or a CPU minimum above 2.2 GHz in a drag;
   a draw at once when a commit comes just after an empty frame (dropped).
 - **Not explained:** one gap of about 65 ms at the start of most drags.
@@ -59,7 +59,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Cause of the load:** at scale 2.25 the pointer image was made at scale 3 and made
   smaller. The hardware cursor takes only an image in its exact size. So each move
   allocated a 512×512 buffer and drew the screen again, with blur.
-- **Fix:** patch 0004 makes the image in its exact size.
+- **Fix:** patch 0003 makes the image in its exact size.
 - **Measured** (moving pointer, empty desktop, 6 runs): 388 → 82 ms CPU time per second,
   GPU 12.3 → below 1 Mcycles per second. Still pointer: 0.1 ms per second and 1 wake-up per
   second, the same as before. With the shell, the installed build uses 484 ms per second.
@@ -68,7 +68,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Not checked:** how the pointer looks. A screenshot does not show the hardware
   cursor, so a person must look.
 - **Pointer image that an app draws itself:** it still takes the slow path in the installed
-  build. `patches/to-apply/0017` makes that image in its exact size too, once for each change.
+  build. `patches/0015` makes that image in its exact size too, once for each change.
   Tested only without a hardware cursor. On the tablet: `speed/measure/pointer-cost.py` over
   T3 Code, the look of the pointer, and clicks that land at its tip.
 - **After the install:** 0 late reports in the first 2 minutes of use. The old build had 13
@@ -85,7 +85,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   was not measured.
 - **Cause:** Chromium learns the refresh rate only from the protocol `wp_presentation`.
   `bunt-comp` did not have it.
-- **Fix:** patch 0006 adds it.
+- **Fix:** patch 0005 adds it.
 - **Measured** (T3 Code, 6 runs each): a scroll of the settings page 62 → 109 frames per
   second. A small spinner costs 332 → 239 ms CPU time per second. Idle is the same. The GPU
   cost was not measured.
@@ -93,7 +93,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 ## The app drawer opens slowly
 
 - **State:** installed on 2026-12-23 as a line in the user's `gtk.css` by
-  `speed/install-user.sh install`, active from the next login. `patches/to-apply/0007` does the
+  `speed/install-user.sh install`, active from the next login. `patches/0006` does the
   same in the source.
 - **Cause:** the panel fades in and grows from 97% to 100%. GTK draws text, icons and
   shadows again for each new size, so one frame takes 60 ms or more.
@@ -110,11 +110,11 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | First opening after a login (3 runs), finished | 318 ms | 216 ms |
 
 - **No gain:** a longer life of the GTK image cache (`GSK_CACHE_TIMEOUT`).
-- **Now:** `patches/to-apply/0010` opens the drawer immediately on the first
+- **Now:** `patches/0008` opens the drawer immediately on the first
   frame (dropping the 16 ms invisible-frame timer and 140 ms opacity fade) and moves `reset()`
-  to idle after `hide()`. For keyboard users, `spotlight/` + `patches/to-apply/0009` wires
+  to idle after `hide()`. For keyboard users, `spotlight/` + `patches/0007` wires
   `⌘+Space` to Fuzzel (following Light/Dark theme) while keeping the Dock button on this drawer.
-- **Installed on 2026-12-23:** `0009`, `0010` and `spotlight/`. The user: Fuzzel is "very fast". The new
+- **Installed on 2026-12-23:** `0007`, `0008` and `spotlight/`. The user: Fuzzel is "very fast". The new
   drawer was not timed.
 
 ## The first start of Files is slow
@@ -220,7 +220,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## No keys to put windows side by side
 
-- **State:** `patches/to-apply/0019`, installed on 2026-12-23. Works for the user on the built-in screen. On the
+- **State:** `patches/0017`, installed on 2026-12-23. Works for the user on the built-in screen. On the
   Lenovo keyboard cover, ⌘ is the globe key.
 - **Keys:** `⌃⌘←` and `⌃⌘→` put the window on the left or right half, the same key again puts
   it back. `⌃⌘↑` maximizes it or puts it back. All three are listed in System Settings and can be changed.
@@ -234,7 +234,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Apps scroll at half the frame rate on a full desktop
 
-- **State:** cause found, `patches/to-apply/0024` fixes it. Installed and active since 2026-12-23 19:18. The build is
+- **State:** cause found, `patches/0022` fixes it. Installed and active since 2026-12-23 19:18. The build is
   `~/buntos-build/hands-on/cost/fence/bunt-comp` on the tablet.
 - **Cause:** smithay makes a GPU fence for each texture that it draws and waits for the fence before. The kernel gets
   the work in small pieces, so each window, bar and shadow costs CPU time. In the scroll on the desktop of the user
@@ -242,7 +242,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Fix:** no fences while there is only one EGL context. Its commands run in order. All 373 tests of the compositor pass.
 - **Measured** on 2026-12-23, T3 Code settings page, window 1100×684 at 2.25 (`speed/measure/t3-compare.sh`):
 
-  | Desktop | Without 0024 | With 0024 |
+  | Desktop | Without 0022 | With 0022 |
   |---|---|---|
   | Console 3, shell and 3 windows (4 and 5 runs) | 53–90 frames/s, 3.5–5.3 ms each | 111–116 frames/s, 1.7–2.0 ms each |
   | The same, blur off (1 run each) | 71 frames/s, 4.5 ms | 111 frames/s, 2.0 ms |
@@ -318,7 +318,7 @@ hardware bring-up and sleep are done:
   (`mtk-dvfsrc`) as a candidate for the unexplained ~65 ms stall at drag start.
 - **Compositor, scaling & blur:**
   - *Blur:* it was already kept while nothing below the glass changed. But a text caret
-    under a panel blurred the whole panel again. `patches/to-apply/0018` blurs only the
+    under a panel blurred the whole panel again. `patches/0016` blurs only the
     changed part (caret under a 820×1500 panel: 60.5 → 0.28 million pixels in 30 frames, in
     software GL). Scrolling under glass costs the same as before. Not on the tablet yet:
     run `BUNT_TEST_GPU=1 cargo test -p bunt-comp blur::` there, then `gpu-users.py`.
@@ -331,12 +331,12 @@ hardware bring-up and sleep are done:
   - Biggest app-open gain is bypassing GTK4/gvfs cold start: `fuzzel`/`walker`
     for launcher, `foot --server` + `footclient` for terminal, a lighter
     file manager (`pcmanfm-qt` / `Thunar` / `yazi`).
-  - Build flags for this CPU (Mesa and the desktop programs): `patches/to-apply/0022`, off by default,
+  - Build flags for this CPU (Mesa and the desktop programs): `patches/0020`, off by default,
     not on the tablet.
     - Do not use plain `-march=armv9-a`: it turns on SVE2, which is no wider than NEON here, and the Mesa
       build should then stop in the VM on the Mac. `-mcpu=cortex-a715` also allows MTE, which our command line turns off.
     - **Correction (tablet, 2026-12-23):** the kernel does not hide BF16. It offers `bf16` and `svebf16`, and `bfdot`
-      runs on all 8 cores. The comment in `tools/image/cpu-flags.sh` (patch 0022) says otherwise.
+      runs on all 8 cores. The comment in `tools/image/cpu-flags.sh` (patch 0020) says otherwise.
     - The kernel needs no flags: it picks newer instructions at boot.
     - **Checked on the tablet:** `scripts/cpu-features.sh` says "every core has it".
     - **Measured on the tablet (2026-12-23): no clear gain, so keep the normal build.** Both builds from the same source,

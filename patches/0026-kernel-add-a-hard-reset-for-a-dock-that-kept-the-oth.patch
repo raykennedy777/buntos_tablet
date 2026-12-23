@@ -1,8 +1,8 @@
-From 297a246e8124f14a91b62aa66c8c1ce81c9947e8 Mon Sep 17 00:00:00 2001
+From 6162f03745e1d2525f24f610b283b4aef1c31d50 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:04:49 +0000
-Subject: [PATCH] kernel: add a hard reset for a dock that kept the other data
- role
+Subject: [PATCH 26/26] kernel: add a hard reset for a dock that kept the other
+ data role
 
 A dock plugged in before the start is not found until it is replugged. A
 likely cause: over a restart the dock keeps its USB data role, and the error
@@ -110,5 +110,5 @@ index cbc3f12..d41097c 100644
 +# 0281: a dock kept over a restart holds the other USB data role, and error recovery with Rd on the pins cannot clear it. Off by default
 +0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

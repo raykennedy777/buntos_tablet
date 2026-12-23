@@ -1,7 +1,7 @@
-From eb96e07e93bb573984edf6dce30c54f93ca88d4e Mon Sep 17 00:00:00 2001
+From fb58b09274981f49f9f07bb6310c8fbc34bba82d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:25:47 +0000
-Subject: [PATCH 11/18] shell: follow volume changes with pw-dump --monitor
+Subject: [PATCH 09/26] shell: follow volume changes with pw-dump --monitor
 
 The shell read the volume again every 3 seconds to notice changes from
 elsewhere. Each read starts wpctl and pw-dump, also when nothing changed
@@ -629,5 +629,5 @@ index 3608b36..953d278 100644
  	sleep 1
  	audio wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 
