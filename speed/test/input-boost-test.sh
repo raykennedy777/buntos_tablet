@@ -65,16 +65,22 @@ static void max(long p0, long p4, long p7)
 	write_file("policy7/scaling_max_freq", p7);
 }
 
-static void press(int fd, int code, int value)
+static void send(int fd, int type, int code, int value)
 {
-	struct input_event e = { .type = EV_KEY, .code = code, .value = value };
+	struct input_event e = { .type = type, .code = code, .value = value };
 	struct timespec t;
 
 	clock_gettime(CLOCK_REALTIME, &t);
 	e.input_event_sec = t.tv_sec;
+	e.input_event_usec = t.tv_nsec / 1000;
 	if (write(fd, &e, sizeof(e)) != sizeof(e))
 		perror("write");
 	usleep(100000);
+}
+
+static void press(int fd, int code, int value)
+{
+	send(fd, EV_KEY, code, value);
 }
 
 static void expect(const char *what, long p0, long p4, long p7, long mhz)
@@ -141,6 +147,28 @@ int main(void)
 	expect("a mouse button", 1800000, 2800000, 2800000, 800);
 	usleep(700000);
 	expect("still held: first level, no GPU", 1800000, 2200000, 2200000, 265);
+	press(kbd, BTN_LEFT, 0);
+	usleep(800000);
+
+	send(kbd, EV_REL, REL_WHEEL, -1);
+	expect("the wheel: first CPU level and the GPU", 1800000, 2200000, 2200000, 800);
+	usleep(300000);
+	send(kbd, EV_REL, REL_WHEEL_HI_RES, 30);
+	usleep(300000);
+	expect("another step holds it", 1800000, 2200000, 2200000, 800);
+	press(kbd, KEY_A, 1);
+	expect("a letter right after it does not lower it", 1800000, 2200000, 2200000, 800);
+	press(kbd, KEY_ENTER, 1);
+	send(kbd, EV_REL, REL_WHEEL, 1);
+	expect("the wheel does not lower the level of Enter", 1800000, 2800000, 2800000, 800);
+	usleep(800000);
+	expect("the end of the wheel", 480000, 400000, 400000, 265);
+	send(kbd, EV_REL, REL_X, 5);
+	expect("pointer motion does nothing", 480000, 400000, 400000, 265);
+	max(1800000, 2400000, 2400000);
+	send(kbd, EV_REL, REL_WHEEL, -1);
+	expect("power-saver, the wheel: no GPU", 1800000, 2200000, 2200000, 265);
+	usleep(800000);
 	kill(pid, SIGTERM);
 	waitpid(pid, &status, 0);
 	expect("stop", 480000, 400000, 400000, 265);

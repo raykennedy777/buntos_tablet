@@ -17,8 +17,10 @@
  * (its frame floor), so this program only raises a lower value and only takes back
  * its own value.
  *
- * There are two levels. A key that only writes text gets the first CPU value and no
- * GPU boost. Each other press can open something: second CPU value and the GPU.
+ * There are three levels. A key that only writes text gets the first CPU value and no
+ * GPU boost. A step of the mouse wheel gets the first CPU value and the GPU: without the
+ * GPU, about one frame in ten comes late in a scroll. Each other press can open something:
+ * second CPU value and the GPU.
  *
  * While a mouse button or a finger on the screen stays down, the first CPU value
  * stays too, for at most HELD_MAX: a window resize is work for the whole drag.
@@ -55,9 +57,10 @@
 #define BITS(n) (((n) + 8 * sizeof(long)) / (8 * sizeof(long)))
 #define TEST(a, b) (((a)[(b) / (8 * sizeof(long))] >> ((b) % (8 * sizeof(long)))) & 1)
 
+enum { IDLE, TYPE, SCROLL, OPEN };	/* levels */
 enum { TAG_TIMER = -1, TAG_INOTIFY = -2, TAG_SIGNAL = -3 };
 
-static struct { int fd, max_fd; long hw_max, level[3]; } pol[MAX_POLICY];
+static struct { int fd, max_fd; long hw_max, level[OPEN + 1]; } pol[MAX_POLICY];
 static int npol, boosted, ep, held, extend;
 static struct { int fd; long low, high; } gpu = { .fd = -1 };
 
@@ -114,7 +117,7 @@ static void set_level(int level)
 		if (put(pol[i].fd, v < max ? v : max) < 0)
 			perror("scaling_min_freq");
 	}
-	set_gpu(level == 2);
+	set_gpu(level >= SCROLL);
 	boosted = level;
 }
 
@@ -184,12 +187,19 @@ static int open_policy(const char *arg)
 	if (min_fd < 0 || hw_fd < 0 || pol[npol].max_fd < 0 || pol[npol].fd < 0)
 		return 1;
 	pol[npol].hw_max = get(hw_fd);
-	pol[npol].level[0] = get(min_fd);
-	pol[npol].level[1] = khz;
-	pol[npol].level[2] = got > 2 ? open_khz : khz;
+	pol[npol].level[IDLE] = get(min_fd);
+	pol[npol].level[TYPE] = khz;
+	pol[npol].level[SCROLL] = khz;
+	pol[npol].level[OPEN] = got > 2 ? open_khz : khz;
 	close(min_fd);
 	close(hw_fd);
-	return pol[npol].level[0] <= 0 || pol[npol].hw_max <= 0;
+	return pol[npol].level[IDLE] <= 0 || pol[npol].hw_max <= 0;
+}
+
+static int is_wheel(const struct input_event *e)
+{
+	return e->type == EV_REL && (e->code == REL_WHEEL || e->code == REL_HWHEEL ||
+				     e->code == REL_WHEEL_HI_RES || e->code == REL_HWHEEL_HI_RES);
 }
 
 static void watch(int fd, int tag)
@@ -216,13 +226,16 @@ static void add_device(const char *name)
 		close(fd);
 		return;
 	}
-	/* Let the kernel drop everything but keys, so motion never wakes this process */
+	/* Let the kernel drop everything but keys and the wheel, so motion never wakes this process */
 	for (int t = 1; t < EV_MAX; t++) {
 		struct input_mask m = { .type = t, .codes_size = sizeof(mask),
 					.codes_ptr = (unsigned long)mask };
 		if (t == EV_KEY)
 			continue;
 		memset(mask, 0, sizeof(mask));
+		if (t == EV_REL)
+			mask[0] = 1UL << REL_WHEEL | 1UL << REL_HWHEEL |
+				  1UL << REL_WHEEL_HI_RES | 1UL << REL_HWHEEL_HI_RES;
 		ioctl(fd, EVIOCSMASK, &m);
 	}
 	watch(fd, fd);
@@ -232,7 +245,7 @@ int main(int argc, char **argv)
 {
 	struct itimerspec hold = { 0 };
 	int opt, ms = 1500, timer, ino, sig;
-	long opened = 0;
+	long long opened = 0, scrolled = 0;	/* ms: the last press that can open something, the last wheel step */
 	struct epoll_event e;
 	struct dirent *d;
 	sigset_t set;
@@ -281,8 +294,8 @@ int main(int argc, char **argv)
 		closedir(dir);
 
 	/* A crash of an earlier run can leave the floor up */
-	boosted = 2;
-	set_level(0);
+	boosted = OPEN;
+	set_level(IDLE);
 
 	for (;;) {
 		if (epoll_wait(ep, &e, 1, -1) < 0) {
@@ -298,10 +311,10 @@ int main(int argc, char **argv)
 			if (read(timer, &n, sizeof(n)) <= 0)
 				continue;
 			if (held && extend-- > 0) {
-				set_level(1);
+				set_level(TYPE);
 				timerfd_settime(timer, 0, &hold, NULL);
 			} else {
-				set_level(0);
+				set_level(IDLE);
 			}
 		} else if (e.data.fd == TAG_INOTIFY) {
 			char buf[4096] __attribute__((aligned(8)));
@@ -323,6 +336,16 @@ int main(int argc, char **argv)
 				continue;
 			}
 			for (int i = 0; n > 0 && i < (int)(n / sizeof(*ie)); i++) {
+				long long now = ie[i].input_event_sec * 1000LL + ie[i].input_event_usec / 1000;
+
+				if (is_wheel(&ie[i])) {
+					scrolled = now;
+					if (boosted != OPEN || now - opened > ms)
+						set_level(SCROLL);
+					set_gpu(1);
+					timerfd_settime(timer, 0, &hold, NULL);
+					continue;
+				}
 				if (ie[i].type != EV_KEY || ie[i].value == 2)
 					continue;
 				if (drags(e.data.fd, ie[i].code)) {
@@ -331,17 +354,18 @@ int main(int argc, char **argv)
 				}
 				/* Typing keeps the timer running, so the high level ends here */
 				if (!types_text(ie[i].code)) {
-					opened = ie[i].input_event_sec;
+					opened = now;
 					/* The compositor can have taken the GPU value back */
-					set_level(2);
+					set_level(OPEN);
 					set_gpu(1);
-				} else if (boosted != 2 || ie[i].input_event_sec - opened > ms / 1000) {
-					set_level(1);
+				} else if (boosted < SCROLL ||
+					   now - (scrolled > opened ? scrolled : opened) > ms) {
+					set_level(TYPE);
 				}
 				timerfd_settime(timer, 0, &hold, NULL);
 			}
 		}
 	}
-	set_level(0);
+	set_level(IDLE);
 	return 0;
 }

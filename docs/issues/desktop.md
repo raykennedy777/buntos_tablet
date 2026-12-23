@@ -148,7 +148,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   windows it takes 85 MB (`Pss`; 53 MB of it private), more than the 45 MB on the PC and below the limit of 100 MB.
   Idle for 30 s: 10 ms of CPU time.
 - **Trap:** the live part needs `xvfb`, which the tablet does not have. The test used headless `sway` for it.
-- **Still to check, needs a log out:** log out for 10 s and in again, wait 15 s.
+- **After the login on 2026-12-23** Files was loaded, and it opened fast for the user. With one window open it takes 140 MB.
+- **Still to check:** log out for 10 s and in again, wait 15 s.
   `pgrep -af nautilus` shows `--gapplication-service`. Open and close a window, wait 60 s: same
   process. Read `Pss` in `/proc/PID/smaps_rollup`; above 100 MB, take `files-stay` out again. Time
   the first window, and one after more than 60 s.
@@ -233,7 +234,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Apps scroll at half the frame rate on a full desktop
 
-- **State:** cause found, `patches/to-apply/0024` fixes it on console 3. Installed on 2026-12-23, active from the next login. The build is
+- **State:** cause found, `patches/to-apply/0024` fixes it. Installed and active since 2026-12-23 19:18. The build is
   `~/buntos-build/hands-on/cost/fence/bunt-comp` on the tablet.
 - **Cause:** smithay makes a GPU fence for each texture that it draws and waits for the fence before. The kernel gets
   the work in small pieces, so each window, bar and shadow costs CPU time. In the scroll on the desktop of the user
@@ -252,7 +253,24 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Not the cause:** the build of 2026-12-23 and the update of T3 Code (before 104–105, after 108 on the empty desktop).
 - **Traps:** the first T3 Code with a new profile draws no frames, so the script throws the first run away. A `sudo` in
   a script hung once after its command ended. `kill -9` ends it.
-- **Next:** after the next login, measure the scroll on the desktop of the user, and look at the blur there.
+- **On the desktop of the user, after the login (2026-12-23):** touch scroll is perfectly smooth for the user, the mouse
+  wheel dropped a few frames.
+- **Cause for the wheel:** `input-boost` reacted to a finger and to keys, but not to the wheel. Measured with `wheel.py`,
+  Helium and T3 Code open, 4 s each, clocks set by hand:
+
+  | Input and clocks | Frames per second | Late frames (more than 12.5 ms) |
+  |---|---|---|
+  | Wheel, no boost (3 runs) | 109, 109, 109 | 32, 28, 30 |
+  | Wheel, CPU at 1.8 and 2.2 GHz (2 runs) | 110, 111 | 20, 21 |
+  | Wheel, the same and GPU at 800 MHz (2 runs) | 119, 119 | 0, 0 |
+  | Touch, no boost (1 run) | 91 | 106 |
+  | Touch, CPU at 1.8 and 2.2 GHz (1 run) | 111 | 29 |
+
+- **Fix:** a wheel step now gives these CPU clocks and the GPU clock for 1.5 s. Installed on 2026-12-23. Checked with a
+  virtual mouse: 125 pointer moves cause no wake-up, a wheel step gives 1.8, 2.2 and 2.2 GHz and 800 MHz, and all is back
+  2 s later. The table was measured before the fix.
+- **Open lead:** under a finger the GPU clock ends after 1.5 s. The user sees no fault there.
+- **Next:** the user checks the wheel.
 
 ## Next speed leads (not yet tested)
 

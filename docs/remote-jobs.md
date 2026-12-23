@@ -38,7 +38,7 @@ and results are in the linked issue file.
 | 7 Display DMA | No fix needed there; test plan | – | `research/mt6897-disp-ovl-iommu.md` |
 | 8 Diagnosis and zram | `speed/measure/t3-diagnose.py`, `speed/zram-setup.sh` | diagnosis done; zram needs the new kernel | `issues/desktop.md` |
 | 9 Wi-Fi at the start | `to-apply/0014` | no | `issues/kernel.md` |
-| 10 Files stays loaded | `speed/files-stay.service` | yes, from the next login | `issues/desktop.md` |
+| 10 Files stays loaded | `speed/files-stay.service` | yes | `issues/desktop.md` |
 | 11 Build flags | `to-apply/0022`, `scripts/cpu-features.sh` | no clear gain, not installed | `issues/desktop.md` |
 | 12 Blur | `to-apply/0018` | yes | `issues/desktop.md` |
 | 13 Pen | `to-apply/0020`, `0021` | yes | `issues/kernel.md` |

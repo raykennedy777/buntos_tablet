@@ -140,7 +140,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   `panthor_drv_video.so`, and set `LIBVA_DRIVERS_PATH` to that folder.
 - **Installed** as `/usr/lib/aarch64-linux-gnu/dri/mt6897_vdec_drv_video.so`, over the file of the package
   `buntos-tb375fc-vaapi`. An update of that package puts the VP9 driver back. Firefox plays all four with it.
-- **Next:** the user watches real videos in Firefox.
+- **Checked by the user (2026-12-23):** YouTube in Firefox is smooth, AV1 4K at 30 frames per second too, and so is seeking.
 
 ## AV1 video is decoded on the CPU
 
@@ -155,7 +155,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **In Firefox:** BuntOS does not set `media.av1.enabled`, so a new driver makes Firefox try AV1 on it.
 - **Checked without the tablet:** about 75 streams give the same frames as `libdav1d`, with a software
   decoder in place of the firmware. Damaged streams cause no memory error.
-- **Still to check:** real videos on YouTube at 1440p60, and seeking.
+- **Still to check:** real videos with 60 frames per second at 1440p and 4K.
 
 ## Kernel options for memory, scheduling and Tailscale
 

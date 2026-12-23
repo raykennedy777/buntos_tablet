@@ -116,8 +116,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
   `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
 - [ ] **Jobs 9, 15:** Test the shorter Wi-Fi boot kick (Wi-Fi on/off) and the pre-boot dock probe. Both need a restart.
-- [ ] **Job 10 (Files stays loaded):** works in a temporary home and is installed (2026-12-23). Open: log out and in, and time
-  the first window.
+- [x] **Job 10 (Files stays loaded):** installed, works after a login, and opens fast for the user (2026-12-23). Open: its
+  memory after the last window closes.
 - [x] **Job 11 (CPU flags):** every core has the instructions, but Mesa and `bunt-comp` show no clear gain (2026-12-23).
 - [ ] **Job 17 (`btrfs` / `vmtouch`):** both tests pass on the tablet (2026-12-23). Open: install them if the user wants
   them, and time app starts before and after.
