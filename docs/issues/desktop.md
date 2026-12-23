@@ -119,7 +119,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 ## The first start of Files is slow
 
 - **State:** `speed/files-ready.timer` installed on 2026-12-23 by
-  `speed/install-user.sh install`, active from the next login.
+  `speed/install-user.sh install`, active from the next login. A better version is ready,
+  not installed.
 - **Cause:** at its first start in a session, Files starts five helper services of gvfs
   (disks, MTP, cameras, online accounts, Apple devices), one after the other, and waits.
   In the user's own start on 2026-12-23 at 05:59:41 that took 380 ms. Reading its files from
@@ -130,8 +131,20 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   test place): 598 → 411 ms.
 - **Cost:** the helpers use about 50 MB from the login on instead of from the first use. No CPU
   time and no wake-ups idle, but the Apple helper wakes once a second, so the unit stops it.
-- **Not tested:** the unit in a real login.
-- **Next:** check after the next login, then ask the user.
+- **New version, not installed:** Files stays loaded after its first use. It ends 12 s after its
+  last window, or 10 s after a D-Bus start without one, unless `NAUTILUS_PERSIST=1` is set.
+  `speed/files-stay.service` is a D-Bus service file for the user that sets it for Files only.
+- **Correction:** the ping alone does not start the helpers in Files 50; only a window does. So the
+  new `files-ready.service` starts them itself.
+- **Measured on a busy PC, compare only with each other:** a later window 607 → 144 ms, the first
+  one after a login about 760 → 350 ms. Files takes about 45 MB. Idle for 60 s: no CPU time and
+  4 context switches.
+- **Cost:** after an update of Files, windows come from the old program until `nautilus -q` or a
+  logout. After a crash, the next use loads it again.
+- **Check on the tablet:** `speed/install-user.sh install`, log out for 10 s and in again, wait 15 s.
+  `pgrep -af nautilus` shows `--gapplication-service`. Open and close a window, wait 60 s: same
+  process. Read `Pss` in `/proc/PID/smaps_rollup`; above 100 MB, take `files-stay` out again. Time
+  the first window, and one after more than 60 s.
 
 ## Apps open slowly
 
@@ -174,8 +187,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   because the shader cache is empty.
 - **Renderers, with the boost:** `gl` 862–871 ms, `cairo` 824–836 ms, `vulkan`
   1216–1478 ms (Files). `gl` is already the default.
-- **Tried:** an app that already runs opens a window in about 200 ms. Files ends
-  itself after less than 40 seconds idle, so nothing was installed for this.
+- **Tried:** an app that already runs opens a window in about 200 ms. For Files, see
+  [above](#the-first-start-of-files-is-slow).
 - **Not measured:** the first start of other apps than Files after a restart of the tablet.
 - **Changed, not installed:** `input-boost` now reads `scaling_max_freq` before a boost. A
   CPU value never goes above it. While any core group is limited, there is no GPU boost.
@@ -230,9 +243,8 @@ hardware bring-up and sleep are done:
     changing distros.
 - **Apps, daemonization & targeted rebuilds:**
   - Biggest app-open gain is bypassing GTK4/gvfs cold start: `fuzzel`/`walker`
-    for launcher, `foot --server` + `footclient` for terminal, lighter or
-    resident file manager (`--gapplication-service` / `pcmanfm-qt` / `Thunar` /
-    `yazi`).
+    for launcher, `foot --server` + `footclient` for terminal, a lighter
+    file manager (`pcmanfm-qt` / `Thunar` / `yazi`).
   - Targeted ARMv9 rebuilds of the hot path (kernel, `buntos-mesa`, `bunt-comp`)
     with `-march=armv9-a -mtune=cortex-a715` + ThinLTO/PGO (avoid A715-only
     instructions so threads on A510 never hit SIGILL).

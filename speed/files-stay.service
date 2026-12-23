@@ -1,0 +1,7 @@
+# D-Bus service file, not a systemd unit. install-user.sh copies it to ~/.local/share/dbus-1/services/
+# org.gnome.Nautilus.service, where it goes before the one of the package. The Dock starts Files through D-Bus.
+# Files ends itself 12 seconds after its last window. NAUTILUS_PERSIST is its own switch against that. Do not set it for
+# the whole session: "nautilus --new-window" and "nautilus -q" would then never return.
+[D-BUS Service]
+Name=org.gnome.Nautilus
+Exec=/usr/bin/env NAUTILUS_PERSIST=1 /usr/bin/nautilus --gapplication-service
