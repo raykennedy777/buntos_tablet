@@ -178,6 +178,18 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Next speed leads (not yet tested)
 
+Measured on 2026-12-23 with `t3-diagnose.py` (remote branch), new desktop build, T3 Code 6656, Chrome 152,
+the user's desktop. It clicks without `input-boost`:
+
+- **Big cores only (`taskset` 4-7) gives nothing:** settings page 320 and 320 ms, scroll 61 and 60 frames per
+  second. So the small cores are not the cause.
+- **Chromium draws with the GPU:** `gpu_compositing` and `rasterization` are enabled. It lists no hardware decoders.
+- **Overlays:** none of the three `ovl` devices has an IOMMU. `swiotlb` was full 126 times in 10 hours, and 0 times
+  in this test.
+- **Open:** the scroll had 109 frames per second with the build before (T3 Code 6627). The GPU process of T3 Code now needs
+  595 ms/s at 61 frames per second, about 10 ms per frame. A light app still gets 117 (`pace.py`). It is not known if the
+  compositor, T3 Code or the busy desktop is the cause.
+
 Notes from 2026-12-23 on where the largest remaining speed gains sit once
 hardware bring-up and sleep are done:
 
