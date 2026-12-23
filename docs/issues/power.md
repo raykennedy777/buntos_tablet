@@ -155,6 +155,12 @@ start: polkit did not permit it.
 
 - **State:** the patches are ready, not built. They compile, and all files in
   `patches/to-apply/` apply in order. No tablet has run them.
+- **After a rebase on upstream `aa0831c`** the numbers are 0279 and 0280: use
+  `patches/rebased/`.
+- **Read the display MMU bits before and after a display domain goes off and on.** They
+  probably come up as 1, and nothing clears them. That can give a gray or black half of the
+  screen ([research, step 4](../research/mt6897-disp-ovl-iommu.md#step-4-the-same-bits-around-a-power-cycle)).
+  Reading them without power can hang the tablet, so ask the user first.
 - **0277** (`to-apply/0003`): waits for each vote to show.
 - **0278** (`to-apply/0008`): a test switch. No domain goes off that stayed on before, until a
   write to one of these. It logs the voter at each change, and votes again after a failed

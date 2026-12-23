@@ -70,9 +70,10 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   slow path.
 - **After the install:** 0 late reports in the first 2 minutes of use. The old build had 13
   in 6 hours, so this proves nothing yet.
-- **Lead, not examined:** the kernel logs `mediatek-disp-ovl: swiotlb buffer is full` when
-  the display cannot map a buffer. It is not new (702 in one hour of tests, 431 in the boot
-  before). Possibly app buffers cannot go directly to the display, so the GPU must draw them.
+- **`mediatek-disp-ovl: swiotlb buffer is full`:** read in the source, not measured
+  ([research](../research/mt6897-disp-ovl-iommu.md)). Mesa offers each new app buffer to the
+  display and ignores the refusal. The compositor never puts app buffers on the display
+  directly, and its own buffers do not use `swiotlb`. So the warning should cost no speed.
 - **Next:** count the reports after a day of use: `journalctl -b | grep 'lagging behind'`.
 
 ## Chromium apps draw at 60 Hz
@@ -193,11 +194,9 @@ hardware bring-up and sleep are done:
   kernel (already on `7.2.12-tb375fc-2` + Debian `forky`, and MT6897 still needs
   the `tb375fc` patchset). Perceived speed on Omarchy comes mainly from the
   compositor, lightweight apps and animations, not kernel version.
-- **Display overlay `swiotlb` (`mediatek-disp-ovl: swiotlb buffer is full`):**
-  check sysfs `dma_mask` and `iommu_group` on `mtk_disp_ovl`. If 21 MB
-  framebuffers (`2944×1840×4`) above 4 GB RAM bounce through `swiotlb` or miss
-  the display IOMMU, it may block direct scanout / hardware overlays and force
-  GPU compositing on every 120 Hz frame.
+- **Display overlay and IOMMU:** closed as a speed lead. A wider DMA mask alone can show the
+  wrong memory, and a device tree change alone cannot work. See the
+  [research](../research/mt6897-disp-ovl-iommu.md).
 - **T3 Code latency (slower than MacBook and Intel L380 Yoga):**
   1. *big.LITTLE placement:* without `uclamp`, EAS wakes idle Electron V8 bursts
      on the in-order Cortex-A510 cores (`policy0`), and `input-boost` only raises
