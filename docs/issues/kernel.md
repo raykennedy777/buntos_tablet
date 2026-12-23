@@ -37,8 +37,10 @@
   triggers the PMIC forced power-off, and the second press turns it back on.
 - **Note:** upstream `offmode-charging.md` notes a normal reboot stays on a
   black screen for ~8 s during Preloader before the Lenovo logo (~30 s total).
+- **Tested fully unplugged (2026-12-23, kernel 7.2.12-2):** the same hang. The shutdown was
+  clean at 19:35:06, the next kernel started at 19:36:27 after the owner used the button,
+  `buntos.lk_bootreason=PowerKey`, no new dump in `kedump/`. So the charger and the dock are not the cause.
 - **Next** (when back at the tablet):
-  - Test `systemctl reboot` unplugged vs docked, waiting 20–30 s first.
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.

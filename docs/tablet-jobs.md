@@ -53,7 +53,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 3. Reboot hang diagnosis (`docs/issues/kernel.md`)
 
-- [ ] Run `systemctl reboot` **completely unplugged** (no dock, no charger) and
+- [x] (2026-12-23: it hangs) Run `systemctl reboot` **completely unplugged** (no dock, no charger) and
   wait 25–30 s (past the ~8 s Preloader black screen) to confirm whether it
   still hangs or recovers.
 - [ ] Repeat with the **USB-C dock connected**.
@@ -126,9 +126,9 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 6. Fingerprint keyring hardware checks (`docs/issues/fingerprint.md`)
 
-- [ ] With disposable data, verify KeyMint fingerprint-bound key persistence
+- [x] With disposable data, verify KeyMint fingerprint-bound key persistence
   across reboots and invalidation after enrolling/removing a finger.
-- [ ] Before Job 14, look at the current PAM setup: `grep gnome_keyring /etc/pam.d/common-*`.
+- [x] Before Job 14, look at the current PAM setup: `grep gnome_keyring /etc/pam.d/common-*`.
 - [ ] Once confirmed, install and test Job 14's PAM/greeter keyring unlock flow
   so T3 Code no longer prompts for the keyring password after fingerprint login.
 - [ ] Check why 5 rapid non-matches occurred once at the login screen.

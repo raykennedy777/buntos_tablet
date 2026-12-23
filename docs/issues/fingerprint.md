@@ -80,12 +80,13 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Checked without the tablet:** every tested failure ends with the login of today.
   With the PAM file and each module missing in turn, a wrong password never got in
   without a finger match. A real `gnome-keyring-daemon` opened with a simulated finger.
-- **On the tablet (2026-12-23 19:33):** the build and its 29 tests pass. The first half of check 1 passed: a new
-  key in the secure world opened a random test value after a second touch. The restart is the next step.
-- **Next, with the owner's consent for each step:** the two checks with disposable
-  data (key lives over a restart; a new finger kills the key). If the second one
-  fails, do not install: the Gatekeeper password is on the disk, so a thief could
-  add a finger. Then `keyring/install.sh --owner-agreed`.
+- **On the tablet (2026-12-23):** the build and its 29 tests pass, and both checks with
+  disposable data passed:
+  1. The key still opened the test value after a restart (19:37).
+  2. After a new finger was added, the old key refused the new and the old finger with
+     `-26`, and the authenticator ID had changed (19:38). So a thief who adds a finger
+     cannot open a password that was sealed before.
+- **Next:** the owner agrees to `keyring/install.sh --owner-agreed`, then the login tests in the README.
 - **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
   `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
   `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the
