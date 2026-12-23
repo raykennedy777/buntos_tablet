@@ -120,8 +120,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 ## The first start of Files is slow
 
 - **State:** `speed/files-ready.timer` installed on 2026-12-23 by
-  `speed/install-user.sh install`, active from the next login. A better version is ready,
-  not installed.
+  `speed/install-user.sh install`, active from the next login. The better version below replaced it on the
+  same day, active from the next login.
 - **Cause:** at its first start in a session, Files starts five helper services of gvfs
   (disks, MTP, cameras, online accounts, Apple devices), one after the other, and waits.
   In the user's own start on 2026-12-23 at 05:59:41 that took 380 ms. Reading its files from
@@ -132,7 +132,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   test place): 598 → 411 ms.
 - **Cost:** the helpers use about 50 MB from the login on instead of from the first use. No CPU
   time and no wake-ups idle, but the Apple helper wakes once a second, so the unit stops it.
-- **New version, not installed:** Files stays loaded after its first use. It ends 12 s after its
+- **New version:** Files stays loaded after its first use. It ends 12 s after its
   last window, or 10 s after a D-Bus start without one, unless `NAUTILUS_PERSIST=1` is set.
   `speed/files-stay.service` is a D-Bus service file for the user that sets it for Files only.
 - **Correction:** the ping alone does not start the helpers in Files 50; only a window does. So the
@@ -148,15 +148,14 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   windows it takes 85 MB (`Pss`; 53 MB of it private), more than the 45 MB on the PC and below the limit of 100 MB.
   Idle for 30 s: 10 ms of CPU time.
 - **Trap:** the live part needs `xvfb`, which the tablet does not have. The test used headless `sway` for it.
-- **Still to check, needs a log out:** `speed/install-user.sh install`, log out for 10 s and in again, wait 15 s.
+- **Still to check, needs a log out:** log out for 10 s and in again, wait 15 s.
   `pgrep -af nautilus` shows `--gapplication-service`. Open and close a window, wait 60 s: same
   process. Read `Pss` in `/proc/PID/smaps_rollup`; above 100 MB, take `files-stay` out again. Time
   the first window, and one after more than 60 s.
 
 ## Apps open slowly
 
-- **State:** `input-boost` is installed since 2026-12-22. A better version is ready, not
-  installed.
+- **State:** `input-boost` is installed since 2026-12-22, the version that respects clock limits since 2026-12-23.
 - **Cause:** new work starts on the small cores at a low clock, and the governor
   needs time to react. This kernel has no uclamp. The GPU has the same fault: it
   looks at its load each 50 ms and goes up in steps, from 265 MHz.
@@ -197,7 +196,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Tried:** an app that already runs opens a window in about 200 ms. For Files, see
   [above](#the-first-start-of-files-is-slow).
 - **Not measured:** the first start of other apps than Files after a restart of the tablet.
-- **Changed, not installed:** `input-boost` now reads `scaling_max_freq` before a boost. A
+- **Changed:** `input-boost` now reads `scaling_max_freq` before a boost. A
   CPU value never goes above it. While any core group is limited, there is no GPU boost.
   That is so in power-saver mode, and also when the kernel limits the clock because of heat.
   `speed/test/input-boost-test.sh` tests it with fake files.
@@ -211,10 +210,12 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
     a video test of 45 s it was about 1 sample in 6. So the new version gives no GPU boost while a build runs.
     A start of Files also causes it for a moment (4 to 6% of the samples over 24 starts), a start of Text Editor does not.
     The key comes before that load, so the boost of the first start stays.
-  - **Not on this tablet:** `buntos-power-profile.service` (newer upstream). `power-profiles-daemon` is there and says
-    `balanced`.
-  - **Still to check:** the GPU `min_freq` after a key in balanced and in power-saver mode, with the new version running.
-- **Next:** ask the user.
+  - **Installed on 2026-12-23** and checked with a test key (`key.py`), 0.3 s after the press. Balanced: 1.8 GHz, 2.8 GHz and
+    2.8 GHz, GPU 800 MHz. With a limit of 2.4 GHz on the big cores: 1.8, 2.4 and 2.4 GHz, and the GPU stays at 265 MHz.
+    After 2.5 s all values are back. No write error in the log.
+  - **Power-saver mode changes nothing here yet:** the profile sets no clock limit, because `buntos-power-profile.service`
+    comes with a newer BuntOS. The limit in the test was set by hand.
+- **Next:** nothing until that service is there.
 
 ## No keys to put windows side by side
 
@@ -232,7 +233,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Apps scroll at half the frame rate on a full desktop
 
-- **State:** cause found, `patches/to-apply/0024` fixes it on console 3. Built, not installed. The build is
+- **State:** cause found, `patches/to-apply/0024` fixes it on console 3. Installed on 2026-12-23, active from the next login. The build is
   `~/buntos-build/hands-on/cost/fence/bunt-comp` on the tablet.
 - **Cause:** smithay makes a GPU fence for each texture that it draws and waits for the fence before. The kernel gets
   the work in small pieces, so each window, bar and shadow costs CPU time. In the scroll on the desktop of the user
@@ -251,8 +252,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Not the cause:** the build of 2026-12-23 and the update of T3 Code (before 104–105, after 108 on the empty desktop).
 - **Traps:** the first T3 Code with a new profile draws no frames, so the script throws the first run away. A `sudo` in
   a script hung once after its command ended. `kill -9` ends it.
-- **Next:** ask the user to install it (log out and in). Then measure the scroll on their desktop, and look at the blur
-  there.
+- **Next:** after the next login, measure the scroll on the desktop of the user, and look at the blur there.
 
 ## Next speed leads (not yet tested)
 
@@ -333,8 +333,9 @@ hardware bring-up and sleep are done:
       | Files, again | 509 ms (321–638) | 524 ms (316–680) |
 
       The two rows of one build differ as much as the two builds. A gain of a few percent would not show here.
-    - **`bunt-comp`** builds with the flags too: 23 700 atomic instructions in place of 31, and 1% less code. Its frame time
-      was not compared: that needs the real screen. Both files are in `~/buntos-build/hw-tests/comp-flags` on the tablet.
+    - **`bunt-comp`** with the flags has 23 700 atomic instructions in place of 31, and 1% less code, but no clear gain either.
+      Scroll of T3 Code on console 3 with the shell and 3 windows, order normal, new, new, normal: 113, 113, 112 and 110
+      frames/s, 1.89, 1.54, 1.96 and 1.97 ms of CPU time per frame.
     - **To build it:** copy the old
       Mesa package first, because the build deletes it. Then `BUNTOS_CPU=mt6897 bsp/lenovo-tb375fc/mesa/build.sh`.
       Compare frame times and app start, one part at a time, and keep the old build without a clear gain

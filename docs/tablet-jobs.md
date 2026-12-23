@@ -108,19 +108,17 @@ Stop and restart at the first `off failed` in `dmesg`.
   - Measure custom cursor CPU/GPU cost (`pointer-cost.py`) and blur GPU cost
     (`gpu-users.py`).
   - Test Lenovo Tab Pen Plus hover, pressure, tilt, and 144→120 Hz behavior.
-- [ ] **Job 5 (`input-boost` clamp):** The test and the read-only check pass (2026-12-23, `docs/issues/desktop.md`).
-  Open, needs the new version installed: verify zero `pwrite` errors in
-  `power-saver` and `balanced` modes with `buntos-power-profile.service` active.
+- [x] **Job 5 (`input-boost` clamp):** installed and checked with and without a clock limit (2026-12-23,
+  `docs/issues/desktop.md`). Check it again in power-saver mode when `buntos-power-profile.service` is there.
 - [x] **Jobs 6 & 16 (`vaapi` H.264/HEVC/AV1):** verified with `vainfo`, `ffmpeg -hwaccel vaapi` and Firefox playback on
-  2026-12-23 (`docs/issues/kernel.md`). Not installed: ask the user. Do not test video decode with the built-in screen
+  2026-12-23 and installed (`docs/issues/kernel.md`). Do not test video decode with the built-in screen
   off or the cover closed until the upstream SSPM quirk is fixed.
 - [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
   `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
 - [ ] **Jobs 9, 15:** Test the shorter Wi-Fi boot kick (Wi-Fi on/off) and the pre-boot dock probe. Both need a restart.
-- [ ] **Job 10 (Files stays loaded):** works in a temporary home (2026-12-23). Open: install it, log out and in, and time
+- [ ] **Job 10 (Files stays loaded):** works in a temporary home and is installed (2026-12-23). Open: log out and in, and time
   the first window.
-- [ ] **Job 11 (CPU flags):** every core has the instructions, but the Mesa build shows no clear gain (2026-12-23). Open:
-  the frame time of `bunt-comp` on the real screen.
+- [x] **Job 11 (CPU flags):** every core has the instructions, but Mesa and `bunt-comp` show no clear gain (2026-12-23).
 - [ ] **Job 17 (`btrfs` / `vmtouch`):** both tests pass on the tablet (2026-12-23). Open: install them if the user wants
   them, and time app starts before and after.
 

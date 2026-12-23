@@ -84,15 +84,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
     ([below](#a-dock-plugged-in-before-the-start-is-not-found)), and `mtu3` has a hardware USB
     endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
-    H.264/HEVC/VP9/AV1, but the installed `mt6897_va.c` exposes only VP9 (tested in
-    Firefox with `media.av1.enabled = false`). A driver for all four works, not installed: see
+    H.264/HEVC/VP9/AV1, but the packaged `mt6897_va.c` exposes only VP9 (tested in
+    Firefox with `media.av1.enabled = false`). Since 2026-12-23 the installed driver offers all four: see
     [below](#video-decode-of-h264-and-hevc). Wiring Chromium/Helium is harder (may try
     Chromium's native V4L2 stateful path).
   - **Display overlay DMA (`swiotlb`):** see [desktop.md](desktop.md#mouse-input-is-late).
 
 ## Video decode of H.264 and HEVC
 
-- **State:** `patches/to-apply/0015` and `0016` work on the tablet (2026-12-23). Built, not installed.
+- **State:** `patches/to-apply/0015` and `0016` are installed (2026-12-23) and work.
 - **What they do:** VA-API gives the driver no parameter sets. The driver writes them again
   from what the application parsed. Offered: H.264 Constrained Baseline, Main and High, and
   HEVC Main, all 8-bit.
@@ -138,13 +138,14 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   build ran at that time. In the logged case the decoder was idle and Firefox asked for no frame. The cause is not known.
 - **Repeat the test:** build with `make` in `bsp/lenovo-tb375fc/vaapi`, copy the driver to an own folder as
   `panthor_drv_video.so`, and set `LIBVA_DRIVERS_PATH` to that folder.
-- **Next:** ask the user to install `~/buntos-build/hw-tests/drv-av1/mt6897_vdec_drv_video.so` (0015, 0016 and 0023) over
-  `/usr/lib/aarch64-linux-gnu/dri/mt6897_vdec_drv_video.so`. Keep a copy of the old file. Then restart Firefox.
+- **Installed** as `/usr/lib/aarch64-linux-gnu/dri/mt6897_vdec_drv_video.so`, over the file of the package
+  `buntos-tb375fc-vaapi`. An update of that package puts the VP9 driver back. Firefox plays all four with it.
+- **Next:** the user watches real videos in Firefox.
 
 ## AV1 video is decoded on the CPU
 
 - **State:** `patches/to-apply/0023` works on the tablet with `ffmpeg` (2026-12-23, results
-  [above](#video-decode-of-h264-and-hevc)). Built, not installed.
+  [above](#video-decode-of-h264-and-hevc)) and in Firefox. Installed.
 - **What it does:** offers 8-bit AV1 in the same VA-API driver. 10-bit is refused.
 - **Cost:** VA-API does not say which pictures are kept as a reference. The driver sometimes decodes a
   picture twice for that reason. In the test this was 1 of 94 pictures for libaom and none for SVT-AV1. A player
