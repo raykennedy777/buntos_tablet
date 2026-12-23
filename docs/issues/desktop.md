@@ -158,7 +158,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 - **State:** `input-boost` is installed since 2026-12-22, the version that respects clock limits since 2026-12-23.
 - **Cause:** new work starts on the small cores at a low clock, and the governor
-  needs time to react. This kernel has no uclamp. The GPU has the same fault: it
+  needs time to react. The GPU has the same fault: it
   looks at its load each 50 ms and goes up in steps, from 265 MHz.
 - **Fix:** [`speed/input-boost.c`](../../speed/input-boost.c) raises the minimum
   clocks for 1.5 seconds after a key, a button or the start of a touch. The new version
@@ -217,6 +217,16 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   - **Power-saver mode changes nothing here yet:** the profile sets no clock limit, because `buntos-power-profile.service`
     comes with a newer BuntOS. The limit in the test was set by hand.
 - **Next:** nothing until that service is there.
+
+- **App priority (uclamp) adds nothing here (2026-12-23, kernel `-5`):** start of the text editor, median of 6 interleaved
+  runs. `start.py` has the condition `uN` for it. Not installed. It can still help work without an input, more than
+  1.5 seconds after the last key.
+
+  | uclamp minimum | No boost | With `input-boost` |
+  |---|---|---|
+  | 0 | 520 ms | 312 ms |
+  | 512 | 505 ms | 327 ms |
+  | 1024 | 380 ms | 311 ms |
 
 ## No keys to put windows side by side
 
@@ -331,7 +341,7 @@ hardware bring-up and sleep are done:
   [research](../research/mt6897-disp-ovl-iommu.md).
 - **T3 Code latency (slower than MacBook and Intel L380 Yoga):** start with
   `speed/measure/t3-diagnose.py`, which runs the tests below in one go.
-  1. *big.LITTLE placement:* without `uclamp`, EAS wakes idle Electron V8 bursts
+  1. *big.LITTLE placement:* EAS wakes idle Electron V8 bursts
      on the in-order Cortex-A510 cores (`policy0`), and `input-boost` only raises
      clocks rather than migrating threads to Cortex-A715 (`policy4`/`policy7`).
      Test: `taskset -apc 4-7` on `t3code` + `bunt-comp` with `t3-settings.py`.
@@ -342,12 +352,8 @@ hardware bring-up and sleep are done:
      `chrome://gpu`, split `bunt-comp` vs `t3code` CPU in `t3-frames.py`, and
      test `--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist`.
   3. *Pixel rate:* `2944×1840 @ 120 Hz` is 5.2× the pixel throughput of 1080p60.
-- **zram, checked on the tablet (2026-12-23):** `zram-setup-test.sh` passes. `zram-setup.sh status` warns that this kernel
-  has no zram, as it should. The package adds nothing else (`apt-get -s install systemd-zram-generator`: 1 new package).
-  Swap now: 370 MB of the 4 GB file in use, `swappiness` 60.
-- **Kernel config & scheduler:** uclamp, `scx_lavd` and zram need the new
-  [kernel options](kernel.md#kernel-options-for-memory-scheduling-and-tailscale). Still
-  open: `HZ=1000`, and DRAM/EMI `devfreq`
+- **zram:** on since 2026-12-23, tested ([kernel options](kernel.md#kernel-options-for-memory-scheduling-and-tailscale)).
+- **Kernel config & scheduler:** open: `scx_lavd` (no Debian package), `HZ=1000`, and DRAM/EMI `devfreq`
   (`mtk-dvfsrc`) as a candidate for the unexplained ~65 ms stall at drag start.
 - **Compositor, scaling & blur:**
   - *Blur:* it was already kept while nothing below the glass changed. But a text caret

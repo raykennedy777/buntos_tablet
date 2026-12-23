@@ -243,7 +243,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Kernel options for memory, scheduling and Tailscale
 
-- **State:** `patches/0010` and `0011` are in kernel `7.2.12-tb375fc-4`, built on 2026-12-23. Not installed.
+- **State:** `patches/0010` and `0011` run on the tablet since 2026-12-23, in kernel `7.2.12-tb375fc-5`.
+- **zram, on:** `zstd`, 3.86 GB, priority 100. The swap file stays behind it at priority -1. Test: a program with 700 MB of
+  program files and a limit of 300 MB. 525 MB fitted in 300 MB, 0 wrong blocks in two passes, and the swap file stayed at 0.
+- **uclamp, works, not used:** a burst of work after a pause takes 37 ms without it, 15 ms with a minimum of 512 and 8.5 ms
+  with 1024. An app start gains nothing on top of `input-boost`: [desktop.md](desktop.md#apps-open-slowly).
+- **connmark, works:** Tailscale sets its own firewall rules: [system.md](system.md#tailscale-cannot-set-its-firewall-rules).
+- **sched_ext, not tested:** the option is on, but Debian has no package with `scx_lavd`.
 - **0010:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
 - **0011:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build.
 - **Checked without the tablet:** `Image` 7.2.12 cross-compiles without a warning. BTF adds
@@ -254,7 +260,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Not changed:** `PREEMPT=y` and `HZ=250` are already right for this use.
 - **Order for zram:** this kernel, then the package `systemd-zram-generator`, then
   `sudo speed/zram-setup.sh install`.
-- **Before the restart:** build the `fingerprint` and `spmlog` modules again, with the new configuration. The builds
+- **Before a restart with a new kernel:** build the `fingerprint` and `spmlog` modules again, with the new configuration. The builds
   in `out-3/` on the tablet have the old one: [power.md](power.md#step-6-the-test-kernel).
 
 ## A dock plugged in before the start is not found

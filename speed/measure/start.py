@@ -3,6 +3,7 @@
 # start.py <runs> <app> <condition>...   conditions: words joined with +
 #   base   nothing        key    a press through the fifo of key.py (input-boost sees it)
 #   move   move the pointer for 0.5 s first: this keeps the GPU awake at a low clock, as in real use
+#   uN     uclamp minimum N of 1024 for the app (kernel -5 and later)
 #   gpuN   GPU minimum clock N MHz        big   start on the big cores (4-7)
 # Prints the time from spawn to: first Wayland message / first commit of a window / first frame shown.
 import subprocess,os,sys,time,signal,statistics as st
@@ -14,6 +15,7 @@ def run(cmd,cond):
     if "big" in c: pre=lambda:os.sched_setaffinity(0,{4,5,6,7})
     for x in c:
         if "=" in x: k,v=x.split("=",1); e[k]=v
+        if x[0]=="u" and x[1:].isdigit(): cmd=["uclampset","-m",x[1:],*cmd]
         if x.startswith("gpu"): open(G+"min_freq","w").write(str(int(x[3:])*10**6))
     if "move" in c: open(FIFO,"w").write("m 500\n"); time.sleep(.52)
     if "key" in c: open(FIFO,"w").write("k\n")

@@ -100,10 +100,11 @@ Stop and restart at the first `off failed` in `dmesg`.
   and confirm volume keys, menu-bar slider, and Bluetooth sink switches update.
 - [ ] **Job 2 (Window snapping):** works for the user (2026-12-23). Open: the 4K@60Hz
   dock monitor. On the Lenovo keyboard cover, ⌘ is the globe key.
-- [ ] **Jobs 3 & 8 (`uclamp` / `scx_lavd` / `zram` / `CONNMARK`):**
-  - Confirm Tailscale works with netfilter enabled (no `--netfilter-mode=off`).
-  - Test `zram` (`zstd`) under multi-app load; test `uclamp` / `scx_lavd` on
-    T3 Code and app opens.
+- [ ] **Jobs 3 & 8 (`uclamp` / `scx_lavd` / `zram` / `CONNMARK`):** results in `docs/issues/kernel.md`, "Kernel options".
+  - [x] (2026-12-23) Tailscale with netfilter on. Open: reach the tablet over Tailscale after the next restart.
+  - [x] (2026-12-23) `zram` with a load of 700 MB in 300 MB. Open: check that it is on after the next restart.
+  - [x] (2026-12-23) `uclamp` on an app start: no gain on top of `input-boost`.
+  - [ ] `uclamp` on T3 Code; `scx_lavd` (Debian has no package).
 - [ ] **Jobs 4, 12, 13 (custom cursors, blur cache, active pen):**
   - Measure custom cursor CPU/GPU cost (`pointer-cost.py`) and blur GPU cost
     (`gpu-users.py`).
