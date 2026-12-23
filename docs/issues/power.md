@@ -269,15 +269,21 @@ commands. The rules below stay the same.
    - **Cause (from the code, not measured):** `genpd_power_off()` does nothing while a sleep is prepared. So a domain that is still on goes off
      only in the last phase (`noirq`). `mtk_iommu` has stopped before that (late phase), and with it `CLK_MMINFRA_SMI`, the bus clock behind
      the overlays. In sleep 2, the domains went off with the dark screen, 62 s before.
-   - **Fix, three parts, none installed:**
+   - **Fixed, 2026-12-24 at 07:38 (kernel `-7`, `r1007`, the hook installed):** the same case, with the screen on and the radios on. No reset. The compositor
+     turned the screen off at 29.369 s, all four domains were off at 29.529, `PM: suspend entry` at 29.996. Woke after 77 s, 0 faults. The hook had nothing to
+     do, and 0286 was not needed, so **0286 itself is still not proven**. The current (93 mA) is not usable: 1 mAh of the meter is 47 mA here.
+     The display domains are gone from the list of blockers in the sleep.
+   - **T3 Code blocks sleep for about 1 minute after an agent stops.** A power key in that time only turns the screen off. `~/buntos-build/k5/power/ready.sh`
+     shows a message when sleep is possible.
+   - **Fix, three parts:**
      1. `patches/0033-*`: `bunt-comp` turns the screens off before it lets the system sleep. 379 tests pass. Built into the desktop
         packages `0.1.0+r1007` (2026-12-24).
      2. `patches/0032-*` (kernel patch 0286): the kernel refuses to turn a display domain off inside a sleep. In kernel `-7` (2026-12-24), not
         in `-6`. Both QEMU package tests pass, but QEMU has no display domains, so the patch itself has not run yet.
      3. `scripts/display-power/sleep-hook`: the same guard for `-5` and `-6`. Waits up to 3 s for the domains, or else holds them on for this sleep.
         Tested on a simulated `/sys`. A touch between the hook and the sleep can still turn the screen on, so 0286 is the better guard.
-   - **Test order:** the hook with released domains and the screen on (expected: no crash, `its power stays on in this sleep`), then the new
-     `bunt-comp` (expected: all four `off` before `PM: suspend entry`), then a long sleep.
+   - **Next:** a long sleep, then the boot service of `scripts/display-power/`. Test 0286 later, with the hook deleted and the domains released in a sleep
+     that `bunt-comp` does not start.
    - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
      off, stage 3: 134 mA (563 s, about 6 mA uncertain). So the radios cost little or nothing there. Not measured with the display domains off.
 5. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
