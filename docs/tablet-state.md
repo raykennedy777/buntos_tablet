@@ -19,8 +19,11 @@ started since the install.
 | Package files of kernels `-3`, `-4` and `-5` in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-4/` and `modules-5/` (2026-12-23). Use only `-5` | Delete the files |
 | Package `buntos-tb375fc-kernel-5` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 21:39). It runs since 21:39. The previous kernel in the recovery menu is `-2`. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | Recovery menu, previous kernel |
 | Compressed memory (2026-12-23): package `systemd-zram-generator`, `/etc/systemd/zram-generator.conf`, `/etc/sysctl.d/90-buntos-zram.conf` | `sudo speed/zram-setup.sh undo`, then `apt-get remove systemd-zram-generator` |
-| Four desktop packages `0.1.0+r1001` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=on` since 2026-12-23 (kernel `-2` needs `off`), user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
+| Package files of kernels `-3`, `-4` and `-5` in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-4/` and `modules-5/` (2026-12-23). Use only `-5`, not installed yet | Delete the files |
+| `boot_b` holds kernel `-2` again since 2026-12-23 21:08. The **previous kernel** in the recovery menu is now `-4`, which does not start: do not select it. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | The next good kernel package replaces both |
+| Four desktop packages `0.1.0+r1003` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
+| `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `gh` signed in as `raykennedy777`; Git uses it for GitHub; this repo in `~/Projects/buntos_tablet` | `gh auth logout`, delete the folder |

@@ -245,6 +245,8 @@ simulated upgrade.
 - **A restored source file is not compiled again if its date is old.** After you
   swap a kernel file for a test, `touch` it, and check the result in `vmlinux`.
 - **Mounts in a chroot can hide the VM's own `/run`.** Use `unshare -m` first.
+- **One compositor test can hang.** `a_client_that_reads_late_is_kept_through_a_burst_of_events` used a whole CPU for
+  9 minutes, one time (2026-12-23). 120 runs after that passed. Give `cargo test` a `timeout`, and run it again.
 - **`prepare` resets the kernel tree.** Edits made there are lost; use a patch.
 - **QEMU cannot open a disk file that `root` owns.** `chown` it after `sudo cp`.
 - **greetd logs the test user in once per start.** Remove `/run/greetd.run`
