@@ -42,14 +42,19 @@
   `buntos.lk_bootreason=PowerKey`, no new dump in `kedump/`. So the charger and the dock are not the cause.
 - **Tested without the fingerprint secure world (2026-12-23, unplugged):** `tb375fc-teei`, `tb375fc-fp` and their
   modules were not loaded from 19:47 on. The restart at 19:48 hangs too, again `PowerKey`. So they are not the cause.
+- **Tested with the warm reset (2026-12-23 19:59, unplugged):** `/sys/kernel/reboot/mode` was `warm`, so Linux calls
+  `SYSTEM_RESET2`. It hangs too, `PowerKey` again, and the next kernel started at 20:02:10.
+- **Why nothing ends the hang (from the source):** `mtk_wdt` asks for `watchdog_stop_on_reboot`, so the watchdog is
+  off when Linux calls the firmware.
 - **Way out, as the owner sees it:** at least two long presses do nothing visible, then the third or fourth press
-  starts the tablet after about 2 s.
+  starts the tablet after about 2 s. After the warm reset the second press did it, after about 15 s.
 - **Next** (when back at the tablet):
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - One restart after `echo warm > /sys/kernel/reboot/mode` (now `cold`; the value is gone after the start).
-    Linux then calls `SYSTEM_RESET2`, which this firmware offers (`/sys/kernel/debug/psci`).
+  - One restart with the test module `scripts/reset-test/wdtreset` loaded (`build.sh`, then `insmod`; ask the user
+    first). It resets through the watchdog before PSCI is tried. If that works, the kernel fix is a higher restart
+    priority for `mtk_wdt`. If it hangs too, the fault is probably after the reset, in the Preloader.
 
 ## Wi-Fi connects late after a start
 
