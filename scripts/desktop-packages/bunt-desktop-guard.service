@@ -1,0 +1,9 @@
+[Unit]
+Description=Check the new desktop packages once
+After=greetd.service
+
+[Service]
+ExecStart=/var/lib/bunt-desktop-r931/guard
+
+[Install]
+WantedBy=multi-user.target

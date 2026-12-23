@@ -1,0 +1,8 @@
+#!/bin/sh
+# Root. Put back the desktop programs from before the packages r1003. They start with the next login.
+# dpkg still shows the new version after this. ROOT=<folder> works in a copy, for a test.
+set -e
+D=$(dirname "$(readlink -f "$0")"); R=${ROOT:-/}
+tar -C "$R" --unlink-first -xpf "$D/files.tar"
+[ "$R" != / ] || { systemctl daemon-reload; glib-compile-schemas /usr/share/glib-2.0/schemas; systemctl try-restart buntos-faced.service; }
+echo "the old desktop files are back"
