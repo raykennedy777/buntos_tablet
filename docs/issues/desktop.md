@@ -258,11 +258,12 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The app switcher shows late
 
-- **State:** part of the cause found on 2026-12-23, not measured, nothing changed.
+- **State:** closed on 2026-12-23, nothing changed. The user finds it about as fast as on a Mac now.
 - **Seen:** the user finds that the window of `⌘⇥` sometimes appears slowly. A compositor build ran at about that time.
 - **Cause:** `shell/src/switcher.rs` waits 120 ms on purpose (`SHOW_DELAY`), so that a short press switches without a
   window. It loads the icons before that wait and makes a new window after it, so both add to the wait.
-- **Next:** measure the time from the key to the first frame. Then try a shorter wait (50 ms) and keep the icons in memory.
+- **If it comes back:** measure the time from the key to the first frame. Then try a shorter wait (50 ms) and keep the
+  icons in memory.
 
 ## Apps scroll at half the frame rate on a full desktop
 
