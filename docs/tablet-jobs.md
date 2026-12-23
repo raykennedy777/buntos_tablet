@@ -132,7 +132,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 7. Untested hardware & hardening (`docs/issues/untested.md`)
 
-- [ ] Test 4 speakers, built-in microphone, and headset audio.
+- [x] Test 4 speakers and the built-in microphone (`docs/issues/untested.md`).
+- [ ] Test headset audio.
 - [ ] Test Bluetooth pairing (headphones/keyboard/mouse).
 - [ ] Test front camera and face unlock.
 - [ ] Test active pen hardware events (`evtest` + desktop after Job 13).

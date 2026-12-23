@@ -13,6 +13,13 @@
 - **Cause:** `systemd-run --user gio launch …` ends the app when `gio` exits.
 - **Use:** `systemd-run --user --unit=t3code-desktop "/opt/T3 Code (Nightly)/t3code"`.
 
+## `sudo` fails in T3 Code after an update
+
+- **Seen:** `The "no new privileges" flag is set`, in each thread, also with the right password.
+- **Cause:** the updater starts the new T3 Code from inside the old one, with this flag. All
+  programs that T3 Code starts inherit it. Check: `grep NoNewPrivs /proc/self/status` gives 1.
+- **Use:** quit T3 Code completely and open it from the Dock. Confirmed on 2026-12-23.
+
 ## T3 Code refuses to link the tablet
 
 - **State:** solved on 2026-12-22. The Mac is linked with full access.

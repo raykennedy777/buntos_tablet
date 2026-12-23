@@ -40,9 +40,11 @@ started since the install.
 | Test hook `/usr/lib/systemd/system-sleep/radio-off-test` (2026-12-23): does nothing unless `/run/radio-off-test` exists | Delete the file |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
+| `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` does not use it yet: that needs patch 0009 and `/etc/buntos/comp.toml` | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |
+| `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
-Not done: `buntos-bootconf init`; tests of sound, Bluetooth and the pen; change
+Not done: `buntos-bootconf init`; tests of a headset, Bluetooth and the pen; change
 to the release start-up image.
 
 The original partitions are in `~/xiaoxin-tablet-system-backup` on the Mac. That
