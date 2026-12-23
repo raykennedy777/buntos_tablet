@@ -212,8 +212,19 @@ commands. The rules below stay the same.
      `7510` to `7500`, and most clock gates closed (`0x100`, `0x110`, `0x1a0`). `mmsys0` and `mmsys1` differ only in values that also
      change on the healthy side. Not proven which one matters. The healthy values were read before any video.
      Files on the tablet: `~/buntos-build/k5/power/compare.txt`, `healthy/`, `broken-ovl1/`.
-   - **Asked:** Neon (what stock restores) and Astra (cause and smallest fix), 2026-12-23. Facts: `~/buntos-build/consult/ovl1-facts.md`,
-     reports: `ovl1-neon.md`, `ovl1-astra.md` there. Do not release a display domain again until then.
+   - **Two reports, the same conclusion** ([Neon](../research/mt6897-ovl1-neon.md), [Astra](../research/mt6897-ovl1-astra.md)), 2026-12-23. The most
+     probable cause (Astra: 65 %, not proven): the start-up firmware lets the right half read physical addresses, with a setting in a
+     **secure** register that Linux cannot read. The power cycle resets it to "translate", and Linux has no mapping for the picture.
+     - Checked: the faults come from `L20_P1_DISP1_OVL0_2L_RDMA0` (`iommu_port.h:3027`); the message shows a wrong larb.
+     - Checked: the clock gates that are open match the clocks that the right half uses. So the closed ones are probably harmless.
+     - Checked: Android always lets the display read **through** the IOMMU, and sets the secure register with a firmware call
+       (`mtk_drm_crtc.c:7861-7901`). A call for the opposite direction is not known.
+   - **Idea for the fix (not tested):** map the picture memory (CMA, `0xe8000000` to `0xf7ffffff`) in the IOMMU at the same address, read only.
+     Then the picture is right in both states, translated or not. As a module it needs no new kernel. The final way is the one of
+     Android: attach the overlays to the IOMMU ([work list](../research/mt6897-disp-ovl-iommu.md#6-what-is-missing)).
+     - Before it: one screen off and on with only `keep_power` 0 and all domains held. Astra: this control is missing.
+     - Danger: the video decoder and the camera share this page table. Check first that no address in this range is in use.
+   - Until then, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
