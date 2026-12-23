@@ -234,7 +234,7 @@ in `dmesg`, also when it voted again with success.
 
 ## The shell asks for the sound volume every 3 seconds
 
-- **State:** `patches/to-apply/0011`, installed on 2026-12-23. Not measured yet.
+- **State:** fixed and installed on 2026-12-23.
 - **Cause:** `POLL_INTERVAL` in `shell/src/sound.rs` starts `wpctl` and `pw-dump` each 3 seconds,
   all the time.
 - **Measured** (30 s, user's desktop, one sample): 550 ms CPU time in these commands and 520 ms in
@@ -246,3 +246,6 @@ in `dmesg`, also when it voted again with success.
   `bunt-shell`; CPU time and wake-ups over 30 s, silent and with music; volume keys, slider and
   `wpctl` in a terminal; connect a Bluetooth headset; then
   `systemctl --user restart pipewire wireplumber` and test the keys again.
+- **Installed on 2026-12-23** (patch 0011, `pw-dump --monitor`): the shell and its children used 230 ms of CPU
+  time in 30 s on the desktop of the user, 0.8% of one core (one sample).
+  Not checked: a change of the Bluetooth output in the menu bar.

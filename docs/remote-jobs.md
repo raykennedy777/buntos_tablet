@@ -29,8 +29,8 @@ the linked issue file.
 
 | Job | Result | On the tablet | Details |
 |---|---|---|---|
-| 1 Sound events | `to-apply/0011` | yes | `issues/power.md` |
-| 2 Window halves | `to-apply/0019` | yes | `issues/desktop.md` |
+| 1 Sound events | `to-apply/0011` | yes, idle CPU 3.6% → 0.8% | `issues/power.md` |
+| 2 Window halves | `to-apply/0019` | yes, works for the user | `issues/desktop.md` |
 | 3 Kernel options, rebase | `to-apply/0012`, `0013`, `rebased/0001` to `0003` | no | `issues/kernel.md` |
 | 4 Cursors drawn by apps | `to-apply/0017` | yes | `issues/desktop.md` |
 | 5 Input boost and power modes | `speed/input-boost.c` | no | `issues/desktop.md` |
@@ -41,14 +41,23 @@ the linked issue file.
 | 10 Files stays loaded | `speed/files-stay.service` | no | `issues/desktop.md` |
 | 11 Build flags | `to-apply/0022`, `scripts/cpu-features.sh` | no | `issues/desktop.md` |
 | 12 Blur | `to-apply/0018` | yes | `issues/desktop.md` |
-| 13 Pen | `to-apply/0020`, `0021` | yes | `issues/kernel.md` |
+| 13 Pen | `to-apply/0020`, `0021` | yes, moves the pointer | `issues/kernel.md` |
 | 14 Keyring after a fingerprint | `fingerprint/keyring/`, do not install before its attended test | no | `issues/fingerprint.md` |
 | 15 Dock before the start | `rebased/0004` | no | `issues/kernel.md`, `research/mt6375-preboot-dock.md` |
 | 16 AV1 | `to-apply/0023` | no | `issues/kernel.md` |
 | 17 Mount options, library read | `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` | no | `issues/desktop.md` |
 
 On upstream `aa0831c`, apply `to-apply/` in order but leave out `0003` and `0008`, then all of `rebased/`.
-This was checked with `git am`.
+This was checked with `git am` up to `0024`. All 379 tests of the compositor pass with it.
+
+Jobs 1, 2, 4, 12 and 13 together were also run in the real compositor and shell in a virtual machine
+(software GPU, simulated pen), without `0024`. No bug was found in them:
+
+- Cursors: on the hardware plane at scale 1, 1.25 and 2.25, with the right size and hotspot. 100 moves in
+  4 s at 1.25 cost 42 to 44 CPU ticks, before 152 to 154.
+- Blur: after 25 to 30 random partial changes, no pixel in the glass differs from a full new blur.
+- Pen: see `issues/kernel.md`, also for a crash in GTK.
+- Not covered: the Mali GPU, the real display planes, 120 Hz, the real pen, sleep, a console switch.
 
 ---
 

@@ -154,8 +154,9 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## The pen does nothing on the desktop
 
-- **State:** `patches/to-apply/0020` and `0021`, installed on 2026-12-23. Not checked by hand yet.
-  The button of the pen gives no event at the touch driver (`untested.md`).
+- **State:** `patches/to-apply/0020` and `0021`, installed on 2026-12-23. The pen moves the
+  pointer on the tablet (the user). Drawing in an app is not checked. The button of the pen gives
+  no event at the touch driver (`untested.md`).
 - **Cause:** the kernel reports the pen, but `bunt-comp` ignored it.
 - **Fix:** apps that know the tablet protocol (GTK 4, Chromium) get position, pressure, tilt,
   distance and buttons. For everything else the pen is the pointer: tip = left button, first
@@ -163,8 +164,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   Locking the screen takes the pen from the app.
 - **Limit:** at 144 Hz the pen sends nothing that user space can see, so the compositor cannot
   lower the rate by itself. Use 120 Hz, the default.
-- **Checked without the tablet:** 13 tests with real Wayland clients on a small test server. The
-  part that joins it to the real compositor is only compiled.
+- **Checked without the tablet:** 13 tests with real Wayland clients, and the real compositor and shell
+  in a virtual machine with a simulated pen: position, pressure, tilt, buttons, scale 1 to 2.25,
+  rotation, Dock, menus, title bars, lock during a stroke, screen off and wake, pen device removed.
+- **Risk, in GTK 4.22.4 and not in these patches:** if the pen device appears and goes away again before
+  an app has answered, that app can crash. In the virtual machine `bunt-shell` did twice and was started
+  again. Likely cause: GTK frees the device but keeps its scale listener. On the tablet this needs a
+  reload of the touch driver or a console switch while an app hangs. Not reported upstream.
 - **Check on the tablet:** `libinput list-devices` shows the Stylus. In a drawing app: position
   under the tip, pressure and tilt in all four rotations. Then: Dock, title bar, menus, text field
   with the on-screen keyboard, drag and drop; lock during a stroke, unlock with the pen; screen
