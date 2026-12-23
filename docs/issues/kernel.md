@@ -109,6 +109,22 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Also check:** Firefox and mpv with an interlaced file. `ffmpeg` loses frames when the driver
   refuses a picture in the middle of a video. Then test VP9 again.
 
+## AV1 video is decoded on the CPU
+
+- **State:** `patches/to-apply/0023`, never run on the tablet. Install and check 0015 and 0016 first.
+- **What it does:** offers 8-bit AV1 in the same VA-API driver. 10-bit is refused.
+- **Cost:** VA-API does not say which pictures are kept as a reference. The driver sometimes decodes a
+  picture twice for that reason: almost never for SVT-AV1 and rav1e, about every second picture for
+  libaom, if the player asks for each frame at once.
+- **Expect:** 4K at 60 frames is out of reach (56 fps measured upstream at best). VP9 stays the better choice there.
+- **Keep it off in Firefox** (`about:config`, `media.av1.enabled` = `false`) until the checks below pass.
+  BuntOS does not set it, so a new driver makes Firefox try AV1 on it.
+- **Checked without the tablet:** about 75 streams give the same frames as `libdav1d`, with a software
+  decoder in place of the firmware. Damaged streams cause no memory error.
+- **Check on the tablet:** `vainfo` lists `VAProfileAV1Profile0` and VP9 still plays. Then the `ffmpeg`
+  command above against software decoding, for 1080p from SVT-AV1 and libaom. Then Firefox with AV1 on:
+  1080p60 and 1440p60 with dropped frames, and a 10-bit video for the way back to software.
+
 ## Kernel options for memory, scheduling and Tailscale
 
 - **State:** `patches/to-apply/0012` and `0013`, not on the tablet yet.

@@ -1,0 +1,2647 @@
+From b5667cef6072bcd9ed0d305c562df11b0b19054f Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:38:10 +0000
+Subject: [PATCH] vaapi: decode AV1
+
+The driver had no AV1, so players decoded it on the CPU. Offer AV1 Main,
+8-bit.
+
+VA-API passes numbers and bare tiles, but the decoder wants a whole stream.
+The sequence header and the frame headers are therefore written again. Every
+picture is written as a shown one, so the frame of a hidden picture is there
+when the player shows it without telling the driver.
+
+VA-API leaves out which reference slot a picture goes to. The driver manages
+the eight slots of the decoder itself. If one is free, it is used. If not, only
+the next picture tells whether and where this one is kept, so it waits for
+that. If the player asks for the frame first, the picture is decoded without
+being kept, and once more in front of the next picture if it turns out to be
+a reference. This costs time, never a wrong reference.
+
+10-bit, monochrome and a size that changes without a key frame are refused.
+
+Compared with software decoding through a mock of the V4L2 device, with
+libdav1d and libaom in place of the firmware. Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/README.md          |   4 +-
+ bsp/lenovo-tb375fc/vaapi/Makefile     |  17 +-
+ bsp/lenovo-tb375fc/vaapi/av1-test.c   | 895 ++++++++++++++++++++++++
+ bsp/lenovo-tb375fc/vaapi/build.sh     |  12 +-
+ bsp/lenovo-tb375fc/vaapi/mt6897_av1.c | 951 ++++++++++++++++++++++++++
+ bsp/lenovo-tb375fc/vaapi/mt6897_av1.h |  54 ++
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c  | 317 ++++++++-
+ docs/tb375fc/video-decode.md          |  17 +-
+ 8 files changed, 2219 insertions(+), 48 deletions(-)
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/av1-test.c
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
+
+diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
+index fa070ca..8682626 100644
+--- a/bsp/lenovo-tb375fc/README.md
++++ b/bsp/lenovo-tb375fc/README.md
+@@ -20,7 +20,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
+ | `firmware/` | 기기에서 받은 원천(파티션 백업, vendor 파일)에서 펌웨어와 보정값을 고른다(`manifest.tsv`). 뽑은 파일은 저장소에 넣지 않는다 |
+ | `mesa/build.sh` | Mesa 26.3을 이미지와 같은 Debian 스냅숏의 컨테이너에서 빌드해 꾸러미로 만든다 |
+ | `upower/` | 직충전 중에도 남은 시간이 나오도록 고친 UPower 데몬을 같은 방식으로 꾸러미로 만든다(패치와 `build.sh`) |
+-| `vaapi/` | 비디오 디코더(`mt6897-vdec`)를 VA-API로 내는 libva 드라이버(`mt6897_va.c`, VP9 Profile 0. H.264와 HEVC Main은 코드만 있고 기기에서 아직 돌리지 않았다)와 시험 프로그램(`va-vp9-test.c`, 디코더 없이 도는 `ps-test.c`). `build.sh`가 꾸러미 `buntos-tb375fc-vaapi`로 만든다 |
++| `vaapi/` | 비디오 디코더(`mt6897-vdec`)를 VA-API로 내는 libva 드라이버(`mt6897_va.c`, VP9 Profile 0. H.264, HEVC Main, AV1은 코드만 있고 기기에서 아직 돌리지 않았다)와 시험 프로그램(`va-vp9-test.c`, 디코더 없이 도는 `ps-test.c`와 `av1-test.c`). `build.sh`가 꾸러미 `buntos-tb375fc-vaapi`로 만든다 |
+ | `libcamera/` | 앞 카메라를 아는 libcamera를 꾸러미 `buntos-libcamera`로 만든다(패치 둘과 `build.sh`). Debian의 libcamera 소스에 simple 파이프라인 항목(`mt6897-camsv`, 소프트 ISP)과 SC820CS 센서 도우미를 얹어 `/opt/libcamera`에 넣고, ld.so.conf로 Debian의 것보다 먼저 찾게 한다. 소프트 ISP의 출력 버퍼는 `modules-load.d`가 부팅 때 올리는 `system_heap`에서 받고, udev 규칙이 그 heap을 video 그룹에 연다 |
+ | `mkosi.conf` | mkosi 보드 프로필(`tools/image/build.sh lenovo-tb375fc`). Debian 커널 대신 `kernel/tb375fc/build.sh image`가 만든 커널 .deb를 넣고, 루트 파티션 파일과 UKI에서 꺼낸 커널·initrd를 따로 낸다 |
+ 
+@@ -58,7 +58,7 @@ GPU의 클럭은 평소 542 MHz까지만 쓴다(`mkosi.extra/usr/lib/modprobe.d/
+ 
+ GPU에는 Mesa 26.3이 있어야 한다(G615는 26.3부터 돈다. 이미지의 Debian 스냅숏은 26.1이다). `mesa/build.sh`가 꾸러미 `buntos-mesa`로 만들어 `/opt/mesa`에 넣고 `/etc/ld.so.conf.d/00-opt-mesa.conf`로 Debian의 Mesa보다 먼저 찾게 한다. GPU 펌웨어(`arm/mali/arch11.8/mali_csffw.bin`)는 Debian의 `firmware-misc-nonfree`에 있다.
+ 
+-비디오 디코더: 칩의 디코더는 순정 비디오 펌웨어가 돌리고, 커널 드라이버(패치 0222)가 V4L2 디코더로 낸다. `vaapi/build.sh`가 그것을 VA-API로 내는 드라이버를 꾸러미 `buntos-tb375fc-vaapi`로 만들어 libva의 드라이버 폴더에 넣는다. libva가 GPU 드라이버 이름(`panthor`)으로 찾으므로 그 이름으로도 둔다. Firefox(arm64)는 내장 VA-API가 없어 시스템 `libavcodec63`의 VA-API로 이 드라이버를 쓴다. 지금은 VP9뿐이고, YouTube가 VP9를 주려면 Firefox에서 AV1을 꺼야 한다(`media.av1.enabled`, 기본값은 건드리지 않는다). 전압 요청 블록을 켜 두는 동안 VCORE가 0.05 V 높다. 끄려면 `systemctl disable buntos-video.service` 뒤 재부팅한다([비디오 디코딩 조사](../../docs/tb375fc/video-decode.md) 7.4절).
++비디오 디코더: 칩의 디코더는 순정 비디오 펌웨어가 돌리고, 커널 드라이버(패치 0222)가 V4L2 디코더로 낸다. `vaapi/build.sh`가 그것을 VA-API로 내는 드라이버를 꾸러미 `buntos-tb375fc-vaapi`로 만들어 libva의 드라이버 폴더에 넣는다. libva가 GPU 드라이버 이름(`panthor`)으로 찾으므로 그 이름으로도 둔다. Firefox(arm64)는 내장 VA-API가 없어 시스템 `libavcodec63`의 VA-API로 이 드라이버를 쓴다. 기기에서 확인한 것은 VP9뿐이고, YouTube가 VP9를 주려면 Firefox에서 AV1을 꺼야 한다(`media.av1.enabled`, 기본값은 건드리지 않는다). 전압 요청 블록을 켜 두는 동안 VCORE가 0.05 V 높다. 끄려면 `systemctl disable buntos-video.service` 뒤 재부팅한다([비디오 디코딩 조사](../../docs/tb375fc/video-decode.md) 7.4절).
+ 
+ UPower 1.91.5는 PPS 충전기를 쓰는 동안 USB 포트의 `online` 값 2를 받지 못해 충전 속도를 0으로 둔다. 그래서 직충전 중에는 남은 시간이 나오지 않는다. `upower/build.sh`가 고친 데몬을 꾸러미 `buntos-upower`로 만들어 `/opt/upower`에 넣고, systemd drop-in이 그 데몬을 띄운다. Debian의 `upower`는 그대로 둔다. 꾸러미를 지우면 Debian의 데몬으로 돌아가고, UPower에 이 고침이 들어오면 폴더와 `mkosi.conf`의 항목을 지운다.
+ 
+diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
+index 96d68a5..a879c30 100644
+--- a/bsp/lenovo-tb375fc/vaapi/Makefile
++++ b/bsp/lenovo-tb375fc/vaapi/Makefile
+@@ -10,10 +10,12 @@ WARN = -Wall -Wextra -Werror
+ VA_CFLAGS ?= $(shell pkg-config --cflags libva)
+ VA_LIBS ?= $(shell pkg-config --libs libva libva-drm)
+ 
+-all: mt6897_vdec_drv_video.so va-vp9-test ps-test
++all: mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test
+ 
+-mt6897_vdec_drv_video.so: mt6897_va.c mt6897_ps.c mt6897_ps.h
+-	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -fvisibility=hidden -shared -o $@ mt6897_va.c mt6897_ps.c -lpthread
++SRC = mt6897_va.c mt6897_ps.c mt6897_av1.c
++
++mt6897_vdec_drv_video.so: $(SRC) mt6897_ps.h mt6897_av1.h
++	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -fvisibility=hidden -shared -o $@ $(SRC) -lpthread
+ 
+ va-vp9-test: va-vp9-test.c
+ 	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -o $@ $< $(VA_LIBS)
+@@ -22,10 +24,15 @@ va-vp9-test: va-vp9-test.c
+ ps-test: ps-test.c mt6897_ps.c mt6897_ps.h
+ 	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -o $@ $<
+ 
+-test: ps-test
++# The headers of AV1 and the reference slots; needs no decoder
++av1-test: av1-test.c mt6897_av1.c mt6897_av1.h
++	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -o $@ $<
++
++test: ps-test av1-test
+ 	./ps-test
++	./av1-test
+ 
+ clean:
+-	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test
++	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test
+ 
+ .PHONY: all test clean
+diff --git a/bsp/lenovo-tb375fc/vaapi/av1-test.c b/bsp/lenovo-tb375fc/vaapi/av1-test.c
+new file mode 100644
+index 0000000..92cc7f1
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/av1-test.c
+@@ -0,0 +1,895 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * Tests of mt6897_av1.c that need no decoder: `make test`.
++ *
++ * The headers of random pictures are read back by a second reader that shares
++ * no code with the writer, and compared with what went in. Random streams
++ * check that each reference is still in a slot, whatever the stream keeps and
++ * whenever the application waits. The rest is broken input, which is there for
++ * the address sanitizer:
++ *   make clean test CFLAGS='-g -fsanitize=address,undefined'
++ */
++#include <stdio.h>
++#include <stdlib.h>
++
++#include "mt6897_av1.c"
++
++static int failures;
++
++#define CHECK(c) do { \
++	if (!(c)) { \
++		failures++; \
++		printf("%s:%d: %s\n", __func__, __LINE__, #c); \
++	} \
++} while (0)
++#define SAME(got, want) do { \
++	long got_ = (got), want_ = (want); \
++	if (got_ != want_) { \
++		failures++; \
++		printf("%s:%d: %s: %ld, not %ld\n", __func__, __LINE__, #want, got_, want_); \
++	} \
++} while (0)
++
++/* The second reader */
++
++struct bits {
++	const uint8_t *p;
++	size_t len, at;		/* in bits */
++};
++
++static unsigned int f(struct bits *b, int n)
++{
++	unsigned int v = 0;
++
++	for (; n > 0; n--, b->at++)
++		v = v * 2 + (b->at < b->len ? b->p[b->at / 8] / (1 << (7 - b->at % 8)) % 2 : 0);
++	return v;
++}
++
++static int su(struct bits *b, int n)
++{
++	int v = f(b, n);
++
++	return v >= 1 << (n - 1) ? v - (1 << n) : v;
++}
++
++static int ns(struct bits *b, int n)
++{
++	int w = 0, x = n, m, v;
++
++	for (; x; x >>= 1)
++		w++;
++	m = (1 << w) - n;
++	v = f(b, w - 1);
++	return v < m ? v : v * 2 - m + (int)f(b, 1);
++}
++
++/* The next OBU: its type, and @b set to what is in it */
++static int obu(const uint8_t **p, const uint8_t *end, struct bits *b)
++{
++	size_t size = 0;
++	int type, shift = 0;
++
++	if (end - *p < 2)
++		return -1;
++	SAME(**p & 0x87, 2);	/* no extension, with a size */
++	type = *(*p)++ >> 3;
++	do {
++		size |= (size_t)(**p & 0x7f) << shift;
++		shift += 7;
++	} while (*(*p)++ & 0x80 && *p < end);
++	CHECK(size <= (size_t)(end - *p));
++	*b = (struct bits){ *p, size * 8, 0 };
++	*p += size;
++	return type;
++}
++
++static int rnd(int n)
++{
++	return rand() % n;
++}
++
++static void fill(void *p, size_t len)
++{
++	uint8_t *b = p;
++
++	while (len--)
++		*b++ = rand() >> 7;
++}
++
++#define SEQ(x) va->seq_info_fields.fields.x
++#define PIC(x) va->pic_info_fields.bits.x
++#define MODE(x) va->mode_control_fields.bits.x
++
++static void read_sequence(const VADecPictureParameterBufferAV1 *va, const uint8_t *p, size_t len)
++{
++	const uint8_t *end = p + len;
++	struct bits b;
++	int wbits, hbits;
++
++	SAME(obu(&p, end, &b), 2);
++	SAME(b.len, 0);
++	SAME(obu(&p, end, &b), 1);
++	CHECK(p == end);
++	SAME(f(&b, 3), 0);
++	SAME(f(&b, 1), SEQ(still_picture));
++	SAME(f(&b, 1 + 1 + 1), 0);
++	SAME(f(&b, 5 + 12), 0);
++	CHECK(f(&b, 5) > 7);
++	SAME(f(&b, 1), 0);
++	wbits = f(&b, 4) + 1;
++	hbits = f(&b, 4) + 1;
++	SAME(f(&b, wbits), va->frame_width_minus1);
++	SAME(f(&b, hbits), va->frame_height_minus1);
++	SAME(f(&b, 1), 0);
++	SAME(f(&b, 1), SEQ(use_128x128_superblock));
++	SAME(f(&b, 1), SEQ(enable_filter_intra));
++	SAME(f(&b, 1), SEQ(enable_intra_edge_filter));
++	SAME(f(&b, 1), SEQ(enable_interintra_compound));
++	SAME(f(&b, 1), SEQ(enable_masked_compound));
++	SAME(f(&b, 1), 1);
++	SAME(f(&b, 1), SEQ(enable_dual_filter));
++	SAME(f(&b, 1), SEQ(enable_order_hint));
++	if (SEQ(enable_order_hint)) {
++		SAME(f(&b, 1), SEQ(enable_jnt_comp));
++		SAME(f(&b, 1), 1);
++	}
++	SAME(f(&b, 2), 3);
++	if (SEQ(enable_order_hint))
++		SAME(f(&b, 3), va->order_hint_bits_minus_1);
++	SAME(f(&b, 1), 1);
++	SAME(f(&b, 1), SEQ(enable_cdef));
++	SAME(f(&b, 1), 1);
++	SAME(f(&b, 3), 0);
++	SAME(f(&b, 1), SEQ(color_range));
++	SAME(f(&b, 2), 0);
++	SAME(f(&b, 1), 1);
++	SAME(f(&b, 1), SEQ(film_grain_params_present));
++	SAME(f(&b, 1), 1);
++	CHECK(b.at <= b.len && b.len - b.at < 8);
++}
++
++static int read_tile_log2(struct bits *b, int from, int to)
++{
++	while (from < to && f(b, 1))
++		from++;
++	return from;
++}
++
++static int log2_up(int block, int target)
++{
++	int k = 0;
++
++	while (block << k < target)
++		k++;
++	return k;
++}
++
++/* The starts of the tiles in superblocks, by 5.9.15 */
++static void read_tiles(struct bits *b, const VADecPictureParameterBufferAV1 *va, int cols, int rows)
++{
++	int width = SEQ(use_128x128_superblock) ? 32 : 64, area = width * width * 9 / 16, i, n, at, size, widest = 0;
++	int min_cols = log2_up(width, cols), min = log2_up(area, rows * cols), log2_cols, log2_rows;
++
++	if (min < min_cols)
++		min = min_cols;
++	SAME(f(b, 1), PIC(uniform_tile_spacing_flag));
++	if (PIC(uniform_tile_spacing_flag)) {
++		log2_cols = read_tile_log2(b, min_cols, log2_up(1, cols < 64 ? cols : 64));
++		size = (cols + (1 << log2_cols) - 1) >> log2_cols;
++		SAME((cols + size - 1) / size, va->tile_cols);
++		log2_rows = read_tile_log2(b, min > log2_cols ? min - log2_cols : 0, log2_up(1, rows < 64 ? rows : 64));
++		size = (rows + (1 << log2_rows) - 1) >> log2_rows;
++		SAME((rows + size - 1) / size, va->tile_rows);
++	} else {
++		for (n = at = 0; at < cols; n++, at += size) {
++			size = 1 + ns(b, cols - at < width ? cols - at : width);
++			if (n < va->tile_cols - 1)
++				SAME(size, va->width_in_sbs_minus_1[n] + 1);
++			if (size > widest)
++				widest = size;
++		}
++		SAME(n, va->tile_cols);
++		area = min ? (rows * cols) >> (min + 1) : rows * cols;
++		i = area / widest > 1 ? area / widest : 1;
++		for (n = at = 0; at < rows; n++, at += size) {
++			size = 1 + ns(b, rows - at < i ? rows - at : i);
++			if (n < va->tile_rows - 1)
++				SAME(size, va->height_in_sbs_minus_1[n] + 1);
++		}
++		SAME(n, va->tile_rows);
++		log2_cols = log2_up(1, va->tile_cols);
++		log2_rows = log2_up(1, va->tile_rows);
++	}
++	if (log2_cols + log2_rows) {
++		SAME(f(b, log2_cols + log2_rows), va->context_update_tile_id);
++		SAME(f(b, 2), 3);
++	}
++}
++
++static int read_delta_q(struct bits *b)
++{
++	return f(b, 1) ? su(b, 7) : 0;
++}
++
++/* decode_signed_subexp_with_ref() with the inverse recentering of 5.9.28 */
++static int read_near(struct bits *b, int low, int high, int r)
++{
++	int mx = high - low, i = 0, mk = 0, k = 3, b2, a, v, flip;
++
++	r -= low;
++	for (;;) {
++		b2 = i ? k + i - 1 : k;
++		a = 1 << b2;
++		if (mx <= mk + 3 * a) {
++			v = ns(b, mx - mk) + mk;
++			break;
++		}
++		if (!f(b, 1)) {
++			v = f(b, b2) + mk;
++			break;
++		}
++		i++;
++		mk += a;
++	}
++	flip = r * 2 > mx;
++	if (flip)
++		r = mx - 1 - r;
++	if (v <= 2 * r)
++		v = v & 1 ? r - ((v + 1) >> 1) : r + (v >> 1);
++	return (flip ? mx - 1 - v : v) + low;
++}
++
++static void read_motion(struct bits *b, const VADecPictureParameterBufferAV1 *va, const struct av1_slot *prev)
++{
++	int ref, i;
++
++	for (ref = 0; ref < 7; ref++) {
++		const VAWarpedMotionParamsAV1 *wm = &va->wm[ref];
++		int32_t gm[6] = { 0, 0, 1 << 16, 0, 0, 1 << 16 };
++		int type = f(b, 1) ? f(b, 1) ? 2 : f(b, 1) ? 1 : 3 : 0;
++
++		SAME(type, wm->wmtype);
++		for (i = type == 2 ? 2 : type == 3 ? 2 : 6; i < (type == 2 ? 4 : 6); i++) {
++			int one = i == 2 || i == 5 ? 1 << 16 : 0, old = prev ? prev->gm[ref][i] : one;
++
++			gm[i] = (read_near(b, -(1 << 12), (1 << 12) + 1, (old >> 1) - (one >> 1)) * 2) + one;
++		}
++		if (type == 2) {
++			gm[4] = -gm[3];
++			gm[5] = gm[2];
++		}
++		for (i = 0; type && i < 2; i++) {
++			int low = type == 1 && !PIC(allow_high_precision_mv);
++			int abs_bits = type == 1 ? 9 - low : 12, shift = type == 1 ? 13 + low : 10;
++			int old = prev ? prev->gm[ref][i] : 0;
++
++			gm[i] = read_near(b, -(1 << abs_bits), (1 << abs_bits) + 1, old >> shift) * (1 << shift);
++		}
++		for (i = 0; type && i < 6; i++)
++			SAME(gm[i], type == 1 && i > 1 ? (i % 3 == 2) << 16 : wm->wmmat[i]);
++	}
++}
++
++static void read_grain(struct bits *b, const VADecPictureParameterBufferAV1 *va)
++{
++	const VAFilmGrainStructAV1 *g = &va->film_grain_info;
++	int i, n, lag, from_luma, cb = 0, cr = 0;
++
++	SAME(f(b, 1), g->film_grain_info_fields.bits.apply_grain);
++	if (!g->film_grain_info_fields.bits.apply_grain)
++		return;
++	SAME(f(b, 16), g->grain_seed);
++	if (PIC(frame_type) == 1)
++		SAME(f(b, 1), 1);
++	SAME(n = f(b, 4), g->num_y_points);
++	for (i = 0; i < n; i++) {
++		SAME(f(b, 8), g->point_y_value[i]);
++		SAME(f(b, 8), g->point_y_scaling[i]);
++	}
++	SAME(from_luma = f(b, 1), g->film_grain_info_fields.bits.chroma_scaling_from_luma);
++	if (!from_luma && n) {
++		SAME(cb = f(b, 4), g->num_cb_points);
++		for (i = 0; i < cb; i++) {
++			SAME(f(b, 8), g->point_cb_value[i]);
++			SAME(f(b, 8), g->point_cb_scaling[i]);
++		}
++		SAME(cr = f(b, 4), g->num_cr_points);
++		for (i = 0; i < cr; i++) {
++			SAME(f(b, 8), g->point_cr_value[i]);
++			SAME(f(b, 8), g->point_cr_scaling[i]);
++		}
++	}
++	SAME(f(b, 2), g->film_grain_info_fields.bits.grain_scaling_minus_8);
++	SAME(lag = f(b, 2), g->film_grain_info_fields.bits.ar_coeff_lag);
++	lag = 2 * lag * (lag + 1);
++	for (i = 0; n && i < lag; i++)
++		SAME((int)f(b, 8) - 128, g->ar_coeffs_y[i]);
++	lag += n > 0;
++	for (i = 0; (from_luma || cb) && i < lag; i++)
++		SAME((int)f(b, 8) - 128, g->ar_coeffs_cb[i]);
++	for (i = 0; (from_luma || cr) && i < lag; i++)
++		SAME((int)f(b, 8) - 128, g->ar_coeffs_cr[i]);
++	SAME(f(b, 2), g->film_grain_info_fields.bits.ar_coeff_shift_minus_6);
++	SAME(f(b, 2), g->film_grain_info_fields.bits.grain_scale_shift);
++	if (cb) {
++		SAME(f(b, 8), g->cb_mult);
++		SAME(f(b, 8), g->cb_luma_mult);
++		SAME(f(b, 9), g->cb_offset);
++	}
++	if (cr) {
++		SAME(f(b, 8), g->cr_mult);
++		SAME(f(b, 8), g->cr_luma_mult);
++		SAME(f(b, 9), g->cr_offset);
++	}
++	SAME(f(b, 1), g->film_grain_info_fields.bits.overlap_flag);
++	SAME(f(b, 1), g->film_grain_info_fields.bits.clip_to_restricted_range);
++}
++
++/* get_relative_dist() */
++static int dist(const VADecPictureParameterBufferAV1 *va, int a, int b)
++{
++	int m = 1 << va->order_hint_bits_minus_1, d = a - b;
++
++	return (d & (m - 1)) - (d & m);
++}
++
++/* Whether skip_mode_present is in the header: by order hints, each compared with the current one */
++static bool skip_mode(const VADecPictureParameterBufferAV1 *va, const struct av1_slot *slots, const int *ref)
++{
++	int i, d, near = -1000, back = 0, far = 0;
++
++	if (!SEQ(enable_order_hint) || !MODE(reference_select))
++		return false;
++	for (i = 0; i < 7; i++) {
++		d = dist(va, slots[ref[i]].order_hint, va->order_hint);
++		if (d < 0 && d > near)
++			near = d;
++		back |= d > 0;
++	}
++	for (i = 0; i < 7; i++)
++		far |= dist(va, slots[ref[i]].order_hint, va->order_hint + near) < 0;
++	return near > -1000 && (back || far);
++}
++
++static void read_frame(const struct av1_pic *a, const struct av1_slot *slots, unsigned int refresh, bool show,
++		       const uint8_t *p, size_t len)
++{
++	static const uint8_t seg_bits[8] = { 8, 6, 6, 6, 6, 3, 0, 0 }, lr_type[4] = { 0, 3, 1, 2 };
++	const VADecPictureParameterBufferAV1 *va = &a->va;
++	const uint8_t *end = p + len;
++	int type, i, j, hints, resilient, sct, integer_mv, intrabc = 0, superres, primary = 7, w, h, ref[7], shift;
++	bool intra, lossless = true;
++	struct bits b;
++
++	SAME(obu(&p, end, &b), 6);
++	CHECK(p == end);
++	hints = SEQ(enable_order_hint) ? va->order_hint_bits_minus_1 + 1 : 0;
++	SAME(f(&b, 1), 0);
++	type = f(&b, 2);
++	SAME(type, PIC(frame_type) == 0 && refresh != 255 ? 2 : PIC(frame_type));
++	intra = type == 0 || type == 2;
++	SAME(f(&b, 1), show);
++	if (!show)
++		SAME(f(&b, 1), 1);
++	resilient = type == 3 || (type == 0 && show) ? 1 : f(&b, 1);
++	if (PIC(frame_type) == 1 || PIC(frame_type) == 2)
++		SAME(resilient, PIC(error_resilient_mode));
++	SAME(f(&b, 1), PIC(disable_cdf_update));
++	SAME(sct = f(&b, 1), PIC(allow_screen_content_tools));
++	integer_mv = sct ? f(&b, 1) : 0;
++	if (intra)
++		integer_mv = 1;
++	else
++		SAME(integer_mv, sct && PIC(force_integer_mv));
++	if (type != 3)
++		SAME(f(&b, 1), 0);
++	SAME(f(&b, hints), va->order_hint);
++	if (!intra && !resilient)
++		SAME(primary = f(&b, 3), va->primary_ref_frame);
++	SAME(type == 3 || (type == 0 && show) ? 255 : f(&b, 8), refresh);
++	CHECK(type != 2 || refresh != 255);
++	if ((!intra || refresh != 255) && resilient && hints)
++		for (i = 0; i < 8; i++)
++			SAME(f(&b, hints), slots[i].order_hint);
++	if (!intra) {
++		if (hints)
++			SAME(f(&b, 1), 0);
++		for (i = 0; i < 7; i++) {
++			ref[i] = f(&b, 3);
++			CHECK(slots[ref[i]].id == a->map[va->ref_frame_idx[i]]);
++		}
++	}
++	w = va->frame_width_minus1 + 1;
++	h = va->frame_height_minus1 + 1;
++	if (type == 3) {	/* as many bits as in the sequence header */
++		for (i = 1; (w - 1) >> i; i++)
++			;
++		SAME(f(&b, i), w - 1);
++		for (i = 1; (h - 1) >> i; i++)
++			;
++		SAME(f(&b, i), h - 1);
++	}
++	SAME(superres = f(&b, 1), PIC(use_superres));
++	if (superres) {
++		SAME(i = f(&b, 3) + 9, va->superres_scale_denominator);
++		w = (w * 8 + i / 2) / i;
++	}
++	SAME(f(&b, 1), 0);
++	if (intra) {
++		if (sct && !superres)
++			SAME(intrabc = f(&b, 1), PIC(allow_intrabc));
++	} else {
++		if (!integer_mv)
++			SAME(f(&b, 1), PIC(allow_high_precision_mv));
++		SAME(f(&b, 1) ? 4 : f(&b, 2), va->interp_filter);
++		SAME(f(&b, 1), PIC(is_motion_mode_switchable));
++		if (!resilient && hints)
++			SAME(f(&b, 1), PIC(use_ref_frame_mvs));
++	}
++	if (!PIC(disable_cdf_update))
++		SAME(f(&b, 1), PIC(disable_frame_end_update_cdf));
++
++	shift = SEQ(use_128x128_superblock) ? 128 : 64;
++	read_tiles(&b, va, (w + shift - 1) / shift, (h + shift - 1) / shift);
++
++	SAME(f(&b, 8), va->base_qindex);
++	SAME(read_delta_q(&b), va->y_dc_delta_q);
++	i = f(&b, 1);
++	SAME(read_delta_q(&b), va->u_dc_delta_q);
++	SAME(read_delta_q(&b), va->u_ac_delta_q);
++	SAME(i ? read_delta_q(&b) : va->u_dc_delta_q, va->v_dc_delta_q);
++	SAME(i ? read_delta_q(&b) : va->u_ac_delta_q, va->v_ac_delta_q);
++	SAME(f(&b, 1), va->qmatrix_fields.bits.using_qmatrix);
++	if (va->qmatrix_fields.bits.using_qmatrix) {
++		SAME(f(&b, 4), va->qmatrix_fields.bits.qm_y);
++		SAME(f(&b, 4), va->qmatrix_fields.bits.qm_u);
++		SAME(f(&b, 4), va->qmatrix_fields.bits.qm_v);
++	}
++
++	SAME(i = f(&b, 1), va->seg_info.segment_info_fields.bits.enabled);
++	if (i && primary != 7) {
++		SAME(i = f(&b, 1), va->seg_info.segment_info_fields.bits.update_map);
++		if (i)
++			SAME(f(&b, 1), va->seg_info.segment_info_fields.bits.temporal_update);
++		SAME(f(&b, 1), 1);
++	}
++	for (i = 0; i < 8; i++) {
++		int q = va->base_qindex;
++
++		for (j = 0; va->seg_info.segment_info_fields.bits.enabled && j < 8; j++) {
++			int on = f(&b, 1), v = 0;
++
++			SAME(on, va->seg_info.feature_mask[i] >> j & 1);
++			if (on)
++				SAME(v = j < 5 ? su(&b, seg_bits[j] + 1) : (int)f(&b, seg_bits[j]),
++				     va->seg_info.feature_data[i][j]);
++			if (!j)
++				q += v;
++		}
++		if (q > 0 || va->y_dc_delta_q || va->u_dc_delta_q || va->u_ac_delta_q || va->v_dc_delta_q ||
++		    va->v_ac_delta_q)
++			lossless = false;
++	}
++
++	if (va->base_qindex && ({ SAME(i = f(&b, 1), MODE(delta_q_present_flag)); i; })) {
++		SAME(f(&b, 2), MODE(log2_delta_q_res));
++		if (!intrabc) {
++			SAME(i = f(&b, 1), MODE(delta_lf_present_flag));
++			if (i) {
++				SAME(f(&b, 2), MODE(log2_delta_lf_res));
++				SAME(f(&b, 1), MODE(delta_lf_multi));
++			}
++		}
++	}
++
++	if (!lossless && !intrabc) {
++		SAME(i = f(&b, 6), va->filter_level[0]);
++		SAME(j = f(&b, 6), va->filter_level[1]);
++		if (i || j) {
++			SAME(f(&b, 6), va->filter_level_u);
++			SAME(f(&b, 6), va->filter_level_v);
++		}
++		SAME(f(&b, 3), va->loop_filter_info_fields.bits.sharpness_level);
++		SAME(i = f(&b, 1), va->loop_filter_info_fields.bits.mode_ref_delta_enabled);
++		if (i) {
++			SAME(f(&b, 1), 1);
++			for (i = 0; i < 8; i++)
++				SAME(f(&b, 1) ? su(&b, 7) : 99, va->ref_deltas[i]);
++			for (i = 0; i < 2; i++)
++				SAME(f(&b, 1) ? su(&b, 7) : 99, va->mode_deltas[i]);
++		}
++		if (SEQ(enable_cdef)) {
++			SAME(f(&b, 2), va->cdef_damping_minus_3);
++			SAME(j = f(&b, 2), va->cdef_bits);
++			for (i = 0; i < 1 << j; i++) {
++				SAME(f(&b, 6), va->cdef_y_strengths[i]);
++				SAME(f(&b, 6), va->cdef_uv_strengths[i]);
++			}
++		}
++	}
++	if ((!lossless || superres) && !intrabc) {
++		int y = lr_type[f(&b, 2)], u = lr_type[f(&b, 2)], v = lr_type[f(&b, 2)];
++
++		SAME(y, va->loop_restoration_fields.bits.yframe_restoration_type);
++		SAME(u, va->loop_restoration_fields.bits.cbframe_restoration_type);
++		SAME(v, va->loop_restoration_fields.bits.crframe_restoration_type);
++		if (y || u || v) {
++			i = f(&b, 1);
++			if (SEQ(use_128x128_superblock))
++				i++;
++			else if (i)
++				i += f(&b, 1);
++			SAME(i, va->loop_restoration_fields.bits.lr_unit_shift);
++			if (u || v)
++				SAME(f(&b, 1), va->loop_restoration_fields.bits.lr_uv_shift);
++		}
++	}
++	if (!lossless)
++		SAME(f(&b, 1) ? 2 : 1, va->mode_control_fields.bits.tx_mode);
++	if (!intra)
++		SAME(f(&b, 1), MODE(reference_select));
++	if (!intra && skip_mode(va, slots, ref))
++		SAME(f(&b, 1), MODE(skip_mode_present));
++	if (!intra && !resilient)
++		SAME(f(&b, 1), PIC(allow_warped_motion));
++	SAME(f(&b, 1), MODE(reduced_tx_set_used));
++	if (!intra)
++		read_motion(&b, va, primary == 7 ? NULL : &slots[ref[primary]]);
++	if (SEQ(film_grain_params_present)) {
++		if (show)
++			read_grain(&b, va);
++		else
++			SAME(f(&b, 1), 0);
++	}
++	while (b.at % 8)
++		SAME(f(&b, 1), 0);
++	if (va->tile_cols * va->tile_rows > 1)
++		SAME(f(&b, 8), 0);
++	SAME(b.len - b.at, a->len * 8);
++	CHECK(b.at <= b.len && !memcmp(b.p + b.at / 8, a->tiles, a->len));
++}
++
++/* Random pictures that a stream could have */
++
++static void random_sequence(VADecPictureParameterBufferAV1 *va)
++{
++	fill(va, sizeof(*va));
++	va->profile = 0;
++	va->bit_depth_idx = 0;
++	SEQ(mono_chrome) = 0;
++	SEQ(subsampling_x) = SEQ(subsampling_y) = 1;
++	SEQ(enable_order_hint) = rnd(8) > 0;
++	va->order_hint_bits_minus_1 = SEQ(enable_order_hint) ? 5 + rnd(3) : 0;
++	va->frame_width_minus1 = rnd(rnd(2) ? 4096 : 200);
++	va->frame_height_minus1 = rnd(rnd(2) ? 2176 : 200);
++	va->anchor_frames_num = 0;
++	PIC(large_scale_tile) = 0;
++}
++
++/* Tiles of random or of equal sizes, for the size after the scaling */
++static void random_tiles(VADecPictureParameterBufferAV1 *va, int w)
++{
++	int sb = SEQ(use_128x128_superblock) ? 128 : 64, cols = (w + sb - 1) / sb, i, n, at, size, max, widest = 0;
++	int rows = (va->frame_height_minus1 + sb) / sb, min_cols = log2_up(4096 / sb, cols), min;
++
++	min = log2_up(4096 * 2304 / sb / sb, rows * cols);
++	if (min < min_cols)
++		min = min_cols;
++	if (PIC(uniform_tile_spacing_flag)) {
++		n = min_cols + rnd(log2_up(1, cols < 64 ? cols : 64) - min_cols + 1);
++		size = (cols + (1 << n) - 1) >> n;
++		va->tile_cols = (cols + size - 1) / size;
++		min = min > n ? min - n : 0;
++		n = min + rnd(log2_up(1, rows < 64 ? rows : 64) - min + 1);
++		size = (rows + (1 << n) - 1) >> n;
++		va->tile_rows = (rows + size - 1) / size;
++	} else {
++		for (n = at = 0; at < cols; at += size, n++) {
++			max = cols - at < 4096 / sb ? cols - at : 4096 / sb;
++			size = 1 + rnd(max);
++			va->width_in_sbs_minus_1[n % 63] = size - 1;
++			if (size > widest)
++				widest = size;
++		}
++		va->tile_cols = n;
++		i = (min ? rows * cols >> (min + 1) : rows * cols) / widest;
++		for (n = at = 0; at < rows; at += size, n++) {
++			max = rows - at < (i ? i : 1) ? rows - at : (i ? i : 1);
++			size = 1 + rnd(max);
++			va->height_in_sbs_minus_1[n % 63] = size - 1;
++		}
++		va->tile_rows = n;
++	}
++	va->context_update_tile_id = rnd(va->tile_cols * va->tile_rows);
++}
++
++static void random_motion(VADecPictureParameterBufferAV1 *va)
++{
++	int ref, i;
++
++	for (ref = 0; ref < 7; ref++) {
++		VAWarpedMotionParamsAV1 *wm = &va->wm[ref];
++		int low = !PIC(allow_high_precision_mv), n = rnd(3) ? 100 : 4096;
++
++		wm->wmtype = rnd(4);
++		for (i = 2; i < 6; i++)
++			wm->wmmat[i] = (rnd(2 * n + 1) - n) * 2 + (i % 3 == 2 ? 1 << 16 : 0);
++		if (wm->wmtype == 2) {
++			wm->wmmat[4] = -wm->wmmat[3];
++			wm->wmmat[5] = wm->wmmat[2];
++		}
++		for (i = 0; i < 2; i++)
++			wm->wmmat[i] = wm->wmtype == 1 ? (rnd((512 >> low) * 2 + 1) - (512 >> low)) * (1 << (13 + low)) :
++				       (rnd(2 * n + 1) - n) * 1024;
++	}
++}
++
++static void random_picture(VADecPictureParameterBufferAV1 *va, const VADecPictureParameterBufferAV1 *seq)
++{
++	static const uint8_t seg_bits[8] = { 8, 6, 6, 6, 6, 3, 0, 0 };
++	VAFilmGrainStructAV1 *g = &va->film_grain_info;
++	int i, j, w, any = 0;
++
++	fill(va, sizeof(*va));
++	va->profile = 0;
++	va->bit_depth_idx = 0;
++	va->seq_info_fields.value = seq->seq_info_fields.value;
++	va->order_hint_bits_minus_1 = seq->order_hint_bits_minus_1;
++	va->frame_width_minus1 = seq->frame_width_minus1;
++	va->frame_height_minus1 = seq->frame_height_minus1;
++	va->anchor_frames_num = 0;
++	PIC(large_scale_tile) = 0;
++	va->order_hint = SEQ(enable_order_hint) ? rnd(2 << va->order_hint_bits_minus_1) : 0;
++	va->primary_ref_frame = rnd(8);
++	va->interp_filter = rnd(5);
++	va->superres_scale_denominator = 9 + rnd(8);
++	for (i = 0; i < 7; i++)
++		va->ref_frame_idx[i] = rnd(8);
++	w = va->frame_width_minus1 + 1;
++	if (PIC(use_superres))
++		w = (w * 8 + va->superres_scale_denominator / 2) / va->superres_scale_denominator;
++	random_tiles(va, w);
++
++	if (rnd(4) == 0)
++		va->base_qindex = 0;
++#define DELTA (rnd(3) ? 0 : rnd(128) - 64)
++	va->y_dc_delta_q = DELTA;
++	va->u_dc_delta_q = DELTA;
++	va->u_ac_delta_q = DELTA;
++	va->v_dc_delta_q = rnd(2) ? va->u_dc_delta_q : DELTA;
++	va->v_ac_delta_q = rnd(2) ? va->u_ac_delta_q : DELTA;
++	for (i = 0; i < 8; i++)
++		for (j = 0; j < 8; j++) {
++			int max = (1 << seg_bits[j]) - 1;
++
++			va->seg_info.feature_data[i][j] = j < 5 ? rnd(2 * max + 1) - max : rnd(max + 1);
++		}
++	for (i = 0; i < 10; i++)
++		*(i < 8 ? &va->ref_deltas[i] : &va->mode_deltas[i - 8]) = rnd(128) - 64;
++	va->filter_level[0] = rnd(3) ? rnd(64) : 0;
++	va->filter_level[1] = rnd(3) ? rnd(64) : 0;
++	va->filter_level_u = rnd(64);
++	va->filter_level_v = rnd(64);
++	va->cdef_damping_minus_3 = rnd(4);
++	va->cdef_bits = rnd(4);
++	for (i = 0; i < 8; i++) {
++		va->cdef_y_strengths[i] = rnd(64);
++		va->cdef_uv_strengths[i] = rnd(64);
++	}
++	va->loop_restoration_fields.bits.lr_unit_shift = SEQ(use_128x128_superblock) ? 1 + rnd(2) : rnd(3);
++	MODE(tx_mode) = 1 + rnd(2);
++	MODE(skip_mode_present) = 0;
++	random_motion(va);
++
++	g->num_y_points = rnd(15);
++	any = !g->num_y_points || g->film_grain_info_fields.bits.chroma_scaling_from_luma;
++	g->num_cb_points = any ? 0 : rnd(11);
++	g->num_cr_points = any ? 0 : rnd(11);
++	g->cb_offset = rnd(512);
++	g->cr_offset = rnd(512);
++}
++
++/*
++ * Streams: what the stream keeps in its slots is random, and only the map of
++ * the next picture tells. This does what the driver does with the pictures.
++ */
++static void test_streams(void)
++{
++	static uint8_t out[8192], tiles[64];
++	int round, n, i;
++	unsigned int held = 0, twice = 0, frames = 0;
++
++	for (round = 0; round < 400; round++) {
++		VADecPictureParameterBufferAV1 seq;
++		struct av1_slot slots[AV1_SLOTS] = { 0 };
++		struct av1_pic pic[2] = { 0 }, *a = &pic[0], *last = &pic[1], *t;
++		uint64_t map[AV1_SLOTS] = { 0 }, id = 0;
++		int state = 0, wait = rnd(3);	/* 1: held back, 2: decoded without being kept */
++		const char *why = "";
++		size_t len;
++
++		random_sequence(&seq);
++		for (n = 0; n < 60; n++) {
++			unsigned int refresh, keep;
++
++			random_picture(&a->va, &seq);
++			a->tiles = tiles;
++			a->len = 1 + rnd(sizeof(tiles));
++			fill(tiles, a->len);
++			a->va.pic_info_fields.bits.frame_type = !n ? 0 : rnd(20) ? 1 : rnd(4);
++			if (!n)
++				a->va.pic_info_fields.bits.show_frame = rnd(4) > 0;
++			a->id = ++id;
++			memcpy(a->map, map, sizeof(map));
++			if (!a->va.pic_info_fields.bits.frame_type && a->va.pic_info_fields.bits.show_frame)
++				memset(a->map, 0, sizeof(map));
++
++			/* The picture before this one */
++			refresh = av1_kept(last, a, slots);
++			if (state == 1 || (state == 2 && refresh)) {
++				len = av1_frame(last, slots, refresh, state == 1, out, sizeof(out), &why);
++				if (!len)
++					printf("refused: %s\n", why);
++				CHECK(len);
++				read_frame(last, slots, refresh, state == 1, out, len);
++				av1_store(last, slots, refresh);
++				twice += state == 2;
++			}
++			state = 0;
++			for (i = 0; i < AV1_SLOTS; i++) {
++				int k;
++
++				for (k = 0; k < AV1_SLOTS && slots[k].id != a->map[i]; k++)
++					;
++				CHECK(!a->map[i] || k < AV1_SLOTS);
++			}
++
++			refresh = av1_room(a, slots);
++			if (!n || (!a->va.pic_info_fields.bits.frame_type && a->va.pic_info_fields.bits.show_frame)) {
++				CHECK(av1_starts(a));
++				SAME(refresh, ALL_SLOTS);
++				len = av1_sequence(&a->va, out, sizeof(out), &why);
++				CHECK(len);
++				read_sequence(&a->va, out, len);
++			}
++			len = av1_frame(a, slots, refresh, true, out, sizeof(out), &why);
++			if (!len)
++				printf("refused: %s\n", why);
++			CHECK(len);
++			read_frame(a, slots, refresh, true, out, len);
++			CHECK(!av1_frame(a, slots, refresh, true, out, len - 1, &why));
++			frames++;
++			if (refresh) {
++				av1_store(a, slots, refresh);
++			} else {
++				held++;
++				state = wait == 0 || (wait == 1 && rnd(2)) ? 1 : 2;
++			}
++
++			keep = a->va.pic_info_fields.bits.frame_type == 3 || av1_starts(a) ? ALL_SLOTS :
++			       rnd(4) ? 1 << rnd(8) : rnd(3) ? rnd(255) : 0;
++			for (i = 0; i < AV1_SLOTS; i++)
++				if (keep >> i & 1)
++					map[i] = a->id;
++			t = a;
++			a = last;
++			last = t;
++		}
++	}
++	CHECK(held > frames / 10 && twice > frames / 50);
++}
++
++/* What the decoder does not take has to be refused, not written wrong */
++static void test_refused(void)
++{
++	static uint8_t out[4096], tiles[1];
++	VADecPictureParameterBufferAV1 seq;
++	struct av1_slot slots[AV1_SLOTS] = { 0 };
++	struct av1_pic good = { .tiles = tiles, .len = 1, .id = 9 }, a;
++	const char *why;
++	int i;
++
++	do {
++		random_sequence(&seq);
++	} while (seq.frame_width_minus1 < 256 || !seq.seq_info_fields.fields.enable_order_hint);
++	random_picture(&good.va, &seq);
++	good.va.pic_info_fields.bits.frame_type = 1;
++	good.va.pic_info_fields.bits.error_resilient_mode = 0;
++	good.va.pic_info_fields.bits.use_superres = 0;
++	good.va.pic_info_fields.bits.uniform_tile_spacing_flag = 1;
++	good.va.base_qindex = 100;
++	good.va.tile_cols = good.va.tile_rows = 1;
++	good.va.context_update_tile_id = 0;
++	good.va.seg_info.segment_info_fields.bits.enabled = 0;
++	good.va.wm[0].wmtype = VAAV1TransformationAffine;
++	av1_store(&good, slots, ALL_SLOTS);
++	for (i = 0; i < AV1_SLOTS; i++)
++		slots[i].id = good.map[i] = i + 1;
++#define REFUSED(change) do { \
++	a = good; \
++	change; \
++	why = NULL; \
++	CHECK(!av1_frame(&a, slots, 1, true, out, sizeof(out), &why)); \
++	CHECK(why); \
++} while (0)
++	CHECK(av1_frame(&good, slots, 1, true, out, sizeof(out), &why));
++	REFUSED(a.va.profile = 1);
++	REFUSED(a.va.bit_depth_idx = 1);
++	REFUSED(a.va.seq_info_fields.fields.mono_chrome = 1);
++	REFUSED(a.va.seq_info_fields.fields.subsampling_y = 0);
++	REFUSED(a.va.pic_info_fields.bits.large_scale_tile = 1);
++	REFUSED(a.va.frame_width_minus1 = 4096);
++	REFUSED(a.va.frame_height_minus1 = 2176);
++	REFUSED(a.va.order_hint_bits_minus_1 = 8);
++	REFUSED(a.va.ref_frame_idx[3] = 8);
++	REFUSED(a.map[a.va.ref_frame_idx[6]] = 0);
++	REFUSED(a.map[a.va.ref_frame_idx[6]] = 77);
++	REFUSED(a.va.primary_ref_frame = 8);
++	REFUSED(a.va.interp_filter = 5);
++	REFUSED(a.va.tile_cols = 0);
++	REFUSED(a.va.tile_rows = 64);
++	REFUSED(a.va.context_update_tile_id = 2; a.va.tile_cols = 2);
++	REFUSED(a.va.y_dc_delta_q = 64);
++	REFUSED(a.va.filter_level[0] = 64);
++	REFUSED(a.va.wm[0].wmmat[3] = 1);
++	REFUSED(a.va.wm[0].wmmat[2] = 1 << 20);
++	REFUSED(a.va.wm[0].wmtype = 4);
++	REFUSED(a.va.mode_control_fields.bits.skip_mode_present = 1);	/* all references have its own order hint */
++	REFUSED(a.va.pic_info_fields.bits.use_superres = 1; a.va.superres_scale_denominator = 8);
++}
++
++/* Noise must stay in the buffers */
++static void test_noise(void)
++{
++	int n, k;
++
++	for (n = 0; n < 100000; n++) {
++		size_t cap = rnd(3) ? 4096 : rnd(400), len;
++		uint8_t *out = malloc(cap + !cap), tiles[32];
++		VADecPictureParameterBufferAV1 seq;
++		struct av1_slot slots[AV1_SLOTS];
++		struct av1_pic a = { .tiles = tiles, .id = 1 + rnd(9) }, b;
++		const char *why = NULL;
++
++		if (!out)
++			exit(1);
++		fill(tiles, sizeof(tiles));
++		a.len = rnd(sizeof(tiles) + 1);
++		random_sequence(&seq);
++		random_picture(&a.va, &seq);
++		if (n % 8 == 0)
++			fill(&a.va, sizeof(a.va));
++		for (k = 0; k < n % 4; k++)
++			((uint8_t *)&a.va)[rnd(sizeof(a.va))] = rand() >> 7;
++		fill(slots, sizeof(slots));
++		for (k = 0; k < AV1_SLOTS; k++) {
++			slots[k].id = rnd(9);
++			a.map[k] = rnd(9);
++		}
++		b = a;
++		b.map[rnd(8)] = a.id;
++		len = av1_sequence(&a.va, out, cap, &why);
++		CHECK(len <= cap && (len || why));
++		why = NULL;
++		len = av1_frame(&a, slots, rnd(256), rnd(2), out, cap, &why);
++		CHECK(len <= cap && (len || why));
++		av1_room(&a, slots);
++		av1_store(&a, slots, av1_kept(&a, &b, slots));
++		free(out);
++	}
++}
++
++int main(void)
++{
++	test_streams();
++	test_refused();
++	test_noise();
++	if (failures) {
++		printf("%d checks failed\n", failures);
++		return 1;
++	}
++	puts("ok");
++	return 0;
++}
+diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
+index 93ec95e..6adcc77 100755
+--- a/bsp/lenovo-tb375fc/vaapi/build.sh
++++ b/bsp/lenovo-tb375fc/vaapi/build.sh
+@@ -2,7 +2,7 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+-# 비디오 디코더(mt6897-vdec)를 VA-API로 내는 libva 드라이버를 꾸러미로 만든다(mt6897_va.c, mt6897_ps.c, MIT).
++# 비디오 디코더(mt6897-vdec)를 VA-API로 내는 libva 드라이버를 꾸러미로 만든다(mt6897_va.c, mt6897_ps.c, mt6897_av1.c, MIT).
+ # libva는 드라이버를 DRM 드라이버의 이름으로 찾는다. 이 기기의 GPU 드라이버는 panthor라서, 같은 파일을
+ # panthor_drv_video.so라는 이름으로도 둔다. 그러면 환경 변수 없이 잡힌다. 디코더 드라이버가 올라와 있지 않으면
+ # 초기화에서 물러나므로, 그때 응용 프로그램은 소프트웨어로 푼다.
+@@ -13,7 +13,7 @@
+ # 출력: ~/buntos-build/tb375fc/vaapi-deb/buntos-tb375fc-vaapi_<판>_arm64.deb (mkosi.conf의 PackageDirectories)
+ set -euo pipefail
+ 
+-package_version=0.2+buntos1
++package_version=0.3+buntos1
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+@@ -72,7 +72,7 @@ apt-get -q -y --no-install-recommends install ca-certificates build-essential dp
+ 	docker rm "$name" >/dev/null
+ fi
+ 
+-cp "$here/mt6897_va.c" "$here/mt6897_ps.c" "$here/mt6897_ps.h" "$here/Makefile" "$repo/LICENSES/MIT.txt" "$work/"
++cp "$here/mt6897_va.c" "$here/mt6897_ps.c" "$here/mt6897_ps.h" "$here/mt6897_av1.c" "$here/mt6897_av1.h" "$here/Makefile" "$repo/LICENSES/MIT.txt" "$work/"
+ 
+ # shellcheck disable=SC2016 # 컨테이너 안의 bash가 펼친다
+ docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
+@@ -103,9 +103,9 @@ Installed-Size: $size
+ Depends: libva2, $depends
+ Description: VA-API driver for the MT6897 video decoder
+  A libva driver on top of the stateful V4L2 decoder mt6897-vdec (VP9
+- profile 0, H.264 up to High and HEVC Main, 8-bit and progressive). Also
+- installed under the name of the GPU driver, panthor, so that libva finds it
+- without configuration.
++ profile 0, H.264 up to High, HEVC Main and AV1 Main, 8-bit and progressive).
++ Also installed under the name of the GPU driver, panthor, so that libva finds
++ it without configuration.
+ CONTROL
+ rm -f /out/buntos-tb375fc-vaapi_*.deb
+ dpkg-deb --root-owner-group --build "$pkg" "/out/buntos-tb375fc-vaapi_${PACKAGE_VERSION}_arm64.deb" >/dev/null
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
+new file mode 100644
+index 0000000..1f760eb
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
+@@ -0,0 +1,951 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * AV1 headers, written from what VA-API carries of them.
++ *
++ * An application parses the stream itself and hands a VA-API driver the
++ * numbers it found and the bare tiles. The decoder of the MT6897 parses the
++ * stream too and wants whole temporal units, so the sequence header and the
++ * frame headers are written again here. Section numbers are those of the AV1
++ * specification.
++ *
++ * What does not come through VA-API, and what is written:
++ *
++ *   sequence header (5.5)
++ *     enable_superres, enable_restoration, enable_warped_motion,
++ *     enable_ref_frame_mvs, separate_uv_delta_q and the choice of the screen
++ *     content tools only say what a frame header may contain: all are on
++ *     level, timing, operating points, frame numbers, colours, reduced still
++ *     picture header: do not change a pixel. The level is the one for 60
++ *     frames a second, the rest is left out
++ *     the largest frame: the size of the picture the sequence begins with
++ *   frame header (5.9)
++ *     show_existing_frame: the application shows the picture itself and does
++ *     not tell the driver. So that there is something to show, every picture
++ *     is written as a shown one. This changes nothing in how it is decoded.
++ *     A hidden key frame becomes an intra-only frame: a shown key frame
++ *     would throw away the references, and the two are decoded alike
++ *     refresh_frame_flags: see below
++ *     short signalling of the references, sizes taken from a reference:
++ *     written out in full
++ *     loop filter deltas, segmentation features, film grain: VA-API has the
++ *     values after the update, so all of them are written, as an update
++ *     global motion: written as the difference to the primary reference, so
++ *     the parameters of each picture are kept
++ *     ref_order_hint: the order hints of the pictures in the slots
++ *     the size to show and what depends on the display: left out
++ *   tile group (5.11): one, with sizes of four bytes
++ *   refused
++ *     10 and 12 bits, monochrome, large scale tiles, another picture size or
++ *     sequence without a key frame
++ *
++ * refresh_frame_flags. The header of a picture says which of the eight
++ * reference slots the picture goes to, and VA-API does not pass that on. It
++ * shows only in the ref_frame_map of the next picture. But an application
++ * asks for the frame of a picture before it sends the next one, so the driver
++ * cannot always wait for that.
++ *
++ * The slots of the decoder need not be those of the stream, as long as every
++ * reference points at the right picture. So the slots are managed here:
++ *
++ *   - Often some slots of the stream hold the same picture, and there is
++ *     room for the new one in a slot that no longer matters (av1_room()). If
++ *     the stream does not keep the picture, no harm is done.
++ *   - With eight different pictures in the map the new one replaces one of
++ *     them, or is not kept, and only the next map tells (av1_kept()). The
++ *     driver holds such a picture back until the next one comes. If somebody
++ *     asks for its frame before that, the picture is decoded without being
++ *     kept, which leaves all slots alone. If the next map has it after all, it
++ *     is decoded a second time, hidden, in front of the next picture.
++ */
++#include <string.h>
++
++#include "mt6897_av1.h"
++
++#define MAX_W		4096
++#define MAX_H		2176
++#define MAX_TILES	64	/* in a row or column */
++
++#define OBU_SEQUENCE	1
++#define OBU_DELIMITER	2
++#define OBU_FRAME	6
++
++#define PRIMARY_NONE	7
++#define ALL_SLOTS	0xff
++
++#define ONE		(1 << 16)	/* 1.0 in a global motion parameter */
++
++enum { KEY, INTER, INTRA_ONLY, SWITCH };
++
++/* Writing bits */
++
++struct out {
++	uint8_t *p;
++	size_t cap, len;
++	unsigned int cur, bits;
++	bool full;
++};
++
++static void put_byte(struct out *o, unsigned int byte)
++{
++	if (o->len >= o->cap) {
++		o->full = true;
++		return;
++	}
++	o->p[o->len++] = byte;
++}
++
++static void put(struct out *o, uint32_t v, unsigned int n)
++{
++	while (n--) {
++		o->cur = o->cur << 1 | ((v >> n) & 1);
++		if (++o->bits == 8) {
++			put_byte(o, o->cur);
++			o->cur = 0;
++			o->bits = 0;
++		}
++	}
++}
++
++static void put_zeros(struct out *o)
++{
++	while (o->bits)
++		put(o, 0, 1);
++}
++
++/* su(n) (4.10.6), for a value that fits */
++static void put_su(struct out *o, int v, unsigned int n)
++{
++	put(o, (uint32_t)v & ((1u << n) - 1), n);
++}
++
++static unsigned int floor_log2(uint32_t v)
++{
++	return 31 - __builtin_clz(v);
++}
++
++/* ns(n) (4.10.7): a value below @n */
++static void put_ns(struct out *o, uint32_t v, uint32_t n)
++{
++	unsigned int w = floor_log2(n) + 1;
++	uint32_t m = (1u << w) - n;
++
++	if (v < m) {
++		put(o, v, w - 1);
++	} else {
++		put(o, (v + m) >> 1, w - 1);
++		put(o, (v + m) & 1, 1);
++	}
++}
++
++static void put_leb128(struct out *o, size_t v)
++{
++	do {
++		put_byte(o, (v & 0x7f) | (v > 0x7f ? 0x80 : 0));
++		v >>= 7;
++	} while (v);
++}
++
++/* The header of an OBU that says its size, without extension (5.3.2) */
++static void put_obu(struct out *o, unsigned int type, size_t len)
++{
++	put_byte(o, type << 3 | 2);
++	put_leb128(o, len);
++}
++
++/* The sequence */
++
++static bool taken(const VADecPictureParameterBufferAV1 *va, const char **why)
++{
++	const char *no = NULL;
++
++	if (va->profile || va->bit_depth_idx)
++		no = "AV1 that is not 8-bit Main";
++	else if (va->seq_info_fields.fields.mono_chrome)
++		no = "AV1 without colour";
++	else if (!va->seq_info_fields.fields.subsampling_x || !va->seq_info_fields.fields.subsampling_y)
++		no = "AV1 that is not 4:2:0";
++	else if (va->pic_info_fields.bits.large_scale_tile || va->anchor_frames_num)
++		no = "AV1 with large scale tiles";
++	else if (va->frame_width_minus1 >= MAX_W || va->frame_height_minus1 >= MAX_H)
++		no = "an AV1 picture that is too large";
++	else if (va->seq_info_fields.fields.enable_order_hint && va->order_hint_bits_minus_1 > 7)
++		no = "AV1 order hints that are too long";
++	if (no)
++		*why = no;
++	return !no;
++}
++
++/* A temporal delimiter and a sequence header */
++size_t av1_sequence(const VADecPictureParameterBufferAV1 *va, uint8_t *out, size_t cap, const char **why)
++{
++	unsigned int w = va->frame_width_minus1, h = va->frame_height_minus1, n;
++	uint8_t body[64];
++	struct out b = { .p = body, .cap = sizeof(body) }, o = { .p = out, .cap = cap };
++
++	if (!taken(va, why))
++		return 0;
++	put(&b, 0, 3);						/* seq_profile */
++	put(&b, va->seq_info_fields.fields.still_picture, 1);
++	put(&b, 0, 1);						/* reduced_still_picture_header */
++	put(&b, 0, 1);						/* timing_info_present_flag */
++	put(&b, 0, 1);						/* initial_display_delay_present_flag */
++	put(&b, 0, 5);						/* operating_points_cnt_minus_1 */
++	put(&b, 0, 12);						/* operating_point_idc: everything */
++	/* 4.1 holds 1920x1080 and 5.1 holds 3840x2160 at 60 frames a second (A.3) */
++	put(&b, (w + 1) * (h + 1) <= 2359296 ? 9 : 13, 5);	/* seq_level_idx */
++	put(&b, 0, 1);						/* seq_tier */
++	n = w ? floor_log2(w) : 0;
++	put(&b, n, 4);						/* frame_width_bits_minus_1 */
++	put(&b, h ? floor_log2(h) : 0, 4);
++	put(&b, w, n + 1);
++	put(&b, h, (h ? floor_log2(h) : 0) + 1);
++	put(&b, 0, 1);						/* frame_id_numbers_present_flag */
++	put(&b, va->seq_info_fields.fields.use_128x128_superblock, 1);
++	put(&b, va->seq_info_fields.fields.enable_filter_intra, 1);
++	put(&b, va->seq_info_fields.fields.enable_intra_edge_filter, 1);
++	put(&b, va->seq_info_fields.fields.enable_interintra_compound, 1);
++	put(&b, va->seq_info_fields.fields.enable_masked_compound, 1);
++	put(&b, 1, 1);						/* enable_warped_motion */
++	put(&b, va->seq_info_fields.fields.enable_dual_filter, 1);
++	put(&b, va->seq_info_fields.fields.enable_order_hint, 1);
++	if (va->seq_info_fields.fields.enable_order_hint) {
++		put(&b, va->seq_info_fields.fields.enable_jnt_comp, 1);
++		put(&b, 1, 1);					/* enable_ref_frame_mvs */
++	}
++	put(&b, 1, 1);						/* seq_choose_screen_content_tools */
++	put(&b, 1, 1);						/* seq_choose_integer_mv */
++	if (va->seq_info_fields.fields.enable_order_hint)
++		put(&b, va->order_hint_bits_minus_1, 3);
++	put(&b, 1, 1);						/* enable_superres */
++	put(&b, va->seq_info_fields.fields.enable_cdef, 1);
++	put(&b, 1, 1);						/* enable_restoration */
++	put(&b, 0, 1);						/* high_bitdepth */
++	put(&b, 0, 1);						/* mono_chrome */
++	put(&b, 0, 1);						/* color_description_present_flag */
++	put(&b, va->seq_info_fields.fields.color_range, 1);
++	put(&b, 0, 2);						/* chroma_sample_position */
++	put(&b, 1, 1);						/* separate_uv_delta_q */
++	put(&b, va->seq_info_fields.fields.film_grain_params_present, 1);
++	put(&b, 1, 1);						/* trailing_bits() */
++	put_zeros(&b);
++
++	put_obu(&o, OBU_DELIMITER, 0);
++	put_obu(&o, OBU_SEQUENCE, b.len);
++	for (n = 0; n < b.len; n++)
++		put_byte(&o, body[n]);
++	if (o.full) {
++		*why = "no room for the sequence header";
++		return 0;
++	}
++	return o.len;
++}
++
++/* The slots */
++
++static unsigned int type_of(const struct av1_pic *p)
++{
++	return p->va.pic_info_fields.bits.frame_type;
++}
++
++bool av1_starts(const struct av1_pic *p)
++{
++	int i;
++
++	if (type_of(p) != KEY)
++		return false;
++	if (p->va.pic_info_fields.bits.show_frame)
++		return true;
++	/* A hidden one leaves the pictures before it alone, if there are any */
++	for (i = 0; i < AV1_SLOTS; i++)
++		if (p->map[i])
++			return false;
++	return true;
++}
++
++static bool in_map(const struct av1_pic *p, uint64_t id)
++{
++	int i;
++
++	for (i = 0; i < AV1_SLOTS; i++)
++		if (p->map[i] == id)
++			return true;
++	return false;
++}
++
++/* A slot whose picture is not in the map of @p any more */
++static unsigned int unused_slot(const struct av1_pic *p, const struct av1_slot *slots)
++{
++	int i;
++
++	for (i = 0; i < AV1_SLOTS; i++)
++		if (!slots[i].id || !in_map(p, slots[i].id))
++			return 1u << i;
++	/* A picture that is in two slots needs only one */
++	for (i = 1; i < AV1_SLOTS; i++) {
++		int k;
++
++		for (k = 0; k < i; k++)
++			if (slots[k].id == slots[i].id)
++				return 1u << i;
++	}
++	return 0;
++}
++
++unsigned int av1_room(const struct av1_pic *p, const struct av1_slot *slots)
++{
++	if (av1_starts(p) || type_of(p) == SWITCH)
++		return ALL_SLOTS;
++	return unused_slot(p, slots);
++}
++
++unsigned int av1_kept(const struct av1_pic *p, const struct av1_pic *next, const struct av1_slot *slots)
++{
++	if (av1_starts(next) || !in_map(next, p->id))
++		return 0;
++	return unused_slot(next, slots);
++}
++
++/* Global motion (5.9.24), clean of what its type does not use */
++static bool read_gm(const VAWarpedMotionParamsAV1 *wm, int32_t gm[6])
++{
++	int i;
++
++	for (i = 0; i < 6; i++)
++		gm[i] = i % 3 == 2 ? ONE : 0;
++	if ((unsigned int)wm->wmtype > VAAV1TransformationAffine)
++		return false;
++	if (wm->wmtype == VAAV1TransformationIdentity)
++		return true;
++	gm[0] = wm->wmmat[0];
++	gm[1] = wm->wmmat[1];
++	if (wm->wmtype == VAAV1TransformationTranslation)
++		return true;
++	for (i = 2; i < 6; i++)
++		gm[i] = wm->wmmat[i];
++	return wm->wmtype == VAAV1TransformationAffine || (gm[4] == -(int64_t)gm[3] && gm[5] == gm[2]);
++}
++
++void av1_store(const struct av1_pic *p, struct av1_slot *slots, unsigned int refresh)
++{
++	static const VAWarpedMotionParamsAV1 none;
++	bool intra = type_of(p) == KEY || type_of(p) == INTRA_ONLY;
++	int i, k;
++
++	for (i = 0; i < AV1_SLOTS; i++) {
++		if (!(refresh >> i & 1))
++			continue;
++		slots[i].id = p->id;
++		slots[i].order_hint = p->va.order_hint;
++		for (k = 0; k < 7; k++)
++			read_gm(intra ? &none : &p->va.wm[k], slots[i].gm[k]);
++	}
++}
++
++/* The frame */
++
++struct frame {
++	const VADecPictureParameterBufferAV1 *va;
++	const struct av1_slot *slots;
++	uint8_t ref[7];			/* the slots of the references */
++	bool intra, lossless;
++	bool sct, integer_mv, intrabc, superres;	/* as in the header, with what follows from it */
++	unsigned int width, height;	/* as coded, before the upscaling */
++	unsigned int tiles;
++	const char *why;
++};
++
++/* 5.9.3 */
++static int distance(const struct frame *f, unsigned int a, unsigned int b)
++{
++	int m = 1 << f->va->order_hint_bits_minus_1, diff = (int)a - (int)b;
++
++	if (!f->va->seq_info_fields.fields.enable_order_hint)
++		return 0;
++	return (diff & (m - 1)) - (diff & m);
++}
++
++static unsigned int tile_log2(unsigned int block, unsigned int target)
++{
++	unsigned int k = 0;
++
++	while (block << k < target)
++		k++;
++	return k;
++}
++
++/* How often to split @n superblocks in two for @tiles tiles of the same size, or -1 */
++static int uniform_log2(unsigned int n, unsigned int tiles, unsigned int min, unsigned int max)
++{
++	unsigned int k, size;
++
++	for (k = min; k <= max; k++) {
++		size = (n + (1u << k) - 1) >> k;
++		if ((n + size - 1) / size == tiles)
++			return k;
++	}
++	return -1;
++}
++
++/* The sizes of the tiles in one direction. Returns the largest, or 0 */
++static unsigned int put_tile_sizes(struct out *o, const uint16_t *minus_1, unsigned int tiles, unsigned int left,
++				   unsigned int max)
++{
++	unsigned int i, size, most, widest = 0;
++
++	for (i = 0; i < tiles; i++) {
++		most = left < max ? left : max;
++		size = i + 1 < tiles ? minus_1[i] + 1u : left;
++		if (!size || size > most)
++			return 0;
++		put_ns(o, size - 1, most);
++		left -= size;
++		if (size > widest)
++			widest = size;
++	}
++	return widest;
++}
++
++/* 5.9.15 */
++static bool put_tiles(struct out *o, struct frame *f)
++{
++	const VADecPictureParameterBufferAV1 *va = f->va;
++	unsigned int shift = va->seq_info_fields.fields.use_128x128_superblock ? 7 : 6;
++	/* In superblocks. The size in blocks of 8x8 comes first, but gives the same */
++	unsigned int cols = (f->width + (1u << shift) - 1) >> shift, rows = (f->height + (1u << shift) - 1) >> shift;
++	unsigned int max_width = 4096 >> shift, max_area = (4096 * 2304) >> (2 * shift);
++	unsigned int min_cols = tile_log2(max_width, cols), min = tile_log2(max_area, rows * cols), log2;
++
++	f->why = "AV1 tiles that do not fit the picture";
++	if (!va->tile_cols || !va->tile_rows || va->tile_cols > MAX_TILES || va->tile_rows > MAX_TILES)
++		return false;
++	f->tiles = va->tile_cols * va->tile_rows;
++	if (min_cols > min)
++		min = min_cols;
++	put(o, va->pic_info_fields.bits.uniform_tile_spacing_flag, 1);
++	if (va->pic_info_fields.bits.uniform_tile_spacing_flag) {
++		unsigned int max = tile_log2(1, cols < MAX_TILES ? cols : MAX_TILES);
++		int c = uniform_log2(cols, va->tile_cols, min_cols, max), r;
++
++		if (c < 0)
++			return false;
++		put(o, ~0u, c - min_cols);
++		put(o, 0, (unsigned int)c < max);
++		min = min > (unsigned int)c ? min - c : 0;
++		max = tile_log2(1, rows < MAX_TILES ? rows : MAX_TILES);
++		r = uniform_log2(rows, va->tile_rows, min, max);
++		if (r < 0)
++			return false;
++		put(o, ~0u, r - min);
++		put(o, 0, (unsigned int)r < max);
++		log2 = c + r;
++	} else {
++		unsigned int widest = put_tile_sizes(o, va->width_in_sbs_minus_1, va->tile_cols, cols, max_width);
++		unsigned int max_height;
++
++		if (!widest)
++			return false;
++		max_height = (min ? (rows * cols) >> (min + 1) : rows * cols) / widest;
++		if (!put_tile_sizes(o, va->height_in_sbs_minus_1, va->tile_rows, rows, max_height ? max_height : 1))
++			return false;
++		log2 = tile_log2(1, va->tile_cols) + tile_log2(1, va->tile_rows);
++	}
++	if (log2) {
++		if (va->context_update_tile_id >= f->tiles)
++			return false;
++		put(o, va->context_update_tile_id, log2);
++		put(o, AV1_TILE_SIZE - 1, 2);			/* tile_size_bytes_minus_1 */
++	}
++	return true;
++}
++
++static bool put_delta_q(struct out *o, int v)
++{
++	put(o, v != 0, 1);
++	if (v)
++		put_su(o, v, 7);
++	return v >= -64 && v <= 63;
++}
++
++/* 5.9.12 */
++static bool put_quantizer(struct out *o, struct frame *f)
++{
++	const VADecPictureParameterBufferAV1 *va = f->va;
++	bool differ = va->u_dc_delta_q != va->v_dc_delta_q || va->u_ac_delta_q != va->v_ac_delta_q, ok;
++
++	put(o, va->base_qindex, 8);
++	ok = put_delta_q(o, va->y_dc_delta_q);
++	put(o, differ, 1);
++	ok &= put_delta_q(o, va->u_dc_delta_q);
++	ok &= put_delta_q(o, va->u_ac_delta_q);
++	if (differ) {
++		ok &= put_delta_q(o, va->v_dc_delta_q);
++		ok &= put_delta_q(o, va->v_ac_delta_q);
++	}
++	put(o, va->qmatrix_fields.bits.using_qmatrix, 1);
++	if (va->qmatrix_fields.bits.using_qmatrix) {
++		put(o, va->qmatrix_fields.bits.qm_y, 4);
++		put(o, va->qmatrix_fields.bits.qm_u, 4);
++		put(o, va->qmatrix_fields.bits.qm_v, 4);
++	}
++	f->why = "an AV1 quantizer out of range";
++	return ok;
++}
++
++/* 5.9.14, and whether the picture is lossless (5.9.2) */
++static bool put_segments(struct out *o, struct frame *f, unsigned int primary)
++{
++	static const uint8_t bits[8] = { 8, 6, 6, 6, 6, 3, 0, 0 };
++	const VADecPictureParameterBufferAV1 *va = f->va;
++	const VASegmentationStructAV1 *seg = &va->seg_info;
++	bool on = seg->segment_info_fields.bits.enabled;
++	int i, j;
++
++	f->why = "an AV1 segment feature out of range";
++	put(o, on, 1);
++	if (on) {
++		if (primary != PRIMARY_NONE) {
++			put(o, seg->segment_info_fields.bits.update_map, 1);
++			if (seg->segment_info_fields.bits.update_map)
++				put(o, seg->segment_info_fields.bits.temporal_update, 1);
++			put(o, 1, 1);				/* segmentation_update_data */
++		}
++		for (i = 0; i < 8; i++) {
++			for (j = 0; j < 8; j++) {
++				int v = seg->feature_data[i][j], max = (1 << bits[j]) - 1;
++
++				put(o, seg->feature_mask[i] >> j, 1);
++				if (!(seg->feature_mask[i] >> j & 1))
++					continue;
++				if (v > max || v < (j < 5 ? -max : 0))
++					return false;
++				put_su(o, v, bits[j] + (j < 5));
++			}
++		}
++	}
++	f->lossless = !va->y_dc_delta_q && !va->u_dc_delta_q && !va->u_ac_delta_q && !va->v_dc_delta_q &&
++		      !va->v_ac_delta_q;
++	for (i = 0; i < 8; i++)
++		if (va->base_qindex + (on && seg->feature_mask[i] & 1 ? seg->feature_data[i][0] : 0) > 0)
++			f->lossless = false;
++	return true;
++}
++
++/* 5.9.11, 5.9.19, 5.9.20 */
++static bool put_filters(struct out *o, struct frame *f)
++{
++	static const uint8_t lr_type[4] = { 0, 2, 3, 1 };	/* the inverse of Remap_Lr_Type */
++	const VADecPictureParameterBufferAV1 *va = f->va;
++	unsigned int types[3] = {
++		va->loop_restoration_fields.bits.yframe_restoration_type,
++		va->loop_restoration_fields.bits.cbframe_restoration_type,
++		va->loop_restoration_fields.bits.crframe_restoration_type,
++	};
++	unsigned int shift = va->loop_restoration_fields.bits.lr_unit_shift;
++	bool ok;
++	int i;
++
++	f->why = "an AV1 filter out of range";
++	if (f->intrabc)
++		return true;
++	if (!f->lossless) {
++		ok = va->filter_level[0] < 64 && va->filter_level[1] < 64;
++		put(o, va->filter_level[0], 6);
++		put(o, va->filter_level[1], 6);
++		if (va->filter_level[0] || va->filter_level[1]) {
++			ok &= va->filter_level_u < 64 && va->filter_level_v < 64;
++			put(o, va->filter_level_u, 6);
++			put(o, va->filter_level_v, 6);
++		}
++		put(o, va->loop_filter_info_fields.bits.sharpness_level, 3);
++		put(o, va->loop_filter_info_fields.bits.mode_ref_delta_enabled, 1);
++		if (va->loop_filter_info_fields.bits.mode_ref_delta_enabled) {
++			put(o, 1, 1);				/* loop_filter_delta_update */
++			for (i = 0; i < 10; i++) {
++				int v = i < 8 ? va->ref_deltas[i] : va->mode_deltas[i - 8];
++
++				ok &= v >= -64 && v <= 63;
++				put(o, 1, 1);			/* update_ref_delta, update_mode_delta */
++				put_su(o, v, 7);
++			}
++		}
++		if (va->seq_info_fields.fields.enable_cdef) {
++			ok &= va->cdef_damping_minus_3 < 4 && va->cdef_bits < 4;
++			if (!ok)
++				return false;
++			put(o, va->cdef_damping_minus_3, 2);
++			put(o, va->cdef_bits, 2);
++			for (i = 0; i < 1 << va->cdef_bits; i++) {
++				ok &= va->cdef_y_strengths[i] < 64 && va->cdef_uv_strengths[i] < 64;
++				put(o, va->cdef_y_strengths[i], 6);
++				put(o, va->cdef_uv_strengths[i], 6);
++			}
++		}
++		if (!ok)
++			return false;
++	}
++	if (f->lossless && !f->superres)
++		return true;
++	for (i = 0; i < 3; i++)
++		put(o, lr_type[types[i]], 2);
++	if (types[0] || types[1] || types[2]) {
++		if (va->seq_info_fields.fields.use_128x128_superblock) {
++			ok = shift == 1 || shift == 2;
++			put(o, shift - 1, 1);
++		} else {
++			ok = shift <= 2;
++			put(o, shift > 0, 1);
++			if (shift)
++				put(o, shift - 1, 1);
++		}
++		if (types[1] || types[2])
++			put(o, va->loop_restoration_fields.bits.lr_uv_shift, 1);
++		return ok;
++	}
++	return true;
++}
++
++/* 5.9.22: whether the references allow skip mode */
++static bool skip_mode_allowed(const struct frame *f)
++{
++	int i, forward = -1, second = -1, hint, now = f->va->order_hint;
++	bool backward = false;
++
++	if (f->intra || !f->va->mode_control_fields.bits.reference_select ||
++	    !f->va->seq_info_fields.fields.enable_order_hint)
++		return false;
++	for (i = 0; i < 7; i++) {
++		hint = f->slots[f->ref[i]].order_hint;
++		if (distance(f, hint, now) > 0)
++			backward = true;
++		else if (distance(f, hint, now) < 0 && (forward < 0 || distance(f, hint, forward) > 0))
++			forward = hint;
++	}
++	if (forward < 0 || backward)
++		return forward >= 0;
++	for (i = 0; i < 7; i++) {
++		hint = f->slots[f->ref[i]].order_hint;
++		if (distance(f, hint, forward) < 0)
++			second = hint;
++	}
++	return second >= 0;
++}
++
++/* A value of 0..@mx-1 near @r, the inverse of 5.9.27 and 5.9.28 */
++static void put_subexp(struct out *o, int mx, int r, int v)
++{
++	int i = 0, mk = 0, b, a;
++
++	if (r << 1 > mx) {
++		r = mx - 1 - r;
++		v = mx - 1 - v;
++	}
++	if (v <= 2 * r)
++		v = v < r ? 2 * (r - v) - 1 : 2 * (v - r);
++	for (;;) {
++		b = i ? 3 + i - 1 : 3;
++		a = 1 << b;
++		if (mx <= mk + 3 * a) {
++			put_ns(o, v - mk, mx - mk);
++			return;
++		}
++		put(o, v >= mk + a, 1);
++		if (v < mk + a) {
++			put(o, v - mk, b);
++			return;
++		}
++		i++;
++		mk += a;
++	}
++}
++
++/* 5.9.24, 5.9.25 */
++static bool put_global_motion(struct out *o, struct frame *f, unsigned int primary)
++{
++	static const uint8_t order[6] = { 2, 3, 4, 5, 0, 1 };
++	const VADecPictureParameterBufferAV1 *va = f->va;
++	int ref, k;
++
++	f->why = "AV1 global motion that cannot be written";
++	for (ref = 0; ref < 7; ref++) {
++		VAAV1TransformationType type = va->wm[ref].wmtype;
++		int32_t gm[6];
++
++		if (!read_gm(&va->wm[ref], gm))
++			return false;
++		put(o, type != VAAV1TransformationIdentity, 1);
++		if (type == VAAV1TransformationIdentity)
++			continue;
++		put(o, type == VAAV1TransformationRotzoom, 1);
++		if (type != VAAV1TransformationRotzoom)
++			put(o, type == VAAV1TransformationTranslation, 1);
++		for (k = type == VAAV1TransformationTranslation ? 4 : 0; k < 6; k++) {
++			int i = order[k], abs_bits = 12, prec_bits = 15, diff, mx, r, v;
++			int one = i % 3 == 2 ? ONE : 0;
++			int prev = primary == PRIMARY_NONE ? one : f->slots[f->ref[primary]].gm[ref][i];
++
++			if (type == VAAV1TransformationRotzoom && (i == 4 || i == 5))
++				continue;
++			if (i < 2) {
++				prec_bits = 6;
++				if (type == VAAV1TransformationTranslation) {
++					abs_bits = 9 - !va->pic_info_fields.bits.allow_high_precision_mv;
++					prec_bits = 3 - !va->pic_info_fields.bits.allow_high_precision_mv;
++				}
++			}
++			diff = 16 - prec_bits;
++			mx = 1 << abs_bits;
++			r = (prev >> diff) - (one >> diff);
++			v = (int)(((int64_t)gm[i] - one) >> diff);
++			if ((int64_t)v * (1 << diff) + one != gm[i] || v < -mx || v > mx || r < -mx || r > mx)
++				return false;
++			put_subexp(o, 2 * mx + 1, r + mx, v + mx);
++		}
++	}
++	return true;
++}
++
++/* 5.9.30 */
++static bool put_grain(struct out *o, struct frame *f)
++{
++	const VAFilmGrainStructAV1 *g = &f->va->film_grain_info;
++	bool from_luma = g->film_grain_info_fields.bits.chroma_scaling_from_luma;
++	unsigned int lag = g->film_grain_info_fields.bits.ar_coeff_lag, n = 2 * lag * (lag + 1), i;
++	unsigned int cb = g->num_cb_points, cr = g->num_cr_points;
++
++	f->why = "AV1 film grain out of range";
++	put(o, g->film_grain_info_fields.bits.apply_grain, 1);
++	if (!g->film_grain_info_fields.bits.apply_grain)
++		return true;
++	if (g->num_y_points > 14 || cb > 10 || cr > 10 || g->cb_offset > 511 || g->cr_offset > 511)
++		return false;
++	put(o, g->grain_seed, 16);
++	if (f->va->pic_info_fields.bits.frame_type == INTER)
++		put(o, 1, 1);					/* update_grain */
++	put(o, g->num_y_points, 4);
++	for (i = 0; i < g->num_y_points; i++) {
++		put(o, g->point_y_value[i], 8);
++		put(o, g->point_y_scaling[i], 8);
++	}
++	put(o, from_luma, 1);
++	if (from_luma || !g->num_y_points) {
++		if (cb || cr)
++			return false;
++	} else {
++		put(o, cb, 4);
++		for (i = 0; i < cb; i++) {
++			put(o, g->point_cb_value[i], 8);
++			put(o, g->point_cb_scaling[i], 8);
++		}
++		put(o, cr, 4);
++		for (i = 0; i < cr; i++) {
++			put(o, g->point_cr_value[i], 8);
++			put(o, g->point_cr_scaling[i], 8);
++		}
++	}
++	put(o, g->film_grain_info_fields.bits.grain_scaling_minus_8, 2);
++	put(o, lag, 2);
++	if (g->num_y_points) {
++		for (i = 0; i < n; i++)
++			put(o, g->ar_coeffs_y[i] + 128, 8);
++		n++;
++	}
++	for (i = 0; i < n && (from_luma || cb); i++)
++		put(o, g->ar_coeffs_cb[i] + 128, 8);
++	for (i = 0; i < n && (from_luma || cr); i++)
++		put(o, g->ar_coeffs_cr[i] + 128, 8);
++	put(o, g->film_grain_info_fields.bits.ar_coeff_shift_minus_6, 2);
++	put(o, g->film_grain_info_fields.bits.grain_scale_shift, 2);
++	if (cb) {
++		put(o, g->cb_mult, 8);
++		put(o, g->cb_luma_mult, 8);
++		put(o, g->cb_offset, 9);
++	}
++	if (cr) {
++		put(o, g->cr_mult, 8);
++		put(o, g->cr_luma_mult, 8);
++		put(o, g->cr_offset, 9);
++	}
++	put(o, g->film_grain_info_fields.bits.overlap_flag, 1);
++	put(o, g->film_grain_info_fields.bits.clip_to_restricted_range, 1);
++	return true;
++}
++
++/* 5.9.2 up to the tiles */
++static bool put_head(struct out *o, struct frame *f, const struct av1_pic *p, unsigned int refresh, bool show)
++{
++	const VADecPictureParameterBufferAV1 *va = &p->va;
++	bool hints = va->seq_info_fields.fields.enable_order_hint;
++	unsigned int type = type_of(p), bits = hints ? va->order_hint_bits_minus_1 + 1 : 0;
++	bool resilient = va->pic_info_fields.bits.error_resilient_mode;
++	int i, k;
++
++	if (type == KEY && refresh != ALL_SLOTS)
++		type = INTRA_ONLY;
++	f->intra = type == KEY || type == INTRA_ONLY;
++	f->sct = va->pic_info_fields.bits.allow_screen_content_tools;
++	f->integer_mv = f->intra || (f->sct && va->pic_info_fields.bits.force_integer_mv);
++	f->superres = va->pic_info_fields.bits.use_superres;
++	f->intrabc = f->intra && f->sct && !f->superres && va->pic_info_fields.bits.allow_intrabc;
++	f->width = va->frame_width_minus1 + 1u;
++	f->height = va->frame_height_minus1 + 1u;
++
++	put(o, 0, 1);						/* show_existing_frame */
++	put(o, type, 2);
++	put(o, show, 1);
++	if (!show)
++		put(o, 1, 1);					/* showable_frame */
++	if (type == SWITCH || (type == KEY && show))
++		resilient = true;
++	else
++		put(o, resilient, 1);
++	put(o, va->pic_info_fields.bits.disable_cdf_update, 1);
++	put(o, f->sct, 1);
++	if (f->sct)
++		put(o, f->integer_mv, 1);
++	if (type != SWITCH)
++		put(o, 0, 1);					/* frame_size_override_flag */
++	f->why = "an AV1 order hint out of range";
++	if (bits < 8 && va->order_hint >> bits)
++		return false;
++	put(o, va->order_hint, bits);
++	if (!f->intra && !resilient)
++		put(o, va->primary_ref_frame, 3);
++	if (type != SWITCH && !(type == KEY && show))
++		put(o, refresh, 8);
++	if ((!f->intra || refresh != ALL_SLOTS) && resilient && hints)
++		for (i = 0; i < AV1_SLOTS; i++)
++			put(o, f->slots[i].order_hint, bits);	/* ref_order_hint */
++
++	if (!f->intra) {
++		if (hints)
++			put(o, 0, 1);				/* frame_refs_short_signaling */
++		for (i = 0; i < 7; i++) {
++			f->why = "an AV1 picture whose reference is missing";
++			if (va->ref_frame_idx[i] >= AV1_SLOTS || !p->map[va->ref_frame_idx[i]])
++				return false;
++			for (k = 0; k < AV1_SLOTS && f->slots[k].id != p->map[va->ref_frame_idx[i]]; k++)
++				;
++			if (k == AV1_SLOTS)
++				return false;
++			f->ref[i] = k;
++			put(o, k, 3);
++		}
++	}
++	if (type == SWITCH) {	/* the size has to be there */
++		put(o, f->width - 1, floor_log2(f->width > 1 ? f->width - 1 : 1) + 1);
++		put(o, f->height - 1, floor_log2(f->height > 1 ? f->height - 1 : 1) + 1);
++	}
++	put(o, f->superres, 1);
++	if (f->superres) {
++		unsigned int denom = va->superres_scale_denominator;
++
++		f->why = "an AV1 scale out of range";
++		if (denom < 9 || denom > 16)
++			return false;
++		put(o, denom - 9, 3);
++		f->width = (f->width * 8 + denom / 2) / denom;
++	}
++	put(o, 0, 1);						/* render_and_frame_size_different */
++	if (f->intra) {
++		if (f->sct && !f->superres)
++			put(o, f->intrabc, 1);
++	} else {
++		if (!f->integer_mv)
++			put(o, va->pic_info_fields.bits.allow_high_precision_mv, 1);
++		f->why = "an AV1 filter out of range";
++		if (va->interp_filter > 4)
++			return false;
++		put(o, va->interp_filter == 4, 1);
++		if (va->interp_filter < 4)
++			put(o, va->interp_filter, 2);
++		put(o, va->pic_info_fields.bits.is_motion_mode_switchable, 1);
++		if (!resilient && hints)
++			put(o, va->pic_info_fields.bits.use_ref_frame_mvs, 1);
++	}
++	if (!va->pic_info_fields.bits.disable_cdf_update)
++		put(o, va->pic_info_fields.bits.disable_frame_end_update_cdf, 1);
++	return true;
++}
++
++/*
++ * A picture as one frame OBU with all its tiles. @refresh is what av1_room()
++ * or av1_kept() said, or 0. @slots is what the decoder has before the picture.
++ */
++size_t av1_frame(const struct av1_pic *p, const struct av1_slot *slots, unsigned int refresh, bool show,
++		 uint8_t *out, size_t cap, const char **why)
++{
++	const VADecPictureParameterBufferAV1 *va = &p->va;
++	struct frame f = { .va = va, .slots = slots };
++	uint8_t head[AV1_HEAD_MAX];
++	struct out b = { .p = head, .cap = sizeof(head) }, o = { .p = out, .cap = cap };
++	unsigned int primary;
++	bool resilient, skip;
++
++	if (!taken(va, why))
++		return 0;
++	if (!put_head(&b, &f, p, refresh, show))
++		goto refuse;
++	resilient = va->pic_info_fields.bits.error_resilient_mode || type_of(p) == SWITCH;
++	primary = f.intra || resilient ? PRIMARY_NONE : va->primary_ref_frame;
++	f.why = "an AV1 primary reference out of range";
++	if (primary > PRIMARY_NONE)
++		goto refuse;
++	if (!put_tiles(&b, &f) || !put_quantizer(&b, &f) || !put_segments(&b, &f, primary))
++		goto refuse;
++
++	/* 5.9.17, 5.9.18 */
++	if (va->base_qindex)
++		put(&b, va->mode_control_fields.bits.delta_q_present_flag, 1);
++	if (va->base_qindex && va->mode_control_fields.bits.delta_q_present_flag) {
++		put(&b, va->mode_control_fields.bits.log2_delta_q_res, 2);
++		if (!f.intrabc) {
++			put(&b, va->mode_control_fields.bits.delta_lf_present_flag, 1);
++			if (va->mode_control_fields.bits.delta_lf_present_flag) {
++				put(&b, va->mode_control_fields.bits.log2_delta_lf_res, 2);
++				put(&b, va->mode_control_fields.bits.delta_lf_multi, 1);
++			}
++		}
++	}
++	if (!put_filters(&b, &f))
++		goto refuse;
++	if (!f.lossless)
++		put(&b, va->mode_control_fields.bits.tx_mode == 2, 1);	/* tx_mode_select */
++	if (!f.intra)
++		put(&b, va->mode_control_fields.bits.reference_select, 1);
++	skip = va->mode_control_fields.bits.skip_mode_present;
++	f.why = "AV1 skip mode without references for it";
++	if (skip_mode_allowed(&f))
++		put(&b, skip, 1);
++	else if (skip)
++		goto refuse;
++	if (!f.intra && !resilient)
++		put(&b, va->pic_info_fields.bits.allow_warped_motion, 1);
++	put(&b, va->mode_control_fields.bits.reduced_tx_set_used, 1);
++	if (!f.intra && !put_global_motion(&b, &f, primary))
++		goto refuse;
++	if (va->seq_info_fields.fields.film_grain_params_present) {
++		if (!show)
++			put(&b, 0, 1);				/* the frame has been shown already */
++		else if (!put_grain(&b, &f))
++			goto refuse;
++	}
++	put_zeros(&b);
++	if (f.tiles > 1) {
++		put(&b, 0, 1);					/* tile_start_and_end_present_flag */
++		put_zeros(&b);
++	}
++
++	f.why = "no room for the headers of an AV1 picture";
++	if (b.full)
++		goto refuse;
++	put_obu(&o, OBU_FRAME, b.len + p->len);
++	if (o.full || b.len > cap - o.len || p->len > cap - o.len - b.len)
++		goto refuse;
++	memcpy(out + o.len, head, b.len);
++	memcpy(out + o.len + b.len, p->tiles, p->len);
++	return o.len + b.len + p->len;
++refuse:
++	*why = f.why;
++	return 0;
++}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
+new file mode 100644
+index 0000000..b2cbd7a
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
+@@ -0,0 +1,54 @@
++/* SPDX-License-Identifier: MIT */
++/* SPDX-FileCopyrightText: 2026 buntOS contributors */
++/*
++ * AV1 headers, written from what VA-API carries of them. See mt6897_av1.c.
++ */
++#ifndef MT6897_AV1_H
++#define MT6897_AV1_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <va/va.h>
++#include <va/va_dec_av1.h>
++
++#define AV1_SLOTS	8
++/* Room for a temporal delimiter and a sequence header, or for the header of a frame */
++#define AV1_HEAD_MAX	2048
++/* Before each tile but the last */
++#define AV1_TILE_SIZE	4
++
++/* A picture as the application gave it */
++struct av1_pic {
++	VADecPictureParameterBufferAV1 va;
++	uint64_t id;			/* a number of its own, never 0 */
++	uint64_t map[AV1_SLOTS];	/* the numbers of the pictures in ref_frame_map, or 0 */
++	uint8_t *tiles;			/* all of them, each but the last behind its size */
++	size_t len, cap;
++};
++
++/* What the decoder keeps in one of its reference slots */
++struct av1_slot {
++	uint64_t id;
++	uint8_t order_hint;
++	int32_t gm[7][6];
++};
++
++/*
++ * The functions that write return the number of bytes. They return 0 and say
++ * why in @why when a value is out of range, when the decoder does not take
++ * what the stream uses, and when @out is too small.
++ */
++size_t av1_sequence(const VADecPictureParameterBufferAV1 *va, uint8_t *out, size_t cap, const char **why);
++size_t av1_frame(const struct av1_pic *p, const struct av1_slot *slots, unsigned int refresh, bool show,
++		 uint8_t *out, size_t cap, const char **why);
++
++/* The stream can begin with this picture: nothing after it needs an older one */
++bool av1_starts(const struct av1_pic *p);
++/* The slots a picture can go to, one bit each, or 0 when each holds a picture still in the map */
++unsigned int av1_room(const struct av1_pic *p, const struct av1_slot *slots);
++/* The slots the picture @p has gone to, seen from the picture after it, or 0 for none */
++unsigned int av1_kept(const struct av1_pic *p, const struct av1_pic *next, const struct av1_slot *slots);
++void av1_store(const struct av1_pic *p, struct av1_slot *slots, unsigned int refresh);
++
++#endif
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index 83b20f5..a9476e5 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -27,6 +27,12 @@
+  * none. Any other fails with an error, as does what mt6897_ps.c refuses, and it
+  * is up to the application to go on in software.
+  *
++ * AV1 comes as bare tiles, and its headers are written again (mt6897_av1.c).
++ * Every picture goes out as a shown one, so the frame of a hidden one is there
++ * when the application shows it. VA-API does not tell which reference slot a
++ * picture goes to. Where that matters, the picture waits here for the next one,
++ * which shows it, or until somebody asks for its frame.
++ *
+  * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device and
+  * MT6897_VA_REORDER the reorder depth in the parameter sets (0).
+  *
+@@ -54,6 +60,7 @@
+ #include <va/va_backend.h>
+ #include <va/va_drmcommon.h>
+ 
++#include "mt6897_av1.h"
+ #include "mt6897_ps.h"
+ 
+ #define DECODER_NAME	"mt6897-vdec"
+@@ -86,6 +93,8 @@
+ 
+ enum { S_EMPTY, S_PENDING, S_READY, S_FAILED };
+ enum { D_NO, D_SENT, D_DONE };
++/* The last AV1 picture: in its slot, not sent yet, or sent without being kept */
++enum { L_NONE, L_HELD, L_UNKEPT };
+ 
+ static const struct {
+ 	VAProfile profile;
+@@ -96,6 +105,7 @@ static const struct {
+ 	{ VAProfileH264Main, V4L2_PIX_FMT_H264 },
+ 	{ VAProfileH264High, V4L2_PIX_FMT_H264 },
+ 	{ VAProfileHEVCMain, V4L2_PIX_FMT_HEVC },
++	{ VAProfileAV1Profile0, V4L2_PIX_FMT_AV1 },
+ };
+ #define N_CODEC	(int)(sizeof(codecs) / sizeof(codecs[0]))
+ 
+@@ -114,6 +124,7 @@ struct surface {
+ 	int fd;			/* the frame as a dma-buf, or -1 */
+ 	uint32_t stride, lines, size;
+ 	uint64_t cookie;
++	uint64_t av1_id;	/* the AV1 picture that names this surface as its reference, or 0 */
+ };
+ 
+ struct buffer {
+@@ -128,9 +139,10 @@ struct image {
+ 	VAImage va;
+ };
+ 
+-/* A slice of H.264 or HEVC in the bytes of the picture */
++/* A slice of H.264 or HEVC, or a tile of AV1, in the bytes of the picture */
+ struct slice {
+ 	size_t offset, len;
++	unsigned int row, col;	/* of the tile */
+ 	VASliceParameterBufferH264 h264;
+ };
+ 
+@@ -158,10 +170,11 @@ struct context {
+ 	uint64_t news;		/* when something last went to the decoder or came from it */
+ 	int drain;
+ 
+-	/* H.264 and HEVC: the picture being put together, and what the decoder was told */
++	/* The picture being put together, and what the decoder was told (not VP9) */
+ 	union {
+ 		VAPictureParameterBufferH264 h264;
+ 		VAPictureParameterBufferHEVC hevc;
++		VADecPictureParameterBufferAV1 av1;
+ 	} pic;
+ 	union {
+ 		VAIQMatrixBufferH264 h264;
+@@ -175,6 +188,14 @@ struct context {
+ 	uint8_t sps[PS_MAX], pps[PS_MAX];
+ 	size_t sps_len, pps_len;
+ 	unsigned int l0_default, l1_default;
++
++	struct av1_slot slots[AV1_SLOTS];
++	struct av1_pic av1, last;
++	int last_state;
++	uint64_t last_cookie;	/* of the frame of a held picture */
++	uint8_t *again;		/* the last picture once more, to go in front of the next one */
++	size_t again_len, again_cap;
++	unsigned int num_pics, num_held, num_again;
+ };
+ 
+ struct driver {
+@@ -273,6 +294,12 @@ static uint32_t profile_fourcc(VAProfile profile)
+ 	return 0;
+ }
+ 
++/* Codecs whose frames come in the order of decoding, whatever the stream says */
++static bool in_order(const struct context *c)
++{
++	return c->fourcc == V4L2_PIX_FMT_VP9 || c->fourcc == V4L2_PIX_FMT_AV1;
++}
++
+ /* Handles */
+ 
+ static struct config *get_config(struct driver *d, VAConfigID id)
+@@ -435,7 +462,7 @@ static void frame_done(struct driver *d, struct context *c, int ci, int i, uint6
+ 			continue;
+ 		if (s->cookie == cookie)
+ 			hit = s;
+-		else if (s->cookie < cookie && c->fourcc == V4L2_PIX_FMT_VP9)
++		else if (s->cookie < cookie && in_order(c))
+ 			s->state = S_FAILED;	/* frames come in order: this one was skipped */
+ 	}
+ 	if (!hit || bad) {
+@@ -633,14 +660,14 @@ static void feed_frames(struct driver *d, struct context *c, int extra)
+ }
+ 
+ /*
+- * Have an H.264 or HEVC decoder put out what it holds back. VP9 has nothing
+- * like that: its frames come in the order of decoding.
++ * Have an H.264 or HEVC decoder put out what it holds back. VP9 and AV1 have
++ * nothing like that: their frames come in the order of decoding.
+  */
+ static void drain(struct driver *d, struct context *c)
+ {
+ 	struct v4l2_decoder_cmd cmd = { .cmd = V4L2_DEC_CMD_STOP };
+ 
+-	if (c->fourcc == V4L2_PIX_FMT_VP9 || c->drain != D_NO || !c->capturing || c->failed)
++	if (in_order(c) || c->drain != D_NO || !c->capturing || c->failed)
+ 		return;
+ 	feed_frames(d, c, 1);	/* one more for the empty buffer at the end */
+ 	if (xioctl(c->fd, VIDIOC_DECODER_CMD, &cmd) < 0) {
+@@ -653,12 +680,78 @@ static void drain(struct driver *d, struct context *c)
+ 	c->news = now_ms();
+ }
+ 
++static bool grow(uint8_t **p, size_t *cap, size_t want)
++{
++	uint8_t *q;
++
++	if (want <= *cap)
++		return true;
++	q = realloc(*p, want * 2);
++	if (!q)
++		return false;
++	*p = q;
++	*cap = want * 2;
++	return true;
++}
++
++/*
++ * An AV1 picture as a temporal unit in c->es, behind the last picture if that
++ * has to be decoded again. Returns its length, or 0.
++ */
++static size_t av1_unit(struct context *c, const struct av1_pic *a, unsigned int refresh, const char **why)
++{
++	size_t len = 0, n;
++
++	*why = "no memory";
++	if (!grow(&c->es, &c->es_cap, 2 * AV1_HEAD_MAX + c->again_len + a->len))
++		return 0;
++	if (refresh == 0xff && av1_starts(a)) {
++		memcpy(c->es, c->sps, c->sps_len);	/* the delimiter is in it */
++		len = c->sps_len;
++	} else {
++		memcpy(c->es, "\x12", 2);
++		len = 2;
++	}
++	if (c->again_len)
++		memcpy(c->es + len, c->again, c->again_len);
++	len += c->again_len;
++	c->again_len = 0;
++	n = av1_frame(a, c->slots, refresh, true, c->es + len, c->es_cap - len, why);
++	if (!n)
++		return 0;
++	av1_store(a, c->slots, refresh);
++	return len + n;
++}
++
++/* Send the picture that was held back, now that it is known where it goes (@refresh), or without keeping it */
++static void av1_send_held(struct driver *d, struct context *c, unsigned int refresh, int state)
++{
++	const char *why;
++	size_t len;
++
++	if (c->last_state != L_HELD)
++		return;
++	c->last_state = state;
++	if (c->failed)
++		return;
++	len = av1_unit(c, &c->last, refresh, &why);
++	if (!len) {
++		dbg("refused: %s", why);
++		c->failed = true;	/* the pictures after it may refer to it */
++		return;
++	}
++	feed_frames(d, c, 0);
++	if (submit(d, c, c->es, len, c->last_cookie) < 0)
++		c->failed = true;
++}
++
+ /* Wait for the frames of the pictures already sent */
+ static void context_settle(struct driver *d, struct context *c, int timeout_ms)
+ {
+ 	uint64_t end = now_ms() + timeout_ms;
+ 	int r, i;
+ 
++	av1_send_held(d, c, 0, L_NONE);
+ 	while (count_pending(d, c) && c->capturing && !c->failed && now_ms() < end) {
+ 		bool busy = false;
+ 
+@@ -679,6 +772,8 @@ static void context_close(struct driver *d, struct context *c)
+ 
+ 	/* Pictures already sent may be shown after the context is gone */
+ 	context_settle(d, c, CLOSE_WAIT_MS);
++	if (c->fourcc == V4L2_PIX_FMT_AV1)
++		dbg("%u pictures, %u held back, %u decoded twice", c->num_pics, c->num_held, c->num_again);
+ 
+ 	for (i = 0; i < N_SURFACE; i++) {
+ 		struct surface *s = &d->surfaces[i];
+@@ -705,6 +800,9 @@ static void context_close(struct driver *d, struct context *c)
+ 	free(c->au);
+ 	free(c->slices);
+ 	free(c->es);
++	free(c->av1.tiles);
++	free(c->last.tiles);
++	free(c->again);
+ 	memset(c, 0, sizeof(*c));
+ }
+ 
+@@ -777,7 +875,8 @@ static int context_restart(struct driver *d, struct context *c)
+ 	dbg("the decoder starts anew");
+ 	context_settle(d, c, SUBMIT_WAIT_MS);
+ 	old = *c;
+-	c->au = c->es = NULL;
++	c->au = c->es = c->again = NULL;
++	c->av1.tiles = c->last.tiles = NULL;
+ 	c->slices = NULL;
+ 	context_close(d, c);
+ 
+@@ -826,6 +925,8 @@ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeo
+ 		uint64_t now;
+ 		int r;
+ 
++		if (c && s->cookie == c->last_cookie)
++			av1_send_held(d, c, 0, L_UNKEPT);
+ 		if (!c || c->failed) {
+ 			s->state = S_FAILED;
+ 			break;
+@@ -1438,6 +1539,7 @@ static VAStatus va_BeginPicture(VADriverContextP ctx, VAContextID context, VASur
+ 		surface_release(d, s);
+ 		s->ctx = c - d->contexts;
+ 		s->ctx_gen = c->gen;
++		s->av1_id = 0;
+ 		c->target = s - d->surfaces;
+ 		c->au_len = 0;
+ 		c->have_pic = c->have_iq = false;
+@@ -1447,27 +1549,14 @@ static VAStatus va_BeginPicture(VADriverContextP ctx, VAContextID context, VASur
+ 	return st;
+ }
+ 
+-static bool grow(uint8_t **p, size_t *cap, size_t want)
+-{
+-	uint8_t *q;
+-
+-	if (want <= *cap)
+-		return true;
+-	q = realloc(*p, want * 2);
+-	if (!q)
+-		return false;
+-	*p = q;
+-	*cap = want * 2;
+-	return true;
+-}
+-
+-/* The parameters of the slices of H.264 or HEVC, before their bytes */
++/* The parameters of the slices of H.264 or HEVC, or of the tiles of AV1, before their bytes */
+ static VAStatus take_slice_params(struct context *c, const struct buffer *b)
+ {
+-	bool h264 = c->fourcc == V4L2_PIX_FMT_H264;
++	bool h264 = c->fourcc == V4L2_PIX_FMT_H264, av1 = c->fourcc == V4L2_PIX_FMT_AV1;
+ 	unsigned int i;
+ 
+-	if (b->size < (h264 ? sizeof(VASliceParameterBufferH264) : sizeof(VASliceParameterBufferHEVC)) ||
++	if (b->size < (h264 ? sizeof(VASliceParameterBufferH264) :
++		       av1 ? sizeof(VASliceParameterBufferAV1) : sizeof(VASliceParameterBufferHEVC)) ||
+ 	    b->count > (unsigned int)(MAX_SLICES - c->nslices))
+ 		return VA_STATUS_ERROR_INVALID_PARAMETER;
+ 	if (c->nslices + (int)b->count > c->slices_cap) {
+@@ -1491,6 +1580,13 @@ static VAStatus take_slice_params(struct context *c, const struct buffer *b)
+ 		s->len = base.slice_data_size;
+ 		if (h264)
+ 			memcpy(&s->h264, data, sizeof(s->h264));
++		if (av1) {
++			VASliceParameterBufferAV1 tile;
++
++			memcpy(&tile, data, sizeof(tile));
++			s->row = tile.tile_row;
++			s->col = tile.tile_column;
++		}
+ 		c->nslices++;
+ 	}
+ 	return VA_STATUS_SUCCESS;
+@@ -1518,20 +1614,22 @@ static VAStatus take_slice_data(struct context *c, size_t len)
+ static VAStatus take_buffer(struct context *c, const struct buffer *b)
+ {
+ 	bool vp9 = c->fourcc == V4L2_PIX_FMT_VP9, h264 = c->fourcc == V4L2_PIX_FMT_H264;
+-	size_t len = (size_t)b->size * b->count;
++	bool av1 = c->fourcc == V4L2_PIX_FMT_AV1;
++	size_t len = (size_t)b->size * b->count, want;
+ 	VAStatus st;
+ 
+ 	switch (b->type) {
+ 	case VAPictureParameterBufferType:
+ 		if (vp9)
+ 			return VA_STATUS_SUCCESS;
+-		if (len < (h264 ? sizeof(c->pic.h264) : sizeof(c->pic.hevc)))
++		want = h264 ? sizeof(c->pic.h264) : av1 ? sizeof(c->pic.av1) : sizeof(c->pic.hevc);
++		if (len < want)
+ 			return VA_STATUS_ERROR_INVALID_PARAMETER;
+-		memcpy(&c->pic, b->data, h264 ? sizeof(c->pic.h264) : sizeof(c->pic.hevc));
++		memcpy(&c->pic, b->data, want);
+ 		c->have_pic = true;
+ 		return VA_STATUS_SUCCESS;
+ 	case VAIQMatrixBufferType:
+-		if (vp9)
++		if (vp9 || av1)
+ 			return VA_STATUS_SUCCESS;
+ 		if (len < (h264 ? sizeof(c->iq.h264) : sizeof(c->iq.hevc)))
+ 			return VA_STATUS_ERROR_INVALID_PARAMETER;
+@@ -1584,6 +1682,8 @@ struct picture {
+ 	bool other;		/* it begins another sequence */
+ 	bool shown;		/* a frame comes out for it */
+ 	uint8_t again;		/* VP9: the frame that shows a hidden one, or 0 */
++	bool hold;		/* AV1: do not send it yet */
++	struct surface *s;	/* AV1: where the frame goes, if not into the target */
+ 	VAStatus st;		/* if it cannot be used */
+ };
+ 
+@@ -1764,6 +1864,150 @@ refuse:
+ 	return false;
+ }
+ 
++/* The tiles of a picture in their order, each but the last behind its size */
++static bool av1_tiles(struct context *c, const char **why)
++{
++	unsigned int cols = c->pic.av1.tile_cols, n = cols * c->pic.av1.tile_rows, k;
++	struct av1_pic *a = &c->av1;
++	size_t total = 0;
++	int i;
++
++	*why = "a picture with a part missing";
++	if (!c->have_pic || !n || c->nslices != (int)n || c->slices_filled != c->nslices)
++		return false;
++	for (i = 0; i < c->nslices; i++) {
++		if (!c->slices[i].len)
++			return false;
++		total += c->slices[i].len + AV1_TILE_SIZE;
++		if (total > c->out_len) {
++			*why = "tiles that do not fit in a stream buffer";
++			return false;
++		}
++	}
++	if (!grow(&a->tiles, &a->cap, total)) {
++		*why = "no memory";
++		return false;
++	}
++	a->len = 0;
++	for (k = 0; k < n; k++) {
++		const struct slice *s = &c->slices[k];
++
++		if (s->row != k / cols || s->col != k % cols) {
++			*why = "tiles that are not in their order";
++			return false;
++		}
++		for (i = 0; i < AV1_TILE_SIZE && k + 1 < n; i++)
++			a->tiles[a->len++] = (s->len - 1) >> (8 * i);
++		memcpy(a->tiles + a->len, c->au + s->offset, s->len);
++		a->len += s->len;
++	}
++	return true;
++}
++
++/*
++ * An AV1 picture. First comes what its reference map says about the picture
++ * before it, then a slot for the picture itself (see mt6897_av1.c).
++ */
++static bool av1_picture(struct driver *d, struct context *c, struct picture *p)
++{
++	struct surface *ref, *out;
++	struct av1_pic *a = &c->av1, swap;
++	uint8_t seq[AV1_HEAD_MAX];
++	unsigned int refresh;
++	size_t seq_len, len;
++	const char *why;
++	uint64_t id;
++	int i;
++
++	if (!av1_tiles(c, &why))
++		goto refuse;
++	a->va = c->pic.av1;
++	why = "a picture without a surface";
++	ref = get_surface(d, a->va.current_frame);
++	out = a->va.film_grain_info.film_grain_info_fields.bits.apply_grain ?
++	      get_surface(d, a->va.current_display_picture) : ref;
++	if (!ref || !out)
++		goto refuse;
++	p->s = out;
++	if (out != ref)
++		surface_release(d, out);
++	ref->av1_id = out->av1_id = 0;
++	for (i = 0; i < AV1_SLOTS; i++) {
++		struct surface *s = get_surface(d, a->va.ref_frame_map[i]);
++
++		/* A shown key frame ends all references, and its map says nothing */
++		a->map[i] = s && !(a->va.pic_info_fields.bits.show_frame && !a->va.pic_info_fields.bits.frame_type) ?
++			    s->av1_id : 0;
++	}
++	p->start = av1_starts(a);
++	p->shown = true;
++	if (!c->capturing && !p->start)
++		return true;		/* it is going to be dropped */
++	seq_len = av1_sequence(&a->va, seq, sizeof(seq), &why);
++	if (!seq_len)
++		goto refuse;
++	why = "a picture larger than its context";
++	if (a->va.frame_width_minus1 >= (c->width + 63) / 64 * 64 ||
++	    a->va.frame_height_minus1 >= (c->height + 63) / 64 * 64)
++		goto refuse;
++	p->other = c->sps_len && (seq_len != c->sps_len || memcmp(seq, c->sps, seq_len));
++	why = "another sequence or size in the middle of one";
++	if (p->other && !p->start)
++		goto refuse;
++
++	/* The picture before this one */
++	refresh = av1_kept(&c->last, a, c->slots);
++	if (c->last_state == L_HELD) {
++		av1_send_held(d, c, refresh, L_NONE);
++	} else if (c->last_state == L_UNKEPT && refresh) {
++		if (!grow(&c->again, &c->again_cap, AV1_HEAD_MAX + 16 + c->last.len)) {
++			p->st = VA_STATUS_ERROR_ALLOCATION_FAILED;
++			return false;
++		}
++		c->again_len = av1_frame(&c->last, c->slots, refresh, false, c->again, c->again_cap, &why);
++		if (!c->again_len)
++			goto refuse;
++		av1_store(&c->last, c->slots, refresh);
++		c->num_again++;
++	}
++	c->last_state = L_NONE;
++	c->num_pics++;
++	if (c->failed)
++		return false;
++
++	a->id = id = ++c->seq;
++	if (p->start) {
++		memcpy(c->sps, seq, seq_len);
++		c->sps_len = seq_len;
++		c->again_len = 0;
++	}
++	refresh = av1_room(a, c->slots);
++	if (refresh) {
++		len = av1_unit(c, a, refresh, &why);
++		if (!len)
++			goto refuse;
++		p->data = c->es;
++		p->len = len;
++	} else {
++		/* Look at the headers now: later there is nobody to tell */
++		len = AV1_HEAD_MAX + 16 + a->len;
++		if (!grow(&c->es, &c->es_cap, len) ||
++		    !av1_frame(a, c->slots, 0, true, c->es, c->es_cap, &why))
++			goto refuse;
++		swap = c->last;
++		c->last = c->av1;
++		c->av1 = swap;
++		p->hold = true;
++		c->num_held++;
++	}
++	ref->av1_id = id;
++	return true;
++refuse:
++	dbg("refused: %s", why);
++	p->st = VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
++	return false;
++}
++
+ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ {
+ 	struct driver *d = drv(ctx);
+@@ -1773,7 +2017,7 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	struct surface *s;
+ 	uint64_t cookie, end;
+ 	int ci, k;
+-	bool vp9;
++	bool vp9, ok;
+ 
+ 	pthread_mutex_lock(&d->lock);
+ 	c = get_context(d, context);
+@@ -1790,7 +2034,13 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 			s->state = S_FAILED;
+ 		goto out;
+ 	}
+-	if (!(vp9 ? vp9_picture(c, &p) : nal_picture(c, &p))) {
++	if (c->fourcc == V4L2_PIX_FMT_AV1)
++		ok = av1_picture(d, c, &p);
++	else
++		ok = vp9 ? vp9_picture(c, &p) : nal_picture(c, &p);
++	if (p.s)
++		s = p.s;
++	if (!ok) {
+ 		if (!vp9)
+ 			s->state = S_FAILED;
+ 		st = p.st;
+@@ -1817,6 +2067,13 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	s->ctx_gen = c->gen;
+ 
+ 	cookie = ++c->seq;
++	if (p.hold) {
++		s->state = S_PENDING;
++		s->cookie = c->last_cookie = cookie;
++		c->last_state = L_HELD;
++		st = VA_STATUS_SUCCESS;
++		goto out;
++	}
+ 	if (p.shown) {
+ 		s->state = S_PENDING;
+ 		s->cookie = cookie;
+diff --git a/docs/tb375fc/video-decode.md b/docs/tb375fc/video-decode.md
+index 7e93836..cb13723 100644
+--- a/docs/tb375fc/video-decode.md
++++ b/docs/tb375fc/video-decode.md
+@@ -19,14 +19,14 @@
+ - **벤더 커널 소스는 공개돼 있다**(OnePlus 공식, GPL-2.0). 펌웨어의 소스는 없다(3절).
+ - **업스트림 MT8196은 틀이 되지 못한다.** 아직 하나도 병합되지 않았고, 디코더는 stateless이며 IOMMU는 다른 하드웨어다. 가장 가까운 틀은 형제 칩 MT6895의 커뮤니티 트리다. mainline 위에서 같은 방식(LK가 올린 펌웨어, 같은 SMC, stateful 디코더)으로 만든 것이 있다(5절).
+ - **부트 체인은 지금 그대로 된다.** 지금 태블릿은 LK가 순정 트리를 읽으므로, 부팅마다 VCP 펌웨어가 서명 검증을 거쳐 이미 올라가 있다. 장치 트리에 `vcp-support`를 더하는 일은 LK 길로 옮길 때의 일이다(4절).
+-- **Firefox로 가는 길은 VA-API다.** 형제 칩용으로 stateful 디코더를 VA-API로 내는 드라이버가 있고, VP9(8비트)·H.264·HEVC를 낸다. YouTube는 AV1을 끄고 VP9로 받는다. **AV1을 하드웨어로 푸는 길은 지금 없다**(6절).
++- **Firefox로 가는 길은 VA-API다.** 형제 칩용으로 stateful 디코더를 VA-API로 내는 드라이버가 있고, VP9(8비트)·H.264·HEVC를 낸다. YouTube는 AV1을 끄고 VP9로 받는다. AV1은 VA-API 드라이버에 코드만 있다(7.5절).
+ - **`comp/`는 고칠 것이 없다.** Firefox가 디코더의 dmabuf를 자기 GL로 가져와 합성한 뒤 지금과 같은 버퍼를 컴포지터에 준다(6.3절).
+ - 가장 큰 불확실성 넷(넷 다 풀렸다):
+   1. ~~TF-A가 우리 커널의 리셋 풀기를 받아 주는지(2단계).~~ 받아 준다. VCP가 떴다(7.2절).
+   2. ~~펌웨어의 MMDVFS가 우리 커널의 화면 클럭·전압과 다투는지(2~3단계).~~ 다투지 않았다. DVFSRC를 켜고 펌웨어가 프레임마다 전압 단계와 `vdec` 먹스를 다루게 두었다(7.3절, 패치 0219·0220).
+   3. ~~펌웨어의 출력이 블록 형식뿐일 때 4K60에서 푸는 비용(3단계).~~ 쟀다. 비압축 출력은 블록 형식(MM21)뿐이고, CPU로 펴는 판은 실제 영상 4K 60 fps에서 초당 56~78프레임이다(7.3절). 그 뒤 펌웨어가 재생 내내 660 MHz를 붙들게 해 Firefox 4K 60 fps가 4 %만 빠진다(7.4절). 남은 것은 그 클럭의 전력이다.
+   4. ~~Firefox가 그 VA-API 드라이버를 받는지(4단계).~~ 받는다. RDD 샌드박스를 켠 채로 VP9이 VA-API로 가고 프레임이 복사 없이 GPU로 간다(7.4절).
+-- **남은 것:** VA-API의 H.264·HEVC를 기기에서 시험하기(코드는 있다, 7.4절)와 AV1(사용자 공간), 10비트, 세션 여럿, 스트림 중간의 크기 바뀜과 탐색, 재생 내내 660 MHz를 붙드는 전력, LK가 우리 트리를 읽는 길의 장치 트리. 단계 표는 7절, 다음에 할 일은 9절이다.
++- **남은 것:** VA-API의 H.264·HEVC(7.4절)와 AV1(7.5절)을 기기에서 시험하기(코드는 있다), 10비트, 세션 여럿, 스트림 중간의 크기 바뀜과 탐색, 재생 내내 660 MHz를 붙드는 전력, LK가 우리 트리를 읽는 길의 장치 트리. 단계 표는 7절, 다음에 할 일은 9절이다.
+ 
+ ## 2. 하드웨어와 펌웨어
+ 
+@@ -261,7 +261,7 @@ V4L2-M2M 길의 걸림돌 셋(VA-API 길에는 없다):
+ | 2 | VCP 드라이버(전원, SMC, 메모리, 메일박스, IPI) | 리셋을 푼 뒤 0.8초 안에 준비 IPI가 온다. 펌웨어 기록이 읽힌다. 켜고 끄기를 되풀이해도 같다 | 시험 커널 굽기와 재부팅 여러 번 | 큼 | **지났다(2026-11-17 밤, 7.2절).** 대기열의 드라이버(패치 0217·0218)가 시험 커널 #333에서 VCP를 켜고(준비 메시지까지 30~38 ms), 펌웨어 기록을 읽고, 멈춘다. 스물세 번 되풀이했다. 남은 것: 노드를 부팅 때 켜기, 잠자기 |
+ | 3 | stateful V4L2 디코더(순정 펌웨어의 IPI 규약) | 펌웨어가 답한 코덱·크기·출력 형식 목록. H.264 1080p 파일을 풀어 소프트웨어 디코더의 결과와 프레임마다 견준다. 이어서 HEVC, VP9, AV1, 4K60 | 재부팅, 시험 도구 설치(`v4l-utils`, GStreamer의 V4L2 디코더) | 큼 | **드라이버가 실제 영상을 푼다(2026-11-18 05:05).** 대기열의 드라이버(패치 0222)가 V4L2 stateful 장치로 뜨고, 실제 영상 여덟(20초, 60 fps: H.264 1080p·4K, HEVC 4K, VP9 1080p·1440p·4K, AV1 1080p·4K)을 시험 도구와 GStreamer 양쪽으로 풀어 FFmpeg과 바이트 단위로 같다(7.3절). 속도는 1080p 156~191, 1440p 120, 4K 56~78프레임/초다. 실제 영상과 GStreamer에서 드러난 결함 여섯을 고쳤다. 아직 아닌 것: 10비트, 세션 둘 이상, 스트림 중간의 크기 바뀜, 탐색, 화면에 내는 재생. 펌웨어가 내는 블록을 CPU로 펴서 준다. 그 전의 시험에서 재부팅이 두 번 있었다 |
+ | 4 | Firefox로 잇기: stateful용 VA-API 드라이버를 MT6897에 맞춰 옮기고 BSP 패키지로 넣는다. AV1을 끄는 설정 | `vainfo`의 목록. 그다음 YouTube 1440p·4K VP9에서 Stats for nerds의 버린 프레임과 전력을 지금과 견준다 | 패키지 설치, 사용자의 눈 확인 | 중간~큼 | **됐다(2026-11-18, 7.4절).** 새로 쓴 VA-API 드라이버로 Firefox가 VP9를 하드웨어로 풀고 화면이 정상이다. 시스템 libavcodec이 있어야 한다(arm64의 Firefox에는 내장 VA-API가 없다). 처음에는 1440p 60 fps가 15 %쯤 빠지고 4K 60 fps는 속도가 모자랐으나, 드라이버가 펌웨어의 클럭 조절에 재생 속도를 넘기게 고친 뒤 1440p는 3.3 %, 4K는 4 %만 빠진다(2026-11-18 밤). 시험 중 재부팅이 두 번 있었고 원인(3단계부터 있던 결함)을 찾아 고쳤다. 남은 것은 그 클럭을 재생 내내 붙드는 전력이다 |
+-| 5 | AV1 | YouTube AV1에서 버린 프레임 | Firefox 판 결정 | 모름 | **지금은 길이 없다.** VA-API 드라이버에 AV1이 없고, V4L2-M2M 길은 6.1절 걸림돌 셋에 걸린다 |
++| 5 | AV1 | YouTube AV1에서 버린 프레임 | Firefox 판 결정 | 모름 | **VA-API 드라이버에 넣었다(2026-12-23, 7.5절). 기기에서는 아직 돌리지 않았다.** V4L2-M2M 길은 6.1절 걸림돌 셋에 걸린다 |
+ | 6 | 다듬기: 클럭과 전압 정책, 잠자기, 발열, LK 길의 트리, 이미지에 넣기 | 재생 한 시간의 전력과 온도, 잠자기 뒤 재생 | 긴 시험 | 중간 | 뒤에 정한다 |
+ 
+ ### 7.1 1단계: IOMMU와 SMI
+@@ -736,7 +736,7 @@ V4L2-M2M 길의 걸림돌 셋(VA-API 길에는 없다):
+     남은 누락의 절반쯤은 시작 뒤 2.5초 안에 난다.
+   - 확인: 재생 중간 4초 멈춤(쉴 때 218, 이어질 때 660), 쉬는 동안의 정지와 닫기 네 가지, 디코드 중 정지 60회. 커널 경고 없음. 태블릿의 모듈을 바꿨다(재부팅 없이).
+   - 보지 않은 것: 660 MHz를 재생 내내 붙드는 전력(전에는 프레임마다 218로 내려왔다), 낮은 해상도에서 재생 속도를 낮게 주는 길(60이나 120에 펌웨어가 어느 클럭을 고르는지 모른다. 594 MHz의 소스 `tvdpll`은 우리 커널에서 꺼져 있어, 펌웨어가 그것을 고르면 멎을 수 있다), 펌웨어가 돌려주는 `cpu_hint`, 사용자의 YouTube에서의 수치.
+-- 아직 하지 않은 것: H.264·HEVC, LK가 읽는 길의 장치 트리(보드 dts는 그대로다). 태블릿 안의 영상 시험은 임시 프로필의 Firefox로 했다. 평소 프로필에서 바뀐 것은 사용자가 끈 `media.av1.enabled`뿐이다.
++- 아직 하지 않은 것: H.264·HEVC·AV1의 기기 시험, LK가 읽는 길의 장치 트리(보드 dts는 그대로다). 태블릿 안의 영상 시험은 임시 프로필의 Firefox로 했다. 평소 프로필에서 바뀐 것은 사용자가 끈 `media.av1.enabled`뿐이다.
+ - 따로 볼 것: Firefox를 띄우면 `mediatek-disp-ovl: swiotlb buffer is full (2 MiB)`이 초마다 나온다. 화면 드라이버가 클라이언트 버퍼를 가져오려다 실패하는 것으로, 디코더와는 다른 문제다. 1080p의 누락 3 %(소프트웨어 디코드에서도 같다)도 표시 쪽이다.
+ 
+ ### 7.5 5단계(AV1)의 길
+@@ -744,7 +744,14 @@ V4L2-M2M 길의 걸림돌 셋(VA-API 길에는 없다):
+ 펌웨어는 AV1을 4096×2176까지 푼다고 답했다(7.3절, 2026-11-18). 커널 드라이버로는 AV1 1080p 시험 영상이 기준과 같게 풀린다(7.3절). 아래는 사용자 공간의 길이다.
+ 
+ 1. 그대로 둔다. YouTube는 AV1을 끄면 VP9를 준다. 이것으로 처음의 문제는 풀린다.
+-2. VA-API 드라이버에 AV1을 더한다. VA-API의 AV1은 타일 데이터만 넘기므로 프레임 헤더를 다시 만들어야 한다. H.264·HEVC의 파라미터 세트보다 훨씬 어렵다고 본다 [짐작].
++2. VA-API 드라이버에 AV1을 더한다. VA-API의 AV1은 타일 데이터만 넘기므로 프레임 헤더를 다시 만들어야 한다. **2026-12-23에 넣었다** [코드, 기기에서는 아직 돌리지 않았다]:
++   - `mt6897_av1.c`가 시퀀스 헤더와 프레임 헤더를 다시 쓴다. 받은 비트를 되살리는 것이 아니라, 같은 화소가 나오는 헤더를 새로 짓는다. 그림 하나가 버퍼 하나(temporal unit)이고, 키 프레임마다 시퀀스 헤더가 앞에 붙는다.
++   - 숨은 그림도 보여 주는 그림으로 적는다. 디코드 결과는 같고 프레임이 바로 나온다. 응용 프로그램은 나중에 드라이버에 알리지 않고 그것을 보여 준다(`show_existing_frame`).
++   - **VA-API에는 `refresh_frame_flags`가 없다.** 그림이 참조 자리 여덟 가운데 어디로 가는지는 다음 그림의 참조 목록에서만 보인다. 그래서 자리를 드라이버가 따로 관리한다. 쓰지 않는 자리가 있으면 거기에 넣는다(지연 없음). 여덟 자리가 모두 다른 그림이면 다음 그림이 올 때까지 붙들고, 그 전에 누가 프레임을 기다리면 저장하지 않는 그림으로 먼저 푼 뒤 필요할 때 다음 그림 앞에서 한 번 더 푼다.
++   - 두 번 푸는 비율은 하나씩 기다릴 때(Firefox) 인코더에 달렸다. 시험 영상 150장에서 SVT-AV1은 0~1장, rav1e는 0장, libaom은 81~141장이다. 겹쳐 돌 때는 0장이다. 그래서 libaom 영상은 하나씩 풀 때 속도가 반 가까이로 줄 수 있다.
++   - 받지 않는 것: 10비트, 흑백, 키 프레임 없이 바뀌는 크기(참조의 확대·축소 포함), 큰 타일 묶음(large scale tile). 추측하지 않고 오류를 낸다.
++   - 펌웨어만 답할 수 있는 것: 필름 그레인을 입히는지, superres, 화면 콘텐츠 도구, 순서 번호가 뒤로 가는 프레임을 디코드 순서로 내보내는지.
++   - 4K 60 fps는 하드웨어가 못 미친다(겹쳐 돌 때 56). 수치를 재기 전까지는 `media.av1.enabled`를 꺼 두고 VP9를 받는 쪽이 낫다.
+ 3. V4L2-M2M 길로 AV1을 푼다. libavcodec에 `av1_v4l2m2m`을 더하고, ESR 153의 걸림돌 1·2가 풀려야 한다. 버그 2071471의 고침은 159에 있다.
+ 
+ ## 8. 위험
+-- 
+2.43.0
+
