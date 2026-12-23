@@ -121,7 +121,21 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **The risk is gone:** the firmware holds no frames back, so `MT6897_VA_REORDER` is not needed.
 - **Refusal seen on the tablet:** 10-bit H.264 and HEVC are refused before the decode starts. Interlaced
   H.264 is refused for each picture, and `ffmpeg` then stops with an error.
-FIREFOX
+- **Firefox works too**, with its sandbox on (2026-12-23, 153.8 ESR, empty profile, hidden test screen, the new driver in the
+  place of the installed one for this process only). H.264, HEVC, AV1 at 1080p60 and 1440p60, and VP9 play in hardware.
+  10-bit AV1 goes back to software and plays. CPU time of Firefox per second and dropped frames of 360, order installed,
+  new, new, installed:
+
+  | Video | Installed driver | New driver |
+  |---|---|---|
+  | H.264 1080p60 | 1734 and 1601 ms, 4 and 3 dropped | 832 and 824 ms, 5 and 4 dropped |
+  | HEVC 1080p60 | 1908 and 1805 ms, 1 and 0 | 828 and 789 ms, 2 and 1 |
+  | AV1 1080p60 | 2085 and 2071 ms, 10 and 5 | 1627 and 1626 ms, 7 and 6 |
+  | AV1 1440p60 | 2355 and 2216 ms, 27 and 19 | 1551 and 1491 ms, 24 and 19 |
+  | VP9 1080p60 (first video, with the start of Firefox) | 1597 and 1591 ms, 27 and 30 | 1616 and 1589 ms, 24 and 24 |
+
+- **Open:** in 2 of about 25 runs of the VP9 video, playback stopped for 15 s and then went on: once with each driver. A
+  build ran at that time. In the logged case the decoder was idle and Firefox asked for no frame. The cause is not known.
 - **Repeat the test:** build with `make` in `bsp/lenovo-tb375fc/vaapi`, copy the driver to an own folder as
   `panthor_drv_video.so`, and set `LIBVA_DRIVERS_PATH` to that folder.
 - **Next:** ask the user to install it.
