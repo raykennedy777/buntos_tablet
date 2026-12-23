@@ -1,7 +1,8 @@
-From 09a4f943fc9260cc5f411fd4e9ba8d41211b06a9 Mon Sep 17 00:00:00 2001
+From e66d0cc9367006803aea969457218d13e11458b2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 20:53:49 +1100
-Subject: [PATCH] tb375fc: run the speakers at the level of the tuning file
+Subject: [PATCH 29/29] tb375fc: run the speakers at the level of the tuning
+ file
 
 The UCM file lowers all four amplifiers by 18 dB, so the speakers are quiet
 even with the volume slider at 100%. The slider is a software volume and
@@ -79,5 +80,5 @@ index 8b50c26..8a8086b 100644
  | 그래픽 | Mesa 26.3 이상(G615). PanVK는 실험 플래그가 필요해 GL(Panfrost)로 시작한다 | 이미지의 Mesa 판, `GSK_RENDERER` 기본값 |
  
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

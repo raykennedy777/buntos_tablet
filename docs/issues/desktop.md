@@ -234,20 +234,17 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Alt+Tab does nothing
 
-- **State:** built on 2026-12-23, not installed: `patches/to-apply/0001-comp-switch-apps-with-Alt-Tab-too.patch`, program in
-  `~/buntos-build/alt-tab/ready/`. All 375 compositor tests pass. Nobody has pressed the keys yet.
-  The user finds `⌘⇥` sufficient (2026-12-23), so an install is not urgent.
+- **State:** closed on 2026-12-23, no change: `⌘⇥` is good for the user. The patch is in
+  `patches/rejected/0001-comp-switch-apps-with-Alt-Tab-too.patch`. It is not in the desktop packages.
 - **Cause:** BuntOS switches apps with `⌘⇥` (`⇧⌘⇥` goes back). There is no `Alt+Tab`. A new key in System Settings is
   not sufficient, because the switch ends at the first key release without ⌘.
 - **Fix:** `Alt+Tab` and `Shift+Alt+Tab` do the same as `⌘⇥` and `⇧⌘⇥`. The switch stays open until the key
   that started it is released.
-- **Install:** `sudo speed/install.sh comp ~/buntos-build/alt-tab/ready/bunt-comp`, then `sudo speed/install.sh restart` (closes all apps).
-  Undo: `sudo speed/install.sh undo-comp`, then log out.
 
 ## The speakers are not loud enough
 
 - **State:** solved on 2026-12-23. The file is changed on the tablet, and the patch for `source` is
-  `patches/to-apply/0002-tb375fc-run-the-speakers-at-the-level-of-the-tuning-.patch`.
+  `patches/0029-tb375fc-run-the-speakers-at-the-level-of-the-tuning-.patch`.
 - **Cause:** `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` set each of the four amplifiers to `144`, which is
   -18 dB. Upstream chose it by ear. The volume slider works below that limit.
 - **Fix:** `0` (0 dB), the level of Lenovo's tuning file and the maximum. The protection of the speakers stays on.
