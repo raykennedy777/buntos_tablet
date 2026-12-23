@@ -1,0 +1,17 @@
+#!/bin/sh
+# Workaround for the restart hang of the TB375FC (docs/issues/kernel.md, "Long gap at restart").
+# systemd-shutdown runs this last, when every process has ended and the disks are read-only. It then
+# restarts at once, without the switch-off of the devices that causes the hang.
+# A normal restart follows if: /run/normal-restart exists (for tests), the restart has an argument such as
+# "recovery" (a kernel step that is skipped here passes it on), or a disk is not read-only.
+[ "$1" = reboot ] || exit 0
+say() { echo "restart-fix: $1" > /dev/kmsg; }
+[ ! -e /run/normal-restart ] || { say "normal restart, asked for by /run/normal-restart"; exit 0; }
+[ ! -s /run/systemd/reboot-param ] || { say "normal restart, because it has an argument"; exit 0; }
+if grep -qE '^/dev/[^ ]+ [^ ]+ [^ ]+ rw[, ]' /proc/mounts; then
+	say "normal restart, because a disk is not read-only"
+	exit 0
+fi
+say "restart without the switch-off of the devices"
+sync
+echo b > /proc/sysrq-trigger

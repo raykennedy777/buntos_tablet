@@ -26,12 +26,20 @@
 ## Long gap at restart
 
 - **State:** narrowed down on 2026-12-23. The hang comes from a switch-off step of Linux at a restart. No kernel fix yet.
-- **Works (2026-12-23 20:18, unplugged):** a restart with `scripts/reset-test/shutdown-hook`. The logo came by itself after
+- **Works (2026-12-23 20:18, unplugged):** a restart with a hook that restarts by SysRq `b` as the last step
+  of the shutdown (now `scripts/restart-fix/restart-fix`). The logo came by itself after
   about 9 s, the next kernel started 14 s after the end of the log, `buntos.lk_bootreason=reboot` for the first time here,
   `reset-test:` is the last own line in `console-ramoops`, and btrfs reports no error.
 - **What this proves:** the same firmware call works. So the cause is a step that the hook skips: the reboot notifiers
   (they stop the watchdog too) or the `shutdown` function of a driver. The hook leaves the SCP on as well, so the SCP is
   not the cause.
+- **Workaround, installed on 2026-12-23:** `scripts/restart-fix/`. It is this hook without the test flag. A restart with an
+  argument (`recovery`, `bootloader`) stays a normal one, because a kernel step that the hook skips passes the
+  argument on. For one normal restart: `sudo touch /run/normal-restart`.
+- **Best suspect (from the source, not tested):** at a restart `ufshcd_wl_shutdown` calls `ufshcd_suspend`, which switches off
+  VCC and VCCQ of the storage. The stock driver leaves this part out on purpose (comment in `ufs_mtk_shutdown`). The
+  Preloader is read from this storage, so without the supplies it can hang after the reset.
+- **Test, ready:** `scripts/reset-test/ufshold`. It holds both supplies on. Load it, `touch /run/normal-restart`, restart.
 - **Suspects, drivers here with a `shutdown` function:** `ufs_device_wlun` (switches off the storage and its supply, both
   second opinions name it), `mt6368-regulator` and `mt6315-regulator` (tell the PMICs to switch off), `rtc-mt6685`,
   `mt6375-charger`, `mt6375-tcpc`, `nu2115`, `mediatek-drm`, `pwm-backlight`, `gpio-keys`, `sd`.
@@ -61,8 +69,7 @@
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - Find the step: a test module that takes away one `shutdown` function, UFS first, then a normal restart.
-  - Until then the hook can stay as a workaround, without its test for `/run/reset-test`. The user decides.
+  - Test `ufshold`. If it still hangs, the other suspects one by one. `CONFIG_KPROBES` is off, so each needs its own module.
 - **Second opinions (Astra and Neon, 2026-12-23):** both say hung with the power on, not off, with low confidence.
   - *Watchdog and firmware (Neon):* the crash on 2026-12-22 at 20:09:49 came back in 47 s. That fits 31 s of watchdog
     and a normal start, so a watchdog reset probably works. A normal restart switches the watchdog off first.
