@@ -4,7 +4,9 @@
   700 Hz and 2100 Hz from each speaker alone, 26 to 44 dB above the noise before the tone. The lower
   right one was the weakest there, 7 to 18 dB below the others; nobody has judged that by ear
 - Bluetooth pairing
-- Pen
+- Pen in the desktop, and its buttons. The kernel reports it (2026-12-23, screen at 120 Hz): 1537
+  reports with position, hover, 15 tip contacts, pressure 0 to 4095, and tilt from -43 to 47 degrees.
+  No button press was in the record; it is not known if one was pressed
 - Cameras and face unlock
 - Any real sleep and resume, also with the fingerprint services active
 - Unlock of the lock screen with a finger
