@@ -1,0 +1,65 @@
+From 96a60221717877418e78393b96a81d5c64cbd684 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:16:06 +0000
+Subject: [PATCH 12/18] kernel: turn on uclamp, zram and connection marks for
+ the TB375FC
+
+The development kernel is arm64 defconfig plus this fragment, and defconfig
+has none of these:
+
+- UCLAMP_TASK and UCLAMP_TASK_GROUP: without them a minimum clock for a
+  whole CPU group is the only way to make a short burst of work fast. With
+  them one task or cgroup can ask for it, and the energy-aware scheduler
+  then puts it on a big core. No default changes: until user space sets a
+  value, all tasks keep 0 to 1024.
+- ZRAM with the zstd backend, as a module.
+- NETFILTER_XT_CONNMARK: Tailscale cannot set its firewall rules without it
+  (unknown option "--nfmask").
+
+Checked, not changed (defconfig plus this fragment on 7.2.12): PREEMPT=y,
+PREEMPT_LAZY and PREEMPT_DYNAMIC off, HZ=250. PREEMPT is already the
+choice with the lowest latency; PREEMPT_LAZY would trade latency for
+throughput. High resolution timers do not depend on HZ. HZ=1000
+gives finer time slices and load updates, but four times the ticks on a
+busy CPU, and it changes each driver timeout that is written in jiffies.
+Measure it alone, not together with other changes.
+
+All symbols exist in 7.2.12 and stay set after olddefconfig. No kernel with
+this fragment has run on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/config/tb375fc.config | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index b8cea01..adba41a 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -179,6 +179,9 @@ CONFIG_NETFILTER_XT_NAT=m
+ CONFIG_NETFILTER_XT_TARGET_MASQUERADE=m
+ CONFIG_NETFILTER_XT_MATCH_COMMENT=m
+ CONFIG_NETFILTER_XT_MATCH_MULTIPORT=m
++# Tailscale saves and restores its mark on a connection (CONNMARK --nfmask). Without it `tailscale up` ends with
++# "router config failed"
++CONFIG_NETFILTER_XT_CONNMARK=m
+ 
+ ## 2e GPU·전원·열
+ CONFIG_DRM_PANTHOR=m
+@@ -230,3 +233,12 @@ CONFIG_BT_BNEP_PROTO_FILTER=y
+ 
+ # SCP 센서 허브의 빛 센서(패치 0276, IIO tb375fc-als). 자동 밝기가 쓴다
+ CONFIG_TB375FC_SCP=m
++
++# Utilization clamping: lets user space ask for a minimum speed for one task or cgroup (sched_setattr, cpu.uclamp.min), so that
++# energy-aware wake-ups put it on a big core. Nothing changes until something sets a value
++CONFIG_UCLAMP_TASK=y
++CONFIG_UCLAMP_TASK_GROUP=y
++
++# Compressed swap in RAM. arm64 defconfig does not have it. A backend must be named, or zram has only lzo
++CONFIG_ZRAM=m
++CONFIG_ZRAM_BACKEND_ZSTD=y
+-- 
+2.43.0
+

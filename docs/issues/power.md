@@ -234,9 +234,15 @@ in `dmesg`, also when it voted again with success.
 
 ## The shell asks for the sound volume every 3 seconds
 
-- **State:** found by the speed thread on 2026-12-23, not fixed.
+- **State:** `patches/to-apply/0011`, not on the tablet yet.
 - **Cause:** `POLL_INTERVAL` in `shell/src/sound.rs` starts `wpctl` and `pw-dump` each 3 seconds,
   all the time.
 - **Measured** (30 s, user's desktop, one sample): 550 ms CPU time in these commands and 520 ms in
   `bunt-shell` itself, together 3.6% of one core. How much of the 520 ms is from this is not known.
-- **Possible fix:** wait for a change event from PipeWire instead of a poll.
+- **Fix:** one `pw-dump --monitor` runs all the time and reports changes. `bunt-shell` reads the
+  volume only after a change that matters.
+- **Checked without the tablet** (real PipeWire, 20 s, nothing changes): 0 reads, before 6.
+- **Check on the tablet:** `command -v setpriv pw-dump`; exactly one `pw-dump --monitor` below
+  `bunt-shell`; CPU time and wake-ups over 30 s, silent and with music; volume keys, slider and
+  `wpctl` in a terminal; connect a Bluetooth headset; then
+  `systemctl --user restart pipewire wireplumber` and test the keys again.

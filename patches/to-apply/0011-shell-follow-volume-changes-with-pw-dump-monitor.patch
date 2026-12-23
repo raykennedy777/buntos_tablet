@@ -1,0 +1,633 @@
+From eb96e07e93bb573984edf6dce30c54f93ca88d4e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:25:47 +0000
+Subject: [PATCH 11/18] shell: follow volume changes with pw-dump --monitor
+
+The shell read the volume again every 3 seconds to notice changes from
+elsewhere. Each read starts wpctl and pw-dump, also when nothing changed
+and no sound plays. On the TB375FC this used about 3.6 % of one CPU core.
+
+Keep one `pw-dump --monitor` running instead, and read the volume 150 ms
+after a change of the volume or mute of an output, of the default output,
+or of the list of outputs. pw-dump is already used here and comes with
+pipewire. pw-mon does not report the default device, and pactl is not in
+the image.
+
+wpctl and pw-dump are PipeWire clients, so each read makes new events
+itself. bunt-sound therefore keeps the state that the volume comes from
+and ignores events that leave it as it was. This also ignores apps that
+start, stop or change their own volume.
+
+When the monitor ends, read the volume once and start the monitor again
+after 1 second, then after up to 30 seconds. The first dump of a new
+monitor always causes a read. setpriv makes the kernel end pw-dump when
+the shell ends. Only one read runs at a time now, because no later poll
+would correct an old value that comes in last.
+
+Tested with PipeWire 1.6.2, WirePlumber 0.5.13 and null sinks on x86-64.
+Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ shell/src/sound.rs     | 139 ++++++++++++++++----
+ sound/src/changes.rs   | 281 +++++++++++++++++++++++++++++++++++++++++
+ sound/src/lib.rs       |   2 +
+ sound/src/run.rs       |  55 ++++++++
+ tests/e2e/shortcuts.sh |   2 +-
+ 5 files changed, 454 insertions(+), 25 deletions(-)
+ create mode 100644 sound/src/changes.rs
+
+diff --git a/shell/src/sound.rs b/shell/src/sound.rs
+index 6051777..a8a90ff 100644
+--- a/shell/src/sound.rs
++++ b/shell/src/sound.rs
+@@ -5,11 +5,12 @@
+ //! 출력 장치가 없으면(소리 장치가 없는 VM) 항목을 숨긴다. 누르면 음량 막대와 출력 장치가 나온다.
+ //! wpctl 출력 읽기와 채널 음량은 시스템 설정의 사운드 페이지와 함께 쓰는 bunt-sound 크레이트에 있다. 시스템
+ //! 설정에서 균형을 둔 장치는 음량을 바꿔도 균형이 그대로다(wpctl set-volume은 모든 채널을 같게 둔다).
++//! Changes from elsewhere (apps, headset buttons, a new device) come from one long-lived pw-dump --monitor.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+     rc::Rc,
+-    time::Duration,
++    time::{Duration, Instant},
+ };
+ 
+ use bunt_i18n::Translations;
+@@ -24,8 +25,11 @@ use crate::{
+     menubar::open_settings,
+ };
+ 
+-/// 다른 곳(앱, 키)에서 바꾼 음량을 따라가는 간격
+-const POLL_INTERVAL: Duration = Duration::from_secs(3);
++/// One action makes several PipeWire events. Collect them for this long before reading the volume
++const SETTLE: Duration = Duration::from_millis(150);
++/// The wait before the monitor is started again. It doubles up to the maximum while the monitor keeps ending
++const RESTART_MIN: Duration = Duration::from_secs(1);
++const RESTART_MAX: Duration = Duration::from_secs(30);
+ /// 막대를 끄는 동안 wpctl을 너무 자주 부르지 않게 모으는 시간
+ const SET_DELAY: Duration = Duration::from_millis(60);
+ /// 음량이 바뀔 때 막대가 따라가는 시간 (--duration-fast)
+@@ -40,6 +44,14 @@ fn stepped(volume: f64, up: bool) -> f64 {
+     (step / KEY_STEPS).clamp(0.0, 1.0)
+ }
+ 
++/// The wait before the next start of a monitor that ran for `ran`, after a wait of `previous`
++fn restart_delay(previous: Option<Duration>, ran: Duration) -> Duration {
++    match previous {
++        Some(previous) if ran < RESTART_MAX => (previous * 2).min(RESTART_MAX),
++        _ => RESTART_MIN,
++    }
++}
++
+ /// 음량 아이콘
+ pub fn volume_icon(volume: f64, muted: bool) -> &'static str {
+     match volume {
+@@ -62,6 +74,12 @@ struct Inner {
+     pending: Cell<Option<f64>>,
+     /// 음량을 바꾸는 명령이 도는 중이다. 앞뒤가 바뀌지 않게 한 번에 하나만 돌린다
+     applying: Cell<bool>,
++    /// The volume is being read
++    reading: Cell<bool>,
++    /// Something changed during the read, so read once more
++    read_again: Cell<bool>,
++    /// A read is planned at the end of SETTLE
++    settling: Cell<bool>,
+     listeners: Listeners<Sound>,
+ }
+ 
+@@ -72,42 +90,101 @@ impl Sound {
+             mixer: RefCell::default(),
+             pending: Cell::new(None),
+             applying: Cell::new(false),
++            reading: Cell::new(false),
++            read_again: Cell::new(false),
++            settling: Cell::new(false),
+             listeners: RefCell::default(),
+         }));
+         sound.refresh();
+-        let weak = Rc::downgrade(&sound.0);
+-        glib::timeout_add_local(POLL_INTERVAL, move || match weak.upgrade() {
+-            Some(inner) => {
++        sound.watch();
++        sound
++    }
++
++    /// Reads the volume again after each change in PipeWire, as long as the shell runs
++    fn watch(&self) {
++        let weak = Rc::downgrade(&self.0);
++        glib::spawn_future_local(async move {
++            let mut delay = None;
++            loop {
++                let started = Instant::now();
++                if let Some(mut monitor) = run::Monitor::start() {
++                    while monitor.next().await.is_some() {
++                        let Some(inner) = weak.upgrade() else {
++                            return;
++                        };
++                        Sound(inner).refresh_soon();
++                    }
++                }
++                // PipeWire stopped, or there is no monitor. Without one, this is still a slow poll
++                let Some(inner) = weak.upgrade() else {
++                    return;
++                };
++                Sound(inner).refresh();
++                let wait = restart_delay(delay, started.elapsed());
++                delay = Some(wait);
++                glib::timeout_future(wait).await;
++            }
++        });
++    }
++
++    fn refresh_soon(&self) {
++        if self.0.settling.replace(true) {
++            return;
++        }
++        let weak = Rc::downgrade(&self.0);
++        glib::timeout_add_local_once(SETTLE, move || {
++            if let Some(inner) = weak.upgrade() {
++                inner.settling.set(false);
+                 Sound(inner).refresh();
+-                glib::ControlFlow::Continue
+             }
+-            None => glib::ControlFlow::Break,
+         });
+-        sound
+     }
+ 
+     pub fn refresh(&self) {
++        // apply_later reads again when the change is done
++        if self.changing() {
++            return;
++        }
++        // One read at a time. No later poll would correct an old value that comes in last
++        if self.0.reading.replace(true) {
++            self.0.read_again.set(true);
++            return;
++        }
+         let weak = Rc::downgrade(&self.0);
+         glib::spawn_future_local(async move {
+-            // wpctl get-volume은 첫 채널의 음량을 준다. 균형을 둔 장치에서도 가장 큰 채널을 보이려고 채널 음량을 읽는다
+-            let mixer = run::volume(DEFAULT_SINK).await;
+-            let volume = mixer.as_ref().map(|mixer| (mixer.level(), mixer.muted));
+-            let Some(inner) = weak.upgrade() else {
+-                return;
+-            };
+-            // 바꾸는 중이면 그 값이 먼저다. 읽은 값은 이미 지난 값일 수 있다
+-            if inner.pending.get().is_some() || inner.applying.get() {
+-                return;
+-            }
+-            inner.mixer.replace(mixer);
+-            if inner.volume.get() == volume {
+-                return;
++            loop {
++                // wpctl get-volume은 첫 채널의 음량을 준다. 균형을 둔 장치에서도 가장 큰 채널을 보이려고 채널 음량을 읽는다
++                let mixer = run::volume(DEFAULT_SINK).await;
++                let Some(inner) = weak.upgrade() else {
++                    return;
++                };
++                let sound = Sound(inner);
++                sound.show(mixer);
++                if !sound.0.read_again.take() {
++                    sound.0.reading.set(false);
++                    return;
++                }
+             }
+-            inner.volume.set(volume);
+-            Sound(inner).notify();
+         });
+     }
+ 
++    /// 읽은 음량을 알린다
++    fn show(&self, mixer: Option<mixer::Volume>) {
++        // 바꾸는 중이면 그 값이 먼저다. 읽은 값은 이미 지난 값일 수 있다
++        if self.changing() {
++            return;
++        }
++        let volume = mixer.as_ref().map(|mixer| (mixer.level(), mixer.muted));
++        self.0.mixer.replace(mixer);
++        if self.0.volume.replace(volume) != volume {
++            self.notify();
++        }
++    }
++
++    fn changing(&self) -> bool {
++        self.0.pending.get().is_some() || self.0.applying.get()
++    }
++
+     fn notify(&self) {
+         for listener in self.0.listeners.borrow().iter() {
+             listener(self);
+@@ -375,6 +452,20 @@ mod tests {
+         assert_eq!(stepped(0.0, false), 0.0);
+     }
+ 
++    #[test]
++    fn the_monitor_restarts_less_often_while_it_keeps_ending() {
++        let (short, long) = (Duration::from_millis(20), Duration::from_secs(60));
++        let mut delay = None;
++        let mut waits = Vec::new();
++        for _ in 0..7 {
++            delay = Some(restart_delay(delay, short));
++            waits.push(delay.unwrap().as_secs());
++        }
++        assert_eq!(waits, [1, 2, 4, 8, 16, 30, 30]);
++        // It worked for a while, so this is a new problem (a restart of PipeWire)
++        assert_eq!(restart_delay(delay, long), RESTART_MIN);
++    }
++
+     #[test]
+     fn volume_icons() {
+         assert_eq!(volume_icon(0.5, true), "audio-volume-muted-symbolic");
+diff --git a/sound/src/changes.rs b/sound/src/changes.rs
+new file mode 100644
+index 0000000..9ffef47
+--- /dev/null
++++ b/sound/src/changes.rs
+@@ -0,0 +1,281 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Finds the changes that matter for the output volume in the output of `pw-dump --monitor`.
++//!
++//! The first dump has every object. After that, each change is one more JSON array with the objects that changed.
++//! Most of them do not matter: an app that starts to play, the volume of one app, and each client that connects.
++//! wpctl and pw-dump are such clients, so a reader that starts them for every change would never stop.
++//! So keep only the state that the volume comes from, and report a change only when that state is different.
++//! `pw-mon` does not follow metadata, so it does not report a new default device.
++
++use std::collections::HashMap;
++
++use serde_json::{Value, json};
++
++/// The key of the default output device in the `default` metadata of WirePlumber
++const DEFAULT_SINK_KEY: &str = "default.audio.sink";
++
++#[derive(Default)]
++pub struct Changes {
++    /// The bytes of the array that is not complete yet
++    dump: Vec<u8>,
++    /// The first dump came in
++    started: bool,
++    /// Object id → the part of the object that the output volume depends on
++    seen: HashMap<u64, Value>,
++}
++
++impl Changes {
++    /// Takes the next bytes. True if the volume, the mute state or the default device of the outputs may be
++    /// different now. The first complete dump is always a change
++    pub fn feed(&mut self, bytes: &[u8]) -> bool {
++        let mut changed = false;
++        for line in bytes.split_inclusive(|byte| *byte == b'\n') {
++            self.dump.extend_from_slice(line);
++            // Only the outer array ends at the start of a line
++            if self.dump.ends_with(b"\n]\n") {
++                let dump = std::mem::take(&mut self.dump);
++                changed |= self.read(&dump);
++            }
++        }
++        changed
++    }
++
++    fn read(&mut self, dump: &[u8]) -> bool {
++        let first = !std::mem::replace(&mut self.started, true);
++        // An app can give a name that is not UTF-8. A dump that cannot be read is not a change: if it were, the
++        // clients of the reader could cause the next one
++        let dump = serde_json::from_str(&String::from_utf8_lossy(dump)).unwrap_or(Value::Null);
++        let objects = dump.as_array().map(Vec::as_slice).unwrap_or_default();
++        objects
++            .iter()
++            .fold(first, |changed, object| self.update(object) || changed)
++    }
++
++    fn update(&mut self, object: &Value) -> bool {
++        let Some(id) = object["id"].as_u64() else {
++            return false;
++        };
++        let state = match object["type"].as_str() {
++            Some("PipeWire:Interface:Node") => sink_state(&object["info"]),
++            Some("PipeWire:Interface:Device") => card_state(&object["info"]),
++            Some("PipeWire:Interface:Metadata") => {
++                if object["props"]["metadata.name"] != "default" {
++                    return false;
++                }
++                let entries = object["metadata"].as_array();
++                // Only new values are in the list. It is empty when a value was deleted, and does not say which one
++                if entries.is_none_or(Vec::is_empty) {
++                    return true;
++                }
++                entries
++                    .into_iter()
++                    .flatten()
++                    .find(|entry| entry["key"] == DEFAULT_SINK_KEY)
++                    .map(|entry| entry["value"].clone())
++            }
++            Some(_) => None,
++            // An object that is gone has only an id
++            None => return self.seen.remove(&id).is_some(),
++        };
++        let Some(state) = state else {
++            return false;
++        };
++        self.seen.get(&id) != Some(&state) && {
++            self.seen.insert(id, state);
++            true
++        }
++    }
++}
++
++/// The volume of an output device. None for other nodes (microphones, the streams of apps)
++fn sink_state(info: &Value) -> Option<Value> {
++    let class = info["props"]["media.class"].as_str()?;
++    (class.starts_with("Audio/Sink") || class == "Audio/Duplex").then(|| {
++        info["params"]["Props"]
++            .as_array()
++            .into_iter()
++            .flatten()
++            .map(volume)
++            .collect()
++    })
++}
++
++/// The volumes of the output routes of a sound card. None for other devices (cameras)
++fn card_state(info: &Value) -> Option<Value> {
++    (info["props"]["media.class"] == "Audio/Device").then(|| {
++        info["params"]["Route"]
++            .as_array()
++            .into_iter()
++            .flatten()
++            .filter(|route| route["direction"] != "Input")
++            .map(|route| json!([route["index"], route["device"], volume(&route["props"])]))
++            .collect()
++    })
++}
++
++fn volume(props: &Value) -> Value {
++    json!([props["mute"], props["channelVolumes"]])
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// The shape of PipeWire 1.6 (shortened): a sink, a stream of an app, a card and the default metadata
++    const FIRST: &str = r#"[
++  {
++    "id": 39,
++    "type": "PipeWire:Interface:Metadata",
++    "props": { "metadata.name": "default" },
++    "metadata": [
++      { "subject": 0, "key": "default.audio.sink", "type": "Spa:String:JSON", "value": { "name": "a" } }
++    ]
++  },
++  {
++    "id": 43,
++    "type": "PipeWire:Interface:Node",
++    "info": {
++      "state": "suspended",
++      "props": { "media.class": "Audio/Sink" },
++      "params": { "Props": [ { "mute": false, "channelVolumes": [ 1.0, 1.0 ] }, { "params": [ ] } ] }
++    }
++  }
++]
++"#;
++
++    fn started() -> Changes {
++        let mut changes = Changes::default();
++        assert!(changes.feed(FIRST.as_bytes()));
++        changes
++    }
++
++    /// pw-dump puts every object on its own lines and the brackets of the array at the start of a line
++    fn feed(changes: &mut Changes, object: Value) -> bool {
++        changes.feed(format!("[\n  {object}\n]\n").as_bytes())
++    }
++
++    fn node(id: u32, class: &str, state: &str, mute: bool, volume: f64) -> Value {
++        json!({ "id": id, "type": "PipeWire:Interface:Node", "info": {
++            "state": state,
++            "props": { "media.class": class },
++            "params": { "Props": [ { "mute": mute, "channelVolumes": [volume, volume] }, { "params": [] } ] }
++        } })
++    }
++
++    fn metadata(name: &str, entries: Value) -> Value {
++        json!({ "id": 39, "type": "PipeWire:Interface:Metadata",
++            "props": { "metadata.name": name }, "metadata": entries })
++    }
++
++    #[test]
++    fn dumps_are_put_together_from_pieces() {
++        let mut changes = Changes::default();
++        let (last, rest) = FIRST.as_bytes().split_last().unwrap();
++        for byte in rest {
++            assert!(!changes.feed(&[*byte]));
++        }
++        assert!(changes.feed(&[*last]));
++        // The same state again is not a change
++        assert!(!changes.feed(FIRST.as_bytes()));
++        // Two dumps in one piece
++        let twice = format!(
++            "{FIRST}[\n  {}\n]\n",
++            node(43, "Audio/Sink", "idle", true, 1.0)
++        );
++        assert!(changes.feed(twice.as_bytes()));
++    }
++
++    #[test]
++    fn an_empty_or_unreadable_first_dump_counts_but_later_ones_do_not() {
++        let mut changes = Changes::default();
++        assert!(changes.feed(b"[\n  oops\n]\n"));
++        assert!(!changes.feed(b"[\n  oops\n]\n"));
++        assert!(!changes.feed(b"[\n]\n"));
++    }
++
++    #[test]
++    fn clients_and_streams_are_not_changes() {
++        let mut changes = started();
++        // What each wpctl and pw-dump leaves behind
++        let client = json!({ "id": 55, "type": "PipeWire:Interface:Client",
++            "info": { "props": { "application.name": "wpctl" } } });
++        assert!(!feed(&mut changes, client));
++        assert!(!feed(&mut changes, json!({ "id": 55, "info": null })));
++        // An app starts to play, changes its own volume, and the sink wakes up for it
++        for (state, volume) in [("idle", 1.0), ("running", 1.0), ("running", 0.5)] {
++            let stream = node(56, "Stream/Output/Audio", state, false, volume);
++            assert!(!feed(&mut changes, stream));
++            assert!(!feed(
++                &mut changes,
++                node(43, "Audio/Sink", state, false, 1.0)
++            ));
++        }
++        assert!(!feed(
++            &mut changes,
++            node(57, "Audio/Source", "running", true, 0.1)
++        ));
++    }
++
++    #[test]
++    fn sinks_are_changes() {
++        let mut changes = started();
++        assert!(feed(
++            &mut changes,
++            node(43, "Audio/Sink", "idle", false, 0.5)
++        ));
++        assert!(feed(
++            &mut changes,
++            node(43, "Audio/Sink", "idle", true, 0.5)
++        ));
++        assert!(!feed(
++            &mut changes,
++            node(43, "Audio/Sink", "idle", true, 0.5)
++        ));
++        assert!(feed(
++            &mut changes,
++            node(60, "Audio/Sink", "idle", false, 1.0)
++        ));
++        assert!(feed(&mut changes, json!({ "id": 60, "info": null })));
++        assert!(!feed(&mut changes, json!({ "id": 60, "info": null })));
++    }
++
++    #[test]
++    fn only_the_default_sink_of_the_metadata_is_a_change() {
++        let mut changes = started();
++        let entry = |key: &str, name: &str| json!([{ "subject": 0, "key": key, "value": { "name": name } }]);
++        let sink = metadata("default", entry("default.audio.sink", "b"));
++        assert!(feed(&mut changes, sink.clone()));
++        assert!(!feed(&mut changes, sink));
++        assert!(!feed(
++            &mut changes,
++            metadata("default", entry("default.audio.source", "mic"))
++        ));
++        assert!(!feed(
++            &mut changes,
++            metadata("settings", entry("default.audio.sink", "c"))
++        ));
++        // A deleted value
++        assert!(feed(&mut changes, metadata("default", json!([]))));
++    }
++
++    #[test]
++    fn output_routes_of_a_card_are_changes() {
++        let card = |output: f64, input: f64| {
++            json!({ "id": 45, "type": "PipeWire:Interface:Device", "info": {
++                "props": { "media.class": "Audio/Device" },
++                "params": { "Route": [
++                    { "index": 1, "direction": "Input", "device": 3,
++                      "props": { "mute": false, "channelVolumes": [input] } },
++                    { "index": 4, "direction": "Output", "device": 4,
++                      "props": { "mute": false, "channelVolumes": [output] } }
++                ] }
++            } })
++        };
++        let mut changes = started();
++        assert!(feed(&mut changes, card(1.0, 1.0)));
++        assert!(!feed(&mut changes, card(1.0, 0.2)));
++        assert!(feed(&mut changes, card(0.5, 0.2)));
++    }
++}
+diff --git a/sound/src/lib.rs b/sound/src/lib.rs
+index 4a7344b..7920f6f 100644
+--- a/sound/src/lib.rs
++++ b/sound/src/lib.rs
+@@ -10,9 +10,11 @@
+ //! - pw-dump, pw-cli: 채널마다의 음량(균형). wpctl은 모든 채널을 같은 값으로 바꾸므로 균형을 둔 장치는
+ //!   WirePlumber의 mixer-api와 같은 길(카드의 경로 Route나 노드의 Props)로 채널 음량을 바꾼다([`mixer`])
+ //! - pw-play, pw-record: 경고음 재생, 입력 레벨
++//! - pw-dump --monitor: changes of the output volume and the default device ([`changes`])
+ //! - XDG 사운드 테마: 소리 이름(message-new-instant 등)의 파일([`theme`])
+ //! - pw-dump의 노드 속성: 장치의 연결 방식(내장, HDMI, USB, Bluetooth, [`devices`])
+ 
++pub mod changes;
+ pub mod devices;
+ pub mod mixer;
+ pub mod run;
+diff --git a/sound/src/run.rs b/sound/src/run.rs
+index 8e415cc..3d80d99 100644
+--- a/sound/src/run.rs
++++ b/sound/src/run.rs
+@@ -8,6 +8,7 @@ use std::{ffi::OsStr, path::Path};
+ use gio::{glib, prelude::*};
+ 
+ use crate::{
++    changes::Changes,
+     devices::{self, Kind},
+     mixer::{self, Channel, Target, Volume},
+     theme,
+@@ -206,3 +207,57 @@ impl Drop for Meter {
+         self.stop();
+     }
+ }
++
++/// Follows changes of the output volume and the default device with a long-lived `pw-dump --monitor`
++pub struct Monitor {
++    process: gio::Subprocess,
++    input: gio::InputStream,
++    changes: Changes,
++}
++
++/// The size of a pipe
++const MONITOR_CHUNK: usize = 65536;
++
++impl Monitor {
++    /// Call this on the main thread: the process ends together with the thread that started it
++    pub fn start() -> Option<Monitor> {
++        // pw-dump notices a closed pipe only at its next output. setpriv (util-linux) makes the kernel end it when
++        // the shell crashes, so that a restarted shell does not leave one behind each time
++        let argv = ["setpriv", "--pdeathsig", "KILL", "pw-dump", "--monitor"];
++        let argv: Vec<&OsStr> = argv.iter().map(OsStr::new).collect();
++        let process = gio::Subprocess::newv(
++            &argv,
++            gio::SubprocessFlags::STDOUT_PIPE | gio::SubprocessFlags::STDERR_SILENCE,
++        )
++        .ok()?;
++        let input = process.stdout_pipe()?;
++        Some(Monitor {
++            process,
++            input,
++            changes: Changes::default(),
++        })
++    }
++
++    /// Waits for the next change. None when pw-dump ended, for example because PipeWire stopped
++    pub async fn next(&mut self) -> Option<()> {
++        loop {
++            let bytes = self
++                .input
++                .read_bytes_future(MONITOR_CHUNK, glib::Priority::DEFAULT)
++                .await
++                .ok()?;
++            if bytes.is_empty() {
++                return None;
++            }
++            if self.changes.feed(&bytes) {
++                return Some(());
++            }
++        }
++    }
++}
++
++impl Drop for Monitor {
++    fn drop(&mut self) {
++        self.process.force_exit();
++    }
++}
+diff --git a/tests/e2e/shortcuts.sh b/tests/e2e/shortcuts.sh
+index 3608b36..953d278 100644
+--- a/tests/e2e/shortcuts.sh
++++ b/tests/e2e/shortcuts.sh
+@@ -174,7 +174,7 @@ toolbar)
+ 	shell_window bunt-screenshot
+ 	;;
+ volume-prepare)
+-	# 소리 장치가 없는 VM에 출력 장치를 둔다. 셸은 음량을 3초마다 읽는다
++	# 소리 장치가 없는 VM에 출력 장치를 둔다. 셸은 PipeWire의 변화를 따라 음량을 읽는다
+ 	audio pw-cli create-node adapter '{ factory.name=support.null-audio-sink node.name=e2e-sink media.class=Audio/Sink object.linger=true audio.position=[FL FR] }' >/dev/null
+ 	sleep 1
+ 	audio wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.5
+-- 
+2.43.0
+

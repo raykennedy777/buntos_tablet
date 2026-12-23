@@ -1,0 +1,1152 @@
+From 9e1364af10b848c51fc8c5dcfdc01a3e40f2fa1c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:53:54 +0000
+Subject: [PATCH 18/18] comp: blur only the part that changed behind glass
+
+The blur behind glass was already kept while nothing below it changed.
+But any change below it, even a text caret under a side panel, blurred
+all of the glass again and drew the whole scene below it again.
+
+Copy only the changed part, and draw in each pass only the pixels that
+read a changed one. The blur element reports the result of that as its
+damage, so the scene below is drawn again in exactly that part. When the
+glass or something below it moves, all of it is blurred again as before.
+The result is the same to the pixel. In software GL, a caret under a
+820x1500 panel takes 0.009 instead of 2.0 million pixels of blur for each
+frame. A window that scrolls below the glass costs the same as before.
+
+Each pass now keeps its own buffer, which takes 24% more memory for each
+glass surface.
+
+Also blur again when an element below changes its alpha, its transform or
+the part of its buffer that it shows without a commit of a buffer. The
+old blur stayed on the screen in that case.
+
+Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/blur.rs    | 803 ++++++++++++++++++++++++++++++++++++++++----
+ comp/src/testing.rs |  41 ++-
+ 2 files changed, 761 insertions(+), 83 deletions(-)
+
+diff --git a/comp/src/blur.rs b/comp/src/blur.rs
+index 9f90d51..eb72b37 100644
+--- a/comp/src/blur.rs
++++ b/comp/src/blur.rs
+@@ -11,9 +11,13 @@
+ //! 차례에 화면 버퍼의 그 자리에는 표면 아래 장면만 있다. 그 부분을 복사해 dual Kawase(축소 3번,
+ //! 확대 2번)로 흐려 합성한다.
+ //!
+-//! 아래 장면이 바뀐 프레임에만 다시 흐린다. 그때는 요소의 커밋을 올려 손상 추적이 영역 전체를 다시
+-//! 그리게 하고(그래야 복사한 영역에 지난 프레임의 유리가 섞이지 않는다), 나머지 프레임은 흐려 둔 결과를
+-//! 손상된 부분에만 합성한다. 흐릴 표면이 없으면 하는 일이 없다.
++//! 아래 장면이 바뀐 프레임에만 다시 흐린다. 나머지 프레임은 흐려 둔 결과를 손상된 부분에만 합성한다. 흐릴
++//! 표면이 없으면 하는 일이 없다.
++//!
++//! When only a part of the scene below changed, only that part is copied and each pass draws only the pixels
++//! that read a changed one (reach). The element reports the result of that as its damage, so the damage tracker
++//! draws the scene below again in all of it and no glass of the last frame gets into the copy. When the range or
++//! an element below moved, all of it is blurred again.
+ //!
+ //! 손상 추적은 불투명한 요소 아래를 그리지 않으므로, 흐림 요소 위의 요소(흐릴 표면 자신 포함)는 흐릴
+ //! 범위에서 불투명 영역을 빼고 알린다(Uncovered). 흐릴 곳이 위 요소에 다 가려지면 흐림 요소를 넣지 않는다.
+@@ -38,7 +42,10 @@ use smithay::{
+             Renderer,
+             element::{Element, Id, Kind, RenderElement, UnderlyingStorage},
+             gles::{GlesError, GlesFrame, GlesRenderer, GlesTexture, ffi},
+-            utils::{CommitCounter, DamageSet, OpaqueRegions, with_renderer_surface_state},
++            utils::{
++                CommitCounter, DamageBag, DamageSet, DamageSnapshot, OpaqueRegions,
++                with_renderer_surface_state,
++            },
+         },
+     },
+     output::{Output, WeakOutput},
+@@ -47,7 +54,7 @@ use smithay::{
+         backend::ObjectId,
+         protocol::{wl_buffer::WlBuffer, wl_shm, wl_surface::WlSurface},
+     },
+-    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Transform},
++    utils::{Buffer, Logical, Physical, Point, Rectangle, Scale, Size, Transform},
+     wayland::{dmabuf::get_dmabuf, shm::with_buffer_contents},
+ };
+ 
+@@ -55,6 +62,8 @@ use crate::render::OutputRenderElements;
+ 
+ /// 축소 단계 수. 단계마다 크기가 반이 된다 (1/2, 1/4, 1/8)
+ const LEVELS: usize = 3;
++/// More changed parts than this in one frame are blurred as one
++const MAX_PARTS: usize = 16;
+ /// 표본 간격 (클수록 넓게 흐린다)
+ const OFFSET: f32 = 2.0;
+ /// 흐린 배경의 채도. macOS의 vibrancy처럼 조금 높인다
+@@ -186,14 +195,15 @@ struct Level {
+     height: i32,
+ }
+ 
+-/// 표면 하나의 흐림 버퍼: 복사본과 단계별 축소본
++/// 표면 하나의 흐림 버퍼
+ #[derive(Default)]
+ struct Targets {
+-    width: i32,
+-    height: i32,
+-    copy: Level,
++    /// The part of the screen buffer that the buffers hold. Empty before the first blur
++    clip: Rectangle<i32, Physical>,
++    /// The copy, then the target of each pass (level_sizes). A pass keeps its own buffer, because a later blur of
++    /// one part also reads the pixels around it
+     levels: Vec<Level>,
+-    /// levels[0]에 흐려 둔 결과가 어느 커밋의 것인지
++    /// 마지막 단계에 흐려 둔 결과가 어느 커밋의 것인지
+     blurred: Option<CommitCounter>,
+ }
+ 
+@@ -204,11 +214,24 @@ struct Shared {
+     broken: bool,
+     /// 사라진 표면의 버퍼. 다음에 컨텍스트를 쓸 때 지운다
+     garbage: Vec<Targets>,
++    #[cfg(test)]
++    work: Work,
++}
++
++/// What the blur did, for the tests
++#[cfg(test)]
++#[derive(Clone, Copy, Debug, Default, PartialEq)]
++struct Work {
++    /// How many times something was blurred
++    blurs: usize,
++    /// Pixels copied from the screen buffer and drawn by the passes
++    pixels: i64,
+ }
+ 
+ struct SurfaceBlur {
+     id: Id,
+-    commit: CommitCounter,
++    /// Changes of the scene below, relative to the range to blur. A reset blurs all of it again
++    damage: DamageBag<i32, Physical>,
+     /// 흐릴 범위와 그 아래에서 겹치는 요소들의 자리
+     fingerprint: u64,
+     /// 겹치는 요소마다 지난 프레임에 본 커밋. 그 뒤의 손상이 흐릴 범위에 닿을 때만 다시 흐린다
+@@ -313,7 +336,7 @@ impl Blur {
+                 .entry((surface.id(), output.downgrade()))
+                 .or_insert_with(|| SurfaceBlur {
+                     id: Id::new(),
+-                    commit: CommitCounter::default(),
++                    damage: DamageBag::default(),
+                     fingerprint: 0,
+                     seen: HashMap::new(),
+                     targets: Rc::default(),
+@@ -399,15 +422,17 @@ impl Blur {
+             {
+                 continue;
+             }
+-            // 흐릴 범위 아래에서 겹치는 요소가 바뀌거나 움직였거나, 그 손상이 흐릴 범위에 닿으면
+-            // 다시 흐린다. 커밋만 보면 Dock 아래에 걸친 창이 멀리 떨어진 곳을 그릴 때마다(시스템
+-            // 모니터의 그래프 등) Dock 전체를 다시 흐렸다. 앱 영역의 모양이 바뀌어도 다시 그린다
++            // 흐릴 범위 아래에서 겹치는 요소가 바뀌거나 움직였으면 다 다시 흐리고, 그 손상이 흐릴 범위에
++            // 닿으면 닿은 곳만 다시 흐린다. 커밋만 보면 Dock 아래에 걸친 창이 멀리 떨어진 곳을 그릴
++            // 때마다(시스템 모니터의 그래프 등) Dock 전체를 다시 흐렸다. 앱 영역의 모양이 바뀌어도 다시 그린다
+             let mut hasher = DefaultHasher::new();
+             hash_rectangle(geometry, &mut hasher);
+             for part in &parts {
+                 hash_rectangle(*part, &mut hasher);
+             }
+-            let mut damaged = false;
++            // A texture that is drawn larger spreads a changed texel past the damage
++            let edge = scale.x.max(scale.y).ceil() as i32 + 1;
++            let mut damaged = Vec::new();
+             let mut seen = HashMap::new();
+             for element in &elements[index + 1..] {
+                 let below = element.geometry(scale);
+@@ -416,31 +441,50 @@ impl Blur {
+                 }
+                 element.id().hash(&mut hasher);
+                 hash_rectangle(below, &mut hasher);
++                // These can change without a commit (a new wp_viewport source)
++                let src = element.src();
++                [src.loc.x, src.loc.y, src.size.w, src.size.h]
++                    .map(f64::to_bits)
++                    .hash(&mut hasher);
++                (element.transform(), element.alpha().to_bits()).hash(&mut hasher);
+                 let commit = element.current_commit();
+                 if let Some(&last) = entry.seen.get(element.id())
+                     && last != commit
+                 {
+                     // 손상은 요소 기준 좌표다
+-                    damaged |= element.damage_since(scale, Some(last)).iter().any(|rect| {
+-                        Rectangle::new(rect.loc + below.loc, rect.size).overlaps(geometry)
+-                    });
++                    let damage = element.damage_since(scale, Some(last));
++                    damaged.extend(
++                        damage
++                            .iter()
++                            .map(|rect| Rectangle::new(rect.loc + below.loc, rect.size))
++                            .filter(|rect| rect.overlaps(geometry))
++                            .filter_map(|rect| grow(rect, edge).intersection(geometry))
++                            .map(|rect| Rectangle::new(rect.loc - geometry.loc, rect.size)),
++                    );
+                 }
+                 seen.insert(element.id().clone(), commit);
+             }
+             entry.seen = seen;
+             let fingerprint = hasher.finish();
++            let clip = entry.targets.borrow().clip;
+             if entry.fingerprint != fingerprint
+-                || damaged
+-                || entry.commit == CommitCounter::default()
++                || entry.damage.current_commit() == CommitCounter::default()
+             {
+                 entry.fingerprint = fingerprint;
+-                entry.commit.increment();
++                entry.damage.reset();
++            } else {
++                // A commit without damage on the screen would not be drawn, and `blurred` would fall behind the
++                // damage tracker
++                let reach = |rect| reach(rect, geometry, clip);
++                damaged.retain(|rect| clip.is_empty() || !reach(*rect).is_empty());
++                entry.damage.add(merge_damage(damaged, reach));
+             }
+             elements.insert(
+                 index + 1,
+                 OutputRenderElements::Blur(BlurElement {
+                     id: entry.id.clone(),
+-                    commit: entry.commit,
++                    damage: entry.damage.snapshot(),
++                    clip,
+                     geometry,
+                     surface: surface_geometry,
+                     mask,
+@@ -560,6 +604,100 @@ fn hash_rectangle(rectangle: Rectangle<i32, Physical>, hasher: &mut impl Hasher)
+         .hash(hasher);
+ }
+ 
++fn grow(rectangle: Rectangle<i32, Physical>, by: i32) -> Rectangle<i32, Physical> {
++    Rectangle::new(
++        rectangle.loc - Point::from((by, by)),
++        rectangle.size + Size::from((2 * by, 2 * by)),
++    )
++}
++
++/// The sizes of the copy and of the target of each pass: down to 1/8 and back up to 1/2
++fn level_sizes(copy: Size<i32, Physical>) -> impl Iterator<Item = Size<i32, Physical>> {
++    (0..2 * LEVELS).map(move |index| {
++        let divisor = 1 << index.min(2 * LEVELS - index);
++        Size::from(((copy.w / divisor).max(1), (copy.h / divisor).max(1)))
++    })
++}
++
++/// How far the shader of a pass reads from the middle of a pixel, in pixels of its source
++fn pass_offset(pass: usize) -> f64 {
++    f64::from(OFFSET) * if pass < LEVELS { 0.5 } else { 1.0 }
++}
++
++/// The pixels of a `target` that read a pixel of `dirty`, when `source` is drawn over all of it with samples up to
++/// `offset` source pixels away. Linear filtering reads one pixel further
++fn readers(
++    dirty: Rectangle<i32, Physical>,
++    source: Size<i32, Physical>,
++    target: Size<i32, Physical>,
++    offset: f64,
++) -> Rectangle<i32, Physical> {
++    let axis = |start: i32, length: i32, source: i32, target: i32| {
++        let ratio = f64::from(source) / f64::from(target);
++        let first = (f64::from(start) - offset - 1.0) / ratio - 0.5;
++        let last = (f64::from(start + length) + offset + 1.0) / ratio - 0.5;
++        (
++            (first.floor() as i32).clamp(0, target),
++            (last.ceil() as i32 + 1).clamp(0, target),
++        )
++    };
++    let (x0, x1) = axis(dirty.loc.x, dirty.size.w, source.w, target.w);
++    let (y0, y1) = axis(dirty.loc.y, dirty.size.h, source.h, target.h);
++    Rectangle::from_extremities((x0, y0), (x1, y1))
++}
++
++/// The part of the glass that looks different after `rect` changed in the scene below. Both are relative to
++/// `geometry`, the range to blur. `clip` is the part of it that is on the screen (Targets)
++fn reach(
++    rect: Rectangle<i32, Physical>,
++    geometry: Rectangle<i32, Physical>,
++    clip: Rectangle<i32, Physical>,
++) -> Rectangle<i32, Physical> {
++    let offset = clip.loc - geometry.loc;
++    let Some(mut dirty) =
++        Rectangle::new(rect.loc - offset, rect.size).intersection(Rectangle::from_size(clip.size))
++    else {
++        return Rectangle::default();
++    };
++    let mut source = clip.size;
++    for (pass, target) in level_sizes(clip.size).skip(1).enumerate() {
++        dirty = readers(dirty, source, target, pass_offset(pass));
++        source = target;
++    }
++    let shown = readers(dirty, source, clip.size, 0.0);
++    Rectangle::new(shown.loc + offset, shown.size)
++}
++
++/// Merges changed parts where one blur of both is not more work than two. `reach` gives the part that is drawn
++/// again for a changed part
++fn merge_damage(
++    rects: Vec<Rectangle<i32, Physical>>,
++    reach: impl Fn(Rectangle<i32, Physical>) -> Rectangle<i32, Physical>,
++) -> Vec<Rectangle<i32, Physical>> {
++    let cost = |rect| {
++        let size = reach(rect).size;
++        i64::from(size.w) * i64::from(size.h)
++    };
++    if rects.len() > MAX_PARTS {
++        return rects
++            .into_iter()
++            .reduce(Rectangle::merge)
++            .into_iter()
++            .collect();
++    }
++    let mut merged: Vec<Rectangle<i32, Physical>> = Vec::new();
++    for mut rect in rects {
++        while let Some(index) = merged
++            .iter()
++            .position(|other| cost(other.merge(rect)) <= cost(*other) + cost(rect))
++        {
++            rect = rect.merge(merged.swap_remove(index));
++        }
++        merged.push(rect);
++    }
++    merged
++}
++
+ /// 앱이 준 흐림 영역(표면 기준 논리 좌표)을 출력의 물리 좌표로 옮기고 표면(`surface`) 안으로 자른다.
+ /// 이웃한 사각형 사이에 틈이 생기지 않게 끝점을 따로 반올림한다. 앱이 보낸 아주 크거나 음수인 값도
+ /// 실수로 계산한 뒤 표면 안으로 잘라 넘치지 않는다
+@@ -626,7 +764,10 @@ fn mask_rect(
+ /// 흐릴 표면 바로 아래에 끼우는 흐림 요소
+ pub struct BlurElement {
+     id: Id,
+-    commit: CommitCounter,
++    /// Changes of the scene below, relative to `geometry` (SurfaceBlur)
++    damage: DamageSnapshot<i32, Physical>,
++    /// The part of the screen buffer that the last blur holds (Targets)
++    clip: Rectangle<i32, Physical>,
+     /// 흐릴 범위 (셸 표면의 유리 부분, 앱 영역의 바깥 사각형)
+     geometry: Rectangle<i32, Physical>,
+     /// 표면 전체. 표면 텍스처가 덮는 범위다
+@@ -643,7 +784,7 @@ impl std::fmt::Debug for BlurElement {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         f.debug_struct("BlurElement")
+             .field("id", &self.id)
+-            .field("commit", &self.commit)
++            .field("commit", &self.damage.current_commit())
+             .field("geometry", &self.geometry)
+             .finish()
+     }
+@@ -655,7 +796,22 @@ impl Element for BlurElement {
+     }
+ 
+     fn current_commit(&self) -> CommitCounter {
+-        self.commit
++        self.damage.current_commit()
++    }
++
++    fn damage_since(
++        &self,
++        _scale: Scale<f64>,
++        commit: Option<CommitCounter>,
++    ) -> DamageSet<i32, Physical> {
++        match self.damage.damage_since(commit) {
++            Some(damage) if !self.clip.is_empty() => damage
++                .into_iter()
++                .map(|rect| reach(rect, self.geometry, self.clip))
++                .filter(|rect| !rect.is_empty())
++                .collect(),
++            _ => DamageSet::from_slice(&[Rectangle::from_size(self.geometry.size)]),
++        }
+     }
+ 
+     fn src(&self) -> Rectangle<f64, Buffer> {
+@@ -706,7 +862,7 @@ impl RenderElement<GlesRenderer> for BlurElement {
+                     self.surface,
+                     dst,
+                     scissors(dst, damage, &self.parts),
+-                    self.commit,
++                    &self.damage,
+                 )
+             }
+         })
+@@ -960,7 +1116,7 @@ unsafe fn draw(
+     surface: Rectangle<i32, Physical>,
+     dst: Rectangle<i32, Physical>,
+     scissors: impl Iterator<Item = Rectangle<i32, Physical>>,
+-    commit: CommitCounter,
++    damage: &DamageSnapshot<i32, Physical>,
+ ) {
+     unsafe {
+         if shared.programs.is_none() {
+@@ -985,7 +1141,7 @@ unsafe fn draw(
+         };
+         let (x, y, width, height) = (clip.loc.x, clip.loc.y, clip.size.w, clip.size.h);
+ 
+-        gl.Disable(ffi::SCISSOR_TEST);
++        gl.Enable(ffi::SCISSOR_TEST);
+         gl.Disable(ffi::BLEND);
+         gl.BindBuffer(ffi::ARRAY_BUFFER, programs.quad);
+         gl.EnableVertexAttribArray(0);
+@@ -995,36 +1151,64 @@ unsafe fn draw(
+         }
+         gl.ActiveTexture(ffi::TEXTURE0);
+ 
+-        if targets.blurred != Some(commit) || (targets.width, targets.height) != (width, height) {
+-            targets.ensure(gl, width, height);
+-            // 지금 화면 버퍼에는 표면 아래 장면만 있다 (손상 추적이 영역 전체를 다시 그렸다).
++        // The parts of the copy that changed since the last blur. The damage tracker drew the scene below again
++        // there (damage_since of the element)
++        let known = damage
++            .damage_since(targets.blurred)
++            .filter(|_| targets.clip == clip);
++        let mut dirty: Vec<Rectangle<i32, Physical>> = match known {
++            Some(damage) => damage
++                .into_iter()
++                .filter_map(|rect| Rectangle::new(rect.loc + dst.loc, rect.size).intersection(clip))
++                .map(|rect| Rectangle::new(rect.loc - clip.loc, rect.size))
++                .collect(),
++            // The first blur, or the screen has another size: the damage tracker drew all of it
++            None => vec![Rectangle::from_size(clip.size)],
++        };
++        if !dirty.is_empty() {
++            targets.ensure(gl, clip);
++            #[cfg(test)]
++            shared.work.count(&dirty, clip.size);
++            // 지금 화면 버퍼의 그 자리에는 표면 아래 장면만 있다.
+             // 버퍼를 새로 만들면 그 프레임버퍼가 묶이므로 화면 버퍼를 다시 묶고 복사한다
+             gl.BindFramebuffer(ffi::FRAMEBUFFER, saved.framebuffer as GLuint);
+-            gl.BindTexture(ffi::TEXTURE_2D, targets.copy.texture);
+-            gl.CopyTexSubImage2D(ffi::TEXTURE_2D, 0, 0, 0, x, y, width, height);
+-            let mut source = targets.copy;
+-            for level in targets.levels.clone() {
+-                pass(gl, &programs.down, source, level);
+-                source = level;
++            gl.BindTexture(ffi::TEXTURE_2D, targets.levels[0].texture);
++            for rect in &dirty {
++                gl.CopyTexSubImage2D(
++                    ffi::TEXTURE_2D,
++                    0,
++                    rect.loc.x,
++                    rect.loc.y,
++                    x + rect.loc.x,
++                    y + rect.loc.y,
++                    rect.size.w,
++                    rect.size.h,
++                );
+             }
+-            for level in targets.levels.clone().into_iter().rev().skip(1) {
+-                pass(gl, &programs.up, source, level);
+-                source = level;
++            for (index, levels) in targets.levels.windows(2).enumerate() {
++                let program = if index < LEVELS {
++                    &programs.down
++                } else {
++                    &programs.up
++                };
++                pass(gl, program, levels[0], levels[1], index, &mut dirty);
+             }
+-            targets.blurred = Some(commit);
+             tracing::debug!("blurred {width}x{height}");
+         }
++        targets.blurred = Some(damage.current_commit());
+ 
+         // 화면 버퍼에 합성한다. 손상된 부분만
+         gl.BindFramebuffer(ffi::FRAMEBUFFER, saved.framebuffer as GLuint);
+         gl.Viewport(x, y, width, height);
+         gl.Enable(ffi::BLEND);
+         gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
+-        gl.Enable(ffi::SCISSOR_TEST);
+         let program = &programs.composite;
+         gl.UseProgram(program.id);
+         gl.ActiveTexture(ffi::TEXTURE0);
+-        gl.BindTexture(ffi::TEXTURE_2D, targets.levels[0].texture);
++        gl.BindTexture(
++            ffi::TEXTURE_2D,
++            targets.levels.last().map_or(0, |level| level.texture),
++        );
+         gl.Uniform1i(program.tex, 0);
+         gl.Uniform1f(program.saturation, SATURATION);
+         match mask {
+@@ -1054,8 +1238,16 @@ unsafe fn draw(
+     }
+ }
+ 
+-/// `source`를 흐리며 `target` 크기로 그린다
+-unsafe fn pass(gl: &ffi::Gles2, program: &Program, source: Level, target: Level) {
++/// `source`를 흐리며 `target` 크기로 그린다. Only the pixels that read a `dirty` part of the source are drawn, and
++/// `dirty` becomes those pixels
++unsafe fn pass(
++    gl: &ffi::Gles2,
++    program: &Program,
++    source: Level,
++    target: Level,
++    index: usize,
++    dirty: &mut [Rectangle<i32, Physical>],
++) {
+     unsafe {
+         gl.BindFramebuffer(ffi::FRAMEBUFFER, target.framebuffer);
+         gl.Viewport(0, 0, target.width, target.height);
+@@ -1068,33 +1260,30 @@ unsafe fn pass(gl: &ffi::Gles2, program: &Program, source: Level, target: Level)
+             0.5 / source.height as f32,
+         );
+         gl.Uniform1f(program.offset, OFFSET);
+-        gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
++        for rect in dirty {
++            *rect = readers(*rect, source.size(), target.size(), pass_offset(index));
++            gl.Scissor(rect.loc.x, rect.loc.y, rect.size.w, rect.size.h);
++            gl.DrawArrays(ffi::TRIANGLE_STRIP, 0, 4);
++        }
+     }
+ }
+ 
+ impl Targets {
+     /// 표면 크기에 맞게 버퍼를 만든다 (크기가 같으면 그대로 쓴다)
+-    unsafe fn ensure(&mut self, gl: &ffi::Gles2, width: i32, height: i32) {
+-        if (self.width, self.height) == (width, height) && !self.levels.is_empty() {
+-            return;
+-        }
+-        unsafe {
+-            self.delete(gl);
+-            self.copy = Level::new(gl, width, height);
+-            self.levels = (1..=LEVELS)
+-                .map(|level| {
+-                    let divisor = 1 << level;
+-                    Level::new(gl, (width / divisor).max(1), (height / divisor).max(1))
+-                })
+-                .collect();
++    unsafe fn ensure(&mut self, gl: &ffi::Gles2, clip: Rectangle<i32, Physical>) {
++        if self.clip.size != clip.size {
++            unsafe {
++                self.delete(gl);
++                self.levels = level_sizes(clip.size)
++                    .map(|size| Level::new(gl, size.w, size.h))
++                    .collect();
++            }
+         }
+-        self.width = width;
+-        self.height = height;
+-        self.blurred = None;
++        self.clip = clip;
+     }
+ 
+     unsafe fn delete(&self, gl: &ffi::Gles2) {
+-        for level in std::iter::once(&self.copy).chain(&self.levels) {
++        for level in &self.levels {
+             if level.texture != 0 {
+                 unsafe {
+                     gl.DeleteFramebuffers(1, &level.framebuffer);
+@@ -1106,6 +1295,10 @@ impl Targets {
+ }
+ 
+ impl Level {
++    fn size(&self) -> Size<i32, Physical> {
++        (self.width, self.height).into()
++    }
++
+     unsafe fn new(gl: &ffi::Gles2, width: i32, height: i32) -> Self {
+         let mut level = Self {
+             width,
+@@ -1152,6 +1345,22 @@ impl Level {
+     }
+ }
+ 
++#[cfg(test)]
++impl Work {
++    fn count(&mut self, dirty: &[Rectangle<i32, Physical>], copy: Size<i32, Physical>) {
++        let sizes: Vec<_> = level_sizes(copy).collect();
++        self.blurs += 1;
++        for rect in dirty {
++            let mut rect = *rect;
++            self.pixels += i64::from(rect.size.w) * i64::from(rect.size.h);
++            for (index, sizes) in sizes.windows(2).enumerate() {
++                rect = readers(rect, sizes[0], sizes[1], pass_offset(index));
++                self.pixels += i64::from(rect.size.w) * i64::from(rect.size.h);
++            }
++        }
++    }
++}
++
+ impl Programs {
+     unsafe fn new(gl: &ffi::Gles2) -> Result<Self, String> {
+         unsafe {
+@@ -1255,15 +1464,19 @@ mod tests {
+     use smithay::{
+         backend::{
+             allocator::{Format, Fourcc, Modifier},
+-            renderer::element::memory::MemoryRenderBuffer,
++            renderer::element::memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+         },
+         utils::{Point, Transform},
+     };
+     use wayland_client::protocol::{
+         wl_buffer::WlBuffer as ClientBuffer, wl_compositor::WlCompositor, wl_shm::WlShm,
++        wl_surface::WlSurface as ClientSurface,
+     };
+-    use wayland_protocols::wp::linux_dmabuf::zv1::client::{
+-        zwp_linux_buffer_params_v1::Flags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
++    use wayland_protocols::wp::{
++        linux_dmabuf::zv1::client::{
++            zwp_linux_buffer_params_v1::Flags, zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
++        },
++        viewporter::client::wp_viewporter::WpViewporter,
+     };
+ 
+     use super::*;
+@@ -1716,7 +1929,7 @@ mod tests {
+         let region = |rects: Vec<Rectangle<i32, Logical>>| BlurShape::Region(Arc::from(rects));
+         let commit_of = |blur: &Blur| {
+             let entry = blur.surfaces.values().next().unwrap();
+-            entry.commit
++            entry.damage.current_commit()
+         };
+         let wallpaper = wallpaper();
+         let square = || region(vec![logical(0, 0, 32, 32)]);
+@@ -1846,8 +2059,11 @@ mod tests {
+         let wallpaper = wallpaper();
+         let region = || BlurShape::Region(Arc::from(vec![logical(0, 0, SIZE, SIZE)]));
+         let commits = |blur: &Blur| {
+-            let mut commits: Vec<CommitCounter> =
+-                blur.surfaces.values().map(|entry| entry.commit).collect();
++            let mut commits: Vec<CommitCounter> = blur
++                .surfaces
++                .values()
++                .map(|entry| entry.damage.current_commit())
++                .collect();
+             commits.sort();
+             commits
+         };
+@@ -1930,4 +2146,451 @@ mod tests {
+         // 조금이라도 보이면 흐리고, 덮은 창은 흐릴 범위에서 불투명하지 않다고 알린다
+         assert_eq!(scene(&mut server, 8), (true, 1));
+     }
++
++    /// Every pixel of a pass that reads a changed pixel is in readers(), also when the sizes do not divide evenly
++    #[test]
++    fn readers_cover_every_sample() {
++        for length in 1..80 {
++            let sizes: Vec<_> = level_sizes((length, 1).into()).collect();
++            assert_eq!(sizes.len(), 2 * LEVELS);
++            let last = *sizes.last().unwrap();
++            let passes = sizes
++                .windows(2)
++                .enumerate()
++                .map(|(index, sizes)| (sizes[0], sizes[1], pass_offset(index)))
++                // The last blur is drawn to the screen without an offset
++                .chain([(last, sizes[0], 0.0)]);
++            for (source, target, offset) in passes {
++                for x in 0..target.w {
++                    let middle = (f64::from(x) + 0.5) * f64::from(source.w) / f64::from(target.w);
++                    // The texels that linear filtering reads at both ends, clamped to the edge
++                    let texel = |at: f64| (at.floor() as i32).clamp(0, source.w - 1);
++                    let first = texel(middle - offset - 0.5);
++                    let end = texel(middle + offset + 0.5);
++                    for changed in first..=end {
++                        let dirty = physical(changed, 0, 1, 1);
++                        let read = readers(dirty, source, target, offset);
++                        assert!(
++                            read.contains((x, 0)),
++                            "{x} of {target:?} reads {changed} of {source:?}, not in {read:?}"
++                        );
++                    }
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn a_change_reaches_a_limited_part_of_the_glass() {
++        let glass = physical(100, 100, 800, 600);
++        // A caret in the middle: about 70 pixels on each side
++        let caret = physical(400, 300, 4, 40);
++        let shown = reach(caret, glass, glass);
++        assert!(shown.contains_rect(grow(caret, 60)), "{shown:?}");
++        assert!(grow(caret, 80).contains_rect(shown), "{shown:?}");
++        // It stays inside the glass, and inside its part on the screen
++        assert_eq!(reach(physical(0, 0, 9, 9), glass, glass).loc, (0, 0).into());
++        let on_screen = physical(100, 100, 420, 600);
++        let shown = reach(caret, glass, on_screen);
++        assert_eq!(shown.loc.x + shown.size.w, 420);
++        assert!(reach(physical(420, 0, 9, 9), glass, on_screen).is_empty());
++    }
++
++    #[test]
++    fn changes_that_are_near_each_other_are_blurred_together() {
++        let glass = physical(0, 0, 2000, 2000);
++        let merge = |rects| merge_damage(rects, |rect| reach(rect, glass, glass));
++        let near = vec![physical(10, 10, 64, 32), physical(10, 42, 64, 32)];
++        assert_eq!(merge(near), vec![physical(10, 10, 64, 64)]);
++        let far = vec![physical(10, 10, 64, 32), physical(1500, 1500, 64, 32)];
++        assert_eq!(merge(far.clone()), far);
++        let many = (0..40).map(|i| physical(i * 50, i * 50, 1, 1)).collect();
++        assert_eq!(merge(many), vec![physical(0, 0, 1951, 1951)]);
++        assert!(merge(Vec::new()).is_empty());
++    }
++
++    /// Something in the random scene, in physical pixels. The size is a multiple of 9
++    struct Item {
++        content: Content,
++        size: (i32, i32),
++        location: (i32, i32),
++        shown: bool,
++    }
++
++    enum Content {
++        /// A surface of the test server: 0 is glass of the shell, 1 is an app with a region
++        Glass(usize),
++        /// A window or the wallpaper. It is SPARE pixels larger than what `source` shows of it
++        Picture {
++            buffer: MemoryRenderBuffer,
++            source: (i32, i32),
++            alpha: f32,
++        },
++    }
++
++    const SPARE: i32 = 18;
++
++    impl Item {
++        fn picture(size: (i32, i32), location: (i32, i32), opaque: bool, seed: u32) -> Self {
++            let (width, height) = (size.0 + SPARE, size.1 + SPARE);
++            let all = Rectangle::from_size((width, height).into());
++            let mut buffer = MemoryRenderBuffer::new(
++                Fourcc::Argb8888,
++                (width, height),
++                1,
++                Transform::Normal,
++                opaque.then(|| vec![all]),
++            );
++            paint(&mut buffer, width, all, seed);
++            Self {
++                content: Content::Picture {
++                    buffer,
++                    source: (0, 0),
++                    alpha: 1.0,
++                },
++                size,
++                location,
++                shown: true,
++            }
++        }
++    }
++
++    fn random(seed: &mut u32, below: i32) -> i32 {
++        *seed ^= *seed << 13;
++        *seed ^= *seed >> 17;
++        *seed ^= *seed << 5;
++        (*seed % below as u32) as i32
++    }
++
++    /// Paints blocks of noise over `rect` and reports only that as damage
++    fn paint(buffer: &mut MemoryRenderBuffer, width: i32, rect: Rectangle<i32, Buffer>, seed: u32) {
++        let mut context = buffer.render();
++        context
++            .draw(|pixels| {
++                for y in rect.loc.y..rect.loc.y + rect.size.h {
++                    for x in rect.loc.x..rect.loc.x + rect.size.w {
++                        let block = (x / 5 + y / 3 * 97) as u32 ^ seed;
++                        let color = block.wrapping_mul(0x9e37_79b1) >> 7 | 0xff00_0000;
++                        let at = ((y * width + x) * 4) as usize;
++                        pixels[at..at + 4].copy_from_slice(&color.to_le_bytes());
++                    }
++                }
++                Ok::<_, ()>(vec![rect])
++            })
++            .unwrap();
++    }
++
++    /// Diagonal bands of empty pixels, shadow, glass and an opaque part
++    fn glass_pattern((width, height): (i32, i32), seed: i32) -> Vec<u8> {
++        let mut pixels = Vec::new();
++        for y in 0..height {
++            for x in 0..width {
++                let alpha: u8 = [0, 60, 150, 150, 255][((x + y + seed) / 24 % 5) as usize];
++                pixels.extend_from_slice(&[alpha / 2, alpha / 3, alpha / 4, alpha]);
++            }
++        }
++        pixels
++    }
++
++    /// The elements of the random scene with the blur in it
++    fn scene(
++        server: &mut Server,
++        blur: &mut Blur,
++        output: &Output,
++        items: &[Item],
++        region: &[Rectangle<i32, Logical>],
++        scale: Scale<f64>,
++    ) -> Vec<OutputRenderElements> {
++        let mut elements = Vec::new();
++        let mut targets = Vec::new();
++        for item in items.iter().filter(|item| item.shown) {
++            match &item.content {
++                Content::Glass(index) => {
++                    elements.extend(server.surface_elements(*index, item.location.into(), scale));
++                    targets.push(BlurTarget {
++                        surface: server.state.surfaces[*index].clone(),
++                        shape: match index {
++                            0 => BlurShape::Glass,
++                            _ => BlurShape::Region(Arc::from(region)),
++                        },
++                    });
++                }
++                Content::Picture {
++                    buffer,
++                    source,
++                    alpha,
++                } => {
++                    let source = Rectangle::new(Point::from(*source), Size::from(item.size));
++                    let size = Size::<i32, Physical>::from(item.size).to_f64();
++                    let element = MemoryRenderBufferRenderElement::from_buffer(
++                        server.renderer(),
++                        Point::<i32, Physical>::from(item.location).to_f64(),
++                        buffer,
++                        Some(*alpha),
++                        Some(source.to_f64()),
++                        Some(size.to_logical(scale).to_i32_round()),
++                        Kind::Unspecified,
++                    );
++                    elements.push(OutputRenderElements::Memory(element.unwrap()));
++                }
++            }
++        }
++        blur.insert(server.renderer(), &mut elements, &targets, output, scale);
++        elements
++    }
++
++    const SCREEN: (i32, i32) = (360, 252);
++    /// The sizes of the two glass surfaces, in physical pixels
++    const GLASS: [(i32, i32); 2] = [(252, 126), (216, 180)];
++
++    /// A server with the two glass surfaces
++    fn glass_setup(scale: f64) -> Option<(Server, TestClient, WlShm, Vec<ClientSurface>)> {
++        let (mut server, mut client, compositor, shm, _) = gl_setup()?;
++        let viewporter: WpViewporter = client.bind("wp_viewporter", 1).unwrap();
++        let logical = |length: i32| (f64::from(length) / scale) as i32;
++        let mut surfaces = Vec::new();
++        for (width, height) in GLASS {
++            let surface = compositor.create_surface(&client.qh, ());
++            let viewport = viewporter.get_viewport(&surface, &client.qh, ());
++            viewport.set_destination(logical(width), logical(height));
++            commit_glass(&mut server, &mut client, &shm, &surface, (width, height), 0);
++            surfaces.push(surface);
++        }
++        assert_eq!(client.protocol_error(), None);
++        Some((server, client, shm, surfaces))
++    }
++
++    fn commit_glass(
++        server: &mut Server,
++        client: &mut TestClient,
++        shm: &WlShm,
++        surface: &ClientSurface,
++        size: (i32, i32),
++        seed: i32,
++    ) {
++        let buffer = client.shm_buffer(shm, size.0, size.1, &glass_pattern(size, seed));
++        surface.attach(Some(&buffer), 0, 0);
++        surface.damage_buffer(0, 0, size.0, size.1);
++        surface.commit();
++        server.pump(client);
++    }
++
++    /// The screen when nothing of the scene was drawn before. `blur` counts the work
++    fn from_nothing(
++        server: &mut Server,
++        blur: &mut Blur,
++        items: &[Item],
++        region: &[Rectangle<i32, Logical>],
++        scale: f64,
++    ) -> Vec<u8> {
++        let mut frames = Frames::new(server.renderer(), SCREEN.into(), scale);
++        let elements = scene(server, blur, &frames.output, items, region, scale.into());
++        let pixels = frames.render(server.renderer(), &elements);
++        drop(elements);
++        blur.collect_garbage(server.renderer(), &[], &frames.output);
++        pixels
++    }
++
++    fn assert_same(shown: &[u8], expected: &[u8], what: &str) {
++        if let Some(at) = (0..shown.len()).find(|at| shown[*at] != expected[*at]) {
++            let (x, y) = (at as i32 / 4 % SCREEN.0, at as i32 / 4 / SCREEN.0);
++            panic!(
++                "{what}: ({x}, {y}) is {} and not {}",
++                shown[at], expected[at]
++            );
++        }
++    }
++
++    #[test]
++    fn only_the_part_that_changed_is_blurred_again() {
++        let _gl = gl_lock();
++        let Some((mut server, ..)) = glass_setup(1.0) else {
++            eprintln!("skipped: no software EGL device");
++            return;
++        };
++        // The right part of the glass is not on the screen
++        let mut items = vec![
++            Item::picture((18, 18), (0, 0), true, 1),
++            Item {
++                content: Content::Glass(1),
++                size: GLASS[1],
++                location: (200, 36),
++                shown: true,
++            },
++            Item::picture((540, 252), (0, 0), true, 2),
++        ];
++        let region = [logical(0, 0, 216, 180)];
++        let mut blur = Blur::default();
++        let mut frames = Frames::new(server.renderer(), SCREEN.into(), 1.0);
++        // Draws the scene and gives the work of the blur
++        let mut draw = |server: &mut Server, items: &[Item]| {
++            let before = blur.shared.borrow().work;
++            let elements = scene(
++                server,
++                &mut blur,
++                &frames.output,
++                items,
++                &region,
++                1.0.into(),
++            );
++            let shown = frames.render(server.renderer(), &elements);
++            let expected = from_nothing(server, &mut Blur::default(), items, &region, 1.0);
++            assert_same(&shown, &expected, "screen");
++            let after = blur.shared.borrow().work;
++            (after.blurs - before.blurs, after.pixels - before.pixels)
++        };
++        let change = |item: &mut Item, rect: (i32, i32, i32, i32), seed: u32| {
++            let width = item.size.0 + SPARE;
++            let Content::Picture { buffer, .. } = &mut item.content else {
++                panic!("not a picture");
++            };
++            let (x, y, w, h) = rect;
++            paint(
++                buffer,
++                width,
++                Rectangle::new((x, y).into(), (w, h).into()),
++                seed,
++            );
++        };
++
++        let (blurs, all) = draw(&mut server, &items);
++        assert_eq!(blurs, 1);
++        assert_eq!(draw(&mut server, &items), (0, 0));
++        // Something above the glass moves and changes
++        items[0].location = (230, 60);
++        change(&mut items[0], (0, 0, 18, 18), 3);
++        assert_eq!(draw(&mut server, &items), (0, 0));
++        // The window below changes beside the glass, and under its part that is not on the screen. That part does
++        // not count as a blur that is still to do: more of these than the glass remembers would blur all of it
++        for seed in 4..12 {
++            change(&mut items[2], (20, 100, 60, 60), seed);
++            change(&mut items[2], (380, 60, 20, 20), seed);
++            assert_eq!(draw(&mut server, &items), (0, 0));
++        }
++        items[0].location = (240, 70);
++        assert_eq!(draw(&mut server, &items), (0, 0));
++        // A small change under a corner of the glass
++        change(&mut items[2], (204, 40, 2, 12), 12);
++        let (blurs, part) = draw(&mut server, &items);
++        assert_eq!(blurs, 1);
++        assert!(part * 2 < all, "{part} of {all} pixels");
++        // The window shows another part of its picture, without a commit
++        if let Content::Picture { source, .. } = &mut items[2].content {
++            *source = (9, 5);
++        }
++        assert_eq!(draw(&mut server, &items), (1, all));
++    }
++
++    /// Random changes of a scene with two glass surfaces: after each, the screen that keeps its blur is the same to
++    /// the pixel as one that is drawn from nothing. The screen has three buffers in turn, and a second one (a
++    /// recording) draws some of the frames with the same blur
++    fn random_changes(scale: f64, mut seed: u32, steps: usize) {
++        let _gl = gl_lock();
++        let Some((mut server, mut client, shm, surfaces)) = glass_setup(scale) else {
++            eprintln!("skipped: no software EGL device");
++            return;
++        };
++        let glass = |index: usize, location| Item {
++            content: Content::Glass(index),
++            size: GLASS[index],
++            location,
++            shown: true,
++        };
++        // From top to bottom. The wallpaper stays last
++        let mut items = vec![
++            Item::picture((18, 18), (30, 30), false, 1),
++            glass(0, (20, 100)),
++            Item::picture((90, 72), (200, 90), true, 2),
++            glass(1, (120, 40)),
++            Item::picture((180, 135), (60, 60), true, 3),
++            Item::picture((99, 99), (10, 10), false, 4),
++            Item::picture(SCREEN, (0, 0), true, 5),
++        ];
++        let mut region = vec![logical(0, 0, 40, 30), logical(10, 30, 60, 40)];
++
++        let mut blur = Blur::default();
++        let mut frames = Frames::with_buffers(server.renderer(), SCREEN.into(), scale, 3);
++        let mut recording = Frames::new(server.renderer(), SCREEN.into(), scale);
++        let mut reference = Blur::default();
++        for step in 0..steps {
++            let mut log = Vec::new();
++            for _ in 0..1 + random(&mut seed, 2) {
++                let index = random(&mut seed, items.len() as i32) as usize;
++                let last = items.len() - 1;
++                let change = random(&mut seed, 20);
++                log.push((change, index));
++                let (dx, dy) = (random(&mut seed, 61) - 30, random(&mut seed, 61) - 30);
++                let color = random(&mut seed, i32::MAX) as u32;
++                let item = &mut items[index];
++                match (change, &mut item.content) {
++                    // Paint a part, or all of it
++                    (0..=9, Content::Picture { buffer, .. }) => {
++                        let size = Size::from((item.size.0 + SPARE, item.size.1 + SPARE));
++                        let at = (random(&mut seed, size.w - 8), random(&mut seed, size.h - 8));
++                        let mut part =
++                            Rectangle::new(at.into(), (1 + dx.abs() / 2, 1 + dy.abs() / 2).into());
++                        if change == 9 {
++                            part = Rectangle::from_size(size);
++                        }
++                        let part = part.intersection(Rectangle::from_size(size)).unwrap();
++                        paint(buffer, size.w, part, color);
++                    }
++                    // Glass draws again, with other places to blur
++                    (0..=2, Content::Glass(glass)) => {
++                        let pattern = random(&mut seed, 120);
++                        let surface = &surfaces[*glass];
++                        commit_glass(&mut server, &mut client, &shm, surface, item.size, pattern);
++                    }
++                    (10 | 11, _) if index != last => {
++                        item.location.0 = (item.location.0 + dx).clamp(-60, SCREEN.0 - 20);
++                        item.location.1 = (item.location.1 + dy).clamp(-60, SCREEN.1 - 20);
++                    }
++                    (12, _) if index != last => {
++                        let other = random(&mut seed, last as i32) as usize;
++                        items.swap(index, other);
++                    }
++                    (13 | 14, _) if index != last => item.shown = !item.shown,
++                    (15, Content::Picture { source, .. }) => {
++                        *source = (random(&mut seed, SPARE), random(&mut seed, SPARE));
++                    }
++                    (16, Content::Picture { alpha, .. }) if index != last => {
++                        *alpha = if *alpha < 1.0 { 1.0 } else { 0.5 };
++                    }
++                    (17, _) => region[1].size.w = 20 + random(&mut seed, 60),
++                    _ => {}
++                }
++            }
++            let output = frames.output.clone();
++            let elements = scene(
++                &mut server,
++                &mut blur,
++                &output,
++                &items,
++                &region,
++                scale.into(),
++            );
++            let recorded =
++                (random(&mut seed, 4) == 0).then(|| recording.render(server.renderer(), &elements));
++            let shown = frames.render(server.renderer(), &elements);
++
++            let expected = from_nothing(&mut server, &mut reference, &items, &region, scale);
++            let changes = format!("step {step} {log:?}");
++            assert_same(&shown, &expected, &changes);
++            if let Some(recorded) = recorded {
++                assert_same(&recorded, &expected, &format!("recording, {changes}"));
++            }
++        }
++        let (kept, full) = (blur.shared.borrow().work, reference.shared.borrow().work);
++        assert!(kept.pixels < full.pixels / 2, "{kept:?}, {full:?}");
++    }
++
++    #[test]
++    fn random_changes_look_the_same_as_a_new_blur() {
++        random_changes(1.0, 1, 400);
++    }
++
++    #[test]
++    fn random_changes_look_the_same_at_a_fractional_scale() {
++        random_changes(2.25, 2, 400);
++    }
+ }
+diff --git a/comp/src/testing.rs b/comp/src/testing.rs
+index 8027c35..4ffbb07 100644
+--- a/comp/src/testing.rs
++++ b/comp/src/testing.rs
+@@ -661,25 +661,37 @@ pub struct Frames {
+     /// 이 화면 (흐림은 화면마다 따로 흐려 둔다)
+     pub output: Output,
+     damage: OutputDamageTracker,
+-    target: GlesTexture,
++    /// The buffers of the screen, drawn in turn
++    targets: Vec<GlesTexture>,
+     size: Size<i32, Physical>,
+-    age: usize,
++    drawn: usize,
+ }
+ 
+ impl Frames {
+     pub fn new(renderer: &mut GlesRenderer, size: Size<i32, Physical>, scale: f64) -> Self {
+-        let target = renderer
+-            .create_buffer(
+-                Fourcc::Abgr8888,
+-                size.to_logical(1).to_buffer(1, Transform::Normal),
+-            )
+-            .expect("offscreen target");
++        Self::with_buffers(renderer, size, scale, 1)
++    }
++
++    pub fn with_buffers(
++        renderer: &mut GlesRenderer,
++        size: Size<i32, Physical>,
++        scale: f64,
++        buffers: usize,
++    ) -> Self {
++        let mut target = || {
++            renderer
++                .create_buffer(
++                    Fourcc::Abgr8888,
++                    size.to_logical(1).to_buffer(1, Transform::Normal),
++                )
++                .expect("offscreen target")
++        };
+         Self {
+             output: output("test"),
+             damage: OutputDamageTracker::new(size, scale, Transform::Normal),
+-            target,
++            targets: (0..buffers).map(|_| target()).collect(),
+             size,
+-            age: 0,
++            drawn: 0,
+         }
+     }
+ 
+@@ -690,17 +702,20 @@ impl Frames {
+         elements: &[OutputRenderElements],
+     ) -> Vec<u8> {
+         let elements = crate::texture_shader::precise(renderer, elements);
+-        let mut framebuffer = renderer.bind(&mut self.target).expect("bind target");
++        let buffers = self.targets.len();
++        let target = &mut self.targets[self.drawn % buffers];
++        let age = if self.drawn < buffers { 0 } else { buffers };
++        let mut framebuffer = renderer.bind(target).expect("bind target");
+         self.damage
+             .render_output(
+                 renderer,
+                 &mut framebuffer,
+-                self.age,
++                age,
+                 &elements,
+                 [0.0, 0.0, 0.0, 1.0],
+             )
+             .expect("render");
+-        self.age = 1;
++        self.drawn += 1;
+         let region = smithay::utils::Rectangle::from_size(
+             self.size.to_logical(1).to_buffer(1, Transform::Normal),
+         );
+-- 
+2.43.0
+

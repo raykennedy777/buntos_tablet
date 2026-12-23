@@ -47,15 +47,20 @@
 
 ## Wi-Fi connects late after a start
 
-- **State:** known upstream fault, with a workaround in BuntOS.
+- **State:** known upstream fault, with a workaround in BuntOS. A faster one is
+  `patches/to-apply/0014`, not on the tablet yet.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
 - **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
   `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
   then reloads `mt7921soc`, `btmtkbeif` and `buntos-bluetooth.service` if
   `wlan0` has no IPv4 address.
-- **Option:** replace the blind 75 s wait with an earlier check (~15–20 s or on
-  auth timeouts), while keeping a safe boot-health delay for
-  `buntos-slot-keep.service`. Not tried.
+- **Fix in 0014:** the service watches the kernel log and reloads the driver after three
+  `authentication timed out`. It does nothing while Wi-Fi is off or no network is saved. It
+  still ends after 75 s, so `buntos-slot-keep.service` waits as long as before. Three is an
+  estimate: a weak network can also cause timeouts.
+- **Checked without the tablet:** 24 checks with a pretend log and `nmcli`.
+- **Check on the tablet:** a cold start with Wi-Fi on and one with Wi-Fi off, then
+  `journalctl -b -u buntos-wifi-boot-kick`.
 
 ## Missing drivers and hardware limits (upstream + board)
 
@@ -80,8 +85,38 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
     (`tcpci_mt6375` initial CC/VBUS state), and `mtu3` has a hardware USB
     endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
-    H.264/HEVC/VP9/AV1, but `mt6897_va.c` currently exposes only VP9 (tested in
-    Firefox with `media.av1.enabled = false`). Adding H.264/HEVC/AV1 in
-    `mt6897_va.c` is medium work; wiring Chromium/Helium is harder (may try
+    H.264/HEVC/VP9/AV1, but the installed `mt6897_va.c` exposes only VP9 (tested in
+    Firefox with `media.av1.enabled = false`). See
+    [below](#video-decode-of-h264-and-hevc). Wiring Chromium/Helium is harder (may try
     Chromium's native V4L2 stateful path).
   - **Display overlay DMA (`swiotlb`):** see [desktop.md](desktop.md#mouse-input-is-late).
+
+## Video decode of H.264 and HEVC
+
+- **State:** `patches/to-apply/0015` and `0016`, never run on the tablet.
+- **What they do:** VA-API gives the driver no parameter sets. The driver writes them again
+  from what the application parsed. Offered: H.264 Constrained Baseline, Main and High, and
+  HEVC Main, all 8-bit.
+- **Refused with an error:** interlaced and 10-bit video, H.264 with POC type 1, some rare HEVC
+  references.
+- **Checked without the tablet:** a mock of the V4L2 device with software decoding behind it. 32
+  of 34 generated streams give the same pixels; the other two are interlaced and 10-bit. HEVC
+  tiles were only checked in the headers.
+- **Main risk:** the firmware may hold frames back, although the headers ask for none. The
+  driver then drains it after 0.5 s, and the video fails with an error, not a hang.
+- **Check on the tablet:** `vainfo` shows five profiles. Then compare hardware and software:
+  `MT6897_VA_DEBUG=1 ffmpeg -hwaccel vaapi -hwaccel_output_format vaapi -i X -vf hwdownload,format=nv12 -f framemd5 -`.
+  "drained" before the end means that the firmware holds frames: try `MT6897_VA_REORDER=1` or `2`.
+- **Also check:** Firefox and mpv with an interlaced file. `ffmpeg` loses frames when the driver
+  refuses a picture in the middle of a video. Then test VP9 again.
+
+## Kernel options for memory, scheduling and Tailscale
+
+- **State:** `patches/to-apply/0012` and `0013`, not built on the Mac and not on the tablet.
+- **0012:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
+- **0013:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build and a
+  larger `Image`: compare its size with the 64 MB boot partition.
+- **Not changed:** `PREEMPT=y` and `HZ=250` are already right for this use.
+- **Order for zram:** this kernel, then the package `systemd-zram-generator`, then
+  `sudo speed/zram-setup.sh install`.
+- **Before the restart:** build the `fingerprint` and `spmlog` modules again for the new kernel.

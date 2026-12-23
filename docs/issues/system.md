@@ -22,5 +22,5 @@
 - **Cause:** the kernel has no `CONFIG_NETFILTER_XT_CONNMARK`.
 - **Workaround:** `tailscale set --netfilter-mode=off`. The tablet then cannot be
   an exit node or subnet router.
-- **Better fix:** add that option to
-  `source/kernel/tb375fc/config/tb375fc.config` in the next kernel build.
+- **Better fix:** `patches/to-apply/0012` adds that option. After a start with that kernel:
+  `sudo tailscale set --netfilter-mode=on`, then check `tailscale status` for a warning.

@@ -1,0 +1,378 @@
+From e490a6dead9e99ed402d8e3cccdccce2bbbc9bfc Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:18:55 +0000
+Subject: [PATCH 14/18] tb375fc: reload a stuck Wi-Fi driver before 75 s have
+ passed
+
+On some starts (3 of 22 upstream) Wi-Fi only gets "authentication with ...
+timed out" until the drivers are loaded again. wifi-boot-kick slept for
+75 s before it looked, so such a start had no network for about 86 s.
+
+Now it reads the kernel log each 5 s. After three authentication timeouts
+on wlan0 without an address it loads the drivers again at once. One or two
+can happen on a good start too, when one band of the access point does not
+answer. It waits while bluetooth-up runs, because that loads the driver
+that the reload takes away. The check at 75 s stays for all other causes.
+There is at most one reload in a start, as before.
+
+New: no reload when Wi-Fi is off or no Wi-Fi network is saved. If
+NetworkManager does not answer, the old rule applies.
+
+The unit still ends after 75 s, also after an early reload:
+buntos-slot-keep.service counts only a start that lasts that long as good.
+
+wifi/test.sh covers the new cases with fake tools. Not tested on the
+tablet; the limit of three is an estimate, not from a log of a bad start.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/README.md                  |  4 +-
+ .../system/buntos-wifi-boot-kick.service      | 10 +-
+ .../usr/libexec/buntos/wifi-boot-kick         | 99 +++++++++++++------
+ bsp/lenovo-tb375fc/wifi/test.sh               | 94 +++++++++++++++++-
+ docs/tb375fc/bringup-checklist.md             |  2 +-
+ 5 files changed, 168 insertions(+), 41 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
+index 0edcdfb..1a6e103 100644
+--- a/bsp/lenovo-tb375fc/README.md
++++ b/bsp/lenovo-tb375fc/README.md
+@@ -14,7 +14,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
+ | `initramfs/factory-test.sh` | 공장 초기화를 마련하는 `buntos-factory`(아래 "공장 초기화" 절)의 시험(2026-12-12). 루프 장치의 진짜 btrfs에서 root로, dash로 돈다. 진짜 `btrfs send` 흐름을 받고(해시·크기 틀림, 잘린 흐름, 서브볼륨 둘, 쓸 수 없는 이미지, 옛 판 갈기, 멈춘 receive의 찌꺼기), 꾸러미에 없는 펌웨어만 모으는지, `try`가 한 번만 켜 보게 적는지 본다. `buntos-recovery`가 빌드돼 있으면 끝에 그 맨 위에서 `recovery-action factory`까지 돌린다 |
+ | `mkosi.extra/` | 진짜 루트에 넣는 것: 개발용 USB 길(가젯 스크립트, 서비스 셋), 프리셋, apt 보호와 buntOS apt 저장소의 공개 키·원천·고정(아래 절), 파일 시스템 늘리기 설정, UFS를 데스크톱에서 가리는 udev 규칙(`usr/lib/udev/rules.d/90-buntos-tb375fc-hide-ufs.rules`), UFS 부트 LU(프리로더)를 떼어 내는 udev 규칙(`usr/lib/udev/rules.d/60-buntos-tb375fc-ufs-boot-lu.rules`), 부팅 때 드라이버를 올리는 서비스(`buntos-display`, `buntos-gpu`, `buntos-wifi`, `buntos-charge`) |
+ | `video/test.sh` | `video-up`을 가짜 sysfs·modprobe·systemctl과 가짜 시계로 시험한다. 덮개를 닫고 켠 깜빡임, 3초 경계, 올리는 도중 꺼짐, 바깥 화면만 켜짐, `--late`에서 화면이 켜진 뒤 올리는지, 모듈이 실패할 때를 본다. 기기와 루트 권한이 필요 없다 |
+-| `wifi/test.sh` | `wifi-boot-kick`을 가짜 busybox·modprobe·systemctl·sleep으로 시험한다. 주소가 있을 때 손대지 않는지, 없을 때 내리고 올리는 차례, Bluetooth 서비스의 상태(돌았음·실패·돌지 않음)마다 주소를 넣는 길, 실패를 실패로 끝내는지 본다. 기기와 루트 권한이 필요 없다 |
++| `wifi/test.sh` | `wifi-boot-kick`을 가짜 busybox·modprobe·systemctl·sleep·dmesg·nmcli로 시험한다. 주소가 있거나 Wi-Fi를 쓰지 않을 때 손대지 않는지, 인증 시간 초과가 쌓이면 일찍 올리는지, 없을 때 내리고 올리는 차례, Bluetooth 서비스의 상태(돌았음·실패·돌지 않음)마다 주소를 넣는 길, 실패를 실패로 끝내는지 본다. 기기와 루트 권한이 필요 없다 |
+ | `udev/test.sh` | UFS 가리기 규칙을 시험한다. 인자 없이 돌면 몇 초 만에 `udevadm verify`와 규칙 검사(UDISKS_* 말고는 정하지 않는지, 규칙이 기대는 장치 트리 노드·드라이버 이름이 소스에 있는지)를 본다. `--root`를 주면 QEMU virt에서 UFS(LU 둘, 4096바이트 쪽 GPT에 안드로이드를 흉내 낸 파티션과 buntOS 루트)와 USB 메모리를 함께 달아 initramfs로 루트에 넘어간 뒤, 진짜 udev가 UFS에만 값을 붙이는지, `/dev/disk/by-partlabel`·nvdata `ro,noload` 붙이기·슬롯 굽기가 그대로인지, 이미지에 udisks2가 있으면 gvfs가 UFS 볼륨을 내놓지 않는지까지 본다 |
+ | `mkosi.postinst.chroot` | systemd-repart와 gpt-auto 생성기를 가리고, 파일 시스템 늘리기를 켠다. 이 기기에서는 GPT를 고치면 안 된다 |
+ | `firmware/` | 기기에서 받은 원천(파티션 백업, vendor 파일)에서 펌웨어와 보정값을 고른다(`manifest.tsv`). 뽑은 파일은 저장소에 넣지 않는다 |
+@@ -34,7 +34,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
+ | `buntos-display.service` | PHY, mtk-mmsys, 패널, mediatek-drm을 올리고 DSI 커넥터를 기다린다. 화면 노드가 꺼진 커널이면 simple-framebuffer 그대로 둔다 | 로그인 화면 전 |
+ | `buntos-gpu.service` | panthor를 올리고 렌더 노드를 기다린다. 안 뜨면 CPU로 그린다 | 로그인 화면 전 |
+ | `buntos-wifi.service` | mt7921soc를 올린다. NetworkManager가 wlan0을 받는다 | 로그인 화면 뒤 |
+-| `buntos-wifi-boot-kick.service` | 부팅 75초 뒤에도 wlan0에 IPv4 주소가 없으면 `mt7921soc`와 `btmtkbeif`를 내렸다가 다시 올린다(`libexec/buntos/wifi-boot-kick`). Bluetooth는 `buntos-bluetooth.service`를 다시 시작해 주소까지 넣는다. 부팅 때 Wi-Fi가 인증 시간 초과로 붙지 못하는 일(2026-12-06~09 부팅 22번 가운데 3번)을 살린다. 끄지 않는다. 이것 때문에 `multi-user.target`은 75초 남짓에 닿는다(유닛의 주석 참고). 시험은 `wifi/test.sh` | 부팅 75초 뒤 |
++| `buntos-wifi-boot-kick.service` | wlan0의 인증 시간 초과가 세 번 쌓이면 바로, 아니면 부팅 75초 뒤에도 IPv4 주소가 없을 때 `mt7921soc`와 `btmtkbeif`를 한 번 내렸다가 다시 올린다(`libexec/buntos/wifi-boot-kick`). Wi-Fi를 꺼 두었거나 저장된 망이 없으면 하지 않는다. Bluetooth는 `buntos-bluetooth.service`를 다시 시작해 주소까지 넣는다. 부팅 때 Wi-Fi가 인증 시간 초과로 붙지 못하는 일(2026-12-06~09 부팅 22번 가운데 3번)을 살린다. 끄지 않는다. 이것 때문에 `multi-user.target`은 75초 남짓에 닿는다(유닛의 주석 참고). 시험은 `wifi/test.sh` | 부팅 뒤 75초 동안 |
+ | `buntos-bluetooth.service` | `btmtkbeif`를 올리고 `bluetooth-up`이 어댑터에 주소를 넣는다. 주소는 처음 켤 때 만들어 `/var/lib/buntos/bluetooth-address`에 둔다. 공장 주소를 쓰려면 이 파일을 바꾼다 | Wi-Fi 뒤 |
+ | `buntos-sound.service` | AFE, MT6368 코덱, 앰프, 카드를 올리고 `persist`의 앰프 보정값을 읽기 전용으로 읽어 넣는다. 못 읽으면 드라이버가 앰프를 -30 dB 아래로 묶는다 | 로그인 화면 뒤 |
+ | `buntos-charge.service` | 온도 감시(`charge-guard`: 배터리 40도, 커넥터 55도)를 먼저 걸고 충전 드라이버를 올린다. 끄려면 `systemctl stop`(이번 부팅), `systemctl disable`(다음 부팅부터) | 로그인 화면 뒤 |
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
+index dffdb76..dd69a83 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
+@@ -1,21 +1,21 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+-# 부팅 75초 뒤에도 wlan0에 IPv4 주소가 없으면 Wi-Fi 드라이버(mt7921soc)와 Bluetooth 드라이버(btmtkbeif)를 내렸다가
+-# 다시 올린다(wifi-boot-kick). 부팅 때 Wi-Fi가 "authentication … timed out"을 되풀이하며 붙지 못하는 일이 있다
++# 부팅 때 Wi-Fi 인증 시간 초과가 세 번 쌓이면 바로, 아니면 75초 뒤에도 wlan0에 IPv4 주소가 없을 때 Wi-Fi 드라이버
++# (mt7921soc)와 Bluetooth 드라이버(btmtkbeif)를 한 번 내렸다가 다시 올린다(wifi-boot-kick). 부팅 때 Wi-Fi가 "authentication … timed out"을 되풀이하며 붙지 못하는 일이 있다
+ # (2026-12-06~09에 부팅 22번 가운데 3번). 세 번 모두 다시 올린 뒤 86초쯤 붙었다. Wi-Fi로만 붙을 때 원격 접속이 이것에 기댄다.
+ # 2026-12-06 DP 시험 때 기기에 손으로 넣은 dp-test-wifi-kick.service를 2026-12-10에 이미지로 옮겼다. 하는 일과 때는 같다.
+-# Wi-Fi를 쓰지 않는 부팅(저장된 망이 없거나 꺼 둠)에서도 한 번 다시 올린다.
++# Wi-Fi를 쓰지 않는 부팅(저장된 망이 없거나 꺼 둠)에서는 다시 올리지 않는다.
+ #
+ # 끄지 말 것(disable·mask·삭제 금지, 2026-12-10 사용자 결정). Type=exec 등으로 바꾸지도 말 것.
+ # oneshot이라 multi-user.target이 이것을 75초 남짓 기다린다. 문제가 아니다: 이 유닛과 대상들에 시간 초과가 없고,
+ # 로그인 화면과 디코더는 이것을 기다리지 않는다. buntos-slot-keep.service가 그 뒤에 돌아 78초쯤을 버틴 부팅만
+-# 좋은 부팅으로 세는 것은 오히려 안전한 쪽이다. 근본 원인(부팅 때 Wi-Fi 인증 시간 초과)을 고치면 그때 다시 정한다.
++# 좋은 부팅으로 세는 것은 오히려 안전한 쪽이다. 그래서 일찍 다시 올렸어도 스크립트는 75초를 채운다. 근본 원인(부팅 때 Wi-Fi 인증 시간 초과)을 고치면 그때 다시 정한다.
+ #
+ # 바뀐 곳(2026-12-10): ExecStart의 셸 한 줄을 wifi-boot-kick으로 옮겼다. 손으로 넣었던 것은 btmtkbeif만 다시 올려
+ # Bluetooth 어댑터가 주소 없이 남았다. 이제 buntos-bluetooth.service를 다시 시작해 주소까지 넣는다
+ [Unit]
+-Description=Reload the Wi-Fi driver if Wi-Fi has no address 75 s after boot
++Description=Reload the Wi-Fi driver if Wi-Fi cannot connect after boot
+ After=network.target
+ 
+ [Service]
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
+index 1972110..93e94af 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
+@@ -2,15 +2,20 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+-# 부팅 75초 뒤에도 wlan0에 IPv4 주소가 없으면 Wi-Fi 드라이버(mt7921soc)와 Bluetooth 드라이버(btmtkbeif)를 내렸다가
+-# 다시 올린다. buntos-wifi-boot-kick.service가 부른다. 까닭과 끄지 않는다는 결정은 그 유닛의 주석에 있다.
++# 부팅 때 Wi-Fi가 붙지 못하면 Wi-Fi 드라이버(mt7921soc)와 Bluetooth 드라이버(btmtkbeif)를 한 번 내렸다가 다시 올린다.
++# buntos-wifi-boot-kick.service가 부른다. 까닭과 끄지 않는다는 결정은 그 유닛의 주석에 있다.
++# - 일찍: 5초마다 커널 기록을 본다. wlan0의 "authentication with … timed out"이 세 번 쌓였고 아직 주소가 없으면 바로 한다.
++#   한두 번은 멀쩡한 부팅에서도 날 수 있다(공유기의 2.4 GHz와 5 GHz 가운데 한쪽만 답하지 않을 때).
++# - 75초: 그때까지 다시 올리지 않았고 IPv4 주소가 없으면 한다.
++# Wi-Fi를 꺼 두었거나 저장된 망이 없으면 하지 않는다. NetworkManager가 답하지 않으면 쓰는 것으로 본다.
++# 일찍 다시 올렸어도 75초를 채우고 끝난다. buntos-slot-keep.service가 이 시간에 기댄다(유닛의 주석).
+ # 둘을 함께 내리는 것은 connsys를 내렸다 올려야 돌아오기 때문이다(bringup-checklist.md, rmmod btmtkbeif 표).
+ #
+ # 바뀐 곳(2026-12-10): 기기에 손으로 넣었던 dp-test-wifi-kick.service는 Bluetooth를 `modprobe btmtkbeif`로만 다시
+ # 올렸다. 이 칩은 주소를 시스템에서 받아야 해서, 그러면 어댑터가 주소 없이 설정 전(unconfigured)으로 남아 재부팅
+ # 전까지 Bluetooth를 쓸 수 없다. 주소는 bluetooth-up만 넣으므로 buntos-bluetooth.service를 다시 시작한다.
+ #
+-# 시험용으로 BUNTOS_WIFI_KICK_SYS·BUSYBOX·MODPROBE·SYSTEMCTL·SLEEP로 경로와 명령을 바꿀 수 있다(bsp/lenovo-tb375fc/wifi/test.sh).
++# 시험용으로 BUNTOS_WIFI_KICK_SYS·BUSYBOX·MODPROBE·SYSTEMCTL·SLEEP·DMESG·NMCLI로 경로와 명령을 바꿀 수 있다(bsp/lenovo-tb375fc/wifi/test.sh).
+ set -u
+ 
+ SYS=${BUNTOS_WIFI_KICK_SYS:-/sys}
+@@ -18,8 +23,12 @@ BUSYBOX=${BUNTOS_WIFI_KICK_BUSYBOX:-busybox}
+ MODPROBE=${BUNTOS_WIFI_KICK_MODPROBE:-modprobe}
+ SYSTEMCTL=${BUNTOS_WIFI_KICK_SYSTEMCTL:-systemctl}
+ SLEEP=${BUNTOS_WIFI_KICK_SLEEP:-sleep}
++DMESG=${BUNTOS_WIFI_KICK_DMESG:-dmesg}
++NMCLI=${BUNTOS_WIFI_KICK_NMCLI:-nmcli}
+ 
+ WAIT=75
++STEP=5
++AUTH_TIMEOUTS=3
+ BT_UNIT=buntos-bluetooth.service
+ 
+ # iproute2는 이미지에 없다. 기기에는 tailscale이 끌어와 있을 뿐이라 busybox의 ip를 쓴다.
+@@ -28,36 +37,66 @@ has_address() {
+ 	"$BUSYBOX" ip -4 addr show wlan0 2>/dev/null | grep -q '^ *inet '
+ }
+ 
+-"$SLEEP" "$WAIT"
+-has_address && exit 0
++wifi_wanted() {
++	local out
++	out=$(LC_ALL=C timeout 5 "$NMCLI" -t radio wifi 2>/dev/null) || return 0
++	[ "$out" = disabled ] && return 1
++	out=$(LC_ALL=C timeout 5 "$NMCLI" -t -f TYPE connection show 2>/dev/null) || return 0
++	grep -qx 802-11-wireless <<<"$out"
++}
+ 
+-echo "wifi-boot-kick: no IPv4 address on wlan0 $WAIT s after boot, reloading mt7921soc and btmtkbeif" >&2
+-status=0
+-bt_was_loaded=no
+-[ -d "$SYS/module/btmtkbeif" ] && bt_was_loaded=yes
+-
+-"$MODPROBE" -r btmtkbeif mt7921soc || echo "wifi-boot-kick: could not unload the drivers" >&2
+-"$SLEEP" 2
+-if ! "$MODPROBE" mt7921soc; then
+-	echo "wifi-boot-kick: could not load mt7921soc" >&2
+-	status=1
+-fi
++# bluetooth-up이 도는 동안에는 기다린다. 그 사이에 btmtkbeif를 내리면 둘이 엇갈린다
++auth_stuck() {
++	local n
++	n=$("$DMESG" 2>/dev/null | grep -c 'wlan0: authentication with .* timed out')
++	[ "$n" -ge "$AUTH_TIMEOUTS" ] && ! has_address &&
++		[ "$("$SYSTEMCTL" is-active "$BT_UNIT" 2>/dev/null)" != activating ] && wifi_wanted
++}
++
++reload() {
++	local bt_was_loaded=no bt_state
++	[ -d "$SYS/module/btmtkbeif" ] && bt_was_loaded=yes
+ 
+-# bluetooth-up이 이번 부팅에 돌았으면(끝났거나 실패했거나) 다시 돌려 드라이버를 올리고 주소를 넣는다.
+-# 돌지 않은 부팅(꺼 두었거나 막아 둠)에서는 드라이버가 올라와 있던 때만 그 상태로 되돌린다
+-bt_state=$("$SYSTEMCTL" is-active "$BT_UNIT" 2>/dev/null)
+-case $bt_state in
+-active | failed)
+-	if ! "$SYSTEMCTL" restart "$BT_UNIT"; then
+-		echo "wifi-boot-kick: could not restart $BT_UNIT" >&2
++	"$MODPROBE" -r btmtkbeif mt7921soc || echo "wifi-boot-kick: could not unload the drivers" >&2
++	"$SLEEP" 2
++	if ! "$MODPROBE" mt7921soc; then
++		echo "wifi-boot-kick: could not load mt7921soc" >&2
+ 		status=1
+ 	fi
+-	;;
+-*)
+-	if [ "$bt_was_loaded" = yes ] && ! "$MODPROBE" btmtkbeif; then
+-		echo "wifi-boot-kick: could not load btmtkbeif" >&2
+-		status=1
++
++	# bluetooth-up이 이번 부팅에 돌았으면(끝났거나 실패했거나) 다시 돌려 드라이버를 올리고 주소를 넣는다.
++	# 돌지 않은 부팅(꺼 두었거나 막아 둠)에서는 드라이버가 올라와 있던 때만 그 상태로 되돌린다
++	bt_state=$("$SYSTEMCTL" is-active "$BT_UNIT" 2>/dev/null)
++	case $bt_state in
++	active | failed)
++		if ! "$SYSTEMCTL" restart "$BT_UNIT"; then
++			echo "wifi-boot-kick: could not restart $BT_UNIT" >&2
++			status=1
++		fi
++		;;
++	*)
++		if [ "$bt_was_loaded" = yes ] && ! "$MODPROBE" btmtkbeif; then
++			echo "wifi-boot-kick: could not load btmtkbeif" >&2
++			status=1
++		fi
++		;;
++	esac
++}
++
++status=0
++reloaded=no
++waited=0
++while [ "$waited" -lt "$WAIT" ]; do
++	"$SLEEP" "$STEP"
++	waited=$((waited + STEP))
++	if [ "$reloaded" = no ] && auth_stuck; then
++		echo "wifi-boot-kick: wlan0 cannot authenticate $waited s after the start, reloading mt7921soc and btmtkbeif" >&2
++		reloaded=yes
++		reload
+ 	fi
+-	;;
+-esac
++done
++if [ "$reloaded" = no ] && ! has_address && wifi_wanted; then
++	echo "wifi-boot-kick: no IPv4 address on wlan0 $WAIT s after boot, reloading mt7921soc and btmtkbeif" >&2
++	reload
++fi
+ exit "$status"
+diff --git a/bsp/lenovo-tb375fc/wifi/test.sh b/bsp/lenovo-tb375fc/wifi/test.sh
+index 48d98eb..d13ffb2 100755
+--- a/bsp/lenovo-tb375fc/wifi/test.sh
++++ b/bsp/lenovo-tb375fc/wifi/test.sh
+@@ -2,12 +2,15 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+-# wifi-boot-kick(../mkosi.extra/usr/libexec/buntos/wifi-boot-kick)을 가짜 busybox·modprobe·systemctl·sleep과
++# wifi-boot-kick(../mkosi.extra/usr/libexec/buntos/wifi-boot-kick)을 가짜 busybox·modprobe·systemctl·sleep·dmesg·nmcli와
+ # 가짜 sysfs로 시험한다. 기기도 루트 권한도 필요 없다. 가짜 도구는 불린 차례대로 한 줄씩 calls에 적는다.
+ # 경우마다 정하는 것(FAKE 디렉터리의 파일):
+ # - ip: busybox ip가 낼 글. 파일이 없으면 wlan0이 없는 것으로 보고 실패한다
+ # - bt-state: systemctl is-active buntos-bluetooth.service가 낼 값(없으면 inactive)
+ # - fail: 실패할 호출을 한 줄에 하나씩("modprobe mt7921soc", "systemctl restart" 등 calls 줄의 앞부분)
++# - dmesg: 커널 기록. 파일이 없으면 비어 있다
++# - radio, types: nmcli가 낼 Wi-Fi 스위치(없으면 enabled)와 저장된 망의 종류(없으면 802-11-wireless). nm-dead가 있으면 실패한다
++# - at/<초>/: 그만큼 잔 뒤에 이 안의 파일을 FAKE로 옮긴다(부팅 도중에 바뀌는 것)
+ # - sys/module/btmtkbeif: 있으면 Bluetooth 드라이버가 올라와 있던 것이다
+ # shellcheck disable=SC2016,SC2034 # check의 조건은 작은따옴표 글을 eval로 풀고, expect·LOOK·calls·err는 그 안에서 읽는다
+ set -euo pipefail
+@@ -60,8 +63,25 @@ cat >"$w/bin/sleep" <<'EOF'
+ #!/bin/bash
+ . "$(dirname "$0")/lib.sh"
+ record sleep "$@"
++t=$(($(cat "$FAKE/now" 2>/dev/null || echo 0) + $1))
++echo "$t" >"$FAKE/now"
++[ ! -d "$FAKE/at/$t" ] || cp "$FAKE/at/$t"/* "$FAKE/"
+ EOF
+-chmod +x "$w/bin/busybox" "$w/bin/modprobe" "$w/bin/systemctl" "$w/bin/sleep"
++# 기록을 읽는 것은 5초마다라 calls에 적지 않는다
++cat >"$w/bin/dmesg" <<'EOF'
++#!/bin/bash
++[ ! -f "$FAKE/dmesg" ] || cat "$FAKE/dmesg"
++EOF
++cat >"$w/bin/nmcli" <<'EOF'
++#!/bin/bash
++[ ! -f "$FAKE/nm-dead" ] || exit 8
++case "$*" in
++"-t radio wifi") cat "$FAKE/radio" 2>/dev/null || echo enabled ;;
++"-t -f TYPE connection show") cat "$FAKE/types" 2>/dev/null || printf 'loopback\n802-11-wireless\n' ;;
++*) echo "fake nmcli: unexpected $*" >&2; exit 2 ;;
++esac
++EOF
++chmod +x "$w"/bin/{busybox,modprobe,systemctl,sleep,dmesg,nmcli}
+ 
+ # 한 경우를 새 디렉터리에서 돌린다. 앞서 setup이 FAKE 안에 파일을 둔다
+ FAKE=
+@@ -78,6 +98,8 @@ run() {
+ 		BUNTOS_WIFI_KICK_MODPROBE=$w/bin/modprobe \
+ 		BUNTOS_WIFI_KICK_SYSTEMCTL=$w/bin/systemctl \
+ 		BUNTOS_WIFI_KICK_SLEEP=$w/bin/sleep \
++		BUNTOS_WIFI_KICK_DMESG=$w/bin/dmesg \
++		BUNTOS_WIFI_KICK_NMCLI=$w/bin/nmcli \
+ 		"$tool" >"$FAKE/out" 2>"$FAKE/err" || rc=$?
+ 	calls=$(cat "$FAKE/calls")
+ 	err=$(cat "$FAKE/err")
+@@ -92,7 +114,9 @@ check() {
+ 	fi
+ }
+ 
+-LOOK=$'sleep 75\nbusybox ip -4 addr show wlan0'
++# 5초씩 75초를 잔다
++slept() { local i; for ((i = 0; i < $1; i += 5)); do echo sleep 5; done; }
++LOOK=$(slept 75)$'\nbusybox ip -4 addr show wlan0'
+ UNLOAD=$'modprobe -r btmtkbeif mt7921soc\nsleep 2\nmodprobe mt7921soc'
+ ADDR=$'3: wlan0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc mq qlen 1000\n    inet 192.168.0.83/24 brd 192.168.0.255 scope global dynamic wlan0\n       valid_lft 7180sec preferred_lft 7180sec'
+ NOADDR='3: wlan0: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc mq qlen 1000'
+@@ -194,5 +218,69 @@ echo active >"$FAKE/bt-state"
+ run
+ check "줄 머리가 아닌 inet: 주소로 보지 않음" 'grep -qx "modprobe mt7921soc" "$FAKE/calls"'
+ 
++BT_AGAIN=$'systemctl is-active buntos-bluetooth.service\nsystemctl restart buntos-bluetooth.service'
++auth_timeouts() {
++	local i
++	echo '[    9.1] wlan0: send auth to 02:00:00:00:00:01 (try 1/3)'
++	for ((i = 0; i < $1; i++)); do echo "[   1$i.2] wlan0: authentication with 02:00:00:00:00:01 timed out"; done
++}
++
++# 13. 인증 시간 초과가 세 번 쌓이면 75초를 기다리지 않고 다시 올리고, 그래도 75초를 채운다. 두 번 올리지 않는다
++new_case
++echo "$NOADDR" >"$FAKE/ip"
++echo active >"$FAKE/bt-state"
++mkdir -p "$FAKE/at/10" "$FAKE/at/15"
++auth_timeouts 2 >"$FAKE/at/10/dmesg"
++auth_timeouts 3 >"$FAKE/at/15/dmesg"
++run
++expect=$(slept 15)$'\nbusybox ip -4 addr show wlan0\nsystemctl is-active buntos-bluetooth.service\n'"$UNLOAD"$'\n'"$BT_AGAIN"$'\n'$(slept 60)
++check "인증 시간 초과: 15초에 한 번만 다시 올림" '[ "$rc" = 0 ] && [ "$calls" = "$expect" ]'
++check "인증 시간 초과: 까닭을 남김" '[[ $err == *"wlan0 cannot authenticate 15 s after the start"* ]]'
++
++# 14. 한두 번 시간 초과가 났어도 붙었으면 손대지 않는다. 세 번이어도 주소가 있으면 그렇다
++new_case
++echo "$ADDR" >"$FAKE/ip"
++auth_timeouts 2 >"$FAKE/dmesg"
++run
++check "두 번 시간 초과 뒤 붙음: 손대지 않음" '[ "$rc" = 0 ] && [ "$calls" = "$LOOK" ]'
++new_case
++echo "$ADDR" >"$FAKE/ip"
++auth_timeouts 5 >"$FAKE/dmesg"
++run
++check "여러 번 시간 초과 뒤 붙음: 손대지 않음" '[ "$rc" = 0 ] && ! grep -q modprobe "$FAKE/calls"'
++
++# 15. bluetooth-up이 도는 동안에는 기다렸다가, 끝난 뒤에 다시 올린다
++new_case
++echo "$NOADDR" >"$FAKE/ip"
++auth_timeouts 4 >"$FAKE/dmesg"
++echo activating >"$FAKE/bt-state"
++mkdir -p "$FAKE/at/20"
++echo active >"$FAKE/at/20/bt-state"
++run
++check "Bluetooth를 올리는 중: 끝난 뒤에 다시 올림" \
++	'[ "$rc" = 0 ] && [[ $err == *"20 s after the start"* ]] && [ "$(grep -c "modprobe -r" "$FAKE/calls")" = 1 ]'
++
++# 16. Wi-Fi를 꺼 두었거나 저장된 망이 없으면 시간 초과가 쌓였든 75초가 지났든 손대지 않는다
++for off in radio types; do
++	for n in 0 4; do
++		new_case
++		echo "$NOADDR" >"$FAKE/ip"
++		echo active >"$FAKE/bt-state"
++		auth_timeouts "$n" >"$FAKE/dmesg"
++		if [ "$off" = radio ]; then echo disabled >"$FAKE/radio"; else printf 'loopback\n802-3-ethernet\n' >"$FAKE/types"; fi
++		run
++		check "Wi-Fi를 쓰지 않음($off, 시간 초과 $n번): 손대지 않음" \
++			'[ "$rc" = 0 ] && [ -z "$err" ] && ! grep -q "modprobe\|restart" "$FAKE/calls" && [ "$(cat "$FAKE/now")" = 75 ]'
++	done
++done
++
++# 17. NetworkManager가 답하지 않으면 전처럼 75초에 다시 올린다
++new_case
++echo "$NOADDR" >"$FAKE/ip"
++echo active >"$FAKE/bt-state"
++: >"$FAKE/nm-dead"
++run
++check "NetworkManager가 답하지 않음: 75초에 다시 올림" '[ "$calls" = "$LOOK"$'"'\\n'"'"$UNLOAD"$'"'\\n'"'"$BT_AGAIN" ]'
++
+ echo "wifi-boot-kick: 통과 $pass, 실패 $fail"
+ [ "$fail" = 0 ]
+diff --git a/docs/tb375fc/bringup-checklist.md b/docs/tb375fc/bringup-checklist.md
+index 8205fd6..e6c8c1d 100644
+--- a/docs/tb375fc/bringup-checklist.md
++++ b/docs/tb375fc/bringup-checklist.md
+@@ -1151,7 +1151,7 @@ vid/pid: nofem 0/0, wlan7207h 2/4, wlan7207c 2/7, qm42195 3/1, qm45197 3/2, sky8
+ - **수신만 멈추면 패치 0254가 칩을 다시 시작한다(2026-11-28).** 로그에 `RX stalled: none in … ms, … acknowledged, … received by the MAC, data ring at …, DMA at …, CPU at …`가 남는다. 연결로 보이는데 인터넷이 안 되고 `iw dev wlan0 scan`이 BSS를 하나도 못 찾으면 이 멈춤이다. 다시 연결과 Wi-Fi 끄고 켜기로는 돌아오지 않으니 `chip_reset`이나 재부팅을 쓴다.
+ - **연결이 끊긴 채 시작한 수신 멈춤은 패치 0255가 칩을 다시 시작한다(2026-11-30).** 로그에 `RX stalled: none in … ms of scanning, … received by the MAC, data ring at … (DMA …, CPU …), event ring at … (DMA …, CPU …)`가 남는다. Wi-Fi가 다시 붙지 않고 스캔이 아무것도 못 듣는 시간이 15초 쌓이면 잡힌다. 정말 AP가 없는 곳에서도 한 번은 다시 시작하고, 그 뒤로는 프레임이 다시 들리고 10분이 지나야 다음이 있다. 손으로는 여전히 `chip_reset`이다. `iw dev wlan0 scan`의 BSS 수에는 30초 안에 본 캐시가 들어가니 스캔 사이를 30초 넘게 띄워 센다.
+ - **PMF(WPA3) 망에서는 IGTK도 펌웨어에 들어간다(2026-12-01, 패치 0256).** `iw dev wlan0 station dump`의 `MFP: yes`와 `wpa_cli -i wlan0 status`의 `mgmt_group_cipher=BIP`이면 그 길이다. 키를 넣었다는 줄은 남지 않는다(`dev_dbg`이고 동적 디버그가 꺼져 있다). 묶어 받는지는 PMF 있는 망과 없는 망에서 같은 곳으로 내려받아 견준다(기여자의 기기에서 31 → 약 360 Mbit/s). PMF 망에서 끊겼다 다시 붙을 때 `SA Query`나 `failed to set key`가 찍히면 적는다.
+-- **부팅 75초 뒤에도 주소가 없으면 `buntos-wifi-boot-kick.service`가 드라이버를 다시 올린다(2026-12-10 이미지에 넣음).** 부팅 직후 첫 연결이 `wlan0: authentication with … timed out`과 `disconnected during association, retrying connection`을 되풀이하며 붙지 못하는 일이 있다. 2026-12-06~09 기기 부팅 22번 가운데 3번(12-06 19:43, 12-08 21:28, 12-09 02:48)이 그랬고, 세 번 모두 `mt7921soc`·`btmtkbeif`를 다시 올리자 `firmware running` 뒤 86초쯤 붙었다. DP 연결과는 상관이 없었다(부팅 때 꽂힘 1번, 나중에 꽂음 2번). 다시 올리면 기록에 `wifi-boot-kick:` 줄이 남는다. 바뀐 곳(2026-12-10): Bluetooth는 `buntos-bluetooth.service`를 다시 시작해 주소까지 넣는다. 손으로 넣었던 `dp-test-wifi-kick.service`는 `modprobe btmtkbeif`만 해서, 다시 올린 뒤 어댑터가 주소 없이 설정 전(unconfigured)으로 남았다(9.2절의 "주소가 먼저다"). 시험은 `bsp/lenovo-tb375fc/wifi/test.sh`. 끄지 않는다: Wi-Fi로만 붙을 때 원격 접속이 이것에 기댄다. oneshot이라 `multi-user.target`이 75초 남짓에 닿지만 시간 초과는 없고, `buntos-slot-keep`이 78초쯤을 버틴 부팅만 좋은 부팅으로 센다. 근본 원인(부팅 때 인증 시간 초과)은 아직 보지 않았다.
++- **부팅 75초 뒤에도 주소가 없으면 `buntos-wifi-boot-kick.service`가 드라이버를 다시 올린다(2026-12-10 이미지에 넣음).** 부팅 직후 첫 연결이 `wlan0: authentication with … timed out`과 `disconnected during association, retrying connection`을 되풀이하며 붙지 못하는 일이 있다. 2026-12-06~09 기기 부팅 22번 가운데 3번(12-06 19:43, 12-08 21:28, 12-09 02:48)이 그랬고, 세 번 모두 `mt7921soc`·`btmtkbeif`를 다시 올리자 `firmware running` 뒤 86초쯤 붙었다. DP 연결과는 상관이 없었다(부팅 때 꽂힘 1번, 나중에 꽂음 2번). 다시 올리면 기록에 `wifi-boot-kick:` 줄이 남는다. 바뀐 곳(2026-12-10): Bluetooth는 `buntos-bluetooth.service`를 다시 시작해 주소까지 넣는다. 손으로 넣었던 `dp-test-wifi-kick.service`는 `modprobe btmtkbeif`만 해서, 다시 올린 뒤 어댑터가 주소 없이 설정 전(unconfigured)으로 남았다(9.2절의 "주소가 먼저다"). 시험은 `bsp/lenovo-tb375fc/wifi/test.sh`. 바뀐 곳(2026-12-23, 기기에서는 아직 보지 않았다): 인증 시간 초과가 세 번 쌓이면 75초를 기다리지 않고 올리고, Wi-Fi를 꺼 두었거나 저장된 망이 없으면 올리지 않는다. 유닛은 전처럼 75초를 채운다. 끄지 않는다: Wi-Fi로만 붙을 때 원격 접속이 이것에 기댄다. oneshot이라 `multi-user.target`이 75초 남짓에 닿지만 시간 초과는 없고, `buntos-slot-keep`이 78초쯤을 버틴 부팅만 좋은 부팅으로 센다. 근본 원인(부팅 때 인증 시간 초과)은 아직 보지 않았다.
+ - `Message … timeout`이 나면 cmd와 함께 적는다. 그 뒤 `mt792x_reset`이 WF 전원을 다시 돌리고 보정을 다시 한다. 한 번의 리셋은 10번까지 시도한다. 켜지기는 하는데 펌웨어가 답하지 않거나 잠시 돌다 멈추면 리셋이 다시 걸려 되풀이된다. 앞 재시작에서 10분이 지나지 않은 재시작이 **20번 이어지면** `no more WF restarts: 20, under 10 minutes apart`로 멈춘다. 10분 넘게 잘 돈 뒤의 재시작은 새로 센다. WF는 꺼진 채 남고, 명령은 곧바로 거절된다(`-EIO`).
+ - 멈추려면 `rmmod mt7921soc`. 지금 도는 시도만 기다리고 남은 시도는 건너뛴다. 시도는 보정과 시간 초과로 13초쯤까지이고, `REG_READ`(0xc0)에 답이 없는 시도는 1분이 넘는다(모델에서 71초). 다시 켜 보려면 `echo 1 > /sys/kernel/debug/ieee80211/phy*/mt76/chip_reset`이나 `modprobe`다. 멈춘 뒤의 `chip_reset`은 마지막 재시작에서 10분이 지나야 돈다. 그 전의 `chip_reset`은 거절되고, 이 시간을 늘리지 않는다.
+ - 다시 켜기가 실패하면 `WF restart failed`가 나오고, 그 뒤로 드라이버는 WF 쪽과 WFDMA를 건드리지 않는다(`… while the WF part is off`가 찍힌다). `rmmod`로 내려도 된다(링 레지스터는 그동안 메모리를 가리킨다). 다시 올려도 안 되면 재부팅으로 되돌린다.
+-- 
+2.43.0
+

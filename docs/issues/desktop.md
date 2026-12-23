@@ -66,8 +66,11 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Not proven:** that this ends the late reports. In a test with app starts and a moving
   pointer, the installed build had 0 reports in 5 runs, the new one 1 of 28 ms in 6.
 - **Not checked:** how the pointer looks. A screenshot does not show the hardware
-  cursor, so a person must look. A pointer image that an app draws itself still takes the
-  slow path.
+  cursor, so a person must look.
+- **Pointer image that an app draws itself:** it still takes the slow path in the installed
+  build. `patches/to-apply/0017` makes that image in its exact size too, once for each change.
+  Tested only without a hardware cursor. On the tablet: `speed/measure/pointer-cost.py` over
+  T3 Code, the look of the pointer, and clicks that land at its tip.
 - **After the install:** 0 late reports in the first 2 minutes of use. The old build had 13
   in 6 hours, so this proves nothing yet.
 - **`mediatek-disp-ovl: swiotlb buffer is full`:** read in the source, not measured
@@ -197,7 +200,8 @@ hardware bring-up and sleep are done:
 - **Display overlay and IOMMU:** closed as a speed lead. A wider DMA mask alone can show the
   wrong memory, and a device tree change alone cannot work. See the
   [research](../research/mt6897-disp-ovl-iommu.md).
-- **T3 Code latency (slower than MacBook and Intel L380 Yoga):**
+- **T3 Code latency (slower than MacBook and Intel L380 Yoga):** start with
+  `speed/measure/t3-diagnose.py`, which runs the tests below in one go.
   1. *big.LITTLE placement:* without `uclamp`, EAS wakes idle Electron V8 bursts
      on the in-order Cortex-A510 cores (`policy0`), and `input-boost` only raises
      clocks rather than migrating threads to Cortex-A715 (`policy4`/`policy7`).
@@ -209,17 +213,18 @@ hardware bring-up and sleep are done:
      `chrome://gpu`, split `bunt-comp` vs `t3code` CPU in `t3-frames.py`, and
      test `--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist`.
   3. *Pixel rate:* `2944×1840 @ 120 Hz` is 5.2× the pixel throughput of 1080p60.
-- **Kernel config & scheduler:** enable `CONFIG_UCLAMP_TASK` /
-  `CONFIG_UCLAMP_TASK_GROUP`, test `CONFIG_SCHED_CLASS_EXT` (`scx_lavd`), check
-  `PREEMPT` / `PREEMPT_LAZY` and `HZ=1000`, and check DRAM/EMI `devfreq`
+- **Kernel config & scheduler:** uclamp, `scx_lavd` and zram need the new
+  [kernel options](kernel.md#kernel-options-for-memory-scheduling-and-tailscale). Still
+  open: `HZ=1000`, and DRAM/EMI `devfreq`
   (`mtk-dvfsrc`) as a candidate for the unexplained ~65 ms stall at drag start.
 - **Compositor, scaling & blur:**
-  - Measure `bunt-comp` background blur cost at 120 Hz (option to toggle,
-    downsample, or cache static blurred regions).
+  - *Blur:* it was already kept while nothing below the glass changed. But a text caret
+    under a panel blurred the whole panel again. `patches/to-apply/0018` blurs only the
+    changed part (caret under a 820×1500 panel: 60.5 → 0.28 million pixels in 30 frames, in
+    software GL). Scrolling under glass costs the same as before. Not on the tablet yet:
+    run `BUNT_TEST_GPU=1 cargo test -p bunt-comp blur::` there, then `gpu-users.py`.
   - Test integer `2.0×` scaling (+ font scale) vs `2.25×` fractional scaling to
     avoid 3× oversampling and help direct scanout.
-  - Cache/scale app-drawn custom cursors (`CursorImageStatus::Surface`) onto the
-    hardware cursor plane.
   - Option to test alternative Wayland compositors (`niri`, `sway`/`labwc`,
     `hyprland`) on the existing rootfs via `second-console.sh` on VT3 without
     changing distros.

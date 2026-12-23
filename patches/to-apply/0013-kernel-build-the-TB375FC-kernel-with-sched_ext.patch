@@ -1,0 +1,39 @@
+From 7efaf01663df0a42b2fe94821a2f719299c6a956 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 05:16:06 +0000
+Subject: [PATCH 13/18] kernel: build the TB375FC kernel with sched_ext
+
+SCHED_CLASS_EXT lets a scheduler run as a BPF program (for example
+scx_lavd), so another scheduler can be tried without a new kernel. While no
+such program runs, the normal scheduler does all the work.
+
+It depends on DEBUG_INFO_BTF, and that needs full debug information, but
+arm64 defconfig sets DEBUG_INFO_REDUCED. So the fragment turns the reduced
+form off. The build needs pahole and more time and disk space.
+
+This is a commit of its own, so that it can be left out if the larger
+build is a problem. No kernel with it has run on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/config/tb375fc.config | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index adba41a..0bfaccb 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -242,3 +242,9 @@ CONFIG_UCLAMP_TASK_GROUP=y
+ # Compressed swap in RAM. arm64 defconfig does not have it. A backend must be named, or zram has only lzo
+ CONFIG_ZRAM=m
+ CONFIG_ZRAM_BACKEND_ZSTD=y
++
++# Schedulers written in BPF (sched_ext, for example scx_lavd). It needs BTF, and BTF needs full debug information:
++# defconfig asks for the reduced form. pahole (package dwarves) must be on the build machine
++# CONFIG_DEBUG_INFO_REDUCED is not set
++CONFIG_DEBUG_INFO_BTF=y
++CONFIG_SCHED_CLASS_EXT=y
+-- 
+2.43.0
+
