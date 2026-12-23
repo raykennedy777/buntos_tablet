@@ -3,10 +3,13 @@
 - Sound: headset. The four speakers and the microphone work (2026-12-23): the microphone heard
   700 Hz and 2100 Hz from each speaker alone, 26 to 44 dB above the noise before the tone. The lower
   right one was the weakest there, 7 to 18 dB below the others; nobody has judged that by ear
-- Bluetooth keyboard and mouse. Headphones pair and play sound (the user, 2026-12-23)
+- Bluetooth keyboard and mouse. Headphones pair and play sound (the user, 2026-12-23), with the codec SBC. The user had to select them as the
+  output by hand the first time. WirePlumber now stores that choice; not checked at a second connection
 - Pen in the desktop, and its buttons. The kernel reports it (2026-12-23, screen at 120 Hz): 1537
   reports with position, hover, 15 tip contacts, pressure 0 to 4095, and tilt from -43 to 47 degrees.
-  No button press was in the record; it is not known if one was pressed
+  The user pressed its button near the screen: the touch driver reported nothing. The pen also shows up
+  over Bluetooth as `Lenovo Tab Pen Plus`, not paired, so the button possibly reports there. Next: pair
+  it and look for a new input device
 - Cameras and face unlock
 - Any real sleep and resume, also with the fingerprint services active
 - Unlock of the lock screen with a finger
