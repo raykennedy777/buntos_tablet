@@ -80,6 +80,8 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Checked without the tablet:** every tested failure ends with the login of today.
   With the PAM file and each module missing in turn, a wrong password never got in
   without a finger match. A real `gnome-keyring-daemon` opened with a simulated finger.
+- **On the tablet (2026-12-23 19:33):** the build and its 29 tests pass. The first half of check 1 passed: a new
+  key in the secure world opened a random test value after a second touch. The restart is the next step.
 - **Next, with the owner's consent for each step:** the two checks with disposable
   data (key lives over a restart; a new finger kills the key). If the second one
   fails, do not install: the Gatekeeper password is on the disk, so a thief could

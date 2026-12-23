@@ -134,11 +134,12 @@ Only programs built with `FPKEY_TEST` can use the mock. They have other paths, a
 
 They need the owner, two touches each time, one restart and one new finger. Ask for each of
 these. No password is involved. Do this **before** `install.sh`: `attended.sh` refuses to run
-over an installed KeyMint. Build and prepare first:
+over an installed KeyMint. Build and prepare first. The build needs `libcrypt-dev` in the chroot.
+`HOME` must be your own home folder, because the chroot has another one:
 
 ```bash
-scripts/build-chroot.sh "make -C $PWD/fingerprint/keyring CC=gcc-14 all login check"
-scripts/build-chroot.sh "$PWD/fingerprint/keyring/prepare.sh"
+scripts/build-chroot.sh "export HOME=$HOME; make -C $PWD/fingerprint/keyring CC=gcc-14 all login check"
+scripts/build-chroot.sh "export HOME=$HOME; $PWD/fingerprint/keyring/prepare.sh"
 ```
 
 Paste this helper in the terminal. It stops the reader for one test and starts it again:
@@ -230,8 +231,8 @@ OpenSSL keys and simulated replies. The C tests exercise both forms of the
 HAL callback and the KeyMint authorisation checks.
 
 ```bash
-scripts/build-chroot.sh "make -C $PWD/fingerprint/keyring CC=gcc-14 all check"
-scripts/build-chroot.sh "$PWD/fingerprint/keyring/prepare.sh"
+scripts/build-chroot.sh "export HOME=$HOME; make -C $PWD/fingerprint/keyring CC=gcc-14 all check"
+scripts/build-chroot.sh "export HOME=$HOME; $PWD/fingerprint/keyring/prepare.sh"
 ```
 
 Preparation reads the local vendor tree and recovery image. It refuses to

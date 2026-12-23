@@ -270,7 +270,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   virtual mouse: 125 pointer moves cause no wake-up, a wheel step gives 1.8, 2.2 and 2.2 GHz and 800 MHz, and all is back
   2 s later. The table was measured before the fix.
 - **Open lead:** under a finger the GPU clock ends after 1.5 s. The user sees no fault there.
-- **Next:** the user checks the wheel.
+- **Checked by the user (2026-12-23):** the wheel scrolls smoothly.
 
 ## Next speed leads (not yet tested)
 
