@@ -236,6 +236,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 - **State:** built on 2026-12-23, not installed: `patches/to-apply/0001-comp-switch-apps-with-Alt-Tab-too.patch`, program in
   `~/buntos-build/alt-tab/ready/`. All 375 compositor tests pass. Nobody has pressed the keys yet.
+  The user finds `⌘⇥` sufficient (2026-12-23), so an install is not urgent.
 - **Cause:** BuntOS switches apps with `⌘⇥` (`⇧⌘⇥` goes back). There is no `Alt+Tab`. A new key in System Settings is
   not sufficient, because the switch ends at the first key release without ⌘.
 - **Fix:** `Alt+Tab` and `Shift+Alt+Tab` do the same as `⌘⇥` and `⇧⌘⇥`. The switch stays open until the key
@@ -245,12 +246,21 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The speakers are not loud enough
 
-- **State:** cause found on 2026-12-23, nothing changed yet.
+- **State:** listening test on 2026-12-23, not permanent yet.
 - **Seen:** the user finds the highest volume a third to a half of what it should be.
 - **Cause:** `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` sets each of the four amplifiers to `144`, which is
   -18 dB. Upstream chose it by ear. The volume slider works below that limit.
-- **Next:** try `96` (-12 dB, 2 times the amplitude), then `72` (-9 dB, 2.8 times), with the user listening, from a low
-  slider. The protection of the speakers stays on.
+- **Test (user, by ear, slider at 100%):** `96` clean, `72` (-9 dB) clean but too quiet, `48` (-6 dB) clean but could be
+  louder. `0` (0 dB, the level of Lenovo's tuning file, the maximum) is set and not heard yet. The protection of the speakers stays on.
+- **Next:** write the chosen value into `HiFi.conf` on the tablet and into a patch. If `0` is too quiet, test a compressor in PipeWire.
+
+## The app switcher shows late
+
+- **State:** part of the cause found on 2026-12-23, not measured, nothing changed.
+- **Seen:** the user finds that the window of `⌘⇥` sometimes appears slowly. A compositor build ran at about that time.
+- **Cause:** `shell/src/switcher.rs` waits 120 ms on purpose (`SHOW_DELAY`), so that a short press switches without a
+  window. It loads the icons before that wait and makes a new window after it, so both add to the wait.
+- **Next:** measure the time from the key to the first frame. Then try a shorter wait (50 ms) and keep the icons in memory.
 
 ## Apps scroll at half the frame rate on a full desktop
 
