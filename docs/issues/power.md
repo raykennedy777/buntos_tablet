@@ -230,7 +230,8 @@ commands. The rules below stay the same.
        of `ovl1`. `insmod idmap.ko` (look only): 9 address ranges in use, none of them in the picture memory.
      - **It works, 2026-12-23 23:09.** With `idmap.ko check=0` loaded, `ovl1` went off for 30 s and on again (voter `79`, `39`, `79`): **0 faults on
        both IOMMUs**, against about 100,000 interrupts each second without the map. So the right half does go through the IOMMU after a
-       power cycle. The same map must be in place for `ovl0`, `dis1` and `dis0`, not tested yet.
+       power cycle. The user: both halves good.
+     - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. `dis1` and `dis0` are not tested yet.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
        behind them: the root permission gets lost.
      - **For a kernel:** map only what the display shows, or attach the overlays as Android does. The map of the whole picture memory lets the
