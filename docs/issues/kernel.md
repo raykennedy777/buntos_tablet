@@ -88,6 +88,8 @@
 - **What the VCC theory rests on:** one good restart with `ufshold`. That can be chance. If it is not, the difference
   is that `ufshold` holds VCC all the time. Without it, Linux switches VCC off and on each time the storage is idle, several times in
   10 s, and 0282 acts only in the shutdown.
+- **Lead (user, 21:41):** in the hang the screen was black, but its light was on. So the backlight kept its power and its enable
+  signal. Either the reset did not happen, or the first boot stage stopped before it touched them. Not known for the earlier hangs.
 - **Lead:** kernel `-4` restarted two times without the hang from the recovery menu, where most drivers are not loaded.
 - **Next:** with the user's yes, load `~/buntos-build/modules-5/ufshold.ko` and do a normal restart, two times. If both are good,
   test with VCC held but the module loaded just before the restart. If one hangs, VCC is not the cause: look at the other drivers.
