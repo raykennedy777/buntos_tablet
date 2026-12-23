@@ -1,0 +1,140 @@
+# Tablet jobs (needs real hardware)
+
+Ordered checklist of hardware tests, measurements, builds, and verifications to
+run once back with the tablet (and Mac build VM). Update `docs/tablet-state.md`
+and the matching `docs/issues/*.md` file after each change.
+
+---
+
+## 1. Sync upstream (`v1.0.4`) & apply local patches (Mac VM + Tablet)
+
+- [ ] Pull `buntos_tablet`, then rebase `source/` branch `tablet` onto upstream
+  `origin/main` (`aa0831c`+):
+  - Keep upstream PR #65's `0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch`.
+  - Renumber local kernel patches (`0001` cgroup fix, `0003` HW voter, `0008`
+    power-domain switch) to `0278`, `0279`, `0280` in `kernel/tb375fc/patches/series`.
+- [ ] Apply ready patches from `patches/to-apply/` (`0001`–`0010`, plus any
+  finished jobs from `docs/remote-jobs.md`), re-export `patches/`, and refresh
+  `~/compsrc` in the Lima VM.
+- [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
+  sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
+  `CONNMARK`):
+  - Before rebooting, rebuild out-of-tree `fingerprint` and `spmlog` modules
+    for the new `-<n>` kernel version (`docs/issues/power.md`).
+- [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
+  `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
+  land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
+  and `bunt-lock`. Update `/var/lib/bunt-comp-patch/stock` for `compositor-guard`.
+- [ ] Copy upstream `buntos-power-profile` (`power-profile` + service) and
+  `systemd-timesyncd` `10-buntos.conf` drop-in onto the tablet and enable them.
+
+---
+
+## 2. Deep sleep — Step 6 hardware test plan (`docs/issues/power.md`)
+
+Conditions: USB cable and dock unplugged, no agent working, open work saved.
+Stop and restart at the first `off failed` in `dmesg`.
+
+- [ ] **Step 6.1:** Normal sleep with no switches set; compare against 162 mA
+  baseline and verify `[last]` in the newest `state-*` file.
+- [ ] **Step 6.2:** Turn off `adsp-top-dormant` then `adsp-ao` (never reverse
+  order). Confirm `ADSP_TOP` clears in `spmlog` and sound still plays.
+- [ ] **Step 6.3:** Awake, `keep_power=0`: release `ovl1-shutdown`, screen off
+  20 s, screen on, watch both halves for 2 min; repeat one by one for
+  `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`.
+- [ ] **Step 6.4:** Test the same display domains across a real sleep.
+- [ ] **Step 6.5:** Test `mm-infra` last, only across sleep.
+- [ ] **Step 6.6:** Combine all of the above with `clkoff`, `stocksleep`
+  stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
+- [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter
+  fix `0277` (renumbered `0279`) is proven.
+
+---
+
+## 3. Reboot hang diagnosis (`docs/issues/kernel.md`)
+
+- [ ] Run `systemctl reboot` **completely unplugged** (no dock, no charger) and
+  wait 25–30 s (past the ~8 s Preloader black screen) to confirm whether it
+  still hangs or recovers.
+- [ ] Repeat with the **USB-C dock connected**.
+- [ ] Immediately after any forced two-press recovery, inspect:
+  - `cat /proc/cmdline` → record `buntos.lk_bootmode=` and `buntos.lk_bootreason=`
+  - `ls -la /var/lib/buntos/kedump/` → check for a dump matching the stuck reboot
+- [ ] Compare `systemctl poweroff` + normal ~2 s power-key press vs.
+  `systemctl reboot`.
+- [ ] If it still hangs unplugged, test one reboot with `tb375fc-teei` disabled
+  for that boot to rule out secure-world SMC interaction with `PSCI_SYSTEM_RESET`.
+
+---
+
+## 4. Desktop speed, T3 Code, and Fuzzel checks (`docs/issues/desktop.md`)
+
+- [ ] **Install & test Fuzzel Spotlight (`spotlight/`):**
+  - `sudo apt-get -s install fuzzel` → `sudo apt-get install fuzzel`
+  - `sudo spotlight/install.sh install`
+  - Verify `⌘+Space` toggles Fuzzel (Light and Dark theme switching) while the
+    Dock button opens the fast `0010` touch app drawer; time both.
+- [ ] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`):
+  - A/B test `t3-settings.py` normal vs. `taskset -apc 4-7` on `t3code` +
+    `bunt-comp` (tests the A510 little-core trap).
+  - Dump `chrome://gpu` in both **T3 Code** and **Helium** (and test Helium
+    with `--enable-features=AcceleratedVideoDecodeLinuxGL --ignore-gpu-blocklist`
+    to check whether `helium-bin` compiled ARM64 VA-API in).
+  - Test T3 Code with `--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist`
+    and split `bunt-comp` vs. `t3code` CPU in `t3-frames.py`.
+  - Record `/sys/bus/platform/devices/*ovl*/{dma_mask,iommu_group}`, `swiotlb`
+    count, and root `btrfs` mount options.
+- [ ] **Display scaling & cursor checks:**
+  - Visually inspect the `0004` hardware cursor at `2.25×` scale and check
+    `journalctl -b | grep 'lagging behind'` after a full day of use.
+  - Test `2.0×` integer scaling (+ font scale) vs. `2.25×` fractional scaling.
+- [ ] **Profile the ~65 ms drag-start stall** (`trace-cmd` / check DRAM `devfreq`
+  under `/sys/class/devfreq/`).
+
+---
+
+## 5. Hardware-verify completed cloud jobs (from `docs/remote-jobs.md`)
+
+- [ ] **Job 1 (`sound.rs`):** Measure `bunt-shell` idle CPU/wake-ups over 30 s
+  and confirm volume keys, menu-bar slider, and Bluetooth sink switches update.
+- [ ] **Job 2 (Window snapping):** Test Left/Right/Maximize/Restore on the
+  built-in panel and 4K@60Hz dock monitor.
+- [ ] **Jobs 3 & 8 (`uclamp` / `scx_lavd` / `zram` / `CONNMARK`):**
+  - Confirm Tailscale works with netfilter enabled (no `--netfilter-mode=off`).
+  - Test `zram` (`zstd`) under multi-app load; test `uclamp` / `scx_lavd` on
+    T3 Code and app opens.
+- [ ] **Jobs 4, 12, 13 (custom cursors, blur cache, active pen):**
+  - Measure custom cursor CPU/GPU cost (`pointer-cost.py`) and blur GPU cost
+    (`gpu-users.py`).
+  - Test Lenovo Tab Pen Plus hover, pressure, tilt, and 144→120 Hz behavior.
+- [ ] **Job 5 (`input-boost` clamp):** Verify zero `pwrite` errors in
+  `power-saver` and `balanced` modes with `buntos-power-profile.service` active.
+- [ ] **Jobs 6 & 16 (`vaapi` H.264/HEVC/AV1):** Verify with `vainfo`,
+  `ffmpeg -hwaccel vaapi`, and Firefox playback (avoid testing video decode
+  with built-in screen off / clamshell until upstream SSPM quirk is fixed).
+- [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
+  `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
+- [ ] **Jobs 9, 10, 11, 15, 17:** Test shorter Wi-Fi boot kick (Wi-Fi on/off),
+  resident Files idle cost, ARMv9 build A/B timings, pre-boot dock probe, and
+  `btrfs` / `vmtouch` tuning.
+
+---
+
+## 6. Fingerprint keyring hardware checks (`docs/issues/fingerprint.md`)
+
+- [ ] With disposable data, verify KeyMint fingerprint-bound key persistence
+  across reboots and invalidation after enrolling/removing a finger.
+- [ ] Once confirmed, install and test Job 14's PAM/greeter keyring unlock flow
+  so T3 Code no longer prompts for the keyring password after fingerprint login.
+- [ ] Check why 5 rapid non-matches occurred once at the login screen.
+
+---
+
+## 7. Untested hardware & hardening (`docs/issues/untested.md`)
+
+- [ ] Test 4 speakers, built-in microphone, and headset audio.
+- [ ] Test Bluetooth pairing (headphones/keyboard/mouse).
+- [ ] Test front camera and face unlock.
+- [ ] Test active pen hardware events (`evtest` + desktop after Job 13).
+- [ ] Once kernel/sleep/boot are settled: run `buntos-bootconf init` and switch
+  from the `dev` boot image (passwordless USB root shell) to `boot-release.img`.

@@ -17,3 +17,4 @@ BuntOS on a Lenovo Xiaoxin Pad Pro 12.7 (TB375FC): fixes, scripts and notes.
 | `docs/research/` | Long analyses that an issue refers to. |
 | `docs/issues/` | Problems by category, with cause and state. |
 | `docs/remote-jobs.md` | Self-contained optimization and driver jobs that can be implemented in the cloud without tablet access. |
+| `docs/tablet-jobs.md` | Hardware tests, builds, and verifications to run when back with the tablet. |

@@ -240,3 +240,167 @@ and verified offline in the cloud without access to the tablet.
   (no kick), (b) auth timeout (early kick), (c) Wi-Fi disabled / no saved
   network (no kick), plus `git apply --check`.
 - **Tablet check later:** Test cold boot with Wi-Fi on and with Wi-Fi off.
+
+---
+
+## Batch 2 (additional cloud-doable jobs)
+
+Jobs 1–9 above are untouched for agents already working on them.
+
+## Job 10 — Keep GNOME Files (Nautilus) resident (`speed/`)
+
+- **Why:** `docs/issues/desktop.md` measured Files opening in ~200 ms while
+  already running vs. ~411–894 ms on cold start, because Nautilus exits after
+  ~40 s idle.
+- **Target:** New user unit / helper script under `speed/` (plus `install-user.sh`
+  integration with `undo`).
+- **What to do:**
+  - Investigate whether `nautilus --gapplication-service` (or a tiny GLib/D-Bus
+    hold or systemd user service) keeps Nautilus resident with zero idle CPU
+    and zero wake-ups while still stopping `gvfs-afc-volume-monitor.service`
+    (which wakes once per second).
+  - Keep it cleanly toggleable via `speed/install-user.sh` (`install` / `undo`)
+    and make sure it supersedes or cleanly cooperates with `speed/files-ready.*`.
+- **Offline verification:** `sh -n`, `systemd-analyze verify` (if available), and
+  unit/script dry-run tests.
+- **Tablet check later:** Measure warm/idle RAM, idle wake-ups over 20 s, and
+  time-to-first-window after >60 s idle.
+
+## Job 11 — Safe ARMv9 targeted build flags (`buntos-mesa`, `bunt-comp`, kernel)
+
+- **Why:** Debian `forky` builds all packages for generic `armv8-a` (2013
+  baseline), leaving ARMv9 features of the MT6897's Cortex-A715 + Cortex-A510
+  cores unused on the hot rendering/compositing path (`docs/issues/desktop.md`).
+- **Target:** Upstream `bsp/lenovo-tb375fc/mesa/build.sh`, `comp/` Cargo
+  release profile (or build wrapper), and optional kernel Clang ThinLTO/arch
+  flags → `patches/to-apply/` (or build scripts in this repo).
+- **What to do:**
+  - Use **`-march=armv9-a -mtune=cortex-a715`** (and Rust
+    `-C target-feature=+v9a` / ThinLTO) rather than A715-only CPU targets, so
+    threads scheduled onto Cortex-A510 little cores never hit `SIGILL`.
+  - Check exact compiler versions in the Lima build VM / Debian `forky` for
+    flag compatibility (`gcc`/`clang`/`rustc`), and keep flags easily
+    toggleable via an env var for clean A/B benchmarking.
+- **Offline verification:** Verify flags compile a small ARM64 test binary /
+  check against GCC/Clang/Rust target feature tables, plus `git apply --check`.
+- **Tablet check later:** A/B benchmark Text Editor / Files / T3 Code startup
+  and frame times before and after on real hardware.
+
+## Job 12 — Cache or downsample background blur in `bunt-comp`
+
+- **Why:** `bunt-comp` runs real-time GPU blur behind translucent shell surfaces
+  (`comp/src/blur.rs`, `comp/src/udev.rs`) at 2944×1840 @ 120 Hz. Re-blurring
+  on every frame even when nothing behind the glass changed wastes GPU cycles
+  and memory bandwidth.
+- **Target:** Upstream `comp/src/blur.rs` and `comp/src/udev.rs` →
+  `patches/to-apply/` (check overlap with Job 4 on `comp/src/udev.rs`).
+- **What to do:**
+  - Inspect `comp/src/blur.rs` and `comp/src/udev.rs` to see when blur passes
+    run and what downsample scale/passes are used.
+  - Skip recomputing the blurred backdrop texture when the damage below a
+    blurred region is empty, and/or evaluate a lighter downsample factor while
+    preserving visual quality.
+- **Offline verification:** Unit tests for damage-intersection / cache
+  invalidation (`cargo test -p bunt-comp`) and `git apply --check`.
+- **Tablet check later:** Measure GPU Mcycles/s with `speed/measure/gpu-users.py`
+  with the Dock, Control Center, and app drawer open at 120 Hz.
+
+## Job 13 — Active pen (`wp_tablet_v2`) support in `bunt-comp`
+
+- **Why:** Upstream's kernel already reads the Lenovo Tab Pen Plus (position,
+  pressure, tilt, hover at 120 Hz), but `bunt-comp` does not expose
+  `zwp_tablet_manager_v2` to apps yet (`docs/issues/kernel.md`).
+- **Target:** Upstream `comp/src/` (Smithay tablet input + `state.rs` +
+  `input.rs` + `udev.rs`) → `patches/to-apply/` (check overlap with Jobs 2/4/12).
+- **What to do:**
+  - Read upstream `docs/tb375fc/pen-investigation.md` first.
+  - Wire Smithay's `TabletManagerState` (`zwp_tablet_manager_v2`) into
+    `BuntState` and forward libinput `TabletTool*` events (proximity, axis,
+    pressure, tilt, tip, button) to focused Wayland surfaces.
+  - Add a clean hook (or note) for dropping the panel from 144 Hz to 120 Hz on
+    pen proximity if the user selects 144 Hz (hardware limit: pen stops
+    reporting at 144 Hz).
+- **Offline verification:** `cargo test -p bunt-comp` with unit tests for
+  coordinate mapping/scaling at `2.25×` and `git apply --check`.
+- **Tablet check later:** Test pen hover, pressure, tilt, and drawing in a
+  Wayland drawing/note app on the tablet.
+
+## Job 14 — Fingerprint keyring auto-unlock PAM/greeter helper (`fingerprint/keyring/`)
+
+- **Why:** The Goodix + KeyMint hardware probe already passed
+  (`docs/issues/fingerprint.md`), decrypting test bytes gated by a fresh finger
+  match and rejecting replays with `-26`. The login/keyring glue still needs to
+  be written.
+- **Target:** `fingerprint/keyring/` and `fingerprint/host/` (in this repo).
+- **What to do:**
+  - Design and implement the clean sealing/unsealing helper and PAM/greeter
+    integration (following the constraints in `docs/issues/fingerprint.md` and
+    `fingerprint/keyring/README.md`: never commit keys/templates, keep password
+    fallback intact, handle missing/invalidated KeyMint blob cleanly).
+  - Write thorough automated tests against the simulated sensor / mock KeyMint
+    covering: enrol + seal, fresh match + unseal, replay rejection (`-26`),
+    and clean fallback to password prompt when enrolment changes.
+- **Offline verification:** Build cleanly with `gcc -Wall -Wextra` and pass all
+  simulated tests.
+- **Tablet check later:** Verify KeyMint key persistence across reboots and
+  enrolment invalidation with disposable data (owner consent required), before
+  wiring to the real login password.
+
+## Job 15 — Research pre-boot USB-C dock detection (`tcpci_mt6375`)
+
+- **Why:** A USB-C dock plugged in before boot is not detected until unplugged
+  and replugged (`docs/issues/kernel.md`).
+- **Target:** New research doc `docs/research/mt6375-preboot-dock.md` (and
+  optional draft patch if clean and low-risk) in this repo.
+- **What to do:**
+  - Inspect upstream patches `0096`, `0151`, `0170`, `0171`, `0258`, `0259`,
+    `0263`, `0266` and Linux 7.2 `drivers/usb/typec/tcpm/tcpci.c` +
+    `tcpci_mt6375.c`.
+  - Identify why an already-attached dock at LK→Linux handoff fails to trigger
+    CC/VBUS/PD role & DP Alt Mode bring-up on probe.
+  - Propose a minimal, safe probe-time re-evaluation fix and test matrix that
+    will not regress PPS direct charging (`0176`/`0177`) or suspend charging
+    (`0204`/`0205`).
+- **Offline verification:** Cite exact patch/driver lines and state-machine
+  transitions.
+- **Tablet check later:** Test cold boot with dock already connected, plus
+  PPS charger and unplugged boots.
+
+## Job 16 — Add AV1 decode to `buntos-tb375fc-vaapi` (`mt6897_va.c`)
+
+- **Why:** Completes all four 8-bit hardware codecs supported by the MT6897
+  V4L2 decoder so Firefox can use YouTube AV1 in hardware without setting
+  `media.av1.enabled = false`.
+- **Depends on:** Job 6 (H.264/HEVC refactor of `mt6897_va.c`).
+- **Target:** Upstream `bsp/lenovo-tb375fc/vaapi/mt6897_va.c` →
+  `patches/to-apply/`.
+- **What to do:**
+  - Advertise `VAProfileAV1Profile0` and synthesize valid Sequence Header +
+    Frame Header OBUs from `VADecPictureParameterBufferAV1` around the
+    `VASliceDataBufferType` tile data for the stateful V4L2 decoder.
+  - Handle `show_existing_frame` (analogous to the VP9 handling already in
+    `mt6897_va.c`).
+  - Add standalone C unit tests verifying synthesized OBUs decode cleanly with
+    `ffprobe` / `dav1d`.
+- **Offline verification:** Compile with `gcc -Wall -Wextra` against `libva-dev`
+  and pass OBU serializer tests; `git apply --check` after Job 6.
+- **Tablet check later:** Test `vainfo`, `ffmpeg -hwaccel vaapi`, and Firefox
+  YouTube AV1 1440p60/4K60 playback.
+
+## Job 17 — `btrfs` mount tuning & optional `vmtouch` library-pinning scripts (`speed/`)
+
+- **Why:** On fast UFS flash + 8 ARMv9 cores, `compress=zstd:1,noatime,discard=async`
+  reduces I/O and flash wear, and pinning hot shared libraries (`libgtk-4`,
+  `libgallium`, fontconfig cache) avoids cold-start page faults after login.
+- **Target:** `speed/btrfs-tune.sh` and `speed/vmtouch-pin.sh` (or user unit)
+  in this repo.
+- **What to do:**
+  - `speed/btrfs-tune.sh` (`check` | `install` | `undo`, supporting `ROOT=`):
+    inspects current mount options, safely updates `/etc/fstab` for root btrfs
+    (with backup), and cleanly undoes.
+  - `speed/vmtouch-pin.sh` / user unit: optional low-memory pin of the top hot
+    shared libs/caches after login (checking `vmtouch` availability first,
+    never auto-installing via `apt`, with a clear RAM budget cap).
+- **Offline verification:** `sh -n` and `ROOT=<tmp>` round-trip tests.
+- **Tablet check later:** Check current btrfs mount options first, then test
+  cold-start app open times before and after.
