@@ -61,6 +61,7 @@ started since the install.
 | Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo`; the user switched that off on 2026-12-23 (`docs/issues/kernel.md`, camera crash) | Settings; `/etc/pam.d/sudo` for `sudo` only |
 | Desktop packages `buntos-{agent,desktop,face,foot}` r1003 with our patches, and 14 packages for Chinese input (2026-12-23 22:19). They replace the hand-installed `bunt-comp`, `bunt-shell`, `bunt-settings`, `bunt-greeter` and `bunt-lock`. One changed line in `/usr/libexec/buntos/greeter-session` (`docs/build.md`, "Desktop packages"). In use since 22:22. The guard passed and removed itself. `/var/lib/bunt-comp-patch/stock` is now the packaged `bunt-comp` | `sudo /var/lib/bunt-desktop-r931/undo`, then log out. Do not use the older undo commands of `bunt-comp` and the shell any more: they mix versions. `dpkg` still shows r1003 after it |
 | Test module `idmap.ko` loaded by hand: the picture memory is mapped in the media IOMMUs (2026-12-23 23:08, `docs/issues/power.md`) | Restart |
+| Sleep test state (2026-12-23 23:22): audio processor and unused clocks off, `stocksleep.ko` loaded at stage 1. Display domains held on again | Restart |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change

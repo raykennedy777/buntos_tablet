@@ -2,10 +2,9 @@
 
 ## Sleep uses too much power
 
-- **State:** open. The baseline is **162 mA** (2026-12-23). The tablet reaches the stock
-  sleep state with the radios off, but still draws about 134 mA, because the display and
-  audio power domains hold the core voltage. **Now:** the tests of
-  [step 6](#step-6-the-test-kernel) on kernel `-5`; sleep 1 of 3 is done.
+- **State:** open. The baseline is **162 mA** (2026-12-23). **Best test: 112 mA**, with the display domains, the audio processor, unused
+  clocks and the radios off (sleep 2 of [step 6](#step-6-the-test-kernel)). The core voltage still stays on, because of `MM_INFRA` and PLLs.
+  Nothing of this is permanent yet.
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -245,6 +244,15 @@ commands. The rules below stay the same.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
    `~/buntos-build/k5/power/sleep2.sh` does all of this, and `sleep2.sh` with `mm` also releases `mm-infra` for sleep 3. It needs `idmap.ko`.
+   - **Done on 2026-12-23, 23:24:29 to 23:40:29: 960 s, 30 mAh, 112 mA (109 to 116).** Before: 165 mA with nothing changed, 134 to 140 mA with
+     the radios off and stage 3. So the display domains and the audio processor save about 25 mA more. That is 10 % of the battery in
+     8 hours, against 15 %. Best value on this tablet until now.
+   - One kernel sleep, all CPUs in one piece, no refusal. All four domains went off and on again, 0 IOMMU faults, both halves good, radios
+     and sound came back. `state-1798028669`.
+   - Gone from the requesters in the sleep: `DISP0`, `DISP1`, `CONN`. Gone from `CG_CHECK`: the four domains, `ADSP_TOP`, `DP_TX`.
+   - **Still on:** `MM_INFRA`; PLL bits 1, 2 and 4; peripheral bits 4, 5 and 6 (UART 3, backlight PWM, SPI 0); `GCE` (memory); `MCUPM`, `SSPM`
+     and `PERISYS`. 26 MHz and VCORE counters stay 0.
+   - `0xf90` was `0x10` this time, also after a second video. So a video does not always release all votes of the video firmware.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
 
