@@ -47,7 +47,7 @@
 ## Kernels 3 and 4 load no modules: do not install them
 
 - **State:** cause found on 2026-12-23. Fixed in `-5`, which passes the start test in QEMU. The tablet
-  is back on `-2`; `-5` runs on it since 21:39.
+  runs `-5` since 21:39.
 - **Seen:** the first start of `-4` stopped in the recovery menu (Korean text). The log: `failed to validate module
   [zstd_compress] BTF: -22`, then `modules: none / failed: btrfs`. Without `btrfs` there is no root, and the menu cannot
   show "previous kernel" either.
@@ -74,19 +74,24 @@
 
 ## Long gap at restart
 
-- **State:** cause found on 2026-12-23, workaround installed. The kernel fix is in kernel
-  `7.2.12-tb375fc-5`, built but not installed.
+- **State:** the workaround works (3 of 3 restarts). **The kernel fix 0282 is not sufficient:** with kernel `-5` a normal
+  restart hung on 2026-12-23 at 21:41. The cause is open again.
 - **Seen:** after a restart the screen stayed black until the owner used the power button several times, with
   `buntos.lk_bootreason=PowerKey`. The shutdown itself was clean, up to `reboot: Restarting system`.
-- **Cause:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
+- **Suspected cause, not proven:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
   storage, and the tablet stays black. MediaTek's own driver leaves this step out on purpose (comment in
   `ufs_mtk_shutdown`).
-- **Fix:** `patches/0027`, kernel patch 0282. It keeps VCC on for a restart only.
+- **Fix that did not help alone:** `patches/0027`, kernel patch 0282. It keeps VCC on for a restart only. The code is in the running `-5` (checked in the machine code).
 - **Workaround, installed:** `scripts/restart-fix/`, a last step of the shutdown that restarts by SysRq `b` before Linux
   switches off its devices. A restart with an argument (`recovery`, `bootloader`) stays a normal one, because a
   skipped kernel step passes the argument on. For one normal restart: `sudo touch /run/normal-restart`.
-- **Next:** install kernel `-5`, do two or three normal restarts, then remove the workaround
-  (`sudo scripts/restart-fix/install.sh undo`). Upstream may want the patch: ask the user.
+- **What the VCC theory rests on:** one good restart with `ufshold`. That can be chance. If it is not, the difference
+  is that `ufshold` holds VCC all the time. Without it, Linux switches VCC off and on each time the storage is idle, several times in
+  10 s, and 0282 acts only in the shutdown.
+- **Lead:** kernel `-4` restarted two times without the hang from the recovery menu, where most drivers are not loaded.
+- **Next:** with the user's yes, load `~/buntos-build/modules-5/ufshold.ko` and do a normal restart, two times. If both are good,
+  test with VCC held but the module loaded just before the restart. If one hangs, VCC is not the cause: look at the other drivers.
+  Keep the workaround, and do not offer 0282 to upstream.
 
 | Restart on 2026-12-23, unplugged | Result |
 |---|---|
@@ -96,6 +101,10 @@
 | 19:59 `/sys/kernel/reboot/mode` = `warm` (`SYSTEM_RESET2`) | Hangs |
 | 20:18 workaround | Logo by itself after about 9 s, boot reason `reboot` |
 | 20:28 normal, `scripts/reset-test/ufshold` holds VCC on | Logo by itself after about 8 s, boot reason `reboot` |
+| 21:01 workaround, `-2` to `-4` | No hang |
+| 21:03 and 21:08 from the recovery menu, kernel `-4` with 0282 | No hang, boot reason `reboot` |
+| 21:39 workaround, `-2` to `-5` | Logo by itself after about 7 s |
+| 21:41 normal, kernel `-5` with 0282 | Hangs, boot reason `PowerKey`, empty ramoops as at 19:35 to 19:59 |
 
 - **Not the cause:** the watchdog stop, the PMIC drivers and the light sensor hub. They were the same in the last test.
 - **Why upstream does not see it (inference):** it has the same code, but Android 14 firmware. Here the firmware is of

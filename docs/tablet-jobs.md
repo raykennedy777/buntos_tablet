@@ -60,11 +60,10 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 3. Reboot hang (`docs/issues/kernel.md`, "Long gap at restart")
 
-- [x] Cause found (2026-12-23): Linux switches off VCC of the storage. Workaround installed.
+- [x] Workaround installed (2026-12-23). It works in 3 of 3 restarts.
 - [x] (2026-12-23) Build a kernel with the fix (`patches/0027`): `-4`.
-- [ ] From `-5` (the restart from `-2` to `-5` used the workaround):
-  `sudo touch /run/normal-restart` and restart, two or three
-  times, once with the USB-C dock in. If each one comes back by itself, remove `scripts/restart-fix`.
+- [x] A normal restart from `-5` hangs (2026-12-23 21:41), so the fix in `patches/0027` is not sufficient. Keep `scripts/restart-fix`.
+- [ ] Find the cause: the next tests are in `docs/issues/kernel.md`.
 
 ---
 
