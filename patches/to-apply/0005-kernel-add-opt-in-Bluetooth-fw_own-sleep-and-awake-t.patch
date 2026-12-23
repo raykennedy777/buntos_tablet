@@ -1,0 +1,480 @@
+From 2302b32b5614fef0ac2088eb92b112f6de3d2820 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:41:23 +0000
+Subject: [PATCH 5/6] kernel: add opt-in Bluetooth fw_own sleep and awake test
+ switch
+
+Add kernel patch 0293 to btmtkbeif:
+
+- Default off (sleep_fw_own=0), keeping 0190 behaviour unchanged.
+- sleep_fw_own=1 hands BGF to firmware on suspend and reclaims driver_own
+  on resume; sleep_fw_own=2 also sends WMT_MISC_BLANK off/on.
+- Wakes conninfra around btmtkbeif_driver_own(), reclaims driver_own in
+  btmtkbeif_sw_irq(), and logs the six BGF ownership CSRs on transitions.
+- Exposes /sys/kernel/debug/btmtkbeif/own (read status, write fw/drv/
+  fw_blank/drv_unblank/cycle) for awake testing first.
+
+Compiled with W=1 offline; not tested on hardware yet.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-fw_own-sleep-and-awake-debugfs-test.patch | 436 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 438 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
+
+diff --git a/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch b/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
+new file mode 100644
+index 0000000..c783c4c
+--- /dev/null
++++ b/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
+@@ -0,0 +1,436 @@
++From: buntOS contributors
++Subject: [PATCH] Bluetooth: btmtkbeif: add opt-in fw_own sleep and awake debugfs test
++
++Patch 0190 kept the BGF MCU awake across system sleep because reclaiming
++driver ownership after suspend timed out ("no driver own: 00000004, MCU pc
++00000000"). That keeps CONN2AP_SPM_WAKEUP_B asserted and blocks the MT6897
++deep sleep state (0x020180ff) while Bluetooth is loaded.
++
++The stock MT6897 driver does not use ATF for BGF ownership (CFG_BT_ATF_SUPPORT
++is 0 and bgfsys_clr_host_csr() is a no-op). Possible missing pieces in 0190
++are waking conninfra around driver_own, reclaiming driver_own when sw_irq
++fires while fw_owned, and sending WMT_MISC_BLANK (screen off/on) around sleep.
++
++Re-introduce fw_own behind an opt-in module parameter (sleep_fw_own: 0 off
++by default, 1 fw_own on suspend + driver_own on resume, 2 also send WMT
++screen blank), wake conninfra around driver_own, reclaim ownership on sw_irq,
++and expose /sys/kernel/debug/btmtkbeif/own so fw_own <-> driver_own and the
++six ownership CSR registers (0x60030/34/38/3c/22c/a10) can be tested awake
++before suspending.
++
++Compiled with W=1 offline; not tested on hardware yet.
++---
++diff --git a/drivers/bluetooth/btmtkbeif.c b/drivers/bluetooth/btmtkbeif.c
++index 8c21ffd57..7eb502ce2 100644
++--- a/drivers/bluetooth/btmtkbeif.c
+++++ b/drivers/bluetooth/btmtkbeif.c
++@@ -17,6 +17,7 @@
++  */
++ 
++ #include <linux/bits.h>
+++#include <linux/debugfs.h>
++ #include <linux/delay.h>
++ #include <linux/interrupt.h>
++ #include <linux/io.h>
++@@ -27,6 +28,8 @@
++ #include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm.h>
+++#include <linux/seq_file.h>
++ #include <linux/sizes.h>
++ #include <linux/skbuff.h>
++ #include <linux/soc/mediatek/mtk-connsys.h>
++@@ -115,6 +118,7 @@
++ #define CONN_CSR_BGF_CLR_FW_OWN		BIT(1)
++ #define CONN_CSR_BGF_OWNER_SYNC		BIT(2)
++ #define CONN_CSR_BGF_IRQ_STAT		0x60034
+++#define CONN_CSR_BGF_IRQ_EN		0x60038
++ #define CONN_CSR_BGF_IRQ_STAT2		0x6003c
++ #define CONN_CSR_BGF_IRQ_FW_OWN		BIT(0)
++ #define CONN_CSR_WAKEUP_BT		0x601a8
++@@ -245,9 +249,12 @@ struct btmtkbeif_dev {
++ 	unsigned long opened;
++ 	unsigned int resets;
++ 
++-	/* Serialises the writers of the host to chip ring */
+++	/* Serialises the writers of the host to chip ring and MCU ownership */
++ 	struct mutex tx_lock;
++ 	u32 tx_push;
+++	bool fw_owned;
+++	bool blanked;
+++	struct dentry *dbg_dir;
++ 
++ 	/* Closed, with the function off and the MCU running. See close. */
++ 	bool parked;
++@@ -797,6 +804,21 @@ static void btmtkbeif_rx(struct btmtkbeif_dev *bdev)
++ 	irq_wake_thread(bdev->irq[BTMTKBEIF_IRQ_SW], bdev);
++ }
++ 
+++static void btmtkbeif_dump_own(struct btmtkbeif_dev *bdev, const char *tag)
+++{
+++	bt_dev_info(bdev->hdev,
+++		    "BGF own[%s]: lpctl=%08x stat=%08x en=%08x stat2=%08x pc=%08x pwr=%08x",
+++		    tag,
+++		    readl(bdev->conn + CONN_CSR_BGF_LPCTL),
+++		    readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT),
+++		    readl(bdev->conn + CONN_CSR_BGF_IRQ_EN),
+++		    readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT2),
+++		    readl(bdev->conn + CONN_CSR_MCU_PC),
+++		    readl(bdev->conn + CONN_CSR_PWR_STATES));
+++}
+++
+++static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev);
+++
++ static irqreturn_t btmtkbeif_sw_irq(int irq, void *data)
++ {
++ 	struct btmtkbeif_dev *bdev = data;
++@@ -805,6 +827,18 @@ static irqreturn_t btmtkbeif_sw_irq(int irq, void *data)
++ 
++ 	bdev->rx_more = false;
++ 
+++	if (READ_ONCE(bdev->fw_owned)) {
+++		int err;
+++
+++		mutex_lock(&bdev->tx_lock);
+++		err = bdev->fw_owned ? btmtkbeif_driver_own(bdev) : 0;
+++		mutex_unlock(&bdev->tx_lock);
+++		if (err) {
+++			btmtkbeif_fatal(bdev, "BGF: it does not wake up for an interrupt");
+++			return IRQ_HANDLED;
+++		}
+++	}
+++
++ 	if (btmtkbeif_conn_wake(bdev)) {
++ 		btmtkbeif_fatal(bdev, "BGF: can't wake conninfra for an interrupt");
++ 		return IRQ_HANDLED;
++@@ -868,9 +902,11 @@ static irqreturn_t btmtkbeif_bus_hang_irq(int irq, void *data)
++ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ {
++ 	unsigned long timeout = jiffies + msecs_to_jiffies(BTMTKBEIF_OWN_TIMEOUT_MS);
+++	bool woke;
++ 	int i;
++ 
++ 	bt_dev_info(bdev->hdev, "BGF: driver own");
+++	woke = !btmtkbeif_conn_wake(bdev);
++ 
++ 	for (i = 0; ; i++) {
++ 		if (!(i % 16))
++@@ -882,6 +918,9 @@ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ 			break;
++ 
++ 		if (time_after(jiffies, timeout)) {
+++			btmtkbeif_dump_own(bdev, "drv_own-timeout");
+++			if (woke)
+++				btmtkbeif_conn_sleep(bdev);
++ 			bt_dev_err(bdev->hdev, "BGF: no driver own: %08x, MCU pc %08x",
++ 				   readl(bdev->conn + CONN_CSR_BGF_LPCTL),
++ 				   readl(bdev->conn + CONN_CSR_MCU_PC));
++@@ -892,6 +931,43 @@ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ 	}
++ 
++ 	writel(CONN_CSR_BGF_IRQ_FW_OWN, bdev->conn + CONN_CSR_BGF_IRQ_STAT);
+++	if (woke)
+++		btmtkbeif_conn_sleep(bdev);
+++	WRITE_ONCE(bdev->fw_owned, false);
+++
+++	return 0;
+++}
+++
+++/*
+++ * Give the MCU back to its firmware. The owner bit follows the write, not the
+++ * firmware, so what counts is the interrupt status, masked or not.
+++ */
+++static int btmtkbeif_fw_own(struct btmtkbeif_dev *bdev)
+++{
+++	unsigned long timeout = jiffies + msecs_to_jiffies(BTMTKBEIF_OWN_TIMEOUT_MS);
+++	int i;
+++
+++	bt_dev_info(bdev->hdev, "BGF: firmware own");
+++
+++	for (i = 0; ; i++) {
+++		if (!(i % 16))
+++			writel(CONN_CSR_BGF_SET_FW_OWN,
+++			       bdev->conn + CONN_CSR_BGF_LPCTL);
+++
+++		if (readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT2) &
+++		    CONN_CSR_BGF_IRQ_FW_OWN)
+++			break;
+++
+++		if (time_after(jiffies, timeout)) {
+++			btmtkbeif_dump_own(bdev, "fw_own-timeout");
+++			return -ETIMEDOUT;
+++		}
+++
+++		usleep_range(BTMTKBEIF_POLL_US, BTMTKBEIF_POLL_US + 50);
+++	}
+++
+++	writel(CONN_CSR_BGF_IRQ_FW_OWN, bdev->conn + CONN_CSR_BGF_IRQ_STAT2);
+++	WRITE_ONCE(bdev->fw_owned, true);
++ 
++ 	return 0;
++ }
++@@ -944,6 +1020,7 @@ static int btmtkbeif_open(struct hci_dev *hdev)
++ 
++ 	clear_bit(BTMTKBEIF_DEAD, &bdev->flags);
++ 	bdev->opened = jiffies;
+++	WRITE_ONCE(bdev->fw_owned, true);
++ 
++ 	/*
++ 	 * The stock driver has the ring in place from when it loads, so the MCU
++@@ -1292,6 +1369,14 @@ static int btmtkbeif_tx(struct btmtkbeif_dev *bdev, const void *data, u32 len)
++ 	    test_bit(BTMTKBEIF_DEAD, &bdev->flags))
++ 		return -EIO;
++ 
+++	if (bdev->fw_owned) {
+++		err = btmtkbeif_driver_own(bdev);
+++		if (err) {
+++			btmtkbeif_fatal(bdev, "BGF: it does not wake up");
+++			return err;
+++		}
+++	}
+++
++ 	err = btmtkbeif_ring_write(bdev, data, len);
++ 	if (err == -ETIMEDOUT) {
++ 		btmtkbeif_dump(bdev);
++@@ -1349,6 +1434,213 @@ static void btmtkbeif_cmd_timeout(struct hci_dev *hdev)
++ 	btmtkbeif_fatal(bdev, "BGF: a command timed out");
++ }
++ 
+++/*
+++ * 0 = keep MCU awake across sleep (default, matches 0190)
+++ * 1 = hand BGF MCU to firmware in suspend and reclaim on resume
+++ * 2 = also send WMT_MISC_BLANK off before fw_own and on after driver_own
+++ */
+++static unsigned int sleep_fw_own;
+++module_param(sleep_fw_own, uint, 0644);
+++MODULE_PARM_DESC(sleep_fw_own, "BGF sleep fw_own test: 0 off, 1 fw_own, 2 WMT blank + fw_own");
+++
+++static int btmtkbeif_set_blank(struct hci_dev *hdev, bool screen_on)
+++{
+++	u8 val = screen_on ? 1 : 0;
+++	struct btmtk_hci_wmt_params params = {
+++		.op = BTMTKBEIF_WMT_MISC,
+++		.flag = BTMTKBEIF_WMT_MISC_BLANK,
+++		.dlen = sizeof(val),
+++		.data = &val,
+++	};
+++	int err;
+++
+++	err = btmtkbeif_wmt_sync(hdev, &params, BTMTKBEIF_WMT_TIMEOUT, NULL, 0);
+++	if (err)
+++		bt_dev_warn(hdev, "can't set the screen state (%u): %d", val, err);
+++
+++	return err;
+++}
+++
+++static bool btmtkbeif_rings_idle(struct btmtkbeif_dev *bdev)
+++{
+++	void __iomem *fw = bdev->ring + BEIF_FW_CTRL;
+++	int i;
+++
+++	for (i = 0; i < 5; i++) {
+++		if (!test_bit(BTMTKBEIF_WMT_WAIT, &bdev->flags) &&
+++		    readl(fw + BEIF_CTRL_RX_POP) == bdev->tx_push &&
+++		    readl(fw + BEIF_CTRL_TX_PUSH) == bdev->rx_pop)
+++			return true;
+++		usleep_range(1000, 1100);
+++	}
+++
+++	return false;
+++}
+++
+++static int btmtkbeif_own_show(struct seq_file *m, void *v)
+++{
+++	struct btmtkbeif_dev *bdev = m->private;
+++
+++	seq_printf(m, "running=%d parked=%d dead=%d fw_owned=%d sleep_fw_own=%u\n",
+++		   test_bit(BTMTKBEIF_RUNNING, &bdev->flags),
+++		   bdev->parked,
+++		   test_bit(BTMTKBEIF_DEAD, &bdev->flags),
+++		   READ_ONCE(bdev->fw_owned),
+++		   READ_ONCE(sleep_fw_own));
+++	seq_printf(m, "lpctl=%08x stat=%08x en=%08x stat2=%08x pc=%08x pwr=%08x\n",
+++		   readl(bdev->conn + CONN_CSR_BGF_LPCTL),
+++		   readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT),
+++		   readl(bdev->conn + CONN_CSR_BGF_IRQ_EN),
+++		   readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT2),
+++		   readl(bdev->conn + CONN_CSR_MCU_PC),
+++		   readl(bdev->conn + CONN_CSR_PWR_STATES));
+++	return 0;
+++}
+++
+++static int btmtkbeif_own_open(struct inode *inode, struct file *file)
+++{
+++	return single_open(file, btmtkbeif_own_show, inode->i_private);
+++}
+++
+++static ssize_t btmtkbeif_own_write(struct file *file, const char __user *ubuf,
+++				   size_t count, loff_t *ppos)
+++{
+++	struct btmtkbeif_dev *bdev = file_inode(file)->i_private;
+++	char cmd[24];
+++	size_t len;
+++	int err = 0;
+++
+++	if (!count || count >= sizeof(cmd))
+++		return -EINVAL;
+++	if (copy_from_user(cmd, ubuf, count))
+++		return -EFAULT;
+++	cmd[count] = '\0';
+++	len = strcspn(cmd, " \t\r\n");
+++	cmd[len] = '\0';
+++
+++	if (!test_bit(BTMTKBEIF_RUNNING, &bdev->flags) ||
+++	    test_bit(BTMTKBEIF_DEAD, &bdev->flags))
+++		return -ENODEV;
+++
+++	if (!strcmp(cmd, "fw") || !strcmp(cmd, "fw_blank")) {
+++		if (!strcmp(cmd, "fw_blank"))
+++			btmtkbeif_set_blank(bdev->hdev, false);
+++		mutex_lock(&bdev->tx_lock);
+++		btmtkbeif_dump_own(bdev, "before-fw");
+++		if (!btmtkbeif_rings_idle(bdev))
+++			err = -EBUSY;
+++		else if (!bdev->fw_owned)
+++			err = btmtkbeif_fw_own(bdev);
+++		btmtkbeif_dump_own(bdev, "after-fw");
+++		mutex_unlock(&bdev->tx_lock);
+++	} else if (!strcmp(cmd, "drv") || !strcmp(cmd, "drv_unblank")) {
+++		mutex_lock(&bdev->tx_lock);
+++		btmtkbeif_dump_own(bdev, "before-drv");
+++		if (bdev->fw_owned)
+++			err = btmtkbeif_driver_own(bdev);
+++		btmtkbeif_dump_own(bdev, "after-drv");
+++		mutex_unlock(&bdev->tx_lock);
+++		if (!err && !strcmp(cmd, "drv_unblank"))
+++			btmtkbeif_set_blank(bdev->hdev, true);
+++	} else if (!strcmp(cmd, "cycle")) {
+++		mutex_lock(&bdev->tx_lock);
+++		btmtkbeif_dump_own(bdev, "cycle-before");
+++		if (!btmtkbeif_rings_idle(bdev)) {
+++			err = -EBUSY;
+++		} else {
+++			err = btmtkbeif_fw_own(bdev);
+++			btmtkbeif_dump_own(bdev, "cycle-fw");
+++			if (!err) {
+++				msleep(50);
+++				err = btmtkbeif_driver_own(bdev);
+++				btmtkbeif_dump_own(bdev, "cycle-drv");
+++			}
+++		}
+++		mutex_unlock(&bdev->tx_lock);
+++	} else {
+++		return -EINVAL;
+++	}
+++
+++	return err ? err : count;
+++}
+++
+++static const struct file_operations btmtkbeif_own_fops = {
+++	.owner = THIS_MODULE,
+++	.open = btmtkbeif_own_open,
+++	.read = seq_read,
+++	.write = btmtkbeif_own_write,
+++	.llseek = seq_lseek,
+++	.release = single_release,
+++};
+++
+++static int btmtkbeif_suspend(struct device *dev)
+++{
+++	struct btmtkbeif_dev *bdev = dev_get_drvdata(dev);
+++	unsigned int mode = READ_ONCE(sleep_fw_own);
+++
+++	if (!mode)
+++		return 0;
+++
+++	if (!test_bit(BTMTKBEIF_RUNNING, &bdev->flags) ||
+++	    test_bit(BTMTKBEIF_DEAD, &bdev->flags))
+++		return 0;
+++
+++	if (mode >= 2 && !READ_ONCE(bdev->fw_owned)) {
+++		if (!btmtkbeif_set_blank(bdev->hdev, false))
+++			bdev->blanked = true;
+++	}
+++
+++	mutex_lock(&bdev->tx_lock);
+++
+++	if (!test_bit(BTMTKBEIF_RUNNING, &bdev->flags) ||
+++	    test_bit(BTMTKBEIF_DEAD, &bdev->flags) || bdev->fw_owned)
+++		goto out;
+++
+++	if (!btmtkbeif_rings_idle(bdev)) {
+++		bt_dev_warn(bdev->hdev, "BGF: it is busy, not sleeping");
+++		goto out;
+++	}
+++
+++	btmtkbeif_dump_own(bdev, "suspend-before");
+++	if (btmtkbeif_fw_own(bdev))
+++		bt_dev_warn(bdev->hdev, "BGF: firmware own timed out in suspend");
+++	else
+++		btmtkbeif_dump_own(bdev, "suspend-after");
+++out:
+++	mutex_unlock(&bdev->tx_lock);
+++
+++	return 0;
+++}
+++
+++static int btmtkbeif_resume(struct device *dev)
+++{
+++	struct btmtkbeif_dev *bdev = dev_get_drvdata(dev);
+++	bool unblank = false;
+++	int err = 0;
+++
+++	mutex_lock(&bdev->tx_lock);
+++	if (test_bit(BTMTKBEIF_RUNNING, &bdev->flags) &&
+++	    !test_bit(BTMTKBEIF_DEAD, &bdev->flags) && bdev->fw_owned) {
+++		btmtkbeif_dump_own(bdev, "resume-before");
+++		err = btmtkbeif_driver_own(bdev);
+++		btmtkbeif_dump_own(bdev, "resume-after");
+++		if (err)
+++			btmtkbeif_fatal(bdev, "BGF: it does not wake up after sleep");
+++		else if (bdev->blanked)
+++			unblank = true;
+++	}
+++	bdev->blanked = false;
+++	mutex_unlock(&bdev->tx_lock);
+++
+++	if (unblank)
+++		btmtkbeif_set_blank(bdev->hdev, true);
+++
+++	return 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(btmtkbeif_pm_ops, btmtkbeif_suspend,
+++				btmtkbeif_resume);
+++
++ static int btmtkbeif_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -1468,6 +1760,10 @@ static int btmtkbeif_probe(struct platform_device *pdev)
++ 		return ret;
++ 	}
++ 
+++	bdev->dbg_dir = debugfs_create_dir("btmtkbeif", NULL);
+++	debugfs_create_file("own", 0600, bdev->dbg_dir, bdev,
+++			    &btmtkbeif_own_fops);
+++
++ 	return 0;
++ }
++ 
++@@ -1475,6 +1771,7 @@ static void btmtkbeif_remove(struct platform_device *pdev)
++ {
++ 	struct btmtkbeif_dev *bdev = platform_get_drvdata(pdev);
++ 
+++	debugfs_remove_recursive(bdev->dbg_dir);
++ 	hci_unregister_dev(bdev->hdev);
++ 
++ 	if (bdev->parked) {
++@@ -1497,6 +1794,7 @@ static struct platform_driver btmtkbeif_driver = {
++ 	.driver = {
++ 		.name = "btmtkbeif",
++ 		.of_match_table = btmtkbeif_of_match,
+++		.pm = pm_sleep_ptr(&btmtkbeif_pm_ops),
++ 	},
++ };
++ module_platform_driver(btmtkbeif_driver);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index e6d4298..37ab568 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -410,3 +410,5 @@
+ 0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch
+ # 0292: test switch to put active connsys radio LDOs into REGULATOR_MODE_IDLE (LP). Off by default (lp_mode)
+ 0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
++# 0293: opt-in BGF fw_own sleep (sleep_fw_own=1/2) and awake debugfs test (/sys/kernel/debug/btmtkbeif/own)
++0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
+-- 
+2.56.1
+

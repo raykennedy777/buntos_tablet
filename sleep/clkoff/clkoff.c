@@ -12,7 +12,7 @@
 #define PLL	"mediatek,mt6897-apmixedsys"
 #define PERI	"mediatek,mt6897-pericfg-ao"
 
-#define LOOK	9	/* only report: used, or behind the hardware voter */
+#define LOOK	31	/* only report: used, or behind the hardware voter */
 static const struct { u8 group, id; const char *of, *name; } clks[] = {
 	{ 0, 2, PLL, "msdcpll" }, { 1, 4, PLL, "adsppll" },
 	{ 2, 6, PLL, "apll1" }, { 3, 7, PLL, "apll2" },
@@ -27,12 +27,16 @@ static const struct { u8 group, id; const char *of, *name; } clks[] = {
 	{ 6, 8, PERI, "peri_ao_pwm_fbclk3" }, { 6, 9, PERI, "peri_ao_pwm_fbclk4" },
 	{ 7, 1, PERI, "peri_ao_uart1" }, { 7, 2, PERI, "peri_ao_uart2" },
 	{ 8, 0, PERI, "peri_ao_uart0" },
+	/* HWV-voted peripheral gates (unused on TB375FC: backlight is pwm0, fp is spi1, touch is spi2) */
+	{ 9, 11, PERI, "peri_ao_disp_pwm1" },
+	{ 10, 12, PERI, "peri_ao_spi0_bclk" },
+	{ LOOK, 3, PERI, "peri_ao_uart3" }, { LOOK, 10, PERI, "peri_ao_disp_pwm0" },
 	{ LOOK, 0, PLL, "mainpll" }, { LOOK, 1, PLL, "univpll" }, { LOOK, 3, PLL, "mmpll" },
 	{ LOOK, 5, PLL, "tvdpll" }, { LOOK, 10, PLL, "imgpll" },
 };
 static uint mask;
 module_param(mask, uint, 0444);
-MODULE_PARM_DESC(mask, "bit 0 msdcpll, 1 adsppll, 2 apll1, 3 apll2, 4 msdc, 5 spi3-7, 6 pwm, 7 uart1-2, 8 uart0");
+MODULE_PARM_DESC(mask, "bit 0 msdcpll, 1 adsppll, 2 apll1, 3 apll2, 4 msdc, 5 spi3-7, 6 pwm, 7 uart1-2, 8 uart0, 9 disp_pwm1, 10 spi0");
 
 /* A PLL has no is_enabled, so __clk_is_enabled() and clk_summary do not show its hardware state */
 static bool is_on(int i, struct clk *clk)

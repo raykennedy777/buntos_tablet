@@ -1,0 +1,417 @@
+From 8cd1ab97139d0f69be69e84cd9546d2fed01701c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:42:45 +0000
+Subject: [PATCH 6/6] kernel: add built-in opt-in MT6897 s2idle sleep driver
+
+Add kernel patch 0294 (drivers/soc/mediatek/mt6897-sleep.c) implementing
+the stock MT6897 s2idle entry protocol in-tree (calling
+psci_cpu_suspend_enter directly without kallsyms lookups or out-of-tree
+module builds).
+
+Inactive by default (stage=0); controlled at runtime via
+/sys/module/mt6897_sleep/parameters/stage (1 SUSPEND_SRC, 2 +SPM IRQ and
+SODI5 pause, 3 +PSCI 0x020180ff) or kernel cmdline mt6897_sleep.stage=3.
+
+Compiled with W=1 offline; not tested on hardware yet.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-in-MT6897-stock-s2idle-sleep-driver.patch | 375 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 377 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
+
+diff --git a/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch b/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
+new file mode 100644
+index 0000000..21f80b8
+--- /dev/null
++++ b/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
+@@ -0,0 +1,375 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: add opt-in MT6897 stock s2idle sleep driver
++
++Linux's default s2idle on MT6897 enters cluster-off (0x01010001) without
++notifying EL3/SPM of system suspend. Entering the stock deep sleep state
++(0x020180ff) requires bracketing each CPU's s2idle entry with SUSPEND_SRC
++SET/CLR, registering the SPM wake interrupt (GIC SPI 0x140) with EL3,
++pausing COMMON_SODI5 during suspend, and calling psci_cpu_suspend_enter()
++directly.
++
++Built-in support avoids maintaining the out-of-tree stocksleep module or
++looking up unexported psci_cpu_suspend_enter in /proc/kallsyms. It stays
++inactive by default (stage=0) and can be switched on at runtime via
++/sys/module/mt6897_sleep/parameters/stage (1..3) or kernel command line
++(mt6897_sleep.stage=3).
++
++Compiled with W=1 offline; not tested on hardware yet.
++---
++diff --git a/drivers/soc/mediatek/Kconfig b/drivers/soc/mediatek/Kconfig
++index f9da5b4fc..797deda11 100644
++--- a/drivers/soc/mediatek/Kconfig
+++++ b/drivers/soc/mediatek/Kconfig
++@@ -117,6 +117,16 @@ config MTK_MT6897_VCP
++ 	  monitor release its reset and carries the messages between the
++ 	  firmware and its users, such as the video decoder.
++ 
+++config MTK_MT6897_SLEEP
+++	bool "MediaTek MT6897 system sleep (s2idle) support"
+++	depends on ARCH_MEDIATEK && ARM64 && ARM_PSCI_FW && CPU_IDLE
+++	default y
+++	help
+++	  Say y here to support the MT6897 stock s2idle entry protocol
+++	  (per-CPU SUSPEND_SRC brackets, SPM wake IRQ and PSCI state
+++	  0x020180ff), controlled by the mt6897_sleep.stage parameter
+++	  (default 0: inactive).
+++
++ config MTK_SOCINFO
++ 	tristate "MediaTek SoC Information"
++ 	default y
++diff --git a/drivers/soc/mediatek/Makefile b/drivers/soc/mediatek/Makefile
++index 8ef22217a..06136cf78 100644
++--- a/drivers/soc/mediatek/Makefile
+++++ b/drivers/soc/mediatek/Makefile
++@@ -8,6 +8,7 @@ obj-$(CONFIG_MTK_PMIC_WRAP) += mtk-pmic-wrap.o
++ obj-$(CONFIG_MTK_REGULATOR_COUPLER) += mtk-regulator-coupler.o
++ obj-$(CONFIG_MTK_MCUPM) += mtk-mcupm.o
++ obj-$(CONFIG_MTK_MT6897_VCP) += mt6897-vcp.o
+++obj-$(CONFIG_MTK_MT6897_SLEEP) += mt6897-sleep.o
++ obj-$(CONFIG_MTK_MMSYS) += mtk-mmsys.o
++ obj-$(CONFIG_MTK_MMSYS) += mtk-mutex.o
++ obj-$(CONFIG_MTK_SCANOUT) += mtk-scanout.o
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++new file mode 100644
++index 000000000..79461afdd
++--- /dev/null
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -0,0 +1,318 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * MediaTek MT6897 system sleep (s2idle) support
+++ *
+++ * Enters system sleep on MT6897 the way the stock LPM module does, without
+++ * changing ordinary CPU idle states:
+++ *
+++ *   stage=0  default: inactive, normal Linux s2idle (cluster-off)
+++ *   stage=1  bracket each CPU's s2idle entry with SUSPEND_SRC SET/CLR
+++ *   stage=2  also register the SPM wake interrupt (GIC SPI 0x140) and
+++ *            pause COMMON_SODI5 during suspend
+++ *   stage=3  also enter the stock suspend PSCI state (0x020180ff)
+++ *
+++ * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
+++ * mt6897_sleep.stage=<0..3>.
+++ */
+++
+++#include <linux/arm-smccc.h>
+++#include <linux/cpu_pm.h>
+++#include <linux/cpuidle.h>
+++#include <linux/delay.h>
+++#include <linux/init.h>
+++#include <linux/interrupt.h>
+++#include <linux/irq.h>
+++#include <linux/irqdomain.h>
+++#include <linux/kstrtox.h>
+++#include <linux/module.h>
+++#include <linux/mutex.h>
+++#include <linux/of.h>
+++#include <linux/psci.h>
+++#include <linux/suspend.h>
+++#include <asm/arch_timer.h>
+++
+++#define LPM_CONTROL		0xc2000507
+++#define LPM_ID(user, uid)	(0xda000000 | ((user) << 16) | (uid))
+++#define SODI5_CTRL		LPM_ID(1, 45)
+++#define SET_PENDING_IRQ_INIT	LPM_ID(2, 5)
+++#define SUSPEND_SRC		LPM_ID(3, 6)
+++#define ACT_SET			1
+++#define ACT_CLR			2
+++#define ACT_GET			4
+++#define SPM_SPI			0x140	/* mediatek,sleep in stock DT */
+++
+++static DEFINE_MUTEX(mt6897_sleep_lock);
+++static unsigned int stage;
+++static unsigned int active_stage;	/* latched at PM_SUSPEND_PREPARE */
+++static unsigned int state = 0x020180ff;
+++module_param(state, uint, 0644);
+++MODULE_PARM_DESC(state, "PSCI power state for stage 3 (default: 0x020180ff)");
+++
+++struct mt6897_cpu_stat {
+++	struct cpuidle_state *st;
+++	int (*orig)(struct cpuidle_device *dev, struct cpuidle_driver *drv, int idx);
+++	u32 entries, refused;
+++	int last_error;
+++	u64 ticks, longest;
+++};
+++
+++static DEFINE_PER_CPU(struct mt6897_cpu_stat, mt6897_stats);
+++static bool mt6897_ready;
+++static bool mt6897_hooked;
+++static bool mt6897_irq_done;
+++static int spm_virq;
+++static unsigned long saved_sodi;
+++
+++static __always_inline unsigned long mt6897_lpm_smc(u32 id, u32 act, u64 a, u64 b)
+++{
+++	struct arm_smccc_res r;
+++
+++	arm_smccc_smc(LPM_CONTROL, id, act, a, b, 0, 0, 0, &r);
+++	return r.a0;
+++}
+++
+++static __cpuidle int mt6897_s2idle_enter(struct cpuidle_device *dev,
+++					 struct cpuidle_driver *drv, int idx)
+++{
+++	struct mt6897_cpu_stat *s = this_cpu_ptr(&mt6897_stats);
+++	unsigned int stg = READ_ONCE(active_stage);
+++	int cpu = smp_processor_id();
+++	int ret = -1;
+++	u64 t = read_sysreg(cntvct_el0);
+++
+++	if (stg >= 1)
+++		mt6897_lpm_smc(SUSPEND_SRC, ACT_SET, cpu, 0);
+++
+++	if (stg >= 3) {
+++		ret = cpu_pm_enter();
+++		if (!ret) {
+++			ret = psci_cpu_suspend_enter(READ_ONCE(state));
+++			cpu_pm_exit();
+++		}
+++		if (ret) {
+++			s->refused++;
+++			s->last_error = ret;
+++		} else {
+++			ret = idx;
+++		}
+++	}
+++
+++	/* Fall back on refusal so the CPU does not spin in s2idle */
+++	if (stg < 3 || ret < 0)
+++		ret = s->orig(dev, drv, idx);
+++
+++	if (stg >= 1)
+++		mt6897_lpm_smc(SUSPEND_SRC, ACT_CLR, cpu, 0);
+++
+++	t = read_sysreg(cntvct_el0) - t;
+++	s->entries++;
+++	s->ticks += t;
+++	s->longest = max(s->longest, t);
+++	return ret;
+++}
+++
+++static void mt6897_hook_cpu(void *unused)
+++{
+++	struct cpuidle_driver *drv = cpuidle_get_driver();
+++	struct mt6897_cpu_stat *s = this_cpu_ptr(&mt6897_stats);
+++
+++	if (!drv || drv->state_count < 2)
+++		return;
+++
+++	s->st = &drv->states[drv->state_count - 1];
+++	if (s->st->enter_s2idle == mt6897_s2idle_enter)
+++		return;
+++	s->orig = s->st->enter_s2idle;
+++	if (s->orig)
+++		s->st->enter_s2idle = mt6897_s2idle_enter;
+++}
+++
+++static void mt6897_set_sodi(unsigned long v)
+++{
+++	/* Stock lpm_dbg_logger.c pauses 1.5 ms before and after SODI5_CTRL */
+++	cpuidle_pause_and_lock();
+++	udelay(1500);
+++	mt6897_lpm_smc(SODI5_CTRL, ACT_SET, v, 0);
+++	udelay(1500);
+++	cpuidle_resume_and_unlock();
+++}
+++
+++static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
+++			   void *unused)
+++{
+++	u32 hz = arch_timer_get_cntfrq();
+++	int cpu;
+++
+++	if (event == PM_SUSPEND_PREPARE) {
+++		for_each_possible_cpu(cpu) {
+++			struct mt6897_cpu_stat *s = per_cpu_ptr(&mt6897_stats, cpu);
+++
+++			s->entries = 0;
+++			s->refused = 0;
+++			s->last_error = 0;
+++			s->ticks = 0;
+++			s->longest = 0;
+++		}
+++		active_stage = READ_ONCE(stage);
+++		saved_sodi = active_stage >= 2 ?
+++			     mt6897_lpm_smc(SODI5_CTRL, ACT_GET, 0, 0) : 0;
+++		if (saved_sodi == 1)
+++			mt6897_set_sodi(0);
+++	} else if (event == PM_POST_SUSPEND) {
+++		if (saved_sodi == 1)
+++			mt6897_set_sodi(1);
+++		if (active_stage) {
+++			for_each_online_cpu(cpu) {
+++				struct mt6897_cpu_stat *s =
+++					per_cpu_ptr(&mt6897_stats, cpu);
+++
+++				pr_info("mt6897-sleep: cpu%d entries %u refused %u (%d) total %llu ms longest %llu ms\n",
+++					cpu, s->entries, s->refused, s->last_error,
+++					s->ticks * 1000 / hz,
+++					s->longest * 1000 / hz);
+++			}
+++			pr_info("mt6897-sleep: stage %u state %#x sodi %ld\n",
+++				active_stage, READ_ONCE(state),
+++				(long)saved_sodi);
+++		}
+++		active_stage = 0;
+++	}
+++
+++	return NOTIFY_DONE;
+++}
+++
+++static struct notifier_block mt6897_pm_nb = {
+++	.notifier_call = mt6897_pm_event,
+++};
+++
+++static irqreturn_t mt6897_spm_irq(int irq, void *unused)
+++{
+++	return IRQ_HANDLED;
+++}
+++
+++static int mt6897_setup_spm_irq(void)
+++{
+++	struct device_node *gic = of_find_compatible_node(NULL, NULL, "arm,gic-v3");
+++	struct irq_fwspec spec = {
+++		.param_count = 4,
+++		.param = { 0, SPM_SPI, IRQ_TYPE_LEVEL_HIGH, 0 },
+++	};
+++	unsigned long hwirq, r;
+++	int ret;
+++
+++	if (!gic)
+++		return -ENODEV;
+++
+++	spec.fwnode = of_fwnode_handle(gic);
+++	spm_virq = irq_create_fwspec_mapping(&spec);
+++	of_node_put(gic);
+++	if (!spm_virq)
+++		return -EINVAL;
+++
+++	ret = request_irq(spm_virq, mt6897_spm_irq, 0, "mt6897-spm",
+++			  &mt6897_stats);
+++	if (ret)
+++		return ret;
+++
+++	ret = enable_irq_wake(spm_virq);
+++	if (ret)
+++		goto err_free;
+++
+++	hwirq = irq_get_irq_data(spm_virq)->hwirq;
+++	r = mt6897_lpm_smc(SET_PENDING_IRQ_INIT, ACT_SET, hwirq, 0);
+++	pr_info("mt6897-sleep: SPM interrupt %lu, firmware says %ld\n",
+++		hwirq, (long)r);
+++	if (!r)
+++		return 0;
+++
+++	disable_irq_wake(spm_virq);
+++	ret = -EIO;
+++err_free:
+++	free_irq(spm_virq, &mt6897_stats);
+++	spm_virq = 0;
+++	return ret;
+++}
+++
+++static int mt6897_sleep_activate(unsigned int target)
+++{
+++	int cpu, ret;
+++
+++	if (!target)
+++		return 0;
+++
+++	if (!of_machine_is_compatible("mediatek,mt6897"))
+++		return -ENODEV;
+++
+++	if (target >= 2 && !mt6897_irq_done) {
+++		ret = mt6897_setup_spm_irq();
+++		if (ret)
+++			return ret;
+++		mt6897_irq_done = true;
+++	}
+++
+++	if (!mt6897_hooked) {
+++		cpuidle_pause_and_lock();
+++		on_each_cpu(mt6897_hook_cpu, NULL, 1);
+++		cpuidle_resume_and_unlock();
+++		for_each_online_cpu(cpu)
+++			if (!per_cpu(mt6897_stats, cpu).orig)
+++				pr_warn("mt6897-sleep: cpu%d has no s2idle state\n",
+++					cpu);
+++		register_pm_notifier(&mt6897_pm_nb);
+++		mt6897_hooked = true;
+++	}
+++
+++	pr_info("mt6897-sleep: active, stage %u state %#x\n", target,
+++		READ_ONCE(state));
+++	return 0;
+++}
+++
+++static int mt6897_stage_set(const char *val, const struct kernel_param *kp)
+++{
+++	unsigned int next;
+++	int ret;
+++
+++	ret = kstrtouint(val, 0, &next);
+++	if (ret || next > 3)
+++		return -EINVAL;
+++
+++	mutex_lock(&mt6897_sleep_lock);
+++	if (mt6897_ready) {
+++		ret = mt6897_sleep_activate(next);
+++		if (ret) {
+++			mutex_unlock(&mt6897_sleep_lock);
+++			return ret;
+++		}
+++	}
+++	WRITE_ONCE(stage, next);
+++	mutex_unlock(&mt6897_sleep_lock);
+++
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops mt6897_stage_ops = {
+++	.set = mt6897_stage_set,
+++	.get = param_get_uint,
+++};
+++module_param_cb(stage, &mt6897_stage_ops, &stage, 0644);
+++MODULE_PARM_DESC(stage, "MT6897 s2idle stage: 0 off (default), 1 SUSPEND_SRC, 2 +SPM IRQ/SODI, 3 +0x020180ff");
+++
+++static int __init mt6897_sleep_init(void)
+++{
+++	int ret = 0;
+++
+++	if (!of_machine_is_compatible("mediatek,mt6897"))
+++		return 0;
+++
+++	mutex_lock(&mt6897_sleep_lock);
+++	mt6897_ready = true;
+++	if (stage) {
+++		ret = mt6897_sleep_activate(stage);
+++		if (ret)
+++			WRITE_ONCE(stage, 0);
+++	}
+++	mutex_unlock(&mt6897_sleep_lock);
+++
+++	return ret;
+++}
+++late_initcall(mt6897_sleep_init);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 37ab568..f283112 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -412,3 +412,5 @@
+ 0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
+ # 0293: opt-in BGF fw_own sleep (sleep_fw_own=1/2) and awake debugfs test (/sys/kernel/debug/btmtkbeif/own)
+ 0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
++# 0294: in-tree opt-in MT6897 stock s2idle protocol (mt6897_sleep.stage=0..3, default 0)
++0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
+-- 
+2.56.1
+

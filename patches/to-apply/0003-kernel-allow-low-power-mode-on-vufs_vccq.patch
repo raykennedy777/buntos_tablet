@@ -1,0 +1,35 @@
+From e9c01c4606eb0fa76363a7722c161c1986e8ea70 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:33:42 +0000
+Subject: [PATCH 3/6] kernel: allow low-power mode on vufs_vccq
+
+ufs-mediatek calls regulator_set_mode(REGULATOR_MODE_IDLE/NORMAL) on
+vufs_vccq (MT6319 vbuck3) whenever UFS enters or exits low-power mode.
+Without regulator-allowed-modes, regulator_core rejects every transition
+with 'vufs_vccq: mode operation not allowed' (26 to 465 times per boot)
+and keeps the supply out of LP mode.
+
+Allow MT6315_BUCK_MODE_AUTO (0) and MT6315_BUCK_MODE_LP (2), matching
+the binding (mt6315-regulator.yaml) and the other PMIC rails in this
+board DTS. Compiled to DTB offline; not tested on hardware yet.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+index 8b31f58..18960c2 100644
+--- a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
++++ b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+@@ -1466,6 +1466,7 @@
+ 			mt6319_8_vbuck3: vbuck3 {
+ 				regulator-name = "vufs_vccq";
+ 				regulator-enable-ramp-delay = <256>;
++				regulator-allowed-modes = <0 2>;
+ 				regulator-always-on;
+ 			};
+ 		};
+-- 
+2.56.1
+

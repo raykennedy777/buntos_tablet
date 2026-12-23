@@ -10,13 +10,20 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   - It reads the charge from the gauge itself. `charge_now` in sysfs stands still for the
     first 330 mAh after a full charge.
 - `spmlog/` is a module that only reads: power controller registers, hardware voter
-  and firmware counters, in `/sys/kernel/debug/spmlog/`.
+  and firmware counters, in `/sys/kernel/debug/spmlog/`. Pass `extra=1` (or write `1` to
+  `/sys/module/spmlog/parameters/extra`) to also read `SRCLKEN_RC` (`0x1c00d114..0x148`,
+  including UFS sub-ID 13) and `DVFSRC` (`+0x18`, `+0x80`, `+0x5f0`).
 - `stocksleep/` is a test module: system sleep in the way of the stock kernel, in 3 stages.
   See the comment at the top of the source. It has no unload; a restart removes it.
+  (Superseded on kernel `-9`+ by the built-in `mt6897_sleep` driver, patch `0294`.)
 - `clkoff/` is a test module: it switches off clocks and PLLs that no driver uses. `insmod` then says
   "No such device", which is correct: nothing stays loaded. The result is in `dmesg`.
-- `spm-requests.py` shows who asks the power controller for clocks and voltages, from a
-  `state-*` file.
+  Groups 0–8 match `mask=511`; groups 9 (`peri_ao_disp_pwm1`, bit 9) and 10 (`peri_ao_spi0_bclk`,
+  bit 10) are opt-in for the two unused HWV-voted peripheral gates.
+- `spm-requests.py` shows who asks the power controller for clocks and voltages, plus
+  `0x978`/`0x97c` sleep milestones and aborts, `R13`, HWV votes, suspend counter deltas, and
+  optional `SRCLKEN_RC`/`DVFSRC` lines, from a `state-*` file. Pass `-` instead of `spm_reg.h`
+  to inspect milestones/HWV/stats without the stock header.
 - `hooks/radio-off-test` is a test hook for one sleep: Wi-Fi and Bluetooth off, stage 3 of
   `stocksleep`. See the comment at its top.
 

@@ -342,6 +342,30 @@ commands. The rules below stay the same.
   4. `keep_univpll` = 0, with 1 done and `0xf90` = 0, a sleep of 1 minute with `console_suspend` off. A failure now prints the registers of the voter.
 - **Compile without `sudo`:** `~/buntos-build/k5/userchroot.sh "bash ~/buntos-build/k5/scan8.sh"`.
 
+### Kernel patches for `-9`: UFS LP, radios `fw_own` and built-in s2idle (`patches/to-apply/0003` to `0006`)
+
+- **State:** written and cross-compiled with `W=1` offline against Linux 7.2.12 + `0001`..`0290` (0 warnings, DTB builds cleanly); **not tested on hardware yet**. Ready in `patches/to-apply/` on top of `0002` (`0290`) for kernel `-9`. All new kernel behavior except the `vufs_vccq` DTS mode list is **off by default** until toggled.
+
+| `to-apply/` | Kernel patch | Switch (default off) | What it does |
+|---|---|---|---|
+| `0003` | DTS (`mt6897-lenovo-tb375fc.dts`) | none (`regulator-allowed-modes = <0 2>`) | Allows AUTO (`0`) and LP (`2`) modes on `vufs_vccq` (`mt6319_8_vbuck3`), fixing `vufs_vccq: mode operation not allowed` |
+| `0004` | `0291` (`mt7921soc`) | `/sys/module/mt7921soc/parameters/sleep_fw_own` = 1 | Quiesces work/timers/NAPI/WFDMA/IRQ and hands WF MCU ownership to firmware in suspend; reclaims driver own and restores DMASHDL on WFDMA reinit in resume |
+| `0004` | `0292` (`mtk_connsys`) | `/sys/module/mtk_connsys/parameters/lp_mode` = 1 | Switches the five active connectivity LDOs (`VRFIO18`, `VCN13`, `VCN33_1`, `VCN33_2`, `VANT18`) between `REGULATOR_MODE_NORMAL` and `REGULATOR_MODE_IDLE` |
+| `0005` | `0293` (`btmtkbeif`) | `/sys/module/btmtkbeif/parameters/sleep_fw_own` = 1 or 2; `/sys/kernel/debug/btmtkbeif/own` | Wakes conninfra around `driver_own`, reclaims ownership on `sw_irq`, logs the six BGF ownership CSRs (`0x60030/34/38/3c/22c/a10`), adds awake `fw`/`drv`/`fw_blank`/`drv_unblank`/`cycle` debugfs commands, and adds suspend/resume `fw_own` (`2` also sends `WMT_MISC_BLANK`) |
+| `0006` | `0294` (`mt6897_sleep`) | `/sys/module/mt6897_sleep/parameters/stage` = 1..3 (or `mt6897_sleep.stage=`) | Built-in replacement for `stocksleep.ko` calling `psci_cpu_suspend_enter()` directly (no `kallsyms` lookup or out-of-tree module rebuild) |
+
+- **Upgraded sleep diagnostics (`sleep/`, compiled with `W=1` offline, not rebuilt on tablet yet):**
+  - `sleep/spmlog/spmlog.c`: adds SPM `PWR_STATUS` (`0xfb0..0xfbc`) and opt-in `extra=1` passive reads of `SRCLKEN_RC` (`0x1c00d114..0x148`, including UFS sub-ID 13) and `DVFSRC` (`+0x18`, `+0x80`, `+0x5f0`). Default `extra=0` makes no new MMIO reads outside SPM.
+  - `sleep/spm-requests.py`: also decodes `0x978`/`0x97c` milestones and aborts, `R13` (`0x110`), `wake` (`0x634`/`0x800`), `hwv` PLL/domain enable bits, `pcm_timer` 26M/VCORE percentages, `suspend` counter deltas, and optional `rc`/`dvfsrc` lines (accepts `-` for `SPM_REG_H` to inspect these without `spm_reg.h`).
+  - `sleep/clkoff/clkoff.c`: adds optional group 9 (`peri_ao_disp_pwm1`, `mask` bit 9 = `512`) and group 10 (`peri_ao_spi0_bclk`, bit 10 = `1024`) — both unused on TB375FC (backlight is `disp_pwm0`, fingerprint is `spi1`, touch/pen is `spi2`) — and reports `peri_ao_uart3` and `peri_ao_disp_pwm0` read-only.
+- **Test order on `-9`, one at a time, each with the user's yes:**
+  1. Check `dmesg | grep vufs_vccq`: confirm `mode operation not allowed` is gone and storage works normally across boot and sleep.
+  2. Test `0290` (audio suspend): play sound, sleep 1 minute, wake; confirm speakers + Bluetooth return and `AUDIO` is gone from `[last]`.
+  3. Test `mt6897_sleep` (`0294`): set `stage=1`, then `stage=2`, then `stage=3` (with radios off first) and confirm `suspend ap` ticks advance without `stocksleep.ko`.
+  4. Test `btmtkbeif` awake first: `cat /sys/kernel/debug/btmtkbeif/own`, then `echo cycle > /sys/kernel/debug/btmtkbeif/own` (and `fw_blank`/`drv_unblank` if needed); inspect the six CSRs in `dmesg`. Only after awake cycling passes, test `sleep_fw_own=1` (or `2`) across a 1-minute sleep.
+  5. Test `mt7921soc` `sleep_fw_own=1` across a 1-minute sleep (check `dmesg` for `WF: driver own after sleep (reinit=...)` and Wi-Fi reconnect); then combine Wi-Fi + BT `sleep_fw_own` with `mt6897_sleep` `stage=3` and verify `CONN2AP` (`0x20`) no longer wakes the tablet.
+  6. Test `mtk_connsys` `lp_mode=1` while awake (check Wi-Fi + BT traffic), then measure current across a 30-minute sleep.
+
 ### What still blocks the deep state
 
 - **Kernel `-5` alone will probably not reach the deep state:** Linux still holds `univpll` (0187).
@@ -349,11 +373,8 @@ commands. The rules below stay the same.
   2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). It was 6 again a few
   seconds after the wake-up of sleep 1, probably from the face unlock on the lock screen. So play a video as the last step before a sleep test.
 - **After these tests, in one kernel:** 0187 out, the firmware set up at the start, and the command queue switched off before `mm-infra`.
-- **Seen beside it:** `vufs_vccq: mode operation not allowed` in each boot (26 to 465 times). `ufs-mediatek.c:1762` asks for a different
-  mode of the storage supply, and the kernel refuses it, probably because the device tree does not allow a mode change. So this supply
-  probably never goes to its low-power mode. Effect on the current not measured.
-- **Radios:** the Wi-Fi driver has an empty `mt7921_soc_fw_own()`. Until that and Bluetooth are done, the deep state needs both
-  drivers unloaded.
+- **Seen beside it:** `vufs_vccq: mode operation not allowed` in each boot (26 to 465 times). `ufs-mediatek.c:1762` asks for `REGULATOR_MODE_IDLE`/`NORMAL` on `mt6319_8_vbuck3`, which had no `regulator-allowed-modes`. Fixed in `patches/to-apply/0003` (compiled only, not tested on hardware yet).
+- **Radios:** draft opt-in patches for `mt7921soc` (`0291`), `mtk_connsys` (`0292`) and `btmtkbeif` (`0293`) are ready in `patches/to-apply/0004`–`0005` for kernel `-9`. Until tested, `stage=3` deep sleep still needs both drivers unloaded.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

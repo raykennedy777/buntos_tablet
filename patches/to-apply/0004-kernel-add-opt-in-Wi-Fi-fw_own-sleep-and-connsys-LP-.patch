@@ -1,0 +1,404 @@
+From 4ae131e2253f9799e3fef9025812d2ee4a8ba0c0 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:38:22 +0000
+Subject: [PATCH 4/6] kernel: add opt-in Wi-Fi fw_own sleep and connsys LP rail
+ mode
+
+Add two opt-in test switches for keeping radios loaded across MT6897 deep
+sleep (0x020180ff):
+
+- 0291 (mt7921soc sleep_fw_own=1): quiesce NAPI/DMA/IRQ and release host
+  ownership via mt792xe_mcu_fw_pmctrl() in system suspend, reclaiming it
+  and restoring DMASHDL on WFDMA reinit in resume.
+- 0292 (mtk_connsys lp_mode=1): switch the five active connectivity LDOs
+  between REGULATOR_MODE_NORMAL and REGULATOR_MODE_IDLE.
+
+Both are off by default so behaviour is unchanged until enabled. Compiled
+with W=1 offline; not tested on hardware yet.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...path-with-fw_own-for-the-SoC-variant.patch | 227 ++++++++++++++++++
+ ...ower-mode-switch-for-the-radio-rails.patch | 123 ++++++++++
+ kernel/tb375fc/patches/series                 |   4 +
+ 3 files changed, 354 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch
+ create mode 100644 kernel/tb375fc/patches/0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
+
+diff --git a/kernel/tb375fc/patches/0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch b/kernel/tb375fc/patches/0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch
+new file mode 100644
+index 0000000..af4f228
+--- /dev/null
++++ b/kernel/tb375fc/patches/0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch
+@@ -0,0 +1,227 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: add an opt-in sleep path with fw_own for the SoC variant
++
++The SoC Wi-Fi driver keeps host ownership across system sleep, which leaves
++CONN2AP_SPM_WAKEUP_B asserted and immediately wakes MT6897 from the deep
++suspend state (0x020180ff) unless the radio drivers are unloaded.
++
++Add system suspend and resume callbacks behind an opt-in module parameter
++(sleep_fw_own=1, default off). On suspend, quiesce work, timers, NAPI, TX
++worker, WFDMA and the GIC line before handing ownership to firmware via
++mt792xe_mcu_fw_pmctrl(). On resume, reclaim driver ownership via
++mt7921_soc_force_host_csr_irq() and __mt792xe_mcu_drv_pmctrl(), restore
++DMASHDL if WFDMA lost its retention bit and needed reinit, and restart
++interrupts and NAPI.
++
++Compiled with W=1 offline; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index f249415e3..bde4aafd1 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -17,6 +17,7 @@
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm.h>
++ #include <linux/soc/mediatek/mtk-connsys.h>
++ 
++ #include "mt7921.h"
++@@ -1723,6 +1724,177 @@ static void mt7921_soc_remove(struct platform_device *pdev)
++ 	mt76_free_device(&dev->mt76);
++ }
++ 
+++static bool sleep_fw_own;
+++module_param(sleep_fw_own, bool, 0644);
+++MODULE_PARM_DESC(sleep_fw_own, "Hand WF MCU ownership to firmware in system sleep (default: off)");
+++
+++static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
+++{
+++	mt76_connac_irq_enable(&dev->mt76,
+++			       dev->irq_map->tx.all_complete_mask |
+++			       dev->irq_map->rx.data_complete_mask |
+++			       dev->irq_map->rx.wm2_complete_mask |
+++			       dev->irq_map->rx.wm_complete_mask |
+++			       MT_INT_MCU_CMD);
+++	mt76_set(dev, MT_MCU2HOST_SW_INT_ENA, MT_MCU_CMD_WAKE_RX_PCIE);
+++}
+++
+++static int mt7921_soc_suspend(struct device *d)
+++{
+++	struct mt76_dev *mdev = dev_get_drvdata(d);
+++	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_connac_pm *pm = &dev->pm;
+++	int i, err;
+++
+++	if (!READ_ONCE(sleep_fw_own))
+++		return 0;
+++
+++	pm->suspended = true;
+++	flush_work(&dev->reset_work);
+++	cancel_delayed_work_sync(&pm->ps_work);
+++	cancel_work_sync(&pm->wake_work);
+++	timer_delete_sync(&soc->rx_retry);
+++	mt7921_roc_abort_sync(dev);
+++
+++	if (!READ_ONCE(soc->wf_on)) {
+++		soc->fw_owned_sleep = false;
+++		return 0;
+++	}
+++
+++	napi_disable(&mdev->tx_napi);
+++	mt76_worker_disable(&mdev->tx_worker);
+++	mt76_for_each_q_rx(mdev, i)
+++		napi_disable(&mdev->napi[i]);
+++
+++	/* Drain WFDMA and stop TX/RX DMA without setting DMASHDL bypass */
+++	if (!mt76_poll_msec_tick(dev, MT_WFDMA0_GLO_CFG,
+++				 MT_WFDMA0_GLO_CFG_TX_DMA_BUSY |
+++				 MT_WFDMA0_GLO_CFG_RX_DMA_BUSY, 0, 100, 1))
+++		dev_warn(d, "WF: WFDMA still busy before sleep\n");
+++
+++	mt76_clear(dev, MT_WFDMA0_GLO_CFG,
+++		   MT_WFDMA0_GLO_CFG_TX_DMA_EN | MT_WFDMA0_GLO_CFG_RX_DMA_EN);
+++
+++	/*
+++	 * Disable the GIC line before handing ownership to firmware:
+++	 * mt7921_soc_irq_handler() reads WFDMA registers directly, which is
+++	 * unsafe once the host no longer owns the WF side.
+++	 */
+++	mt76_wr(dev, dev->irq_map->host_irq_enable, 0);
+++	if (soc->irq_requested && !soc->irq_off) {
+++		disable_irq(soc->irq);
+++		soc->irq_off = true;
+++	}
+++	tasklet_kill(&mdev->irq_tasklet);
+++
+++	err = mt792xe_mcu_fw_pmctrl(dev);
+++	if (err) {
+++		dev_warn(d, "WF: firmware own for sleep failed: %d\n", err);
+++		mt7921_soc_irq_enable_all(dev);
+++		mt76_set(dev, MT_WFDMA0_GLO_CFG,
+++			 MT_WFDMA0_GLO_CFG_TX_DMA_EN |
+++			 MT_WFDMA0_GLO_CFG_RX_DMA_EN);
+++		if (soc->irq_off) {
+++			soc->irq_off = false;
+++			enable_irq(soc->irq);
+++		}
+++		mt76_worker_enable(&mdev->tx_worker);
+++		mt76_for_each_q_rx(mdev, i)
+++			napi_enable(&mdev->napi[i]);
+++		napi_enable(&mdev->tx_napi);
+++		pm->suspended = false;
+++		return 0;
+++	}
+++
+++	soc->fw_owned_sleep = true;
+++	dev_info(d, "WF: firmware own for sleep\n");
+++
+++	return 0;
+++}
+++
+++static int mt7921_soc_resume(struct device *d)
+++{
+++	struct mt76_dev *mdev = dev_get_drvdata(d);
+++	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_connac_pm *pm = &dev->pm;
+++	bool reinit = false;
+++	int i, err;
+++
+++	if (!soc->fw_owned_sleep) {
+++		pm->suspended = false;
+++		return 0;
+++	}
+++	soc->fw_owned_sleep = false;
+++
+++	err = mt7921_soc_force_host_csr_irq(dev);
+++	if (!err)
+++		err = __mt792xe_mcu_drv_pmctrl(dev);
+++	if (err) {
+++		dev_err(d, "WF: driver own after sleep failed: %d\n", err);
+++		if (soc->irq_off) {
+++			soc->irq_off = false;
+++			enable_irq(soc->irq);
+++		}
+++		mt76_worker_enable(&mdev->tx_worker);
+++		mt76_for_each_q_rx(mdev, i)
+++			napi_enable(&mdev->napi[i]);
+++		napi_enable(&mdev->tx_napi);
+++		pm->suspended = false;
+++		mt792x_reset(&dev->mt76);
+++		return 0;
+++	}
+++
+++	reinit = mt792x_dma_need_reinit(dev);
+++	if (reinit) {
+++		err = mt792x_wpdma_reinit_cond(dev);
+++		if (!err) {
+++			mt76_clear(dev, MT_DMASHDL_SW_CONTROL,
+++				   MT_DMASHDL_DMASHDL_BYPASS);
+++			mt7921_soc_dmashdl_init(dev);
+++		}
+++	} else {
+++		mt7921_soc_irq_enable_all(dev);
+++		mt76_set(dev, MT_WFDMA0_GLO_CFG,
+++			 MT_WFDMA0_GLO_CFG_TX_DMA_EN |
+++			 MT_WFDMA0_GLO_CFG_RX_DMA_EN);
+++	}
+++
+++	clear_bit(MT76_STATE_PM, &dev->mphy.state);
+++
+++	if (soc->irq_off) {
+++		soc->irq_off = false;
+++		enable_irq(soc->irq);
+++	}
+++
+++	mt76_worker_enable(&mdev->tx_worker);
+++	mt76_for_each_q_rx(mdev, i)
+++		napi_enable(&mdev->napi[i]);
+++	napi_enable(&mdev->tx_napi);
+++
+++	local_bh_disable();
+++	mt76_for_each_q_rx(mdev, i)
+++		napi_schedule(&mdev->napi[i]);
+++	napi_schedule(&mdev->tx_napi);
+++	local_bh_enable();
+++
+++	pm->suspended = false;
+++
+++	if (err) {
+++		dev_err(d, "WF: WFDMA reinit after sleep failed: %d\n", err);
+++		mt792x_reset(&dev->mt76);
+++		return 0;
+++	}
+++
+++	dev_info(d, "WF: driver own after sleep (reinit=%d)\n", reinit);
+++
+++	return 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(mt7921_soc_pm_ops, mt7921_soc_suspend,
+++				mt7921_soc_resume);
+++
++ static const struct of_device_id mt7921_soc_of_match[] = {
++ 	{ .compatible = "mediatek,mt6897-wifi" },
++ 	{ /* sentinel */ }
++@@ -1735,6 +1907,7 @@ static struct platform_driver mt7921_soc_driver = {
++ 	.driver = {
++ 		.name = KBUILD_MODNAME,
++ 		.of_match_table = mt7921_soc_of_match,
+++		.pm = pm_sleep_ptr(&mt7921_soc_pm_ops),
++ 	},
++ };
++ module_platform_driver(mt7921_soc_driver);
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++index 03cd14de4..9a5bef153 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -78,6 +78,7 @@ struct mt7921_soc {
++ 	int irq;
++ 	bool irq_requested;
++ 	bool irq_off;
+++	bool fw_owned_sleep;
++ 	void __iomem *infra;
++ 	void __iomem *emi;
++ 	u32 emi_size;
+diff --git a/kernel/tb375fc/patches/0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch b/kernel/tb375fc/patches/0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
+new file mode 100644
+index 0000000..7d6f4e8
+--- /dev/null
++++ b/kernel/tb375fc/patches/0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
+@@ -0,0 +1,123 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mtk-connsys: add an opt-in low-power mode switch for the radio rails
++
++mtk-connsys currently keeps all five connectivity LDOs (VRFIO18, VCN13,
++VCN33_1, VCN33_2, VANT18) in REGULATOR_MODE_NORMAL while a radio is on.
++All five already allow REGULATOR_MODE_IDLE (LP) in the TB375FC device tree
++(regulator-allowed-modes = <0 2>) and in the MT6363/MT6368 regulator drivers.
++
++Add an opt-in lp_mode module parameter (default off) that switches active
++radio rails between REGULATOR_MODE_NORMAL and REGULATOR_MODE_IDLE at runtime
++and on subsequent power-on, without touching dev_pm_syscore_device().
++
++Compiled with W=1 offline; not tested on hardware yet.
++---
++diff --git a/drivers/soc/mediatek/mtk-connsys.c b/drivers/soc/mediatek/mtk-connsys.c
++index 6f536c4ae..1a377f387 100644
++--- a/drivers/soc/mediatek/mtk-connsys.c
+++++ b/drivers/soc/mediatek/mtk-connsys.c
++@@ -20,7 +20,9 @@
++ #include <linux/delay.h>
++ #include <linux/device.h>
++ #include <linux/io.h>
+++#include <linux/kstrtox.h>
++ #include <linux/module.h>
+++#include <linux/moduleparam.h>
++ #include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/of_platform.h>
++@@ -144,9 +146,71 @@ static int mtk_connsys_clock_type(struct mtk_connsys *cs)
++ 
++ /*
++  * The stock kernel gives these LDOs to the SRCLKEN hardware request and to the
++- * low power mode at the end of power on. Here they are simply on, in the normal
++- * mode, while a radio is on: that costs idle power but can't get a mode wrong.
+++ * low power mode at the end of power on. By default they stay in normal mode
+++ * while a radio is on; lp_mode=1 switches active rails to REGULATOR_MODE_IDLE
+++ * so LP mode can be tested awake and across system sleep without risking boot.
++  */
+++static bool lp_mode;
+++static struct mtk_connsys *mtk_connsys_dev;
+++
+++static void mtk_connsys_clear_dev(void *data)
+++{
+++	if (READ_ONCE(mtk_connsys_dev) == data)
+++		WRITE_ONCE(mtk_connsys_dev, NULL);
+++}
+++
+++static void mtk_connsys_ldo_set_mode(struct mtk_connsys *cs, const char *name,
+++				     struct regulator *reg, bool lp)
+++{
+++	unsigned int mode = lp ? REGULATOR_MODE_IDLE : REGULATOR_MODE_NORMAL;
+++	int ret;
+++
+++	ret = regulator_set_mode(reg, mode);
+++	if (ret)
+++		dev_warn(cs->dev, "can't set %s mode of %s: %d\n",
+++			 lp ? "LP" : "normal", name, ret);
+++}
+++
+++static void mtk_connsys_apply_lp_mode(struct mtk_connsys *cs, bool lp)
+++{
+++	mutex_lock(&cs->lock);
+++	if (cs->radios) {
+++		mtk_connsys_ldo_set_mode(cs, "VRFIO18", cs->vrfio18, lp);
+++		mtk_connsys_ldo_set_mode(cs, "VCN13", cs->vcn13, lp);
+++		mtk_connsys_ldo_set_mode(cs, "VCN33_1", cs->vcn33_1, lp);
+++		mtk_connsys_ldo_set_mode(cs, "VCN33_2", cs->vcn33_2, lp);
+++		mtk_connsys_ldo_set_mode(cs, "VANT18", cs->vant18, lp);
+++		dev_info(cs->dev, "radio rails set to %s mode\n",
+++			 lp ? "LP" : "normal");
+++	}
+++	mutex_unlock(&cs->lock);
+++}
+++
+++static int lp_mode_set(const char *val, const struct kernel_param *kp)
+++{
+++	struct mtk_connsys *cs;
+++	bool lp;
+++	int ret;
+++
+++	ret = kstrtobool(val, &lp);
+++	if (ret)
+++		return ret;
+++
+++	WRITE_ONCE(lp_mode, lp);
+++	cs = READ_ONCE(mtk_connsys_dev);
+++	if (cs)
+++		mtk_connsys_apply_lp_mode(cs, lp);
+++
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops lp_mode_ops = {
+++	.set = lp_mode_set,
+++	.get = param_get_bool,
+++};
+++module_param_cb(lp_mode, &lp_mode_ops, &lp_mode, 0644);
+++MODULE_PARM_DESC(lp_mode, "Put active connsys radio LDOs into REGULATOR_MODE_IDLE (default: off)");
+++
++ static int mtk_connsys_ldo_on(struct mtk_connsys *cs, const char *name,
++ 			      struct regulator *reg, unsigned int sw_op_en)
++ {
++@@ -165,7 +229,8 @@ static int mtk_connsys_ldo_on(struct mtk_connsys *cs, const char *name,
++ 	}
++ 
++ 	/* Not every LDO has a software mode to change: this is only a wish */
++-	if (regulator_set_mode(reg, REGULATOR_MODE_NORMAL))
+++	if (regulator_set_mode(reg, READ_ONCE(lp_mode) ? REGULATOR_MODE_IDLE :
+++							 REGULATOR_MODE_NORMAL))
++ 		dev_dbg(cs->dev, "can't set the mode of %s\n", name);
++ 
++ 	return 0;
++@@ -632,6 +697,10 @@ static int mtk_connsys_probe(struct platform_device *pdev)
++ 	dev_pm_syscore_device(dev, true);
++ 
++ 	platform_set_drvdata(pdev, cs);
+++	WRITE_ONCE(mtk_connsys_dev, cs);
+++	ret = devm_add_action_or_reset(dev, mtk_connsys_clear_dev, cs);
+++	if (ret)
+++		return ret;
++ 
++ 	return 0;
++ }
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 6f44f09..e6d4298 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -406,3 +406,7 @@
+ 0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
+ # 0290: a sound stream that is open at the entry of a sleep kept the audio domain and its clocks on
+ 0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
++# 0291: Wi-Fi keeps CONN2AP_SPM_WAKEUP_B asserted in 0x020180ff sleep without fw_own. Off by default (sleep_fw_own)
++0291-wifi-mt76-mt7921-add-an-opt-in-sleep-path-with-fw_own-for-the-SoC-variant.patch
++# 0292: test switch to put active connsys radio LDOs into REGULATOR_MODE_IDLE (LP). Off by default (lp_mode)
++0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
+-- 
+2.56.1
+

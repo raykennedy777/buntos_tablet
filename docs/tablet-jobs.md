@@ -62,9 +62,9 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] Prove kernel patch 0286 by itself (`docs/issues/power.md`).
 - [x] (2026-12-24) Mac: build kernel `-8` with patches 0287 to 0289. The package and `modules-8/` are on the tablet.
 - [ ] Tablet: install kernel `-8` (ask the user), then the test order in `docs/issues/power.md`, "Kernel patches 0287 to 0290".
-- [ ] Mac: apply `patches/to-apply/0002-*` (kernel patch 0290, not in `-8`), build kernel `-9`.
-- [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`
-  stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
+- [ ] Mac: apply `patches/to-apply/0002-*` through `0006-*` (kernel patches `0290` audio suspend, `vufs_vccq` DTS allowed-modes, `0291` Wi-Fi `sleep_fw_own`, `0292` connsys `lp_mode`, `0293` BT `fw_own` + awake debugfs, `0294` built-in `mt6897_sleep`), re-export `patches/`, and build kernel `-9` (plus updated `spmlog.ko`/`clkoff.ko` from `sleep/`).
+- [ ] Tablet: on kernel `-9`, run the test order in `docs/issues/power.md`, "Kernel patches for `-9`" (one switch at a time, starting with `vufs_vccq`, `0290`, `mt6897_sleep`, awake `btmtkbeif/own` cycle, `mt7921soc` `sleep_fw_own`, and `mtk_connsys` `lp_mode`; optionally `spmlog` `extra=1` and `clkoff` bits 9/10 for `disp_pwm1`/`spi0`).
+- [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`/`mt6897_sleep` stage 3, and radios off (then radios on with `0291`–`0293`); record `[last]`, 26 MHz/VCORE counters, and mA.
 - [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter
   fix `0277` (renumbered `0279`) is proven.
 
