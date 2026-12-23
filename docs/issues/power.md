@@ -232,6 +232,8 @@ commands. The rules below stay the same.
        both IOMMUs**, against about 100,000 interrupts each second without the map. So the right half does go through the IOMMU after a
        power cycle. The user: both halves good.
      - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. `dis1` and `dis0` are not tested yet.
+       `ovl1` is a child of `dis1`, and `ovl0` of `dis0` (`pm_genpd_summary`). So a `dis` domain goes off only together with its `ovl` domain:
+       `side.sh dis1-shutdown ovl1-shutdown`.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
        behind them: the root permission gets lost.
      - **For a kernel:** map only what the display shows, or attach the overlays as Android does. The map of the whole picture memory lets the
