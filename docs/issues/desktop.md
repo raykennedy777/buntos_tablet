@@ -201,6 +201,19 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
     `min_freq` after a key in balanced and in power-saver mode.
 - **Next:** ask the user.
 
+## No keys to put windows side by side
+
+- **State:** `patches/to-apply/0019`, not on the tablet yet.
+- **Keys:** `⌃⌘←` and `⌃⌘→` put the window on the left or right half, the same key again puts
+  it back. `⌃⌘↑` maximizes it or puts it back. All three are listed in System Settings and can be changed.
+  `Ctrl+Alt+arrow` was not used, because apps use it.
+- **Behaviour:** the half leaves out the menu bar and the Dock. A window that cannot be that small keeps to
+  its side and overlaps. Fixed-size and full screen windows ignore the keys.
+- **Tested:** the real compositor in a virtual machine at 1280×800, at 2944×1840 with scale 2.25, and with
+  a second screen.
+- **Check on the tablet:** the keys on the keyboard cover, with a GTK 4 app, Helium and T3 Code; the 4K dock
+  monitor, then unplug it; drag a half window away by touch; open the on-screen keyboard over one.
+
 ## Next speed leads (not yet tested)
 
 Notes from 2026-12-23 on where the largest remaining speed gains sit once

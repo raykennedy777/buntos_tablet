@@ -73,8 +73,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
     works in Settings). Note: upstream added patch `0276` for the SCP ambient
     light sensor.
   - Rear camera (held in reset in DT; only front camera `SC820CS` is enabled).
-  - Active pen in `bunt-comp` (kernel driver reports position/pressure/tilt/hover
-    at 120 Hz, not 144 Hz; compositor does not handle pen events yet).
+  - Active pen in `bunt-comp`: [below](#the-pen-does-nothing-on-the-desktop).
   - MicroSD card slot (`vmc`/`vmch`, `MSDC 1/2`) and vibration motor (`vibr`),
     both omitted from DT.
   - USB-C headphones, external monitor touchscreens, and idle screen-off.
@@ -136,3 +135,20 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   (`patches/rebased/0004`). Both cut the power of the dock for about a second: with an empty
   battery the tablet turns off. Both worked in a model only. Steps, risks and the other
   causes: [research](../research/mt6375-preboot-dock.md).
+
+## The pen does nothing on the desktop
+
+- **State:** `patches/to-apply/0020` and `0021`, not on the tablet yet.
+- **Cause:** the kernel reports the pen, but `bunt-comp` ignored it.
+- **Fix:** apps that know the tablet protocol (GTK 4, Chromium) get position, pressure, tilt,
+  distance and buttons. For everything else the pen is the pointer: tip = left button, first
+  button = right, second = middle. It uses the mapping of the touch screen, also when rotated.
+  Locking the screen takes the pen from the app.
+- **Limit:** at 144 Hz the pen sends nothing that user space can see, so the compositor cannot
+  lower the rate by itself. Use 120 Hz, the default.
+- **Checked without the tablet:** 13 tests with real Wayland clients on a small test server. The
+  part that joins it to the real compositor is only compiled.
+- **Check on the tablet:** `libinput list-devices` shows the Stylus. In a drawing app: position
+  under the tip, pressure and tilt in all four rotations. Then: Dock, title bar, menus, text field
+  with the on-screen keyboard, drag and drop; lock during a stroke, unlock with the pen; screen
+  off with the power key while the pen hovers (it must stay off); palm on the glass.

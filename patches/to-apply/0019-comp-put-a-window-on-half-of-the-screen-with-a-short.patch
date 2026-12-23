@@ -1,0 +1,771 @@
+From 51b1360b5410f3c9eb8ab156bce1c82d91f04f9e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:12:27 +0000
+Subject: [PATCH 19/21] comp: put a window on half of the screen with a
+ shortcut
+
+There was no key to put two windows side by side or to maximize a window.
+
+Add three shortcuts, which System Settings also lists:
+- Control+Super+Left and Right put the window on the left or right half of
+  the area between the menu bar and the Dock. The same key again puts it
+  back where it was.
+- Control+Super+Up maximizes the window or puts it back.
+
+The keys are next to Control+Super+F (full screen). Control+Alt with an
+arrow is a shortcut of apps, and Super with an arrow moves the text cursor.
+
+The half is kept as the xdg tiled states of the window, so apps draw
+straight edges there. A window on a half follows the menu bar, the Dock,
+the on-screen keyboard and the screen like a maximized window. The place to
+go back to is only stored for a window that is not maximized, full screen
+or on a half, so left, then right, then back ends at the first place.
+Dragging the title bar gives the old size back, and dragging an edge makes
+it a normal window with the new size. A window that cannot be as small as
+the half keeps to its side of the screen. Windows with a fixed size and
+full screen windows ignore the keys.
+
+Tested in a virtual machine with foot, a GTK 4 window and System Settings.
+Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/grabs.rs                        |  44 +++--
+ comp/src/input.rs                        |   2 +
+ comp/src/shortcuts.rs                    |  63 ++++++-
+ comp/src/state.rs                        |  72 +++++---
+ comp/src/touch.rs                        |   2 +-
+ comp/src/windows.rs                      | 209 ++++++++++++++++++++++-
+ docs/design/DESIGN-SPEC.md               |   5 +-
+ i18n/en/bunt-settings-shortcuts.ftl      |   3 +
+ i18n/ko/bunt-settings-shortcuts.ftl      |   3 +
+ i18n/zh-Hans/bunt-settings-shortcuts.ftl |   3 +
+ settings/src/pages/keyboard/shortcuts.rs |   5 +-
+ 11 files changed, 368 insertions(+), 43 deletions(-)
+
+diff --git a/comp/src/grabs.rs b/comp/src/grabs.rs
+index 240a563..f60a50a 100644
+--- a/comp/src/grabs.rs
++++ b/comp/src/grabs.rs
+@@ -29,10 +29,13 @@ use smithay::{
+         wayland_server::protocol::wl_surface::WlSurface,
+     },
+     utils::{Logical, Point, Rectangle, Serial, Size},
+-    wayland::{compositor::with_states, shell::xdg::SurfaceCachedState},
++    wayland::{
++        compositor::with_states,
++        shell::xdg::{SurfaceCachedState, ToplevelSurface},
++    },
+ };
+ 
+-use crate::state::BuntState;
++use crate::{state::BuntState, windows};
+ 
+ /// linux/input-event-codes.h의 BTN_LEFT
+ const BTN_LEFT: u32 = 0x110;
+@@ -359,6 +362,8 @@ impl Resize {
+         initial_rect: Rectangle<i32, Logical>,
+     ) -> Option<Self> {
+         let toplevel = window.toplevel()?;
++        // A window that was on a half of the screen keeps the size that the person gives it
++        windows::release_half(&window);
+         toplevel.with_pending_state(|state| {
+             state.states.set(xdg_toplevel::State::Resizing);
+         });
+@@ -382,11 +387,7 @@ impl Resize {
+         let Some(toplevel) = self.window.toplevel() else {
+             return;
+         };
+-        let limits = with_states(toplevel.wl_surface(), |states| {
+-            let mut guard = states.cached_state.get::<SurfaceCachedState>();
+-            let data = guard.current();
+-            (data.min_size, data.max_size)
+-        });
++        let limits = size_limits(toplevel);
+         self.last_window_size = resized(
+             self.initial_rect,
+             self.edges,
+@@ -426,6 +427,27 @@ impl Resize {
+     }
+ }
+ 
++/// 앱이 정한 (최소, 최대) 크기. 0은 제한이 없다
++pub fn size_limits(toplevel: &ToplevelSurface) -> (Size<i32, Logical>, Size<i32, Logical>) {
++    with_states(toplevel.wl_surface(), |states| {
++        let mut guard = states.cached_state.get::<SurfaceCachedState>();
++        let data = guard.current();
++        (data.min_size, data.max_size)
++    })
++}
++
++/// 앱이 정한 크기 안으로 맞춘다. 1보다 작아지지 않는다
++pub fn within_limits(
++    size: Size<i32, Logical>,
++    (min_size, max_size): (Size<i32, Logical>, Size<i32, Logical>),
++) -> Size<i32, Logical> {
++    let limit = |max: i32| if max == 0 { i32::MAX } else { max };
++    Size::from((
++        size.w.max(min_size.w.max(1)).min(limit(max_size.w)),
++        size.h.max(min_size.h.max(1)).min(limit(max_size.h)),
++    ))
++}
++
+ /// 크기 조절의 새 크기. 왼쪽·위쪽 가장자리를 끌면 끈 반대 방향으로 커진다. 위쪽 가장자리를 끌어도 창의 위쪽 끝은 메뉴
+ /// 막대(`top`)를 넘지 못한다(옮기기와 같다). 앱이 정한 (최소, 최대) 크기(`limits`)를 지키고(최대 0은 제한이 없다) 1보다
+ /// 작아지지 않는다. 전에는 ResizeSurfaceGrab::motion 안에 있었다
+@@ -433,7 +455,7 @@ fn resized(
+     initial_rect: Rectangle<i32, Logical>,
+     edges: ResizeEdges,
+     mut delta: Point<f64, Logical>,
+-    (min_size, max_size): (Size<i32, Logical>, Size<i32, Logical>),
++    limits: (Size<i32, Logical>, Size<i32, Logical>),
+     top: Option<i32>,
+ ) -> Size<i32, Logical> {
+     if edges.left {
+@@ -455,11 +477,7 @@ fn resized(
+         let bottom = initial_rect.loc.y + initial_rect.size.h;
+         size.h = size.h.min(bottom - top);
+     }
+-    let limit = |max: i32| if max == 0 { i32::MAX } else { max };
+-    Size::from((
+-        size.w.max(min_size.w.max(1)).min(limit(max_size.w)),
+-        size.h.max(min_size.h.max(1)).min(limit(max_size.h)),
+-    ))
++    within_limits(size, limits)
+ }
+ 
+ pub struct ResizeSurfaceGrab {
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 859e375..52260e3 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -504,6 +504,8 @@ impl BuntState {
+             Builtin::HideApp => self.hide_active_app(),
+             Builtin::HideOthers => self.hide_other_apps(),
+             Builtin::ToggleFullscreen => self.toggle_fullscreen(),
++            Builtin::Snap(side) => self.snap_active(side),
++            Builtin::ToggleMaximized => self.toggle_maximized(),
+             Builtin::CloseWindow => {
+                 let focus = self
+                     .seat
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index 835119d..4bda82a 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
+ 
+ use smithay::input::keyboard::{Keysym, ModifiersState, xkb};
+ 
+-use crate::prefs::ShortcutPref;
++use crate::{prefs::ShortcutPref, windows::Side};
+ 
+ /// 단축키에 쓰는 수정 키 (Caps Lock, Num Lock은 보지 않는다)
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+@@ -184,6 +184,10 @@ pub enum Builtin {
+     /// 다른 앱의 윈도우를 모두 가린다
+     HideOthers,
+     ToggleFullscreen,
++    /// Puts the window on the left or right half of the screen. Again puts it back (windows.rs)
++    Snap(Side),
++    /// Maximizes the window, or puts a maximized window back
++    ToggleMaximized,
+     CloseWindow,
+     OpenTerminal,
+     SwitchInputSource,
+@@ -487,6 +491,26 @@ pub const DEFS: &[Def] = &[
+         "<Control><Super>f",
+         Builtin::ToggleFullscreen,
+     ),
++    // ⌃⌘ like full screen. ⌃⌥ with an arrow is a shortcut of apps (VS Code), and ⌘ with an arrow moves
++    // the text cursor
++    run(
++        "windows.left-half",
++        Category::Windows,
++        "<Control><Super>Left",
++        Builtin::Snap(Side::Left),
++    ),
++    run(
++        "windows.right-half",
++        Category::Windows,
++        "<Control><Super>Right",
++        Builtin::Snap(Side::Right),
++    ),
++    run(
++        "windows.maximize",
++        Category::Windows,
++        "<Control><Super>Up",
++        Builtin::ToggleMaximized,
++    ),
+     // 리눅스에서 익숙한 키
+     run(
+         "windows.close",
+@@ -1344,6 +1368,43 @@ mod tests {
+         );
+     }
+ 
++    /// The window keys work in every app, and the text keys on the same arrows keep their job
++    #[test]
++    fn arrows_with_control_and_command_place_the_window() {
++        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        for place in [APP, TYPING, TERMINAL] {
++            for (key, builtin) in [
++                ("<Control><Super>Left", Builtin::Snap(Side::Left)),
++                ("<Control><Super>Right", Builtin::Snap(Side::Right)),
++                ("<Control><Super>Up", Builtin::ToggleMaximized),
++            ] {
++                assert_eq!(
++                    shortcuts.lookup(accel(key), place),
++                    Some(Hit::Run(builtin)),
++                    "{key}"
++                );
++            }
++            // Keys that apps use themselves: workspaces and editor groups, words, tabs
++            for key in [
++                "<Control><Alt>Left",
++                "<Control><Alt>Right",
++                "<Control><Alt>Return",
++                "<Control>Left",
++                "<Control><Shift>Right",
++                "<Control><Shift><Super>Left",
++            ] {
++                assert_eq!(shortcuts.lookup(accel(key), place), None, "{key}");
++            }
++        }
++        let typed = without_repeat(shortcuts.lookup(accel("<Super>Left"), TYPING));
++        assert_eq!(typed, send(&["Home"]));
++        let info = shortcuts.info();
++        assert_eq!(
++            check(&info, "app.copy", "<Control><Super>Left", true),
++            Err("<Control><Super>Left is already used by windows.left-half".into())
++        );
++    }
++
+     #[test]
+     fn logo_menu_shortcuts_lock_log_out_and_force_quit() {
+         let shortcuts = Shortcuts::new(&BTreeMap::new());
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 3f0c3cf..077d9eb 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -91,8 +91,8 @@ use smithay::{
+                 WlrLayerSurfaceUserData,
+             },
+             xdg::{
+-                PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
+-                XdgToplevelSurfaceData,
++                PopupSurface, PositionerState, ToplevelStateSet, ToplevelSurface, XdgShellHandler,
++                XdgShellState, XdgToplevelSurfaceData,
+                 dialog::{XdgDialogHandler, XdgDialogState},
+             },
+         },
+@@ -110,7 +110,7 @@ use crate::{
+     config::Config,
+     cursor,
+     dbus::{self, Request},
+-    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab, handle_resize_commit},
++    grabs::{MoveSurfaceGrab, ResizeSurfaceGrab, handle_resize_commit, size_limits},
+     ime::{InputMethodProcess, Preedit},
+     input::ModifierChord,
+     minimize,
+@@ -125,7 +125,7 @@ use crate::{
+     shortcuts::{self, Builtin, Shortcuts},
+     toplevels::ForeignToplevelState,
+     udev::UdevData,
+-    windows::{self, HiddenWindow, Switching},
++    windows::{self, HiddenWindow, Side, Switching},
+ };
+ 
+ /// 새 창을 계단식으로 놓을 때의 간격 (논리 픽셀)
+@@ -139,9 +139,9 @@ const DOCK_NAMESPACE: &str = "bunt-dock";
+ /// Dock 크기 슬라이더를 끄는 동안 창 크기가 계속 바뀌지 않게 한다
+ const REFILL_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+ 
+-/// 최대화하기 전 창의 위치와 크기. 창의 사용자 데이터에 둔다.
++/// 최대화하거나 화면 반쪽에 붙이기 전 창의 위치와 크기. 창의 사용자 데이터에 둔다.
+ #[derive(Default)]
+-struct RestoreGeometry(RefCell<Option<Rectangle<i32, Logical>>>);
++pub(crate) struct RestoreGeometry(pub(crate) RefCell<Option<Rectangle<i32, Logical>>>);
+ 
+ /// 아직 자리를 정하지 않은 새 창. 첫 버퍼가 와서 크기를 알면 자리를 정한다.
+ struct PendingPlacement(Cell<bool>);
+@@ -794,6 +794,7 @@ impl BuntState {
+         };
+         if Self::has_state(toplevel, xdg_toplevel::State::Maximized)
+             || Self::has_state(toplevel, xdg_toplevel::State::Fullscreen)
++            || Side::of(toplevel).is_some()
+         {
+             return;
+         }
+@@ -1474,14 +1475,18 @@ impl BuntState {
+         self.watch_window_areas();
+     }
+ 
+-    /// 최대화·전체 화면 창이 그 화면에서 채울 영역. 둘 다 아니면 None
++    /// 최대화·전체 화면 창이나 화면 반쪽에 붙인 창이 그 화면에서 채울 영역. 보통 창이면 None
+     fn filled_area(
+         &self,
+         output: &Output,
+         toplevel: &ToplevelSurface,
+     ) -> Option<Rectangle<i32, Logical>> {
+         match Self::fill_of(toplevel) {
+-            Fill::Normal => None,
++            Fill::Normal => {
++                let side = Side::of(toplevel)?;
++                let area = self.window_area_on(output, Fill::Normal)?;
++                Some(windows::half(area, side, size_limits(toplevel)))
++            }
+             fill => self.window_area_on(output, fill),
+         }
+     }
+@@ -1501,13 +1506,31 @@ impl BuntState {
+         surface.with_pending_state(|pending| pending.states.contains(state))
+     }
+ 
+-    /// 창의 최대화·전체 화면 상태를 바꾸고 그에 맞게 크기와 자리를 정한다. 최대화·전체 화면 창은
+-    /// window_area를 채우고, 둘 다 아니면 원래 자리로 되돌린다.
++    /// 창의 최대화·전체 화면 상태를 바꾼다. 최대화하면 화면 반쪽에 붙인 것은 풀린다
+     pub fn set_window_state(
+         &mut self,
+         surface: &ToplevelSurface,
+         state: xdg_toplevel::State,
+         on: bool,
++    ) {
++        self.change_placement(surface, |states| {
++            if on {
++                states.set(state);
++                if state == xdg_toplevel::State::Maximized {
++                    Side::unset(states);
++                }
++            } else {
++                states.unset(state);
++            }
++        });
++    }
++
++    /// 창이 놓이는 방식(최대화, 전체 화면, 화면 반쪽)을 `change`로 바꾸고 그에 맞게 크기와 자리를 정한다.
++    /// 최대화·전체 화면 창은 window_area를, 붙인 창은 그 반을 채우고, 모두 아니면 원래 자리로 되돌린다.
++    pub(crate) fn change_placement(
++        &mut self,
++        surface: &ToplevelSurface,
++        change: impl FnOnce(&mut ToplevelStateSet),
+     ) {
+         let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+             return;
+@@ -1517,18 +1540,15 @@ impl BuntState {
+             self.restore_hidden(&window);
+         }
+         let restore = window.user_data().get_or_insert(RestoreGeometry::default);
+-        let normal = !Self::has_state(surface, xdg_toplevel::State::Maximized)
+-            && !Self::has_state(surface, xdg_toplevel::State::Fullscreen);
+-        if on && normal {
++        let (was_free, is_free) = surface.with_pending_state(|pending| {
++            let was_free = windows::is_free(&pending.states);
++            change(&mut pending.states);
++            (was_free, windows::is_free(&pending.states))
++        });
++        // 보통 창이던 자리만 기억한다: 왼쪽에서 오른쪽으로, 최대화로 바꿔도 처음 자리로 돌아간다
++        if was_free && !is_free {
+             *restore.0.borrow_mut() = self.space.element_geometry(&window);
+         }
+-        surface.with_pending_state(|pending| {
+-            if on {
+-                pending.states.set(state);
+-            } else {
+-                pending.states.unset(state);
+-            }
+-        });
+ 
+         // 사람의 창 뒤에 뜬 새 창(R3)이 처음부터 최대화를 청해도 활성화하거나 사람의 창 위로 올리지 않는다
+         let behind = Self::opened_behind(&window);
+@@ -1561,8 +1581,9 @@ impl BuntState {
+         self.refresh_window_info(&window);
+     }
+ 
+-    /// 끌어 옮기기를 시작할 때 창의 자리. 최대화된 창을 끌면 원래 크기로 되돌리고, 누른 자리(`grab_x`, 전역 좌표)가 제목
+-    /// 표시줄의 같은 비율 위치에 오게 한다. 포인터와 손가락(touch.rs)의 옮기기가 함께 쓴다. 전에는 move_request 안에 있었다
++    /// 끌어 옮기기를 시작할 때 창의 자리. 최대화하거나 화면 반쪽에 붙인 창을 끌면 원래 크기로 되돌리고, 누른
++    /// 자리(`grab_x`, 전역 좌표)가 제목 표시줄의 같은 비율 위치에 오게 한다. 포인터와 손가락(touch.rs)의 옮기기가
++    /// 함께 쓴다. 전에는 move_request 안에 있었다
+     pub(crate) fn start_moving(
+         &mut self,
+         surface: &ToplevelSurface,
+@@ -1570,14 +1591,17 @@ impl BuntState {
+         grab_x: f64,
+     ) -> Option<Point<i32, Logical>> {
+         let mut initial_window_location = self.space.element_location(window)?;
+-        if Self::has_state(surface, xdg_toplevel::State::Maximized) {
++        if Self::has_state(surface, xdg_toplevel::State::Maximized) || Side::of(surface).is_some() {
+             let maximized_width = window.geometry().size.w.max(1);
+             let restored_width = window
+                 .user_data()
+                 .get::<RestoreGeometry>()
+                 .and_then(|restore| *restore.0.borrow())
+                 .map_or(maximized_width, |geo| geo.size.w);
+-            self.set_window_state(surface, xdg_toplevel::State::Maximized, false);
++            self.change_placement(surface, |states| {
++                states.unset(xdg_toplevel::State::Maximized);
++                Side::unset(states);
++            });
+             let ratio =
+                 (grab_x - f64::from(initial_window_location.x)) / f64::from(maximized_width);
+             initial_window_location.x = (grab_x - ratio * f64::from(restored_width)).round() as i32;
+diff --git a/comp/src/touch.rs b/comp/src/touch.rs
+index 5ac98bb..448d41d 100644
+--- a/comp/src/touch.rs
++++ b/comp/src/touch.rs
+@@ -605,7 +605,7 @@ where
+ }
+ 
+ /// 손가락으로 창을 옮기거나 크기를 바꾸는 중이다 (grabs.rs)
+-fn is_window_grab(touch: &TouchHandle<BuntState>) -> bool {
++pub(crate) fn is_window_grab(touch: &TouchHandle<BuntState>) -> bool {
+     touch
+         .with_grab(|_, grab| {
+             grab.is::<TouchMoveSurfaceGrab>() || grab.is::<TouchResizeSurfaceGrab>()
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index 245f654..8ae444f 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -5,6 +5,10 @@
+ //! 단추), 가리기(⌘H, ⌥⌘H), 전체 화면(⌃⌘F). 최소화하거나 가린 창은 공간에서 내려 두었다가, 그 창을
+ //! 활성화하면(Dock, ⌘⇥, 에이전트) 제자리에 다시 놓는다. 앱은 같은 연결(클라이언트)의 창들이다.
+ //! 최소화한 창은 내리기 전에 그림을 떠 두고 셸에 알린다. 셸이 Dock의 최소화 칸에 늘어놓는다.
++//!
++//! Halves of the screen (⌃⌘←, ⌃⌘→) and maximize (⌃⌘↑): the xdg tiled states of the window say which half it
++//! is on, so the app draws straight edges there. The window follows the area between the menu bar and the
++//! Dock like a maximized window does (state.rs, filled_area), and goes back to where it was before.
+ 
+ use std::{
+     cell::Cell,
+@@ -20,15 +24,18 @@ use smithay::{
+         wayland_protocols::xdg::shell::server::xdg_toplevel,
+         wayland_server::{Resource, backend::ClientId},
+     },
+-    utils::{Logical, Point, SERIAL_COUNTER},
++    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Size},
++    wayland::shell::xdg::{ToplevelStateSet, ToplevelSurface},
+ };
+ 
+ use crate::{
+     dbus::{Command, MinimizedInfo},
++    grabs::{self, MoveSurfaceGrab, ResizeSurfaceGrab},
+     screenshot::Image,
+     shortcuts::SwitcherKey,
+-    state::BuntState,
++    state::{BuntState, RestoreGeometry},
+     toplevels::title_and_app_id,
++    touch::is_window_grab,
+ };
+ 
+ /// Dock의 최소화 칸에 보일 창 그림의 긴 변(물리 픽셀). 가장 큰 Dock 아이콘(96px)을 2배 배율로
+@@ -85,6 +92,94 @@ fn set_hidden(window: &Window, hidden: bool) {
+         .set(hidden);
+ }
+ 
++/// The half of the screen that a window is on
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Side {
++    Left,
++    Right,
++}
++
++impl Side {
++    /// All but the edge in the middle of the screen, where the person can still resize the window
++    fn tiled(self) -> [xdg_toplevel::State; 3] {
++        use xdg_toplevel::State::{TiledBottom, TiledLeft, TiledRight, TiledTop};
++        match self {
++            Self::Left => [TiledLeft, TiledTop, TiledBottom],
++            Self::Right => [TiledRight, TiledTop, TiledBottom],
++        }
++    }
++
++    pub fn of(toplevel: &ToplevelSurface) -> Option<Self> {
++        toplevel.with_pending_state(|pending| Self::in_states(&pending.states))
++    }
++
++    fn in_states(states: &ToplevelStateSet) -> Option<Self> {
++        [Self::Left, Self::Right]
++            .into_iter()
++            .find(|side| states.contains(side.tiled()[0]))
++    }
++
++    pub fn unset(states: &mut ToplevelStateSet) {
++        for state in [Self::Left, Self::Right].into_iter().flat_map(Self::tiled) {
++            states.unset(state);
++        }
++    }
++
++    /// The shortcut of this half: puts the window there, or takes it off when it is there already
++    fn toggle(self, states: &mut ToplevelStateSet) {
++        let on = Self::in_states(states) != Some(self);
++        Self::unset(states);
++        if on {
++            states.unset(xdg_toplevel::State::Maximized);
++            for state in self.tiled() {
++                states.set(state);
++            }
++        }
++    }
++}
++
++/// Whether the window has a place of its own: not maximized, full screen or on a half of the screen
++pub fn is_free(states: &ToplevelStateSet) -> bool {
++    !states.contains(xdg_toplevel::State::Maximized)
++        && !states.contains(xdg_toplevel::State::Fullscreen)
++        && Side::in_states(states).is_none()
++}
++
++/// Where a window goes on a half of `area`. With an odd width the right half is one wider, so the halves
++/// always meet. A window that cannot be that small keeps to its edge and covers a part of the other half,
++/// but its left edge (the window buttons) stays in the area
++pub fn half(
++    area: Rectangle<i32, Logical>,
++    side: Side,
++    limits: (Size<i32, Logical>, Size<i32, Logical>),
++) -> Rectangle<i32, Logical> {
++    let left = area.size.w / 2;
++    let width = match side {
++        Side::Left => left,
++        Side::Right => area.size.w - left,
++    };
++    let size = grabs::within_limits((width, area.size.h).into(), limits);
++    let x = match side {
++        Side::Left => area.loc.x,
++        Side::Right => area.loc.x + (area.size.w - size.w).max(0),
++    };
++    Rectangle::new((x, area.loc.y).into(), size)
++}
++
++/// The person resizes the window with the pointer or a finger: it leaves its half but stays where it is
++pub fn release_half(window: &Window) {
++    let Some(toplevel) = window.toplevel() else {
++        return;
++    };
++    if Side::of(toplevel).is_none() {
++        return;
++    }
++    toplevel.with_pending_state(|pending| Side::unset(&mut pending.states));
++    if let Some(restore) = window.user_data().get::<RestoreGeometry>() {
++        restore.0.borrow_mut().take();
++    }
++}
++
+ /// 창을 연 앱(클라이언트)
+ pub fn client_of(window: &Window) -> Option<ClientId> {
+     window
+@@ -366,6 +461,39 @@ impl BuntState {
+         self.set_window_state(&toplevel, xdg_toplevel::State::Fullscreen, on);
+     }
+ 
++    /// The active window, if a shortcut may change its place. Not a full screen window, which leaves full
++    /// screen first, not a window with a fixed size, and not one that a pointer or finger moves or resizes
++    fn placeable_window(&self) -> Option<ToplevelSurface> {
++        let toplevel = self.active_window()?.toplevel()?.clone();
++        let (min, max) = grabs::size_limits(&toplevel);
++        let fixed = !max.is_empty() && min == max;
++        let dragged = self.seat.get_touch().is_some_and(|t| is_window_grab(&t))
++            || self.seat.get_pointer().is_some_and(|pointer| {
++                pointer
++                    .with_grab(|_, grab| {
++                        grab.is::<MoveSurfaceGrab>() || grab.is::<ResizeSurfaceGrab>()
++                    })
++                    .unwrap_or(false)
++            });
++        let fullscreen = Self::has_state(&toplevel, xdg_toplevel::State::Fullscreen);
++        (!fixed && !dragged && !fullscreen).then_some(toplevel)
++    }
++
++    /// ⌃⌘←, ⌃⌘→
++    pub fn snap_active(&mut self, side: Side) {
++        if let Some(toplevel) = self.placeable_window() {
++            self.change_placement(&toplevel, |states| side.toggle(states));
++        }
++    }
++
++    /// ⌃⌘↑
++    pub fn toggle_maximized(&mut self) {
++        if let Some(toplevel) = self.placeable_window() {
++            let on = !Self::has_state(&toplevel, xdg_toplevel::State::Maximized);
++            self.set_window_state(&toplevel, xdg_toplevel::State::Maximized, on);
++        }
++    }
++
+     /// ⌘⇥(`step` 1), ⇧⌘⇥(-1): 최근에 쓴 차례로 다른 앱을 고른다. 셸이 앱 전환 창을 띄우고, ⌘를 떼면
+     /// 고른 앱의 가장 최근 창을 앞으로 가져온다(macOS). 가린 앱도 차례에 들고, 고르면 돌아온다.
+     /// ⌘를 누른 채 거듭 누르면 그다음 앱을 고른다
+@@ -613,6 +741,83 @@ mod tests {
+         }
+     }
+ 
++    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
++        Rectangle::new((x, y).into(), (w, h).into())
++    }
++
++    fn limits(min: (i32, i32), max: (i32, i32)) -> (Size<i32, Logical>, Size<i32, Logical>) {
++        (min.into(), max.into())
++    }
++
++    #[test]
++    fn halves_fill_the_area_between_the_bars() {
++        let free = limits((0, 0), (0, 0));
++        // 2944×1840 at 2.25 is 1308×818. Menu bar 28, Dock 80
++        let area = rect(0, 28, 1308, 710);
++        assert_eq!(half(area, Side::Left, free), rect(0, 28, 654, 710));
++        assert_eq!(half(area, Side::Right, free), rect(654, 28, 654, 710));
++        // A second monitor to the right, with an odd width: no gap and no overlap
++        let area = rect(1308, 0, 1707, 960);
++        let (left, right) = (half(area, Side::Left, free), half(area, Side::Right, free));
++        assert_eq!(left, rect(1308, 0, 853, 960));
++        assert_eq!(right, rect(2161, 0, 854, 960));
++        assert_eq!(left.loc.x + left.size.w, right.loc.x);
++        assert_eq!(right.loc.x + right.size.w, area.loc.x + area.size.w);
++    }
++
++    /// At a fractional scale the edges in the middle land on the same pixel
++    #[test]
++    fn halves_meet_on_one_pixel_at_a_fractional_scale() {
++        for width in [1308, 1309, 1177, 2163] {
++            let area = rect(0, 28, width, 700);
++            let free = limits((0, 0), (0, 0));
++            let left = half(area, Side::Left, free).to_f64().to_physical(2.25);
++            let right = half(area, Side::Right, free).to_f64().to_physical(2.25);
++            let end = (left.loc.x + left.size.w).round() as i32;
++            assert_eq!(end, right.loc.x.round() as i32, "{width}");
++        }
++    }
++
++    #[test]
++    fn windows_keep_the_size_limits_of_the_app_on_a_half() {
++        let area = rect(100, 28, 1000, 700);
++        let wide = limits((640, 300), (0, 0));
++        assert_eq!(half(area, Side::Left, wide), rect(100, 28, 640, 700));
++        assert_eq!(half(area, Side::Right, wide), rect(460, 28, 640, 700));
++        // Wider than the screen: the left edge stays reachable on both sides
++        let huge = limits((1200, 300), (0, 0));
++        assert_eq!(half(area, Side::Left, huge), rect(100, 28, 1200, 700));
++        assert_eq!(half(area, Side::Right, huge), rect(100, 28, 1200, 700));
++        // A largest size smaller than the half
++        let small = limits((0, 0), (400, 500));
++        assert_eq!(half(area, Side::Left, small), rect(100, 28, 400, 500));
++        assert_eq!(half(area, Side::Right, small), rect(700, 28, 400, 500));
++    }
++
++    #[test]
++    fn the_shortcut_of_a_half_moves_and_then_releases_the_window() {
++        use xdg_toplevel::State::{Activated, Maximized, TiledBottom, TiledLeft, TiledRight};
++        let mut states = ToplevelStateSet::default();
++        states.set(Activated);
++        assert!(is_free(&states));
++        Side::Left.toggle(&mut states);
++        assert_eq!(Side::in_states(&states), Some(Side::Left));
++        assert!(!is_free(&states) && states.contains(TiledBottom));
++        assert!(!states.contains(TiledRight));
++        // From left to right the window is never free, so the place to go back to stays
++        Side::Right.toggle(&mut states);
++        assert_eq!(Side::in_states(&states), Some(Side::Right));
++        assert!(!is_free(&states) && !states.contains(TiledLeft));
++        Side::Right.toggle(&mut states);
++        assert!(is_free(&states) && !states.contains(TiledBottom));
++        assert!(states.contains(Activated));
++        // A maximized window goes to the half
++        states.set(Maximized);
++        Side::Left.toggle(&mut states);
++        assert_eq!(Side::in_states(&states), Some(Side::Left));
++        assert!(!states.contains(Maximized));
++    }
++
+     #[test]
+     fn thumbnails_average_the_pixels_they_cover() {
+         // 4×2를 긴 변 2로: 왼쪽 2×2와 오른쪽 2×2의 평균
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 2299fa4..4fa74bf 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -982,7 +982,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+   | 분류 | 단축키 |
+   |---|---|
+   | 모든 앱 및 Dock | ⌘스페이스 모든 앱 보기(검색 칸에 포커스), ⌥⌘D Dock 가리기 켜기/끄기(끄면 "전체 화면일 때") |
+-  | 앱 및 윈도우 | ⌘⇥·⇧⌘⇥ 다음·이전 앱, ⌘\`·⇧⌘\` 같은 앱의 다음·이전 윈도우, ⌘Q 앱 종료, ⌘M 윈도우 최소화, ⌘H 앱 가리기, ⌥⌘H 기타 가리기, ⌃⌘F 전체 화면 전환, ⌥F4 윈도우 닫기, ⌥↩ 터미널 열기, ⌥⌘⎋ 응용 프로그램 강제 종료 |
++  | 앱 및 윈도우 | ⌘⇥·⇧⌘⇥ 다음·이전 앱, ⌘\`·⇧⌘\` 같은 앱의 다음·이전 윈도우, ⌘Q 앱 종료, ⌘M 윈도우 최소화, ⌘H 앱 가리기, ⌥⌘H 기타 가리기, ⌃⌘F 전체 화면 전환, ⌃⌘←·⌃⌘→ 화면 왼쪽·오른쪽 절반으로 이동, ⌃⌘↑ 최대화 또는 복원, ⌥F4 윈도우 닫기, ⌥↩ 터미널 열기, ⌥⌘⎋ 응용 프로그램 강제 종료 |
+   | 화면 잠금 및 로그아웃 | ⌃⌘Q 화면 잠금, ⇧⌘Q 로그아웃(확인 창), ⌥⇧⌘Q 확인 없이 로그아웃 |
+   | AI 에이전트 | ⌃⌥⌘. AI 제어 멈추기 또는 다시 허용(`agent.pause`). 에이전트의 키는 컴포지터 단축키를 거치지 않으므로 AI는 이 단축키를 누르지 못한다. 잠긴 동안에는 듣지 않는다 |
+   | 입력 소스 | ⌃스페이스 입력 소스 전환(⇧스페이스나 ⌃⇧처럼 조합 키만으로도 정할 수 있다). Caps Lock 키로 입력 소스 전환(켜고 끄기만 한다. 기본은 켬). 한/영 키는 바꿀 수 없다 |
+@@ -990,6 +990,9 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+   | 텍스트 편집 | 위의 텍스트 편집 키 |
+   | 앱 단축키 | ⌘X 오려두기, ⌘C 복사하기, ⌘V 붙여넣기, ⌘Z 실행 취소, ⇧⌘Z 실행 복귀, ⌘A 전체 선택, ⌘F 찾기, ⌘G·⇧⌘G 다음·이전 찾기, ⌘N 새로 만들기, ⌘T 새로운 탭, ⌘O 열기, ⌘S 저장, ⇧⌘S 별도 저장, ⌘P 프린트, ⌘W 탭 또는 윈도우 닫기, ⌘, 앱 설정, ⌘[·⌘] 뒤로·앞으로, ⌘R 새로 고침, ⌘=·⌘-·⌘0 확대·축소·실제 크기 |
+ 
++- 화면 절반(⌃⌘←, ⌃⌘→): 창이 있는 화면에서 메뉴 막대와 Dock을 뺀 영역의 왼쪽·오른쪽 반을 채운다. 같은 키를 다시 누르면 원래 자리와 크기로 돌아간다. 왼쪽에서 오른쪽으로 옮기거나 최대화해도 원래 자리는 그대로 기억한다.
++  - 제목 막대를 끌면 원래 크기로 돌아가고, 가장자리를 끌면 그 크기의 보통 창이 된다. 막대나 화면이 바뀌면 새 영역의 반을 채운다.
++  - 최소 크기가 반보다 큰 창은 그쪽 가장자리에 붙고 반을 넘는다. 크기가 정해진 창과 전체 화면 창에서는 이 키들이 아무것도 하지 않는다.
+ - 표에 없는 고정 키: 한/영 키(입력 소스), Ctrl+Alt+F1~F12(가상 터미널), Ctrl+Alt+Backspace(세션 끝내기).
+ - Caps Lock 키 (macOS의 "Caps Lock 키로 ABC 입력 소스 전환". 코드는 `comp/src/caps_lock.rs`):
+   - 짧게 눌렀다 떼면 입력 소스를 바꾼다. Caps Lock은 켜지지 않는다. 뗄 때 바꾼다.
+diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
+index b8bd0b8..4bd0f1e 100644
+--- a/i18n/en/bunt-settings-shortcuts.ftl
++++ b/i18n/en/bunt-settings-shortcuts.ftl
+@@ -57,6 +57,9 @@ shortcut-windows-minimize = Minimize window
+ shortcut-windows-hide-app = Hide app
+ shortcut-windows-hide-others = Hide others
+ shortcut-windows-fullscreen = Toggle full screen
++shortcut-windows-left-half = Move window to left half of screen
++shortcut-windows-right-half = Move window to right half of screen
++shortcut-windows-maximize = Maximize or restore window
+ shortcut-windows-close = Close window
+ shortcut-windows-terminal = Open Terminal
+ shortcut-input-switch-source = Switch input source
+diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
+index 44b6674..66564c8 100644
+--- a/i18n/ko/bunt-settings-shortcuts.ftl
++++ b/i18n/ko/bunt-settings-shortcuts.ftl
+@@ -57,6 +57,9 @@ shortcut-windows-minimize = 윈도우 최소화
+ shortcut-windows-hide-app = 앱 가리기
+ shortcut-windows-hide-others = 기타 가리기
+ shortcut-windows-fullscreen = 전체 화면 전환
++shortcut-windows-left-half = 윈도우를 화면 왼쪽 절반으로 이동
++shortcut-windows-right-half = 윈도우를 화면 오른쪽 절반으로 이동
++shortcut-windows-maximize = 윈도우 최대화 또는 복원
+ shortcut-windows-close = 윈도우 닫기
+ shortcut-windows-terminal = 터미널 열기
+ shortcut-input-switch-source = 입력 소스 전환
+diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+index f0c5802..89805e2 100644
+--- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
++++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+@@ -57,6 +57,9 @@ shortcut-windows-minimize = 最小化窗口
+ shortcut-windows-hide-app = 隐藏应用
+ shortcut-windows-hide-others = 隐藏其他
+ shortcut-windows-fullscreen = 切换全屏
++shortcut-windows-left-half = 将窗口移到屏幕左半边
++shortcut-windows-right-half = 将窗口移到屏幕右半边
++shortcut-windows-maximize = 最大化或还原窗口
+ shortcut-windows-close = 关闭窗口
+ shortcut-windows-terminal = 打开终端
+ shortcut-input-switch-source = 切换输入法
+diff --git a/settings/src/pages/keyboard/shortcuts.rs b/settings/src/pages/keyboard/shortcuts.rs
+index d0c5419..c196f11 100644
+--- a/settings/src/pages/keyboard/shortcuts.rs
++++ b/settings/src/pages/keyboard/shortcuts.rs
+@@ -1205,7 +1205,7 @@ mod tests {
+     use super::*;
+ 
+     /// 컴포지터가 처음 내놓는 단축키 (분류마다 보이는 순서)
+-    const KNOWN: [&str; 60] = [
++    const KNOWN: [&str; 63] = [
+         "launcher.show",
+         "launcher.dock-autohide",
+         "windows.next-app",
+@@ -1217,6 +1217,9 @@ mod tests {
+         "windows.hide-app",
+         "windows.hide-others",
+         "windows.fullscreen",
++        "windows.left-half",
++        "windows.right-half",
++        "windows.maximize",
+         "windows.close",
+         "windows.terminal",
+         "input.switch-source",
+-- 
+2.43.0
+
