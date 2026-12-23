@@ -17,7 +17,7 @@
 ## Tailscale cannot set its firewall rules
 
 - **State:** solved on 2026-12-23 with kernel `-5`: `NetfilterMode` is on, no warning, `xt_connmark` is loaded, and a
-  machine in the tailnet answers. Open: reach the tablet over Tailscale after the next restart.
+  machine in the tailnet answers. Also good after the restart at 21:53. Open: `ssh` to the tablet over Tailscale.
 - **Seen:** `router config failed ... unknown option "--nfmask"`. The tablet was
   not reachable over Tailscale after a restart.
 - **Cause:** the kernel has no `CONFIG_NETFILTER_XT_CONNMARK`.

@@ -107,6 +107,7 @@
 | 21:03 and 21:08 from the recovery menu, kernel `-4` with 0282 | No hang, boot reason `reboot` |
 | 21:39 workaround, `-2` to `-5` | Logo by itself after about 7 s |
 | 21:41 normal, kernel `-5` with 0282 | Hangs, boot reason `PowerKey`, empty ramoops as at 19:35 to 19:59 |
+| 21:53 workaround, `-5`, dock plugged in | No hang, 16 s from the end of the old log to the start of the new kernel, boot reason `reboot` |
 
 - **Not the cause:** the watchdog stop, the PMIC drivers and the light sensor hub. They were the same in the last test.
 - **Why upstream does not see it (inference):** it has the same code, but Android 14 firmware. Here the firmware is of
@@ -117,8 +118,8 @@
 
 ## Wi-Fi connects late after a start
 
-- **State:** known upstream fault, with a workaround in BuntOS. A faster one is
-  `patches/0012`, installed on 2026-12-23.
+- **State:** known upstream fault. The faster workaround, `patches/0012`, is installed and worked on a bad start
+  (2026-12-23). The cause in the driver is still there.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
 - **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
   `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
@@ -126,10 +127,13 @@
   `wlan0` has no IPv4 address.
 - **Fix in 0012:** the service watches the kernel log and reloads the driver after three
   `authentication timed out`. It does nothing while Wi-Fi is off or no network is saved. It
-  still ends after 75 s, so `buntos-slot-keep.service` waits as long as before. Three is an
-  estimate: a weak network can also cause timeouts.
+  still ends after 75 s, so `buntos-slot-keep.service` waits as long as before.
+- **Measured on two bad starts:** the old service reloaded at 80 s, address at 89 s. The new one reloaded at 15 s, address at
+  25 s. A good start has its address after 11 to 12 s.
+- **The limit of three fits here:** the last 13 good starts had no timeout at all, the two bad ones had 7 and 4. A weak network can
+  also cause timeouts.
 - **Checked without the tablet:** 24 checks with a pretend log and `nmcli`.
-- **Check on the tablet:** a cold start with Wi-Fi on and one with Wi-Fi off, then
+- **Still to check:** a start with Wi-Fi off, then
   `journalctl -b -u buntos-wifi-boot-kick`.
 
 ## Missing drivers and hardware limits (upstream + board)
@@ -150,7 +154,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Working with quirks:**
   - **USB-C dock:** a **4K@60Hz** external monitor worked with no issues on the
     owner's dock (upstream only held 1440p@60Hz on their dock). Remaining
-    upstream limits: a dock plugged in before boot needs replugging
+    upstream limits: a dock plugged in before boot needs replugging (not seen here)
     ([below](#a-dock-plugged-in-before-the-start-is-not-found)), and `mtu3` has a hardware USB
     endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
@@ -265,11 +269,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## A dock plugged in before the start is not found
 
-- **State:** a likely cause from the source. No log from the tablet yet.
+- **State:** not seen on this tablet. On 2026-12-23 (kernel `-5`, restart with the workaround) the dock was found without a new plug-in:
+  4K monitor and USB devices. The workaround `0026` stays off. Not tested: a cold start, and a restart without the
+  workaround.
+- **Log of that start:** the port toggles at 9.4 s, sends a hard reset at 9.9 s, and the dock asks for a data role swap at
+  11.1 s. The tablet accepts it and is then USB host. No `Data role mismatch`.
 - **Cause (inference):** the dock keeps its role as USB device over the restart. Linux starts as
   USB device too. Its answer to that, error recovery, should open the CC pins, but on this port
   it keeps its resistor (Rd) on them. So the dock sees no detach and keeps its role.
-- **Do first:** restart once with the dock in, then
+- **If it occurs:** read the log one time only (a read empties it), before you unplug the dock:
   `sudo sh -c 'cat /sys/kernel/debug/usb/tcpm-*/log' | grep -E 'mismatch|HARD_RESET|TOGGLING'`.
   `Data role mismatch` supports this cause.
 - **Then:** a workaround without a new kernel, and a draft kernel patch that is off by default

@@ -101,8 +101,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] **Job 2 (Window snapping):** works for the user (2026-12-23). Open: the 4K@60Hz
   dock monitor. On the Lenovo keyboard cover, ⌘ is the globe key.
 - [ ] **Jobs 3 & 8 (`uclamp` / `scx_lavd` / `zram` / `CONNMARK`):** results in `docs/issues/kernel.md`, "Kernel options".
-  - [x] (2026-12-23) Tailscale with netfilter on. Open: reach the tablet over Tailscale after the next restart.
-  - [x] (2026-12-23) `zram` with a load of 700 MB in 300 MB. Open: check that it is on after the next restart.
+  - [x] (2026-12-23) Tailscale with netfilter on, also after a restart. Open: `ssh` to the tablet over Tailscale.
+  - [x] (2026-12-23) `zram` with a load of 700 MB in 300 MB. It is on after a restart.
   - [x] (2026-12-23) `uclamp` on an app start: no gain on top of `input-boost`.
   - [ ] `uclamp` on T3 Code; `scx_lavd` (Debian has no package).
 - [ ] **Jobs 4, 12, 13 (custom cursors, blur cache, active pen):**
@@ -116,7 +116,9 @@ Stop and restart at the first `off failed` in `dmesg`.
   off or the cover closed until the upstream SSPM quirk is fixed.
 - [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
   `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
-- [ ] **Jobs 9, 15:** Test the shorter Wi-Fi boot kick (Wi-Fi on/off) and the pre-boot dock probe. Both need a restart.
+- [ ] **Jobs 9, 15** (`docs/issues/kernel.md`):
+  - [x] (2026-12-23) Wi-Fi boot kick: a bad start had Wi-Fi after 25 s, not 89 s. Open: one start with Wi-Fi off.
+  - [x] (2026-12-23) Dock plugged in before a restart: found, 4K monitor works. Open: a cold start with the dock.
 - [x] **Job 10 (Files stays loaded):** installed, works after a login, and opens fast for the user (2026-12-23). Open: its
   memory after the last window closes.
 - [x] **Job 11 (CPU flags):** every core has the instructions, but Mesa and `bunt-comp` show no clear gain (2026-12-23).
