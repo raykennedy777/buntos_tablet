@@ -26,18 +26,22 @@ and the matching `docs/issues/*.md` file after each change.
     Do not use the ones in `out-3/` (`docs/issues/power.md`).
 - [x] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). `-5` runs instead (2026-12-23): package in `~/buntos-build/debs/`, modules in
   `~/buntos-build/modules-5/`. It passes the start test in QEMU.
-- [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
+- [x] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
   and `bunt-lock`. Update `/var/lib/bunt-comp-patch/stock` for `compositor-guard`.
   Built on 2026-12-23 as `0.1.0+r1003.ge66d0cc93670`, in `~/buntos-build/debs/` on the tablet. All tests pass, and the
-  simulated install removes nothing. Open: the install (`docs/build.md`, "Desktop packages").
+  simulated install removes nothing. Installed on 2026-12-23 at 22:19 and running since the login at 22:22: login by finger opens the
+  keyring, the compositor stays up, no failed service, no crash. The user: "all seems fine".
 - [ ] Copy upstream `buntos-power-profile` (`power-profile` + service) and
   `systemd-timesyncd` `10-buntos.conf` drop-in onto the tablet and enable them.
 
 ---
 
 ## 2. Deep sleep — Step 6 hardware test plan (`docs/issues/power.md`)
+
+Use the shorter order in `docs/issues/power.md`. Before sleep 1, take back the camera vote (`vote.py off`) or restart: it can change the
+baseline.
 
 Conditions: USB cable and dock unplugged, no agent working, open work saved.
 Stop and restart at the first `off failed` in `dmesg`.

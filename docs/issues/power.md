@@ -199,6 +199,9 @@ commands. The rules below stay the same.
 - **The video firmware also held PLLs:** in the last recorded sleep (`state-1797974543`) `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on
   2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). A camera start without a video can set it again (not checked).
 - **After these tests, in one kernel:** 0187 out, the firmware set up at the start, and the command queue switched off before `mm-infra`.
+- **Seen beside it:** `vufs_vccq: mode operation not allowed` in each boot (26 to 465 times). `ufs-mediatek.c:1762` asks for a different
+  mode of the storage supply, and the kernel refuses it, probably because the device tree does not allow a mode change. So this supply
+  probably never goes to its low-power mode. Effect on the current not measured.
 - **Radios:** the Wi-Fi driver has an empty `mt7921_soc_fw_own()`. Until that and Bluetooth are done, the deep state needs both
   drivers unloaded.
 
