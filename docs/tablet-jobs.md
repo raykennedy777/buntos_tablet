@@ -24,6 +24,8 @@ and the matching `docs/issues/*.md` file after each change.
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
   and `bunt-lock`. Update `/var/lib/bunt-comp-patch/stock` for `compositor-guard`.
+  Built on 2026-12-23 as `0.1.0+r1001.g9d09f0734b0c`, in `~/buntos-build/debs/` on the tablet. All tests pass, and the
+  simulated install removes nothing. Open: the install (`docs/build.md`, "Desktop packages"). `Alt+Tab` is not in it.
 - [ ] Copy upstream `buntos-power-profile` (`power-profile` + service) and
   `systemd-timesyncd` `10-buntos.conf` drop-in onto the tablet and enable them.
 

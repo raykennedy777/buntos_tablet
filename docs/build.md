@@ -188,6 +188,36 @@ strip -o comp.new $CARGO_TARGET_DIR/release/bunt-comp
 Keep a copy of `/usr/bin/bunt-comp`, replace it, and restart `greetd`. That
 closes all apps. A BuntOS package update replaces the file again.
 
+### Desktop packages
+
+All desktop programs with their icons, settings schema and translations, as `buntos-desktop`, `-agent`, `-face` and
+`-foot`. In the VM, from a clean clone (about 00:06:00):
+
+```bash
+cd ~/compsrc; W=~/buntos-build/desktop; export PATH=$PATH:/usr/sbin:~/.cargo/bin
+tools/image/stage.sh $W/stage $W/shlibs
+tools/package/build.sh --stage $W/stage --shlibs $W/shlibs --out $W/debs --arch arm64 --image-only $W/image-only
+tools/package/test.sh; cargo test --release --locked --workspace
+```
+
+Install on the tablet, as root. All four files must have the same version:
+
+1. `apt-get -s install ./buntos-{agent,desktop,face,foot}_*r<count>.g<commit>_arm64.deb`. Then the same without `-s`.
+2. Put back a line that only the image build adds to the login screen (GTK draws with GL):
+
+   ```bash
+   sed -i 's|^export XDG_SESSION_TYPE=wayland$|&\n[ -e /dev/dri/renderD128 ] \&\& export GSK_RENDERER=gl|' \
+     /usr/libexec/buntos/greeter-session
+   ```
+
+3. Compare `/etc/buntos/comp.toml` with `source/comp/data/comp.toml`. Only the `launcher` line may differ.
+4. Log out and in: the programs start with the next login.
+5. When the desktop stays up, copy `/usr/bin/bunt-comp` to `/var/lib/bunt-comp-patch/stock`.
+
+The packages do not bring files from `mkosi.extra` (services, udev rules). Copy those by hand. Upstream's apt source also
+has these packages, so a later upstream version can replace the patched programs. Look for `buntos-` in each
+simulated upgrade.
+
 ## 6. Tests
 
 | What | How |
