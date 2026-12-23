@@ -42,7 +42,7 @@ and results are in the linked issue file.
 | 11 Build flags | `to-apply/0022`, `scripts/cpu-features.sh` | no clear gain, not installed | `issues/desktop.md` |
 | 12 Blur | `to-apply/0018` | yes | `issues/desktop.md` |
 | 13 Pen | `to-apply/0020`, `0021` | yes | `issues/kernel.md` |
-| 14 Keyring after a fingerprint | `fingerprint/keyring/`, both attended checks passed, not installed | yes, checks only | `issues/fingerprint.md` |
+| 14 Keyring after a fingerprint | `fingerprint/keyring/`, both attended checks passed, not installed | no | `issues/fingerprint.md` |
 | 15 Dock before the start | `rebased/0004` | no | `issues/kernel.md`, `research/mt6375-preboot-dock.md` |
 | 16 AV1 | `to-apply/0023` | yes | `issues/kernel.md` |
 | 17 Mount options, library read | `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` | tests pass, not installed | `issues/desktop.md` |
