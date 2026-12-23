@@ -118,7 +118,7 @@
 ## Wi-Fi connects late after a start
 
 - **State:** known upstream fault, with a workaround in BuntOS. A faster one is
-  `patches/0012`, not on the tablet yet.
+  `patches/0012`, installed on 2026-12-23.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
 - **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
   `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
