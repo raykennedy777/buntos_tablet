@@ -50,19 +50,11 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ---
 
-## 3. Reboot hang diagnosis (`docs/issues/kernel.md`)
+## 3. Reboot hang (`docs/issues/kernel.md`, "Long gap at restart")
 
-- [x] (2026-12-23: it hangs) Run `systemctl reboot` **completely unplugged** (no dock, no charger) and
-  wait 25–30 s (past the ~8 s Preloader black screen) to confirm whether it
-  still hangs or recovers.
-- [ ] Repeat with the **USB-C dock connected**.
-- [ ] Immediately after any forced two-press recovery, inspect:
-  - `cat /proc/cmdline` → record `buntos.lk_bootmode=` and `buntos.lk_bootreason=`
-  - `ls -la /var/lib/buntos/kedump/` → check for a dump matching the stuck reboot
-- [ ] Compare `systemctl poweroff` + normal ~2 s power-key press vs.
-  `systemctl reboot`.
-- [x] (2026-12-23: it still hangs) If it still hangs unplugged, test one reboot with `tb375fc-teei` disabled
-  for that boot to rule out secure-world SMC interaction with `PSCI_SYSTEM_RESET`.
+- [x] Cause found (2026-12-23): Linux switches off VCC of the storage. Workaround installed.
+- [ ] Build a kernel with `patches/to-apply/0001`. Then `sudo touch /run/normal-restart` and restart, two or three
+  times, once with the USB-C dock in. If each one comes back by itself, remove `scripts/restart-fix`.
 
 ---
 

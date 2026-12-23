@@ -25,65 +25,35 @@
 
 ## Long gap at restart
 
-- **State:** narrowed down on 2026-12-23. The hang comes from a switch-off step of Linux at a restart. No kernel fix yet.
-- **Works (2026-12-23 20:18, unplugged):** a restart with a hook that restarts by SysRq `b` as the last step
-  of the shutdown (now `scripts/restart-fix/restart-fix`). The logo came by itself after
-  about 9 s, the next kernel started 14 s after the end of the log, `buntos.lk_bootreason=reboot` for the first time here,
-  `reset-test:` is the last own line in `console-ramoops`, and btrfs reports no error.
-- **What this proves:** the same firmware call works. So the cause is a step that the hook skips: the reboot notifiers
-  (they stop the watchdog too) or the `shutdown` function of a driver. The hook leaves the SCP on as well, so the SCP is
-  not the cause.
-- **Workaround, installed on 2026-12-23:** `scripts/restart-fix/`. It is this hook without the test flag. A restart with an
-  argument (`recovery`, `bootloader`) stays a normal one, because a kernel step that the hook skips passes the
-  argument on. For one normal restart: `sudo touch /run/normal-restart`.
-- **Best suspect (from the source, not tested):** at a restart `ufshcd_wl_shutdown` calls `ufshcd_suspend`, which stops the
-  clocks of the storage and switches off its supply VCC (`mt6363_vemc`). VCCQ stays on (`always_on` in `ufs-mediatek.c`).
-  The stock driver leaves this part out on purpose (comment in `ufs_mtk_shutdown`). The Preloader is read from this
-  storage, so without VCC it can hang after the reset. Upstream restarts normally with the same code, on Android 14
-  firmware; here the firmware is of Android 16, or the storage chip is another one (inference).
-- **Test:** `scripts/reset-test/ufshold`. It holds VCC on. Load it, `touch /run/normal-restart`, restart. It does not test
-  the clocks, the link, the device reset or the UFS SRAM. Neon reviewed it (2026-12-23) and found it safe.
-- **If it works, the fix (draft by Neon):** at the end of `ufs_mtk_suspend()`, for `UFS_SHUTDOWN_PM` and
-  `system_state == SYSTEM_RESTART`, set `hba->vreg_info.vcc->always_on = true`. Power off and sleep stay as they are.
-- **If it hangs:** a reboot notifier that switches the watchdog on again (`WDT_MODE` 0x7d) after the core stopped it.
-- **Suspects, drivers here with a `shutdown` function:** `ufs_device_wlun` (switches off the storage and its supply, both
-  second opinions name it), `mt6368-regulator` and `mt6315-regulator` (tell the PMICs to switch off), `rtc-mt6685`,
-  `mt6375-charger`, `mt6375-tcpc`, `nu2115`, `mediatek-drm`, `pwm-backlight`, `gpio-keys`, `sd`.
-- **Seen:** on 2026-12-22 BuntOS finished its shutdown at 22:22:42, and the next
-  kernel started at 22:25:31. The owner also reports that `reboot` does not
-  power back on by itself and takes two long presses (~15 s) to get back up
-  (likely both plugged in and unplugged; not re-checked yet).
-- **Known:** the shutdown itself was clean and took a few seconds. The last line
-  is `reboot: Restarting system`, so the hang is after Linux (in `psci_sys_reset`
-  / TF-A, `TOPRGU`, or Preloader/LK). Needing two long presses confirms the
-  tablet is wedged powered-on with a black screen: the first ~10–15 s hold
-  triggers the PMIC forced power-off, and the second press turns it back on.
-- **Note:** upstream `offmode-charging.md` notes a normal reboot stays on a
-  black screen for ~8 s during Preloader before the Lenovo logo (~30 s total).
-- **Tested fully unplugged (2026-12-23, kernel 7.2.12-2):** the same hang. The shutdown was
-  clean at 19:35:06, the next kernel started at 19:36:27 after the owner used the button,
-  `buntos.lk_bootreason=PowerKey`, no new dump in `kedump/`. So the charger and the dock are not the cause.
-- **Tested without the fingerprint secure world (2026-12-23, unplugged):** `tb375fc-teei`, `tb375fc-fp` and their
-  modules were not loaded from 19:47 on. The restart at 19:48 hangs too, again `PowerKey`. So they are not the cause.
-- **Tested with the warm reset (2026-12-23 19:59, unplugged):** `/sys/kernel/reboot/mode` was `warm`, so Linux calls
-  `SYSTEM_RESET2`. It hangs too, `PowerKey` again, and the next kernel started at 20:02:10.
-- **Why nothing ends the hang (from the source):** `mtk_wdt` asks for `watchdog_stop_on_reboot`, so the watchdog is
-  off when Linux calls the firmware.
-- **Way out, as the owner sees it:** at least two long presses do nothing visible, then the third or fourth press
-  starts the tablet after about 2 s. After the warm reset the second press did it, after about 15 s.
-- **Next** (when back at the tablet):
-  - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
-    in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
-  - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - Test `ufshold`. If it still hangs, the other suspects one by one. `CONFIG_KPROBES` is off, so each needs its own module.
-- **Second opinions (Astra and Neon, 2026-12-23):** both say hung with the power on, not off, with low confidence.
-  - *Watchdog and firmware (Neon):* the crash on 2026-12-22 at 20:09:49 came back in 47 s. That fits 31 s of watchdog
-    and a normal start, so a watchdog reset probably works. A normal restart switches the watchdog off first.
-  - *Light sensor hub (Astra):* the vendor driver sends `AP_SHUTDOWN` to the SCP before a restart. `tb375fc_scp` does
-    not, and leaves the SCP on. The driver is of 2026-12-13, after the normal restarts of upstream on 2026-12-04.
-  - *UFS (both):* mainline switches off the storage and its supply at a restart, the vendor driver does nothing there.
-  - *Two keys (checked in the device tree):* the PMIC resets on Power + Volume Up, `long-press-mode = <2>`. The switch-off
-    after 10 s with Power alone is done by Linux, so it does not work when Linux is gone.
+- **State:** cause found on 2026-12-23, workaround installed. The kernel fix is written and compiles, but is not in a
+  kernel yet.
+- **Seen:** after a restart the screen stayed black until the owner used the power button several times, with
+  `buntos.lk_bootreason=PowerKey`. The shutdown itself was clean, up to `reboot: Restarting system`.
+- **Cause:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
+  storage, and the tablet stays black. MediaTek's own driver leaves this step out on purpose (comment in
+  `ufs_mtk_shutdown`).
+- **Fix:** `patches/to-apply/0001`, kernel patch 0282. It keeps VCC on for a restart only.
+- **Workaround, installed:** `scripts/restart-fix/`, a last step of the shutdown that restarts by SysRq `b` before Linux
+  switches off its devices. A restart with an argument (`recovery`, `bootloader`) stays a normal one, because a
+  skipped kernel step passes the argument on. For one normal restart: `sudo touch /run/normal-restart`.
+- **Next:** build the fix into the next kernel, do two or three normal restarts, then remove the workaround
+  (`sudo scripts/restart-fix/install.sh undo`). Upstream may want the patch: ask the user.
+
+| Restart on 2026-12-23, unplugged | Result |
+|---|---|
+| 19:35 normal | Hangs. So the charger and the dock are not the cause |
+| 19:45 normal | Hangs |
+| 19:48 fingerprint secure world not loaded | Hangs |
+| 19:59 `/sys/kernel/reboot/mode` = `warm` (`SYSTEM_RESET2`) | Hangs |
+| 20:18 workaround | Logo by itself after about 9 s, boot reason `reboot` |
+| 20:28 normal, `scripts/reset-test/ufshold` holds VCC on | Logo by itself after about 8 s, boot reason `reboot` |
+
+- **Not the cause:** the watchdog stop, the PMIC drivers and the light sensor hub. They were the same in the last test.
+- **Why upstream does not see it (inference):** it has the same code, but Android 14 firmware. Here the firmware is of
+  Android 16. The storage chip can be another one too.
+- **If it hangs again:** hold Power + Volume Up for 10 s (not tried yet). The PMIC resets on these two keys
+  (`long-press-mode = <2>`). The switch-off with Power alone is done by Linux, so it needs a running Linux.
+- **Second opinions:** Astra and Neon both named the storage. The tests by Neon led to the cause.
 
 ## Wi-Fi connects late after a start
 

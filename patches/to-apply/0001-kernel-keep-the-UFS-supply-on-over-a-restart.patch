@@ -1,0 +1,80 @@
+From 6f1ec3e9299ee7485733a84a88682d7b2570dca4 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:29:48 +1100
+Subject: [PATCH] kernel: keep the UFS supply on over a restart
+
+A restart left the tablet at a black screen until a long press of the power
+button. Linux turned off VCC of the UFS device, which holds the bootloader.
+MediaTek's driver does not do that. Patch 0282 keeps VCC on for a restart.
+A test module with the same effect made a normal restart work; the patch
+itself is compiled, but has not run on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-mediatek-keep-VCC-on-over-a-restart.patch | 42 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 44 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
+
+diff --git a/kernel/tb375fc/patches/0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch b/kernel/tb375fc/patches/0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
+new file mode 100644
+index 0000000..48d5fc9
+--- /dev/null
++++ b/kernel/tb375fc/patches/0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
+@@ -0,0 +1,42 @@
++From: buntOS contributors
++Subject: [PATCH] scsi: ufs: host: mediatek: keep VCC on over a restart
++
++ufshcd_wl_shutdown() turns the UFS device, its clocks and its supplies off,
++for a restart too. On a Lenovo TB375FC (MT6897) with Android 16 firmware the
++tablet then stays at a black screen until it is forced off with the power
++key, and LK reports the boot reason PowerKey. The bootloader is on this UFS
++device. It seems not to turn VCC on itself.
++
++MediaTek's own driver leaves this part of the shutdown out: its
++ufs_mtk_shutdown() is empty and says that power and clocks need not go off.
++
++Tested on the tablet: with a second user that holds VCC on, a normal restart
++comes back by itself, with the boot reason "reboot". VCCQ stays on anyway.
++
++Keep VCC on for a restart. Power off, halt and sleep stay as they are.
++---
++--- a/drivers/ufs/host/ufs-mediatek.c
+++++ b/drivers/ufs/host/ufs-mediatek.c
++@@ -10,6 +10,7 @@
++ #include <linux/bitfield.h>
++ #include <linux/clk.h>
++ #include <linux/delay.h>
+++#include <linux/kernel.h>
++ #include <linux/module.h>
++ #include <linux/of.h>
++ #include <linux/of_address.h>
++@@ -1821,6 +1822,14 @@ static int ufs_mtk_suspend(struct ufs_hb
++ 		return 0;
++ 	}
++ 
+++	/*
+++	 * Keep VCC on over a restart. The bootloader is on this device, and
+++	 * with VCC off the Lenovo TB375FC stays at a black screen.
+++	 */
+++	if (pm_op == UFS_SHUTDOWN_PM && system_state == SYSTEM_RESTART &&
+++	    hba->vreg_info.vcc)
+++		hba->vreg_info.vcc->always_on = true;
+++
++ 	if (ufshcd_is_link_hibern8(hba)) {
++ 		err = ufs_mtk_link_set_lpm(hba);
++ 		if (err)
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index d41097c..03c382b 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -388,3 +388,5 @@
+ 0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch
+ # 0281: a dock kept over a restart holds the other USB data role, and error recovery with Rd on the pins cannot clear it. Off by default
+ 0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
++# 0282: keep the UFS supply on over a restart. Without it the tablet stays at a black screen
++0282-scsi-ufs-host-mediatek-keep-VCC-on-over-a-restart.patch
+-- 
+2.53.0
+
