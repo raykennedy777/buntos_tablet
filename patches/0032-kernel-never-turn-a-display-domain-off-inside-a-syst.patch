@@ -1,7 +1,7 @@
-From 9fdf56d9302f7f0aee4d81911abc9f67e05fb3bd Mon Sep 17 00:00:00 2001
+From a450bf804b504bcec0df41eac03ff2fc159be998 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 1/2] kernel: never turn a display domain off inside a system
+Subject: [PATCH 32/33] kernel: never turn a display domain off inside a system
  sleep
 
 The display IOMMUs have stopped by then, and the power firmware resets the
@@ -129,5 +129,5 @@ index d988e78..1d10c34 100644
 +# 0286: in the last phase of a sleep the display IOMMUs have stopped. A display domain that goes off there resets the tablet
 +0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

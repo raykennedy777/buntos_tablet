@@ -54,7 +54,7 @@
   this clock before it goes on. The changed files compile with `W=1` without a warning.
 - **The text of upstream is not complete:** `source/docs/tb375fc/camera.md`, section 5.3, says that the VCP must run. It helps only
   because a new start of the VCP opens the gate.
-- **Next:** install kernel `-6` (with 0284), start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
+- **Next:** install kernel `-7` (`-6` and 0286, both have 0284), start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
   the tablet. `race.sh` on a kernel without the patch crashes the tablet.
 - **Workaround until then:** `sudo python3 -I ~/buntos-build/k5/cam/vote.py on` after each start. It is on in the current start of the tablet
   (2026-12-23 22:02), and gone after a restart.

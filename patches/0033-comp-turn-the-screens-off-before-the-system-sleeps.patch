@@ -1,7 +1,7 @@
-From 2cb3b86efa96fac5b84a8e27b7318a11bd0130b9 Mon Sep 17 00:00:00 2001
+From 310fcc54259a18aa55ac3e7b5e887853c3dc8b1b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 2/2] comp: turn the screens off before the system sleeps
+Subject: [PATCH 33/33] comp: turn the screens off before the system sleeps
 
 A sleep by the power key began with the screen on. The display domains of
 the TB375FC can only go off while the system is awake, so they stayed on
@@ -87,5 +87,5 @@ index c328e28..9ca9c50 100644
              .backend
              .outputs
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

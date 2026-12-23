@@ -55,9 +55,9 @@ Stop and restart at the first `off failed` in `dmesg`.
   `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`.
 - [x] (2026-12-23) **Step 6.4:** Test the same display domains across a real sleep.
 - [ ] **Step 6.5:** Test `mm-infra` last, only across sleep.
-- [ ] **Patch 0285:** built into kernel `-6`. Install it, then the test order in `docs/issues/power.md`, "Kernel patch 0285".
-- [ ] **Sleep that resets the tablet:** Mac: apply `patches/to-apply/0001-*` (kernel patch 0286) and `0002-*` (`bunt-comp`), build kernel
-  `-7`. Tablet: test the hook and the new `bunt-comp`, in the order of `docs/issues/power.md`. Only then `scripts/display-power/`.
+- [ ] **Patch 0285:** built into kernels `-6` and `-7`. Install `-7`, then the test order in `docs/issues/power.md`, "Kernel patch 0285".
+- [ ] **Sleep that resets the tablet:** kernel `-7` (with 0286) and the desktop packages `r1007` (with the new `bunt-comp`) are built and in
+  `~/buntos-build/debs/` (2026-12-24), not installed. Tablet: test the hook and the new `bunt-comp`, in the order of `docs/issues/power.md`. Only then `scripts/display-power/`.
 - [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`
   stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
 - [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter
@@ -77,7 +77,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 ## 3b. Camera crash (`docs/issues/kernel.md`, "Crash when the camera starts during a video")
 
 - [x] (2026-12-23) Cause measured, and the vote for the camera clock tested by hand: 14 of 14 rounds good.
-- [ ] Mac: apply `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`, build kernel `-6`. Then run `race.sh` on it.
+- [x] (2026-12-24) Mac: build a kernel with patch 0284: `-6`, then `-7`.
+- [ ] Tablet: install kernel `-7`, then run `race.sh` on it.
 
 ---
 

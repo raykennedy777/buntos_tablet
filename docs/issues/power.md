@@ -4,7 +4,7 @@
 
 - **State:** open. The baseline is **162 mA** (2026-12-23). **Best test: 112 mA**, with the display domains, the audio processor, unused
   clocks and the radios off (sleep 2 of [step 6](#step-6-the-test-kernel)). The core voltage still stays on, because of `MM_INFRA` and PLLs.
-  Nothing of this is permanent yet. The kernel patch for it (0285) is in kernel `-6` (2026-12-24), not installed: see [the patch](#kernel-patch-0285).
+  Nothing of this is permanent yet. The kernel patch for it (0285) is in kernels `-6` and `-7` (2026-12-24), not installed: see [the patch](#kernel-patch-0285).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -270,8 +270,10 @@ commands. The rules below stay the same.
      only in the last phase (`noirq`). `mtk_iommu` has stopped before that (late phase), and with it `CLK_MMINFRA_SMI`, the bus clock behind
      the overlays. In sleep 2, the domains went off with the dark screen, 62 s before.
    - **Fix, three parts, none installed:**
-     1. `patches/to-apply/0002-*`: `bunt-comp` turns the screens off before it lets the system sleep. 379 tests pass.
-     2. `patches/to-apply/0001-*` (kernel patch 0286): the kernel refuses to turn a display domain off inside a sleep. Compiled only. Not in kernel `-6`.
+     1. `patches/0033-*`: `bunt-comp` turns the screens off before it lets the system sleep. 379 tests pass. Built into the desktop
+        packages `0.1.0+r1007` (2026-12-24).
+     2. `patches/0032-*` (kernel patch 0286): the kernel refuses to turn a display domain off inside a sleep. In kernel `-7` (2026-12-24), not
+        in `-6`. Both QEMU package tests pass, but QEMU has no display domains, so the patch itself has not run yet.
      3. `scripts/display-power/sleep-hook`: the same guard for `-5` and `-6`. Waits up to 3 s for the domains, or else holds them on for this sleep.
         Tested on a simulated `/sys`. A touch between the hook and the sleep can still turn the screen on, so 0286 is the better guard.
    - **Test order:** the hook with released domains and the screen on (expected: no crash, `its power stays on in this sleep`), then the new
