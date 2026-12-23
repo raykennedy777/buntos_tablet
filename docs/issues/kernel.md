@@ -85,7 +85,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
     endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
     H.264/HEVC/VP9/AV1, but the installed `mt6897_va.c` exposes only VP9 (tested in
-    Firefox with `media.av1.enabled = false`). See
+    Firefox with `media.av1.enabled = false`). A driver for all four works, not installed: see
     [below](#video-decode-of-h264-and-hevc). Wiring Chromium/Helium is harder (may try
     Chromium's native V4L2 stateful path).
   - **Display overlay DMA (`swiotlb`):** see [desktop.md](desktop.md#mouse-input-is-late).
@@ -138,7 +138,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   build ran at that time. In the logged case the decoder was idle and Firefox asked for no frame. The cause is not known.
 - **Repeat the test:** build with `make` in `bsp/lenovo-tb375fc/vaapi`, copy the driver to an own folder as
   `panthor_drv_video.so`, and set `LIBVA_DRIVERS_PATH` to that folder.
-- **Next:** ask the user to install it.
+- **Next:** ask the user to install `~/buntos-build/hw-tests/drv-av1/mt6897_vdec_drv_video.so` (0015, 0016 and 0023) over
+  `/usr/lib/aarch64-linux-gnu/dri/mt6897_vdec_drv_video.so`. Keep a copy of the old file. Then restart Firefox.
 
 ## AV1 video is decoded on the CPU
 

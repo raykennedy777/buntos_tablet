@@ -142,7 +142,13 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   4 context switches.
 - **Cost:** after an update of Files, windows come from the old program until `nautilus -q` or a
   logout. After a crash, the next use loads it again.
-- **Check on the tablet:** `speed/install-user.sh install`, log out for 10 s and in again, wait 15 s.
+- **Checked on the tablet (2026-12-23)** in a temporary home, with its own session bus and a hidden test screen: a
+  copy of the live part of `files-resident-test.sh` passes. Files stays without a window and after the last one, a new
+  window opens in the same process, `nautilus -q` ends it, and after a crash the next use loads it again. After three
+  windows it takes 85 MB (`Pss`; 53 MB of it private), more than the 45 MB on the PC and below the limit of 100 MB.
+  Idle for 30 s: 10 ms of CPU time.
+- **Trap:** the live part needs `xvfb`, which the tablet does not have. The test used headless `sway` for it.
+- **Still to check, needs a log out:** `speed/install-user.sh install`, log out for 10 s and in again, wait 15 s.
   `pgrep -af nautilus` shows `--gapplication-service`. Open and close a window, wait 60 s: same
   process. Read `Pss` in `/proc/PID/smaps_rollup`; above 100 MB, take `files-stay` out again. Time
   the first window, and one after more than 60 s.
@@ -197,9 +203,17 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   `speed/test/input-boost-test.sh` tests it with fake files.
   - The old version caused no write errors in power-saver mode: kernel 7.2 accepts a minimum
     above the maximum and lowers it itself. The gain is the GPU, which stayed at 800 MHz.
-  - **Tablet check:** in balanced mode, `scaling_max_freq` must equal `cpuinfo_max_freq` for
-    policy 0, 4 and 7. If not, the GPU boost is off without a message. Then compare the GPU
-    `min_freq` after a key in balanced and in power-saver mode.
+  - **Checked on the tablet** (2026-12-23): the test passes with the compiler of the build chroot. In balanced mode
+    and at rest, `scaling_max_freq` equals `cpuinfo_max_freq` for policy 0, 4 and 7 (2.2, 3.2 and 3.35 GHz), 30 of
+    30 samples in 15 s.
+  - **Limit under load:** the kernel lowers `scaling_max_freq` also in balanced mode. During a build on 6 cores, at
+    least one core group was below its maximum in more than 80 of 90 samples (45 s), at times down to 0.5 GHz. In
+    a video test of 45 s it was about 1 sample in 6. So the new version gives no GPU boost while a build runs.
+    A start of Files also causes it for a moment (4 to 6% of the samples over 24 starts), a start of Text Editor does not.
+    The key comes before that load, so the boost of the first start stays.
+  - **Not on this tablet:** `buntos-power-profile.service` (newer upstream). `power-profiles-daemon` is there and says
+    `balanced`.
+  - **Still to check:** the GPU `min_freq` after a key in balanced and in power-saver mode, with the new version running.
 - **Next:** ask the user.
 
 ## No keys to put windows side by side
@@ -213,7 +227,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   its side and overlaps. Fixed-size and full screen windows ignore the keys.
 - **Tested:** the real compositor in a virtual machine at 1280×800, at 2944×1840 with scale 2.25, and with
   a second screen.
-- **Still to check:** the 4K dock monitor, then unplug it; drag a half window away by touch; open the on-screen keyboard over one.
+- **Still to check:** the 4K dock monitor, then unplug it; drag a half window away by touch; open the on-screen
+  keyboard over one.
 
 ## Apps scroll at half the frame rate on a full desktop
 
@@ -276,6 +291,9 @@ hardware bring-up and sleep are done:
      `chrome://gpu`, split `bunt-comp` vs `t3code` CPU in `t3-frames.py`, and
      test `--enable-gpu-rasterization --enable-zero-copy --ignore-gpu-blocklist`.
   3. *Pixel rate:* `2944×1840 @ 120 Hz` is 5.2× the pixel throughput of 1080p60.
+- **zram, checked on the tablet (2026-12-23):** `zram-setup-test.sh` passes. `zram-setup.sh status` warns that this kernel
+  has no zram, as it should. The package adds nothing else (`apt-get -s install systemd-zram-generator`: 1 new package).
+  Swap now: 370 MB of the 4 GB file in use, `swappiness` 60.
 - **Kernel config & scheduler:** uclamp, `scx_lavd` and zram need the new
   [kernel options](kernel.md#kernel-options-for-memory-scheduling-and-tailscale). Still
   open: `HZ=1000`, and DRAM/EMI `devfreq`
@@ -296,17 +314,39 @@ hardware bring-up and sleep are done:
     for launcher, `foot --server` + `footclient` for terminal, a lighter
     file manager (`pcmanfm-qt` / `Thunar` / `yazi`).
   - Build flags for this CPU (Mesa and the desktop programs): `patches/to-apply/0022`, off by default,
-    not on the tablet. Expect little: an estimated 0 to 3 % of CPU time, not measured.
+    not on the tablet.
     - Do not use plain `-march=armv9-a`: it turns on SVE2, which is no wider than NEON here, and the Mesa
-      build should then stop in the VM on the Mac. `-mcpu=cortex-a715` also allows BF16, which the kernel hides.
+      build should then stop in the VM on the Mac. `-mcpu=cortex-a715` also allows MTE, which our command line turns off.
+    - **Correction (tablet, 2026-12-23):** the kernel does not hide BF16. It offers `bf16` and `svebf16`, and `bfdot`
+      runs on all 8 cores. The comment in `tools/image/cpu-flags.sh` (patch 0022) says otherwise.
     - The kernel needs no flags: it picks newer instructions at boot.
-    - **Check on the tablet:** `scripts/cpu-features.sh` (no root) must say "every core has it". Copy the old
+    - **Checked on the tablet:** `scripts/cpu-features.sh` says "every core has it".
+    - **Measured on the tablet (2026-12-23): no clear gain, so keep the normal build.** Both builds from the same source,
+      Mesa 26.3.0-rc3 with GCC in the build chroot, hidden test screen, `input-boost` without a key press, order normal, new,
+      new, normal, 11 runs each per row. Time to the first picture, median (lowest to highest):
+
+      | App | Normal build | `BUNTOS_CPU=mt6897` |
+      |---|---|---|
+      | Text Editor | 498 ms (394–539) | 478 ms (429–551) |
+      | Text Editor, again | 469 ms (350–527) | 391 ms (347–536) |
+      | Files | 550 ms (318–625) | 530 ms (322–622) |
+      | Files, again | 509 ms (321–638) | 524 ms (316–680) |
+
+      The two rows of one build differ as much as the two builds. A gain of a few percent would not show here.
+    - **`bunt-comp`** builds with the flags too: 23 700 atomic instructions in place of 31, and 1% less code. Its frame time
+      was not compared: that needs the real screen. Both files are in `~/buntos-build/hw-tests/comp-flags` on the tablet.
+    - **To build it:** copy the old
       Mesa package first, because the build deletes it. Then `BUNTOS_CPU=mt6897 bsp/lenovo-tb375fc/mesa/build.sh`.
       Compare frame times and app start, one part at a time, and keep the old build without a clear gain
   - *Mount options:* `speed/btrfs-tune.sh check` shows them, `install` adds `noatime` and
     `compress=zstd:1` with a boot service (BuntOS has no `/etc/fstab`). It is about space
     and flash writes; expect little speed. Ask the user first. `discard=async` is already on.
+    **Checked on the tablet (2026-12-23):** `check` finds both options missing on `/` and `/home`, and no `/etc/fstab`.
+    `btrfs-tune-test.sh` passes with the tablet's kernel, with the mount part, on a small loop image. Not installed.
   - *Hot libraries:* `speed/vmtouch-pin.sh list`, then `install` without sudo reads them once
     after each login. The lock (`--lock`) is only for when `status` shows that they leave RAM.
+    **Checked on the tablet (2026-12-23):** the test passes, with a real `vmtouch` too. With Helium and T3 Code
+    open and Files closed, `list` takes 255 files, 200 MB, and leaves out `libLLVM` (137 MB). Not installed. Open the
+    usual apps before `install`.
   - Optional: an A/B second btrfs subvolume sharing the same kernel/modules/firmware if
     testing another userspace.

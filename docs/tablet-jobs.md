@@ -108,17 +108,21 @@ Stop and restart at the first `off failed` in `dmesg`.
   - Measure custom cursor CPU/GPU cost (`pointer-cost.py`) and blur GPU cost
     (`gpu-users.py`).
   - Test Lenovo Tab Pen Plus hover, pressure, tilt, and 144→120 Hz behavior.
-- [ ] **Job 5 (`input-boost` clamp):** Verify zero `pwrite` errors in
+- [ ] **Job 5 (`input-boost` clamp):** The test and the read-only check pass (2026-12-23, `docs/issues/desktop.md`).
+  Open, needs the new version installed: verify zero `pwrite` errors in
   `power-saver` and `balanced` modes with `buntos-power-profile.service` active.
-- [ ] **Jobs 6 & 16 (`vaapi` H.264/HEVC/AV1):** Verify with `vainfo`,
-  `ffmpeg -hwaccel vaapi`, and Firefox playback. First H.264/HEVC alone (`0015`, `0016`),
-  then AV1 (`0023`), with `media.av1.enabled` off in Firefox until `ffmpeg` passes (avoid testing video decode
-  with built-in screen off / clamshell until upstream SSPM quirk is fixed).
+- [x] **Jobs 6 & 16 (`vaapi` H.264/HEVC/AV1):** verified with `vainfo`, `ffmpeg -hwaccel vaapi` and Firefox playback on
+  2026-12-23 (`docs/issues/kernel.md`). Not installed: ask the user. Do not test video decode with the built-in screen
+  off or the cover closed until the upstream SSPM quirk is fixed.
 - [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
   `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
-- [ ] **Jobs 9, 10, 11, 15, 17:** Test shorter Wi-Fi boot kick (Wi-Fi on/off),
-  resident Files idle cost, ARMv9 build A/B timings (first `scripts/cpu-features.sh`), pre-boot dock probe, and
-  `btrfs` / `vmtouch` tuning.
+- [ ] **Jobs 9, 15:** Test the shorter Wi-Fi boot kick (Wi-Fi on/off) and the pre-boot dock probe. Both need a restart.
+- [ ] **Job 10 (Files stays loaded):** works in a temporary home (2026-12-23). Open: install it, log out and in, and time
+  the first window.
+- [ ] **Job 11 (CPU flags):** every core has the instructions, but the Mesa build shows no clear gain (2026-12-23). Open:
+  the frame time of `bunt-comp` on the real screen.
+- [ ] **Job 17 (`btrfs` / `vmtouch`):** both tests pass on the tablet (2026-12-23). Open: install them if the user wants
+  them, and time app starts before and after.
 
 ---
 

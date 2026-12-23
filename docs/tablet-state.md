@@ -43,6 +43,8 @@ started since the install.
 | `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` starts it, see the next row | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |
 | `bunt-comp`, `bunt-shell`, `bunt-settings` with patches 0009 to 0011 and 0017 to 0021, `/etc/buntos/comp.toml`, and the pen in `/usr/lib/udev/rules.d/70-buntos-tb375fc-internal-input.rules` (2026-12-23, `scripts/desktop-install.sh`). `comp.toml` hides later changes of the built-in defaults, so compare it after an update | `sudo scripts/desktop-install.sh undo`, then log out |
 | `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
+| `~/buntos-build/hw-tests` (2026-12-23): source worktree on branch `hw-tests`, the new video driver in `drv-av1/`, test videos, two Mesa builds and two `bunt-comp` builds with and without CPU flags. Nothing of it is installed | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hw-tests/src`, delete the folder |
+| More packages in the build chroot only (2026-12-23): `ffmpeg`, `vainfo`, video encoders, `btrfs-progs`, `vmtouch`, `systemd`, build tools of Mesa with LLVM 21 | None needed; gone with the build folder |
 | Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo` | Settings; `/etc/pam.d/sudo` for `sudo` only |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
