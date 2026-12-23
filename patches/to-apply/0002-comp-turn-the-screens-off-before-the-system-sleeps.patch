@@ -1,0 +1,91 @@
+From 2cb3b86efa96fac5b84a8e27b7318a11bd0130b9 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:36:14 +1100
+Subject: [PATCH 2/2] comp: turn the screens off before the system sleeps
+
+A sleep by the power key began with the screen on. The display domains of
+the TB375FC can only go off while the system is awake, so they stayed on
+in the whole sleep, or reset the tablet when a test switch released them.
+Use the way of the idle timer, once the lock screen is shown.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/session_lock.rs | 22 ++++++++++++++++++----
+ comp/src/udev.rs         |  2 +-
+ 2 files changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
+index 8f18855..7ce8fb8 100644
+--- a/comp/src/session_lock.rs
++++ b/comp/src/session_lock.rs
+@@ -286,12 +286,12 @@ impl BuntState {
+             == crate::idle::LockDelay::Never
+         {
+             tracing::info!("going to sleep without locking (lock is set to never)");
+-            self.session.release_sleep_inhibitor();
++            self.let_system_sleep();
+             return;
+         }
+         self.lock_screen("going to sleep");
+         if !self.session_lock.is_locked() {
+-            self.session.release_sleep_inhibitor();
++            self.let_system_sleep();
+             return;
+         }
+         self.session_lock.release_sleep = Some(Instant::now());
+@@ -303,7 +303,7 @@ impl BuntState {
+                 .insert_source(Timer::from_duration(SLEEP_WAIT), |_, _, state| {
+                     if state.session_lock.release_sleep.take().is_some() {
+                         tracing::warn!("could not show the lock screen before sleeping");
+-                        state.session.release_sleep_inhibitor();
++                        state.let_system_sleep();
+                     }
+                     TimeoutAction::Drop
+                 });
+@@ -312,6 +312,20 @@ impl BuntState {
+         }
+     }
+ 
++    /// Turn the screens off, then let logind sleep. On the TB375FC the display power domains can only go off
++    /// while the system is awake: in the last phase of a sleep the display IOMMU has stopped, and the power
++    /// firmware then waits for a bus that never answers and resets the tablet. The wake-up turns the screens on
++    /// (idle_wake). This can run while a screen is being drawn, so it waits for the end of that
++    fn let_system_sleep(&mut self) {
++        self.loop_handle.insert_idle(|state| {
++            // The sleep can be over already
++            if state.idle.sleeping {
++                state.idle_blank();
++            }
++            state.session.release_sleep_inhibitor();
++        });
++    }
++
+     /// 컴포지터 쪽 잠금: 하던 일(앱 전환, 스크린샷 영역, 메뉴, 창 끌기)을 그만두고 키보드와 포인터를 앱에서 뗀다.
+     /// 이 순간부터 앱 창과 셸을 그리지 않는다
+     fn enter_locked(&mut self) {
+@@ -588,7 +602,7 @@ impl BuntState {
+                 "the lock screen is shown {:?} after the sleep request; letting the system sleep",
+                 asked.elapsed()
+             );
+-            self.session.release_sleep_inhibitor();
++            self.let_system_sleep();
+         }
+     }
+ 
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index c328e28..9ca9c50 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2611,7 +2611,7 @@ impl BuntState {
+     }
+ 
+     /// 켜진 화면을 모두 끄고, 정한 시간이 지나면 잠근다(lock_when_blanked). 덮개가 끈 화면과 같은 길(set_output_power)이다
+-    fn idle_blank(&mut self) {
++    pub(crate) fn idle_blank(&mut self) {
+         let crtcs: Vec<CrtcId> = self
+             .backend
+             .outputs
+-- 
+2.53.0
+

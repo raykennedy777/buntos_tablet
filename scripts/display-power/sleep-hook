@@ -1,0 +1,36 @@
+#!/bin/sh
+# systemd sleep hook: never let a display domain go off inside a system sleep.
+# There, the display IOMMU has stopped before, and the power firmware resets the tablet
+# (docs/issues/power.md). A domain that is off before the sleep is fine. If one is still on, keep
+# all of them on for this sleep, and release them again after it.
+T=${SYSROOT:-}/sys/kernel/debug/mtk-power-test/always_on
+FLAG=${SYSROOT:-}/run/tb375fc-display-held
+D="ovl1-shutdown ovl0-shutdown dis1-shutdown dis0-shutdown"
+[ -e "$T" ] || exit 0
+
+# "<domain> <held> <on|off>": released, but still on
+open() { awk '$1 ~ /^(ovl|dis)[01]-shutdown$/ && $2 == 0 && $3 != "off" { n++ } END { exit !n }' "$T"; }
+
+case $1 in
+pre)
+	n=0
+	while open; do
+		n=$((n + 1))
+		[ "$n" -le "${TRIES:-15}" ] || break
+		sleep 0.2
+	done
+	open || exit 0
+	: > "$FLAG"
+	# Parents first: a parent cannot go off while a child is on
+	for d in dis0-shutdown dis1-shutdown ovl0-shutdown ovl1-shutdown; do echo "$d 1" > "$T"; done 2>/dev/null
+	if open; then
+		echo "a display domain is on and cannot be held" >&2
+	else
+		echo "the display is still on: its power stays on in this sleep"
+	fi ;;
+post)
+	[ -e "$FLAG" ] || exit 0
+	rm "$FLAG"
+	for d in $D; do echo "$d 0" > "$T"; done ;;
+esac
+exit 0

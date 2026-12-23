@@ -257,17 +257,25 @@ commands. The rules below stay the same.
    and stage 1. The tablet stayed black until the user restarted it at 00:10. No sleep value.
    - **Restart reason:** `SSPM_reboot`. The last words of the power firmware (SSPM), from the dump in `/var/lib/buntos/kedump/`:
      `[4012.183144] ovl0 on bus_prot timeout, addr 0x5002c220(0x3f09030)`, `hwccf timeout, status=8`, `Assert`. So it had to turn `ovl0` **on**,
-     and its bus gate did not answer.
+     and its bus gate did not answer. **Wrong, see the repeat below:** it had to turn it off.
    - **When:** within about 1 s of `PM: suspend entry`. The firmware clock is about 13 s ahead of the kernel's (measured on the next start).
    - **Difference from sleep 2, not planned:** there, the screen was dark and the domains were off for 62 s before the entry, because T3 Code
-     blocked the sleep. Here the screen was on until the power key. So the domains had to go off inside the sleep entry, and `ovl0` came on again
-     at once. This way was never tested before.
-   - **Not known:** why `ovl0` came on again (probably an early wake-up, perhaps from a radio), and if the radios matter at all. Linux writes
-     no log there, because it stops the console first.
-   - **Before a new try:** `echo N > /sys/module/printk/parameters/console_suspend`, so that the log of the sleep entry gets into `pstore`. Ask the user.
-   - **Repeat prepared on 2026-12-24 at 00:28** (`repeat.sh`, the user agreed): the same settings, screen on at the power key, console on in the
-     sleep. One difference: `0xf90` is `0x10`, and it was 0 before the crash. If it crashes, look in `console-ramoops-0` for `ovl0-shutdown`: `on` means a
-     wake-up, `off failed` and `voted again` mean that the retry of patch 0280 asked for it.
+     blocked the sleep. Here the screen was on until the power key. So the domains had to go off inside the sleep entry. This way was never
+     tested before. The radios probably have no part in it.
+   - **Repeat, 2026-12-24 at 00:30** (`repeat.sh`, console on in the sleep): **the same crash**, so it can be repeated. The kernel log
+     (`~/buntos-build/k5/power/crash5/console`):
+     `PM: suspend entry` at 1131.087, `ovl0-shutdown: before off` at 1131.377, `off failed -110`, then `ovl1` the same. SSPM stopped at the
+     same moment. So Linux asked for `ovl0` **off**, and `ovl0 on bus_prot timeout` is the step that closes the bus gate.
+   - **Cause (from the code, not measured):** `genpd_power_off()` does nothing while a sleep is prepared. So a domain that is still on goes off
+     only in the last phase (`noirq`). `mtk_iommu` has stopped before that (late phase), and with it `CLK_MMINFRA_SMI`, the bus clock behind
+     the overlays. In sleep 2, the domains went off with the dark screen, 62 s before.
+   - **Fix, three parts, none installed:**
+     1. `patches/to-apply/0002-*`: `bunt-comp` turns the screens off before it lets the system sleep. 379 tests pass.
+     2. `patches/to-apply/0001-*` (kernel patch 0286): the kernel refuses to turn a display domain off inside a sleep. Compiled only. Not in kernel `-6`.
+     3. `scripts/display-power/sleep-hook`: the same guard for `-5` and `-6`. Waits up to 3 s for the domains, or else holds them on for this sleep.
+        Tested on a simulated `/sys`. A touch between the hook and the sleep can still turn the screen on, so 0286 is the better guard.
+   - **Test order:** the hook with released domains and the screen on (expected: no crash, `its power stays on in this sleep`), then the new
+     `bunt-comp` (expected: all four `off` before `PM: suspend entry`), then a long sleep.
    - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
      off, stage 3: 134 mA (563 s, about 6 mA uncertain). So the radios cost little or nothing there. Not measured with the display domains off.
 5. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
@@ -293,7 +301,7 @@ commands. The rules below stay the same.
      means that the overlay reads past it. The map of the whole memory could hide that.
   3. Sound and a video with the screen off, with open work saved. The decoder can restart the tablet when it starts with a dark screen (known since
      2026-12-09, with the domains held). It is not known if the released domains make this worse.
-  4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only after that crash is understood and fixed.
+  4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only together with the fix of that crash (above).
 
 ### What still blocks the deep state
 

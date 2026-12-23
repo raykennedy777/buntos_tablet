@@ -1,0 +1,133 @@
+From 9fdf56d9302f7f0aee4d81911abc9f67e05fb3bd Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 00:36:14 +1100
+Subject: [PATCH 1/2] kernel: never turn a display domain off inside a system
+ sleep
+
+The display IOMMUs have stopped by then, and the power firmware resets the
+tablet. A domain that is off before the sleep stays off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...display-domains-on-in-a-system-sleep.patch | 97 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 99 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
+
+diff --git a/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch b/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
+new file mode 100644
+index 0000000..6e65892
+--- /dev/null
++++ b/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
+@@ -0,0 +1,97 @@
++From: buntOS contributors
++Subject: [PATCH] pmdomain: mediatek: mt6897: do not turn a display domain off inside a system sleep
++
++With the display domains released by the switch of 0280, a sleep that
++starts with the screen on resets the TB375FC (two of two times):
++
++  PM: suspend entry (s2idle)
++  ovl0-shutdown: before off 0, bit 5, ...
++  ovl0-shutdown: off failed -110, bit 5, ...
++
++and the power firmware (SSPM) leaves this in its log:
++
++  ovl0 on bus_prot timeout, addr 0x5002c220(0x3f09030)
++  hwccf timeout, status=8
++  Assert at 0xed40
++
++genpd does not turn a domain off while a sleep is prepared, only at its
++very end, in the noirq phase. The display IOMMUs have stopped before that,
++in the late phase, and with them CLK_MMINFRA_SMI, the clock of the bus
++behind the overlays. The firmware probably waits for that bus. That the
++clock is the reason is read from the code, not measured.
++
++Turned off while the system is awake, the same domains made no problem, and
++they can stay off through the sleep. So refuse it only inside a sleep. genpd
++then keeps the domain as on, as it was before 0280.
++
++Compiled only, not run.
++---
++--- a/drivers/pmdomain/mediatek/mtk-pm-domains.c
+++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.c
++@@ -531,6 +531,17 @@ static int scpsys_hwv_power_off(struct g
++ {
++ 	struct scpsys_domain *pd = container_of(genpd, struct scpsys_domain, genpd);
++ 
+++	/*
+++	 * genpd powers a domain off in a system sleep only when all devices are suspended. The
+++	 * display IOMMUs have stopped by then, and with them the clock of the bus behind the
+++	 * domain. The firmware of the voter waits for that bus and resets the system. While a
+++	 * device is prepared for the sleep, leave the domain on: genpd keeps it as on.
+++	 */
+++	if (MTK_SCPD_CAPS(pd, MTK_SCPD_OFF_ONLY_AWAKE) && genpd->prepared_count) {
+++		dev_info(pd->scpsys->dev, "%s: stays on in this sleep\n", genpd->name);
+++		return -EBUSY;
+++	}
+++
++ 	return scpsys_hwv_power_off_internal(pd);
++ }
++ 
++--- a/drivers/pmdomain/mediatek/mtk-pm-domains.h
+++++ b/drivers/pmdomain/mediatek/mtk-pm-domains.h
++@@ -18,6 +18,8 @@
++ #define MTK_SCPD_SKIP_RESET_B		BIT(11)
++ #define MTK_SCPD_INFRA_PWR_CTL		BIT(12)
++ #define MTK_SCPD_ISO_DELAY		BIT(13)
+++/* Turn it off only while the system is awake, never as a part of a system sleep */
+++#define MTK_SCPD_OFF_ONLY_AWAKE		BIT(14)
++ #define MTK_SCPD_CAPS(_scpd, _x)	((_scpd)->data ?		\
++ 					 (_scpd)->data->caps & (_x) :	\
++ 					 (_scpd)->hwv_data->caps & (_x))
++--- a/drivers/pmdomain/mediatek/mt6897-pm-domains.h
+++++ b/drivers/pmdomain/mediatek/mt6897-pm-domains.h
++@@ -831,7 +831,7 @@ static const struct scpsys_hwv_domain_da
++ 		.set_sta = 0x146c,
++ 		.clr_sta = 0x1470,
++ 		.setclr_bit = 3,
++-		.caps = MTK_SCPD_ALWAYS_ON,
+++		.caps = MTK_SCPD_ALWAYS_ON | MTK_SCPD_OFF_ONLY_AWAKE,
++ 	},
++ 	[MT6897_POWER_DOMAIN_DIS1_SHUTDOWN] = {
++ 		.name = "dis1-shutdown",
++@@ -842,7 +842,7 @@ static const struct scpsys_hwv_domain_da
++ 		.set_sta = 0x146c,
++ 		.clr_sta = 0x1470,
++ 		.setclr_bit = 4,
++-		.caps = MTK_SCPD_ALWAYS_ON,
+++		.caps = MTK_SCPD_ALWAYS_ON | MTK_SCPD_OFF_ONLY_AWAKE,
++ 	},
++ 	[MT6897_POWER_DOMAIN_OVL0_SHUTDOWN] = {
++ 		.name = "ovl0-shutdown",
++@@ -853,7 +853,7 @@ static const struct scpsys_hwv_domain_da
++ 		.set_sta = 0x146c,
++ 		.clr_sta = 0x1470,
++ 		.setclr_bit = 5,
++-		.caps = MTK_SCPD_ALWAYS_ON,
+++		.caps = MTK_SCPD_ALWAYS_ON | MTK_SCPD_OFF_ONLY_AWAKE,
++ 	},
++ 	[MT6897_POWER_DOMAIN_OVL1_SHUTDOWN] = {
++ 		.name = "ovl1-shutdown",
++@@ -864,7 +864,7 @@ static const struct scpsys_hwv_domain_da
++ 		.set_sta = 0x146c,
++ 		.clr_sta = 0x1470,
++ 		.setclr_bit = 6,
++-		.caps = MTK_SCPD_ALWAYS_ON,
+++		.caps = MTK_SCPD_ALWAYS_ON | MTK_SCPD_OFF_ONLY_AWAKE,
++ 	},
++ };
++ 
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index d988e78..1d10c34 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -396,3 +396,5 @@
+ 0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
+ # 0285: after a power cycle the right overlay reads through the IOMMU. The mapping lets the display domains go off, if user space asks for it
+ 0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
++# 0286: in the last phase of a sleep the display IOMMUs have stopped. A display domain that goes off there resets the tablet
++0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
+-- 
+2.53.0
+
