@@ -84,10 +84,12 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   data (key lives over a restart; a new finger kills the key). If the second one
   fails, do not install: the Gatekeeper password is on the disk, so a thief could
   add a finger. Then `keyring/install.sh --owner-agreed`.
-- **Look at first:** `grep gnome_keyring /etc/pam.d/common-*` on the tablet. Newer
-  packages of `libpam-gnome-keyring` add themselves only to `common-password`. Then
-  the installed `host/greetd.pam` would not open the keyring after a typed password
-  either. The keyring installer handles this; `host/greetd.pam` does not.
+- **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
+  `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
+  `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the
+  keyring at the login screen and at the lock screen, and `host/greetd.pam` needs no extra line. A later package
+  can add itself only to `common-password`: run `grep gnome_keyring /etc/pam.d/common-*` again before the
+  installation. The keyring installer handles that case, `host/greetd.pam` does not.
 - Options 2 and 3 require an explicit choice by the owner.
 
 ## Solved during the work
