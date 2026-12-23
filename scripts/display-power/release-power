@@ -1,6 +1,7 @@
 #!/bin/sh
 # Let the audio processor and the display domains go off when nothing uses them. Needs kernel
-# patches 0280 and 0285. It changes nothing on a kernel without them. A restart takes it back.
+# patches 0280 and 0285. NOT SAFE YET: a sleep that started with the screen on crashed the tablet
+# (docs/issues/power.md, 2026-12-23 23:55:55). It changes nothing on a kernel without them. A restart takes it back.
 S=${SYSROOT:-}/sys
 MAP=$S/module/mtk_scanout/parameters
 T=$S/kernel/debug/mtk-power-test

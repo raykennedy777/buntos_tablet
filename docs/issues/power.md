@@ -253,7 +253,21 @@ commands. The rules below stay the same.
    - **Still on:** `MM_INFRA`; PLL bits 1, 2 and 4; peripheral bits 4, 5 and 6 (UART 3, backlight PWM, SPI 0); `GCE` (memory); `MCUPM`, `SSPM`
      and `PERISYS`. 26 MHz and VCORE counters stay 0.
    - `0xf90` was `0x10` this time, also after a second video. So a video does not always release all votes of the video firmware.
-4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
+4. **Sleep with the radios on, 2026-12-23 23:55:55: crash at the sleep entry.** Prepared with `sleep4.sh`: as sleep 2, but Wi-Fi and Bluetooth on
+   and stage 1. The tablet stayed black until the user restarted it at 00:10. No sleep value.
+   - **Restart reason:** `SSPM_reboot`. The last words of the power firmware (SSPM), from the dump in `/var/lib/buntos/kedump/`:
+     `[4012.183144] ovl0 on bus_prot timeout, addr 0x5002c220(0x3f09030)`, `hwccf timeout, status=8`, `Assert`. So it had to turn `ovl0` **on**,
+     and its bus gate did not answer.
+   - **When:** within about 1 s of `PM: suspend entry`. The firmware clock is about 13 s ahead of the kernel's (measured on the next start).
+   - **Difference from sleep 2, not planned:** there, the screen was dark and the domains were off for 62 s before the entry, because T3 Code
+     blocked the sleep. Here the screen was on until the power key. So the domains had to go off inside the sleep entry, and `ovl0` came on again
+     at once. This way was never tested before.
+   - **Not known:** why `ovl0` came on again (probably an early wake-up, perhaps from a radio), and if the radios matter at all. Linux writes
+     no log there, because it stops the console first.
+   - **Before a new try:** `echo N > /sys/module/printk/parameters/console_suspend`, so that the log of the sleep entry gets into `pstore`. Ask the user.
+   - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
+     off, stage 3: 134 mA (563 s, about 6 mA uncertain). So the radios cost little or nothing there. Not measured with the display domains off.
+5. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
 
 ### Kernel patch 0285
@@ -265,6 +279,7 @@ commands. The rules below stay the same.
   `0xe8000000` to `0xf7ffffff` free.
 - **Nothing goes off by itself.** Write 1 to `/sys/module/mtk_scanout/parameters/required` first. The kernel refuses it while a picture has
   no mapping. After that it refuses a framebuffer without one. Then use the switches of 0280.
+- **Do not release the domains for daily use yet.** The crash of 23:55:55 (above) used the same switches. Without them, 0285 changes no domain.
 - **`scripts/display-power/`** does this at each start: `release-power` and a service. Tested on a simulated `/sys` only, **not installed**. It also
   turns the audio processor off.
 - **Test order on the new kernel:**
@@ -274,7 +289,7 @@ commands. The rules below stay the same.
      means that the overlay reads past it. The map of the whole memory could hide that.
   3. Sound and a video with the screen off, with open work saved. The decoder can restart the tablet when it starts with a dark screen (known since
      2026-12-09, with the domains held). It is not known if the released domains make this worse.
-  4. A sleep with the radios on, then install the service.
+  4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only after that crash is understood and fixed.
 
 ### What still blocks the deep state
 
