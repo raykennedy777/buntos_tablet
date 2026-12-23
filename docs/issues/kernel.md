@@ -52,9 +52,27 @@
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - One restart with the test module `scripts/reset-test/wdtreset` loaded (`build.sh`, then `insmod`; ask the user
-    first). It resets through the watchdog before PSCI is tried. If that works, the kernel fix is a higher restart
-    priority for `mtk_wdt`. If it hangs too, the fault is probably after the reset, in the Preloader.
+  - **First: `sudo scripts/reset-test/emergency-restart.sh --now`,** unplugged, work saved. It skips the switch-off of
+    the devices and leaves the watchdog (31 s, reset at the second expiry at the latest) on. Wait 90 s.
+
+    | Result | Meaning (inference) |
+    |---|---|
+    | Logo after about 10 s | The firmware reset works. The switch-off of a device or of the watchdog causes the hang |
+    | Logo after 40 to 75 s, new kedump | The firmware hangs before the reset, and the watchdog ended it |
+    | Black after 90 s, a press of 2 s starts it | The tablet was off |
+    | Black, only Power + Volume Up for 10 s helps | On, but hung. Probably in the Preloader, after the reset |
+  - Then one restart with the test module `scripts/reset-test/wdtreset` loaded (`build.sh`, `insmod`; ask the user
+    first). It resets through the watchdog before PSCI is tried. A hang alone proves nothing: look for
+    `wdtreset: no reset` in `console-ramoops`.
+  - Then one start without `tb375fc_scp` (light sensor), and a restart from there.
+- **Second opinions (Astra and Neon, 2026-12-23):** both say hung with the power on, not off, with low confidence.
+  - *Watchdog and firmware (Neon):* the crash on 2026-12-22 at 20:09:49 came back in 47 s. That fits 31 s of watchdog
+    and a normal start, so a watchdog reset probably works. A normal restart switches the watchdog off first.
+  - *Light sensor hub (Astra):* the vendor driver sends `AP_SHUTDOWN` to the SCP before a restart. `tb375fc_scp` does
+    not, and leaves the SCP on. The driver is of 2026-12-13, after the normal restarts of upstream on 2026-12-04.
+  - *UFS (both):* mainline switches off the storage and its supply at a restart, the vendor driver does nothing there.
+  - *Two keys (checked in the device tree):* the PMIC resets on Power + Volume Up, `long-press-mode = <2>`. The switch-off
+    after 10 s with Power alone is done by Linux, so it does not work when Linux is gone.
 
 ## Wi-Fi connects late after a start
 
