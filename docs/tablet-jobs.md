@@ -134,7 +134,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [x] Test 4 speakers and the built-in microphone (`docs/issues/untested.md`).
 - [ ] Test headset audio.
-- [ ] Test Bluetooth pairing (headphones/keyboard/mouse).
+- [x] Test Bluetooth headphones.
+- [ ] Test a Bluetooth keyboard and mouse.
 - [ ] Test front camera and face unlock.
 - [ ] Test active pen hardware events (`evtest` + desktop after Job 13).
 - [ ] Once kernel/sleep/boot are settled: run `buntos-bootconf init` and switch

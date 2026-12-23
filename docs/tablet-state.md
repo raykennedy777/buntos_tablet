@@ -44,7 +44,7 @@ started since the install.
 | `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
-Not done: `buntos-bootconf init`; tests of a headset, Bluetooth and the pen; change
+Not done: `buntos-bootconf init`; tests of a wired headset, the pen in the desktop and the camera; change
 to the release start-up image.
 
 The original partitions are in `~/xiaoxin-tablet-system-backup` on the Mac. That
