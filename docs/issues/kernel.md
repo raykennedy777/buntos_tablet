@@ -112,10 +112,12 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Kernel options for memory, scheduling and Tailscale
 
-- **State:** `patches/to-apply/0012` and `0013`, not built on the Mac and not on the tablet.
+- **State:** `patches/to-apply/0012` and `0013`, not on the tablet yet.
 - **0012:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
-- **0013:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build and a
-  larger `Image`: compare its size with the 64 MB boot partition.
+- **0013:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build.
+- **Checked without the tablet:** `Image` 7.2.12 cross-compiles without a warning. BTF adds
+  7 MB. With LZ4, as in `mkimages.sh`, it has 23 MB of the 64 MB that `boot` allows. The code
+  of zram and `xt_connmark` compiles; the full set of modules was not built.
 - **Not changed:** `PREEMPT=y` and `HZ=250` are already right for this use.
 - **Order for zram:** this kernel, then the package `systemd-zram-generator`, then
   `sudo speed/zram-setup.sh install`.
