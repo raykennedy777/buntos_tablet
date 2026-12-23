@@ -231,7 +231,8 @@ commands. The rules below stay the same.
      - **It works, 2026-12-23 23:09.** With `idmap.ko check=0` loaded, `ovl1` went off for 30 s and on again (voter `79`, `39`, `79`): **0 faults on
        both IOMMUs**, against about 100,000 interrupts each second without the map. So the right half does go through the IOMMU after a
        power cycle. The user: both halves good.
-     - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. `dis1` and `dis0` are not tested yet.
+     - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. The user: both halves good.
+     - **`dis1` with `ovl1`, 23:13, with the map:** off for 20 s and on (voter `79`, `29`, `79`), 0 faults, no `off failed`. `dis0` is not tested yet.
        `ovl1` is a child of `dis1`, and `ovl0` of `dis0` (`pm_genpd_summary`). So a `dis` domain goes off only together with its `ovl` domain:
        `side.sh dis1-shutdown ovl1-shutdown`.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
