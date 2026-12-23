@@ -40,12 +40,16 @@
 - **Tested fully unplugged (2026-12-23, kernel 7.2.12-2):** the same hang. The shutdown was
   clean at 19:35:06, the next kernel started at 19:36:27 after the owner used the button,
   `buntos.lk_bootreason=PowerKey`, no new dump in `kedump/`. So the charger and the dock are not the cause.
+- **Tested without the fingerprint secure world (2026-12-23, unplugged):** `tb375fc-teei`, `tb375fc-fp` and their
+  modules were not loaded from 19:47 on. The restart at 19:48 hangs too, again `PowerKey`. So they are not the cause.
+- **Way out, as the owner sees it:** at least two long presses do nothing visible, then the third or fourth press
+  starts the tablet after about 2 s.
 - **Next** (when back at the tablet):
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - Test one unplugged reboot with `tb375fc-teei` disabled for that boot, to rule
-    out secure-world SMC interaction with `PSCI_SYSTEM_RESET`.
+  - One restart after `echo warm > /sys/kernel/reboot/mode` (now `cold`; the value is gone after the start).
+    If the firmware offers `SYSTEM_RESET2`, Linux then uses that call.
 
 ## Wi-Fi connects late after a start
 

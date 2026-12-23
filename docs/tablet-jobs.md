@@ -62,7 +62,7 @@ Stop and restart at the first `off failed` in `dmesg`.
   - `ls -la /var/lib/buntos/kedump/` → check for a dump matching the stuck reboot
 - [ ] Compare `systemctl poweroff` + normal ~2 s power-key press vs.
   `systemctl reboot`.
-- [ ] If it still hangs unplugged, test one reboot with `tb375fc-teei` disabled
+- [x] (2026-12-23: it still hangs) If it still hangs unplugged, test one reboot with `tb375fc-teei` disabled
   for that boot to rule out secure-world SMC interaction with `PSCI_SYSTEM_RESET`.
 
 ---
