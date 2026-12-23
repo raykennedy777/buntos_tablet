@@ -39,4 +39,4 @@
 - **Seen:** 2026-12-24 at 08:03, in all commands of an agent. T3 Code updated itself and started again. The new app has the flag `NoNewPrivs`, and each
   command inherits it. A restart from inside T3 Code (08:05) keeps the flag.
 - **Check:** `grep NoNewPrivs /proc/self/status` shows 1.
-- **Way out:** quit T3 Code fully (`pgrep -x t3code` shows nothing), then start it from the dock. The desktop itself does not have the flag. Not checked yet.
+- **Way out:** quit T3 Code fully (`pgrep -x t3code` shows nothing), then start it from the dock. The desktop itself does not have the flag. Checked on 2026-12-24: `sudo` works again.
