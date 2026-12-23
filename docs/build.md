@@ -230,6 +230,9 @@ It is for modules and programs. Kernels and images still come from the VM.
 - Install a build of the compositor, shell and settings, or go back: `scripts/desktop-install.sh` (root).
 - Run the compositor tests with `-p bunt-comp` alone. With `-p bunt-shell` in the same command, Cargo
   gives the test client libwayland (`client_system`), and `a_client_that_reads_late_…` never ends.
+  Plain upstream does the same.
+- `recording::tests::frames_read_from_the_scene_…` fails at random on a busy machine, also on plain
+  upstream. Run it alone before you look for a cause.
 - `sudo -S` does not read the password if face unlock answers first. The password then stays in the
   input of the command. Give the command its own `</dev/null`.
 - Modules are built without the symbol list of the running kernel. Check that each

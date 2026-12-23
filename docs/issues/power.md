@@ -234,7 +234,7 @@ in `dmesg`, also when it voted again with success.
 
 ## The shell asks for the sound volume every 3 seconds
 
-- **State:** `patches/to-apply/0011`, not on the tablet yet.
+- **State:** `patches/to-apply/0011`, installed on 2026-12-23. Not measured yet.
 - **Cause:** `POLL_INTERVAL` in `shell/src/sound.rs` starts `wpctl` and `pw-dump` each 3 seconds,
   all the time.
 - **Measured** (30 s, user's desktop, one sample): 550 ms CPU time in these commands and 520 ms in

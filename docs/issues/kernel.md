@@ -138,7 +138,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## The pen does nothing on the desktop
 
-- **State:** `patches/to-apply/0020` and `0021`, not on the tablet yet.
+- **State:** `patches/to-apply/0020` and `0021`, installed on 2026-12-23. Not checked by hand yet.
+  The button of the pen gives no event at the touch driver (`untested.md`).
 - **Cause:** the kernel reports the pen, but `bunt-comp` ignored it.
 - **Fix:** apps that know the tablet protocol (GTK 4, Chromium) get position, pressure, tilt,
   distance and buttons. For everything else the pen is the pointer: tip = left button, first

@@ -203,7 +203,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## No keys to put windows side by side
 
-- **State:** `patches/to-apply/0019`, not on the tablet yet.
+- **State:** `patches/to-apply/0019`, installed on 2026-12-23. Not checked by hand yet.
 - **Keys:** `⌃⌘←` and `⌃⌘→` put the window on the left or right half, the same key again puts
   it back. `⌃⌘↑` maximizes it or puts it back. All three are listed in System Settings and can be changed.
   `Ctrl+Alt+arrow` was not used, because apps use it.
