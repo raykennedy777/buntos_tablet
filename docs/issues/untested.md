@@ -10,7 +10,8 @@
   The user pressed its button near the screen: the touch driver reported nothing. The pen also shows up
   over Bluetooth as `Lenovo Tab Pen Plus`, not paired, so the button possibly reports there. Next: pair
   it and look for a new input device
-- Cameras and face unlock
+- Rear camera. The front camera and face unlock work (2026-12-23): `sudo` accepted the face of the user.
+  Not tested: the lock screen, and a photo of the face
 - Any real sleep and resume, also with the fingerprint services active
 - Unlock of the lock screen with a finger
 - `buntos-bootconf init` (automatic fallback to an older system)

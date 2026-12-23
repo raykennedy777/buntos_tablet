@@ -42,9 +42,10 @@ started since the install.
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
 | `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` does not use it yet: that needs patch 0009 and `/etc/buntos/comp.toml` | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |
 | `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
+| Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo` | Settings; `/etc/pam.d/sudo` for `sudo` only |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
-Not done: `buntos-bootconf init`; tests of a wired headset, the pen in the desktop and the camera; change
+Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change
 to the release start-up image.
 
 The original partitions are in `~/xiaoxin-tablet-system-backup` on the Mac. That

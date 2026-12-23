@@ -136,7 +136,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] Test headset audio.
 - [x] Test Bluetooth headphones.
 - [ ] Test a Bluetooth keyboard and mouse.
-- [ ] Test front camera and face unlock.
+- [x] Test front camera and face unlock (with `sudo`; lock screen not tested).
 - [ ] Test active pen hardware events (`evtest` + desktop after Job 13).
 - [ ] Once kernel/sleep/boot are settled: run `buntos-bootconf init` and switch
   from the `dev` boot image (passwordless USB root shell) to `boot-release.img`.

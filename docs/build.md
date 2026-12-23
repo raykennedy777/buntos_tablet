@@ -227,6 +227,11 @@ It is for modules and programs. Kernels and images still come from the VM.
   and sets `SUDO_FILE` to its path.
 - The chroot holds mounts of `/dev` and of this repo. Run
   `scripts/build-chroot-umount.sh` before you move or delete the folder.
+- Install a build of the compositor, shell and settings, or go back: `scripts/desktop-install.sh` (root).
+- Run the compositor tests with `-p bunt-comp` alone. With `-p bunt-shell` in the same command, Cargo
+  gives the test client libwayland (`client_system`), and `a_client_that_reads_late_…` never ends.
+- `sudo -S` does not read the password if face unlock answers first. The password then stays in the
+  input of the command. Give the command its own `</dev/null`.
 - Modules are built without the symbol list of the running kernel. Check that each
   unresolved name is in `/proc/kallsyms` before you load a changed module.
 - Modules for another kernel build: `scripts/module-tree.sh <n>` first. `LOCALVERSION`
