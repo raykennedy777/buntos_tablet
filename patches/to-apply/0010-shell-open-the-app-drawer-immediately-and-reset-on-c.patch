@@ -1,0 +1,200 @@
+From 357fa5e0be56fbf2d665d00f20edeb057ea5060c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:45:26 +0000
+Subject: [PATCH] shell: open the app drawer immediately and reset on close
+
+Opening the app drawer presented an invisible frame, waited 16 ms, then
+ran a 140 ms opacity fade across the blurred 860x620 panel, and ran
+reset() synchronously before showing the window.
+
+Show the panel at full opacity on the first frame, hide immediately, and
+schedule reset() on idle once the drawer is closed. If the drawer is
+re-opened before the idle callback runs, prepare() still resets cleanly;
+when already clean it only checks recent apps.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ shell/data/style.css  |  3 +-
+ shell/src/launcher.rs | 67 +++++++++++++++++++++++++++++++------------
+ 2 files changed, 50 insertions(+), 20 deletions(-)
+
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 95901cf..d6cdc38 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -485,8 +485,7 @@ image.dock-window {
+   box-shadow: var(--shadow-panel), 0 0 0 1px var(--glass-outline);
+   color: var(--label);
+   opacity: 0;
+-  /* 크기를 바꾸는 전환은 넣지 않는다. 크기가 바뀔 때마다 GTK가 글자·아이콘·그림자를 새로 그려 프레임이 빠진다 */
+-  transition: opacity 140ms ease-out;
++  /* Show immediately in one frame instead of animating opacity across blurred frames */
+ }
+ 
+ .launcher-panel.shown {
+diff --git a/shell/src/launcher.rs b/shell/src/launcher.rs
+index ac17035..a203290 100644
+--- a/shell/src/launcher.rs
++++ b/shell/src/launcher.rs
+@@ -38,7 +38,7 @@ const RECENT_COUNT: usize = 7;
+ const PANEL_WIDTH: i32 = 860;
+ const PANEL_HEIGHT: i32 = 620;
+ /// 닫힐 때 사라지는 시간 (style.css의 launcher-panel transition과 같다)
+-pub const CLOSE_DELAY: Duration = Duration::from_millis(140);
++pub const CLOSE_DELAY: Duration = Duration::ZERO;
+ /// 셸이 뜬 뒤 패널을 미리 만들어 두기까지. 로그인 직후의 바쁜 때를 피한다
+ const PREBUILD_AFTER: Duration = Duration::from_secs(3);
+ /// 앱이 설치·삭제된 뒤 패널을 다시 만들기까지. 꾸러미 하나가 .desktop 파일을 여럿 건드리는 동안 기다린다
+@@ -212,6 +212,8 @@ struct Inner {
+     _monitor: gio::AppInfoMonitor,
+     /// 클립보드 기록 창
+     clipboard: ClipboardPanel,
++    /// True after the panel has been shown, until reset() cleans it back up while hidden
++    dirty: Cell<bool>,
+ }
+ 
+ /// 만들어 둔 패널에서 열 때마다 되돌릴 것
+@@ -269,6 +271,7 @@ impl Launcher {
+             apps_version: Rc::default(),
+             _monitor: monitor.clone(),
+             clipboard: ClipboardPanel::new(app, tr, history),
++            dirty: Cell::new(false),
+         }));
+ 
+         // 패널을 미리 만들어 둔다: 셸이 뜬 뒤 한 번, 그리고 앱이 설치·삭제될 때마다. 패널이 떠 있는 동안에는 고르던
+@@ -364,12 +367,13 @@ impl Launcher {
+ 
+     /// 클립보드 기록을 연다. 모든 앱 패널이 떠 있으면 같은 자리에서 바뀐 것처럼 보이게 새 창이 그려진 뒤 내린다
+     pub fn show_clipboard(&self) {
+-        let (window, panel) = (self.0.window.clone(), self.0.panel.clone());
+-        let from_apps = window.is_visible();
++        let this = self.clone();
++        let from_apps = this.0.window.is_visible();
+         self.0.clipboard.show(!from_apps, move || {
+             if from_apps {
+-                panel.remove_css_class("shown");
+-                window.set_visible(false);
++                this.0.panel.remove_css_class("shown");
++                this.0.window.set_visible(false);
++                this.schedule_reset();
+             }
+         });
+     }
+@@ -383,6 +387,7 @@ impl Launcher {
+     /// 클립보드 기록에서 모든 앱으로 돌아온다
+     fn back_from_clipboard(&self) {
+         self.prepare();
++        self.0.dirty.set(true);
+         fit_panel(&self.0.window, &self.0.panel);
+         self.0.panel.add_css_class("shown");
+         self.0.window.present();
+@@ -401,14 +406,11 @@ impl Launcher {
+ 
+     pub fn show(&self) {
+         self.prepare();
++        self.0.dirty.set(true);
+         fit_panel(&self.0.window, &self.0.panel);
++        self.0.panel.add_css_class("shown");
+         self.0.window.present();
+         self.focus_search();
+-        // 그려진 다음에 클래스를 붙여야 나타나는 전환이 보인다
+-        let panel = self.0.panel.clone();
+-        glib::timeout_add_local_once(Duration::from_millis(16), move || {
+-            panel.add_css_class("shown");
+-        });
+     }
+ 
+     /// 만들어 둔 패널이 지금의 앱 목록과 입력 모드에 맞는지
+@@ -422,12 +424,14 @@ impl Launcher {
+             .is_some_and(|built| built.apps_version == version && built.touch == touch)
+     }
+ 
+-    /// 패널을 띄우기 전에 부른다. 만들어 둔 패널이 맞으면 고르던 것만 처음으로 되돌리고, 아니면 다시 만든다
++    /// 패널을 띄우기 전에 부른다. 만들어 둔 패널이 이미 깨끗하면 최근 앱만 맞춘다
+     fn prepare(&self) {
+-        if self.is_fresh() {
++        if !self.is_fresh() {
++            self.fill();
++        } else if self.0.dirty.get() {
+             self.reset();
+         } else {
+-            self.fill();
++            self.sync_recent();
+         }
+     }
+ 
+@@ -438,9 +442,8 @@ impl Launcher {
+         }
+     }
+ 
+-    /// 만들어 둔 패널을 막 만든 것처럼 되돌린다: 검색어와 고른 분류를 지우고, 맨 위로 올리고, 최근에 쓴 앱 줄을
+-    /// 고친다
+-    fn reset(&self) {
++    /// Updates only the recent-apps row if another app was launched since the last sync
++    fn sync_recent(&self) {
+         let built = self.0.built.borrow();
+         let Some(built) = built.as_ref() else {
+             return;
+@@ -455,6 +458,16 @@ impl Launcher {
+             }
+             built.recent.replace(recent);
+         }
++    }
++
++    /// 만들어 둔 패널을 막 만든 것처럼 되돌린다: 검색어와 고른 분류를 지우고, 맨 위로 올리고, 최근에 쓴 앱 줄을
++    /// 고친다
++    fn reset(&self) {
++        self.sync_recent();
++        let built = self.0.built.borrow();
++        let Some(built) = built.as_ref() else {
++            return;
++        };
+         for chip in &built.chips {
+             chip.set_active(false);
+         }
+@@ -472,6 +485,23 @@ impl Launcher {
+         }
+         // 지난번에 누른 칸에 포커스가 남지 않게 한다. 띄울 때 GTK가 새 패널에서처럼 다시 정한다
+         gtk::prelude::GtkWindowExt::set_focus(&self.0.window, None::<&gtk::Widget>);
++        self.0.dirty.set(false);
++    }
++
++    /// Resets widgets once the drawer is hidden so the next open skips widget churn
++    fn schedule_reset(&self) {
++        let weak = Rc::downgrade(&self.0);
++        glib::idle_add_local_once(move || {
++            if let Some(inner) = weak.upgrade() {
++                let launcher = Launcher(inner);
++                if !launcher.0.window.is_visible()
++                    && launcher.0.dirty.get()
++                    && launcher.is_fresh()
++                {
++                    launcher.reset();
++                }
++            }
++        });
+     }
+ 
+     pub fn hide(&self) {
+@@ -479,8 +509,8 @@ impl Launcher {
+             return;
+         }
+         self.0.panel.remove_css_class("shown");
+-        let window = self.0.window.clone();
+-        glib::timeout_add_local_once(CLOSE_DELAY, move || window.set_visible(false));
++        self.0.window.set_visible(false);
++        self.schedule_reset();
+     }
+ 
+     /// 앱을 연다: 실행 중이면 창을 앞으로, 아니면 실행
+@@ -703,6 +733,7 @@ impl Launcher {
+             recent,
+             refresh,
+         }));
++        inner.dirty.set(false);
+     }
+ }
+ 
+-- 
+2.56.1
+

@@ -9,6 +9,7 @@ BuntOS on a Lenovo Xiaoxin Pad Pro 12.7 (TB375FC): fixes, scripts and notes.
 | `fingerprint/` | Fingerprint reader: kernel modules, Android runtime, service, install script. |
 | `sleep/` | Recorder for sleep power, and the module that reads the power controller. |
 | `speed/` | CPU clock boost, and the scripts that measure how fast apps open. |
+| `spotlight/` | Fuzzel keyboard launcher for `⌘+Space` (follows Light/Dark theme), leaving the Dock button on the touch drawer. |
 | `compositor-guard/` | One-time check after a compositor change: puts the stock file back if the new one does not stay up. |
 | `scripts/` | Root access to the tablet, start-up image flash, resize test. |
 | `docs/tablet-state.md` | Each change made to the tablet, and how to undo it. |

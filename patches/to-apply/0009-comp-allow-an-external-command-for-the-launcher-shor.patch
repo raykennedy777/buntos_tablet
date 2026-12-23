@@ -1,0 +1,105 @@
+From 5834f09cdf77e25bb269b865094cdbabda70c849 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 01:35:51 +0000
+Subject: [PATCH] comp: allow an external command for the launcher shortcut
+
+Add an optional [session] launcher command to comp.toml. When set,
+Super+Space spawns that command instead of asking bunt-shell to open
+the app drawer, while the Dock button keeps opening bunt-shell's
+touch-friendly app drawer.
+
+If [session] launcher is unset or spawning it fails, Super+Space falls
+back to bunt-shell's drawer.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/config.rs | 13 +++++++++++++
+ comp/src/input.rs  |  7 ++++++-
+ comp/src/state.rs  | 13 +++++++++++--
+ 3 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/comp/src/config.rs b/comp/src/config.rs
+index d6ad2cc..f3b4c38 100644
+--- a/comp/src/config.rs
++++ b/comp/src/config.rs
+@@ -143,6 +143,10 @@ pub struct Session {
+     #[serde(default)]
+     pub finish: Vec<Vec<String>>,
+     pub terminal: Vec<String>,
++    /// Optional command for the launcher shortcut (Super+Space). When empty,
++    /// the shortcut asks bunt-shell to open the app drawer as before.
++    #[serde(default)]
++    pub launcher: Vec<String>,
+     /// 잠금 화면(ext-session-lock 클라이언트). 잠금 프로토콜을 쓸 수 있는 클라이언트로 띄운다.
+     /// 비면 화면을 잠그지 않는다 (로그인 화면)
+     #[serde(default)]
+@@ -269,6 +273,15 @@ mod tests {
+         assert_eq!(config.agent.yield_ms, crate::agent_guard::DEFAULT_YIELD_MS);
+     }
+ 
++    #[test]
++    fn launcher_defaults_to_empty_and_parses() {
++        let config: Config = toml::from_str(DEFAULT).unwrap();
++        assert!(config.session.launcher.is_empty());
++        let custom = format!("{DEFAULT}\nlauncher = [\"bunt-spotlight\"]\n");
++        let config: Config = toml::from_str(&custom).unwrap();
++        assert_eq!(config.session.launcher, ["bunt-spotlight"]);
++    }
++
+     #[test]
+     fn hex_colors() {
+         assert_eq!(parse_hex_color("#5b7cfa"), Some([0x5b, 0x7c, 0xfa]));
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 6542a57..859e375 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -486,7 +486,12 @@ impl BuntState {
+             return;
+         }
+         match builtin {
+-            Builtin::ShowLauncher => self.dbus.send(Command::ShortcutActivated("launcher.show")),
++            Builtin::ShowLauncher => {
++                let launcher = self.config.session.launcher.clone();
++                if launcher.is_empty() || !self.try_spawn(&launcher) {
++                    self.dbus.send(Command::ShortcutActivated("launcher.show"));
++                }
++            }
+             Builtin::ToggleDockAutohide => self
+                 .dbus
+                 .send(Command::ShortcutActivated("launcher.dock-autohide")),
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 696a816..b1fdf73 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -528,8 +528,13 @@ impl BuntState {
+ 
+     /// 이 컴포지터에 붙는 프로그램을 실행한다.
+     pub fn spawn(&self, command: &[String]) {
++        let _ = self.try_spawn(command);
++    }
++
++    /// Starts a program connected to this compositor and reports whether spawning succeeded.
++    pub fn try_spawn(&self, command: &[String]) -> bool {
+         let Some((program, args)) = command.split_first() else {
+-            return;
++            return false;
+         };
+         // 앱의 그리기 방식(gpu.rs)도 준다
+         match std::process::Command::new(program)
+@@ -543,8 +548,12 @@ impl BuntState {
+                 std::thread::spawn(move || {
+                     let _ = child.wait();
+                 });
++                true
++            }
++            Err(err) => {
++                tracing::warn!("failed to start {program}: {err}");
++                false
+             }
+-            Err(err) => tracing::warn!("failed to start {program}: {err}"),
+         }
+     }
+ 
+-- 
+2.56.1
+

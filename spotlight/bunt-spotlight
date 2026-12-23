@@ -1,0 +1,29 @@
+#!/bin/sh
+# Toggle Fuzzel styled to match the current BuntOS Light/Dark appearance.
+set -eu
+
+if pkill -x fuzzel 2>/dev/null; then
+	exit 0
+fi
+
+scheme=""
+if command -v dconf >/dev/null 2>&1; then
+	scheme=$(dconf read /org/gnome/desktop/interface/color-scheme 2>/dev/null || true)
+fi
+if [ -z "$scheme" ] && command -v gsettings >/dev/null 2>&1; then
+	scheme=$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null || true)
+fi
+
+case $scheme in
+	*prefer-dark*) theme=dark ;;
+	*) theme=light ;;
+esac
+
+user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/fuzzel"
+if [ -f "$user_dir/$theme.ini" ]; then
+	cfg="$user_dir/$theme.ini"
+else
+	cfg="/usr/local/share/bunt-spotlight/$theme.ini"
+fi
+
+exec fuzzel --config "$cfg" "$@"
