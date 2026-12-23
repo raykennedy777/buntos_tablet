@@ -186,9 +186,20 @@ the user's desktop. It clicks without `input-boost`:
 - **Chromium draws with the GPU:** `gpu_compositing` and `rasterization` are enabled. It lists no hardware decoders.
 - **Overlays:** none of the three `ovl` devices has an IOMMU. `swiotlb` was full 126 times in 10 hours, and 0 times
   in this test.
-- **Open:** the scroll had 109 frames per second with the build before (T3 Code 6627). The GPU process of T3 Code now needs
-  595 ms/s at 61 frames per second, about 10 ms per frame. A light app still gets 117 (`pace.py`). It is not known if the
-  compositor, T3 Code or the busy desktop is the cause.
+- **The desktop of the user halves the frame rate.** Scroll of the settings page, window 1100×684 at 2.25:
+
+  | Place | `bunt-comp` | Frames per second |
+  |---|---|---|
+  | Empty desktop on console 3 (`t3-compare.sh`, 2 × 2 runs) | before 2026-12-23 | 104–105 |
+  | The same | patches 0009 to 0021 | 108 |
+  | Desktop of the user, Helium and T3 Code open (3 measurements) | patches 0009 to 0021 | 57–61 |
+
+  So neither the new build nor the update of T3 Code is the cause.
+- **Not the GPU clock or load:** in the scroll T3 Code uses 34% and the compositor about 12% of the GPU at 800 MHz.
+  `gpu-users.py` shows the compositor as `fcitx5`, probably because that inherits its open device.
+- **Lead:** on the desktop of the user `bunt-comp` needs 308 ms/s of CPU at 61 frames per second, 5 ms of the 8.3 ms
+  of a cycle. Not measured on the empty desktop. Candidates: the windows and glass below or above. Next: `perf` on
+  `bunt-comp` in the scroll, then the same with the other windows minimised and with `blur = false`.
 
 Notes from 2026-12-23 on where the largest remaining speed gains sit once
 hardware bring-up and sleep are done:

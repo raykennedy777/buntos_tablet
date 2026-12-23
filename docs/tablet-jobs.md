@@ -74,7 +74,8 @@ Stop and restart at the first `off failed` in `dmesg`.
   - `sudo spotlight/install.sh install`
   - Verify `⌘+Space` toggles Fuzzel (Light and Dark theme switching) while the
     Dock button opens the fast `0010` touch app drawer; time both.
-- [ ] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`):
+- [x] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`; result and next lead in
+  `docs/issues/desktop.md`; the flag tests are open):
   - A/B test `t3-settings.py` normal vs. `taskset -apc 4-7` on `t3code` +
     `bunt-comp` (tests the A510 little-core trap).
   - Dump `chrome://gpu` in both **T3 Code** and **Helium** (and test Helium
