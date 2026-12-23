@@ -16,9 +16,9 @@ and the matching `docs/issues/*.md` file after each change.
 - [x] (2026-12-23) Apply the waiting patches, re-export `patches/`, and refresh `~/compsrc` in the Lima VM.
 - [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
-  `CONNMARK`) and Job 15 (dock). Built as `-3` on 2026-12-23, the package is in
+  `CONNMARK`) and Job 15 (dock). Built as `-4` on 2026-12-23, with the restart fix. The package is in
   `~/buntos-build/debs/` on the tablet. Open: the install.
-  - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. Built for `-3` in the VM.
+  - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. They are in `~/buntos-build/modules-4/`.
     Do not use the ones in `out-3/` (`docs/issues/power.md`).
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
@@ -53,7 +53,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 ## 3. Reboot hang (`docs/issues/kernel.md`, "Long gap at restart")
 
 - [x] Cause found (2026-12-23): Linux switches off VCC of the storage. Workaround installed.
-- [ ] Build a kernel with `patches/to-apply/0001`. Then `sudo touch /run/normal-restart` and restart, two or three
+- [x] (2026-12-23) Build a kernel with the fix (`patches/0027`): `-4`.
+- [ ] Install `-4`. Then `sudo touch /run/normal-restart` and restart, two or three
   times, once with the USB-C dock in. If each one comes back by itself, remove `scripts/restart-fix`.
 
 ---

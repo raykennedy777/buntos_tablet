@@ -25,18 +25,18 @@
 
 ## Long gap at restart
 
-- **State:** cause found on 2026-12-23, workaround installed. The kernel fix is written and compiles, but is not in a
-  kernel yet.
+- **State:** cause found on 2026-12-23, workaround installed. The kernel fix is in kernel
+  `7.2.12-tb375fc-4`, built but not installed.
 - **Seen:** after a restart the screen stayed black until the owner used the power button several times, with
   `buntos.lk_bootreason=PowerKey`. The shutdown itself was clean, up to `reboot: Restarting system`.
 - **Cause:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
   storage, and the tablet stays black. MediaTek's own driver leaves this step out on purpose (comment in
   `ufs_mtk_shutdown`).
-- **Fix:** `patches/to-apply/0001`, kernel patch 0282. It keeps VCC on for a restart only.
+- **Fix:** `patches/0027`, kernel patch 0282. It keeps VCC on for a restart only.
 - **Workaround, installed:** `scripts/restart-fix/`, a last step of the shutdown that restarts by SysRq `b` before Linux
   switches off its devices. A restart with an argument (`recovery`, `bootloader`) stays a normal one, because a
   skipped kernel step passes the argument on. For one normal restart: `sudo touch /run/normal-restart`.
-- **Next:** build the fix into the next kernel, do two or three normal restarts, then remove the workaround
+- **Next:** install kernel `-4`, do two or three normal restarts, then remove the workaround
   (`sudo scripts/restart-fix/install.sh undo`). Upstream may want the patch: ask the user.
 
 | Restart on 2026-12-23, unplugged | Result |
@@ -169,13 +169,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Kernel options for memory, scheduling and Tailscale
 
-- **State:** `patches/0010` and `0011` are in kernel `7.2.12-tb375fc-3`, built on 2026-12-23. Not installed.
+- **State:** `patches/0010` and `0011` are in kernel `7.2.12-tb375fc-4`, built on 2026-12-23. Not installed.
 - **0010:** `UCLAMP_TASK` and `UCLAMP_TASK_GROUP`, zram with zstd, `NETFILTER_XT_CONNMARK`.
 - **0011:** `SCHED_CLASS_EXT` for `scx_lavd`. It needs BTF, so `pahole` in the build.
 - **Checked without the tablet:** `Image` 7.2.12 cross-compiles without a warning. BTF adds
   7 MB. With LZ4, as in `mkimages.sh`, it has 23 MB of the 64 MB that `boot` allows. The code
   of zram and `xt_connmark` compiles.
-- **Checked in the build of `-3`:** all options are set, all 1684 modules build, and `scripts/kernel-test/` finds
+- **Checked in the builds of `-3` and `-4`:** all options are set, all 1684 modules build, and `scripts/kernel-test/` finds
   0 dangling pointers and no Oops.
 - **Not changed:** `PREEMPT=y` and `HZ=250` are already right for this use.
 - **Order for zram:** this kernel, then the package `systemd-zram-generator`, then

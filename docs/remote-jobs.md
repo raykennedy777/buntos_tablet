@@ -19,7 +19,7 @@ and verified offline in the cloud without access to the tablet.
   note instead.
 - **Patch-numbering note:** Upstream PR #65 took kernel patch number `0277`
   (`0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch`),
-  and ours are `0278` to `0281`. The next free number is `0282`.
+  and ours are `0278` to `0282`. The next free number is `0283`.
 
 ## State (2026-12-23)
 
