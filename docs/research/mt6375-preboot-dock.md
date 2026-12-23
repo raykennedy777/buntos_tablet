@@ -200,7 +200,7 @@ clean restart should not need a hard reset.
 
 ### Draft patch 0281
 
-`patches/rebased/0004-kernel-add-a-hard-reset-for-a-dock-that-kept-the-oth.patch`, for a source tree with 0278 to 0280.
+`patches/0026-kernel-add-a-hard-reset-for-a-dock-that-kept-the-oth.patch`, for a source tree with 0278 to 0280.
 
 - Parameter `tcpm.role_mismatch_hard_reset`, **off by default**. On: a file in `/etc/modprobe.d/` with
   `options tcpm role_mismatch_hard_reset=1`.

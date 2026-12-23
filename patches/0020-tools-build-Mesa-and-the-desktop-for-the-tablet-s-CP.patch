@@ -1,8 +1,8 @@
-From 5f9aa2b5ef8e9e2856fefafd4aeee61ced6f00f3 Mon Sep 17 00:00:00 2001
+From 879b58a495dd779bf99949b3ee2ad37622bd7ccf Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:23:03 +0000
-Subject: [PATCH] tools: build Mesa and the desktop for the tablet's CPU when
- BUNTOS_CPU is set
+Subject: [PATCH 20/26] tools: build Mesa and the desktop for the tablet's CPU
+ when BUNTOS_CPU is set
 
 Mesa and the Rust programs are built for plain armv8-a. With
 BUNTOS_CPU=mt6897 they now use the instructions that both core types of the
@@ -159,5 +159,5 @@ index 9dc5fdf..a7d02d5 100755
  mkdir -p "$stage" "$shlibs"
  
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

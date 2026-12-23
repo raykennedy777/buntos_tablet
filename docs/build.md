@@ -163,7 +163,7 @@ cd ~/compsrc && git fetch && git checkout -B tablet origin/tablet               
 1. Add the patch to `source/kernel/tb375fc/patches/` and its name to `series`.
 2. Commit, update the clone in the VM, and run `kernel/tb375fc/build.sh all`
    there. The build number
-   goes up by 1. About 00:00:40 when only a few files changed.
+   goes up by 1. About 00:00:40 when only a few files changed, 00:05:40 after a change of the configuration.
 3. Make the [start-up images](#start-up-images). About 00:02:00.
 4. Copy the package to the tablet and install it as root:
    `apt-get install ./buntos-tb375fc-kernel-<n>_*.deb`. It makes a snapshot, writes `boot_b`, reads it back,

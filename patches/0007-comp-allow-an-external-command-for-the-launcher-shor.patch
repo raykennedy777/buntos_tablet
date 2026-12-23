@@ -1,7 +1,8 @@
-From 5834f09cdf77e25bb269b865094cdbabda70c849 Mon Sep 17 00:00:00 2001
+From 0f52fd1a234030020ad193744a31f59d22e48426 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:35:51 +0000
-Subject: [PATCH] comp: allow an external command for the launcher shortcut
+Subject: [PATCH 07/26] comp: allow an external command for the launcher
+ shortcut
 
 Add an optional [session] launcher command to comp.toml. When set,
 Super+Space spawns that command instead of asking bunt-shell to open
@@ -68,10 +69,10 @@ index 6542a57..859e375 100644
                  .dbus
                  .send(Command::ShortcutActivated("launcher.dock-autohide")),
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 696a816..b1fdf73 100644
+index 72547b2..0366105 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
-@@ -528,8 +528,13 @@ impl BuntState {
+@@ -531,8 +531,13 @@ impl BuntState {
  
      /// 이 컴포지터에 붙는 프로그램을 실행한다.
      pub fn spawn(&self, command: &[String]) {
@@ -86,7 +87,7 @@ index 696a816..b1fdf73 100644
          };
          // 앱의 그리기 방식(gpu.rs)도 준다
          match std::process::Command::new(program)
-@@ -543,8 +548,12 @@ impl BuntState {
+@@ -546,8 +551,12 @@ impl BuntState {
                  std::thread::spawn(move || {
                      let _ = child.wait();
                  });
@@ -101,5 +102,5 @@ index 696a816..b1fdf73 100644
      }
  
 -- 
-2.56.1
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
-From 237b2704bffb086ed4c491574a15e5bafb3b59f7 Mon Sep 17 00:00:00 2001
+From 7e46a9a90e31035bbcd3ce24d126cc7e85acc009 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:16:59 +0000
-Subject: [PATCH 21/21] comp: send the active pen to apps
+Subject: [PATCH 19/26] comp: send the active pen to apps
 
 The compositor ignored all events of the pen.
 
@@ -2635,5 +2635,5 @@ index 9da8b27..ba068e9 100644
  
  ## 8. 클립보드
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

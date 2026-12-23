@@ -1,7 +1,7 @@
-From da08685b4d98d320fc509a1bc90d539cee3f5ef4 Mon Sep 17 00:00:00 2001
+From d88771ea67df6f8205b7685c84ba6f9126409dcd Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:46:53 +1100
-Subject: [PATCH 4/6] comp: use the hardware cursor at a fractional scale
+Subject: [PATCH 03/26] comp: use the hardware cursor at a fractional scale
 
 At a scale of 2.25 the cursor image was made at scale 3 and drawn
 smaller. The cursor plane takes only an image that needs no scaling, so
@@ -430,5 +430,5 @@ index 17790ba..9c633f1 100644
                      }
                  }
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

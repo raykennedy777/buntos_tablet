@@ -1,7 +1,7 @@
-From 32b4d9fc280251949d71d7e6e55fd136e93f8a6a Mon Sep 17 00:00:00 2001
+From 80803b7f0408487721de49aa52eda6799a6d4d23 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:02:45 +1100
-Subject: [PATCH 2/2] greeter: sign in and unlock with a fingerprint
+Subject: [PATCH 02/26] greeter: sign in and unlock with a fingerprint
 
 The login screen and the lock screen ask the tb375fc-fp service for a scan
 while they are shown. A match signs in or unlocks. Without the service, or
@@ -450,7 +450,7 @@ index 64cd3b7..bedbd54 100644
              LoginError::Auth => {
                  eprintln!("bunt-greeter: authentication failed");
 diff --git a/greeter/src/main.rs b/greeter/src/main.rs
-index 0a5cf4a..a3c9e17 100644
+index 449de4c..9554eb1 100644
 --- a/greeter/src/main.rs
 +++ b/greeter/src/main.rs
 @@ -14,6 +14,7 @@ mod avatar;
@@ -462,7 +462,7 @@ index 0a5cf4a..a3c9e17 100644
  mod login;
  mod startup_sound;
 diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
-index 4e6945b..366b807 100644
+index b0c3572..431de5b 100644
 --- a/i18n/en/bunt-greeter.ftl
 +++ b/i18n/en/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = Log In
@@ -475,7 +475,7 @@ index 4e6945b..366b807 100644
  # Clock (GLib date formats). The large clock has no AM/PM, like the macOS lock screen
  clock-date-format = %A, %B %-d
 diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
-index 1dd4941..d30bde8 100644
+index 6cb3484..1457ccc 100644
 --- a/i18n/ko/bunt-greeter.ftl
 +++ b/i18n/ko/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = 로그인
@@ -488,7 +488,7 @@ index 1dd4941..d30bde8 100644
  # 시각 (GLib 날짜 형식). 큰 시각에는 오전·오후를 붙이지 않는다 (macOS 잠금 화면)
  clock-date-format = %B %-d일 %A
 diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
-index ac43053..27c5979 100644
+index 25306a5..2b8009b 100644
 --- a/i18n/zh-Hans/bunt-greeter.ftl
 +++ b/i18n/zh-Hans/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = 登录
@@ -501,5 +501,5 @@ index ac43053..27c5979 100644
  # 时钟（GLib 日期格式）。大时钟不显示上午/下午
  clock-date-format = %-m月%-d日 %A
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

@@ -8,19 +8,18 @@ and the matching `docs/issues/*.md` file after each change.
 
 ## 1. Sync upstream (`v1.0.4`) & apply local patches (Mac VM + Tablet)
 
-- [ ] Pull `buntos_tablet`, then rebase `source/` branch `tablet` onto upstream
+- [x] (2026-12-23) Pull `buntos_tablet`, then rebase `source/` branch `tablet` onto upstream
   `origin/main` (`aa0831c`+):
   - Keep upstream PR #65's `0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch`.
   - Renumber local kernel patches (`0001` cgroup fix, `0003` HW voter, `0008`
     power-domain switch) to `0278`, `0279`, `0280` in `kernel/tb375fc/patches/series`.
-- [ ] Apply `patches/to-apply/` in order without `0003` and `0008`, then all of
-  `patches/rebased/` (`docs/remote-jobs.md`, State), re-export `patches/`, and refresh
-  `~/compsrc` in the Lima VM.
+- [x] (2026-12-23) Apply the waiting patches, re-export `patches/`, and refresh `~/compsrc` in the Lima VM.
 - [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
-  `CONNMARK`) and Job 15 (dock):
+  `CONNMARK`) and Job 15 (dock). Built as `-3` on 2026-12-23, the package is in
+  `~/buntos-build/debs/` on the tablet. Open: the install.
   - Before rebooting, rebuild out-of-tree `fingerprint` and `spmlog` modules
-    for the new `-<n>` kernel version (`docs/issues/power.md`).
+    with the new configuration. Do not use the ones in `out-3/` (`docs/issues/power.md`).
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
@@ -73,7 +72,7 @@ Stop and restart at the first `off failed` in `dmesg`.
   - `sudo apt-get -s install fuzzel` → `sudo apt-get install fuzzel`
   - `sudo spotlight/install.sh install`
   - Verify `⌘+Space` toggles Fuzzel (Light and Dark theme switching) while the
-    Dock button opens the fast `0010` touch app drawer; time both.
+    Dock button opens the fast `0008` touch app drawer; time both.
 - [x] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`; result and next lead in
   `docs/issues/desktop.md`; the flag tests are open):
   - A/B test `t3-settings.py` normal vs. `taskset -apc 4-7` on `t3code` +
@@ -86,7 +85,7 @@ Stop and restart at the first `off failed` in `dmesg`.
   - Record `/sys/bus/platform/devices/*ovl*/{dma_mask,iommu_group}`, `swiotlb`
     count, and root `btrfs` mount options.
 - [ ] **Display scaling & cursor checks:**
-  - Visually inspect the `0004` hardware cursor at `2.25×` scale and check
+  - Visually inspect the `0003` hardware cursor at `2.25×` scale and check
     `journalctl -b | grep 'lagging behind'` after a full day of use.
   - Test `2.0×` integer scaling (+ font scale) vs. `2.25×` fractional scaling.
 - [ ] **Profile the ~65 ms drag-start stall** (`trace-cmd` / check DRAM `devfreq`

@@ -1,7 +1,7 @@
-From 6b1600302c4ea655bc394faadf0fd3a6f21b0068 Mon Sep 17 00:00:00 2001
+From 0531517fab635c42560a6b436da6ac5f09ab4c89 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 21:43:31 +1100
-Subject: [PATCH] kernel/tb375fc: fix a crash when a cgroup goes away
+Subject: [PATCH 23/26] kernel/tb375fc: fix a crash when a cgroup goes away
 
 A wakeup could follow h_load_next into a removed task group. On the TB375FC
 this gave an Oops in task_h_load() and later a full freeze. Clear the pointer
@@ -13,13 +13,13 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  ...r-h_load_next-when-a-group-goes-away.patch | 42 +++++++++++++++++++
  kernel/tb375fc/patches/series                 |  2 +
  2 files changed, 44 insertions(+)
- create mode 100644 kernel/tb375fc/patches/0277-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
+ create mode 100644 kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 
-diff --git a/kernel/tb375fc/patches/0277-sched-fair-clear-h_load_next-when-a-group-goes-away.patch b/kernel/tb375fc/patches/0277-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
+diff --git a/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch b/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 new file mode 100644
 index 0000000..834010d
 --- /dev/null
-+++ b/kernel/tb375fc/patches/0277-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
++++ b/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 @@ -0,0 +1,42 @@
 +From: buntOS contributors <buntos@localhost>
 +Subject: [PATCH] sched/fair: clear h_load_next when a group goes away
@@ -64,15 +64,15 @@ index 0000000..834010d
 + 
 + 		/*
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 536d66d..d5ad1fa 100644
+index a745de2..7a0d5b1 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
-@@ -378,3 +378,5 @@
- 0275-wifi-mt76-mt7921-send-the-RX-filter-again-after-a-SoC-restart.patch
- # 0276: SCP 센서 허브의 빛 센서(IIO tb375fc-als). 화면 밝기 자동 조절이 쓴다
+@@ -380,3 +380,5 @@
  0276-iio-light-add-the-Lenovo-TB375FC-SCP-sensor-hub-ambient-light.patch
-+# 0277: 없앤 cgroup의 sched_entity를 부모의 h_load_next가 계속 가리켜, 깨울 때 task_h_load가 풀린 메모리를 읽고 죽었다
-+0277-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
+ # 0277: 가젯을 뗀 채 잠들었다 깨면 포트 0의 전원을 다시 켠다. 잠자기 훅이 가젯을 떼므로 USB-C가 양쪽 역할이 된 뒤로 깰 때마다 USB가 끊겼다
+ 0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch
++# 0278: 없앤 cgroup의 sched_entity를 부모의 h_load_next가 계속 가리켜, 깨울 때 task_h_load가 풀린 메모리를 읽고 죽었다
++0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 -- 
 2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
-From e490a6dead9e99ed402d8e3cccdccce2bbbc9bfc Mon Sep 17 00:00:00 2001
+From edf9fefdd2cfffb21bfc9dea8ffd6fbe3e84b9f1 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:18:55 +0000
-Subject: [PATCH 14/18] tb375fc: reload a stuck Wi-Fi driver before 75 s have
+Subject: [PATCH 12/26] tb375fc: reload a stuck Wi-Fi driver before 75 s have
  passed
 
 On some starts (3 of 22 upstream) Wi-Fi only gets "authentication with ...
@@ -374,5 +374,5 @@ index 8205fd6..e6c8c1d 100644
  - 멈추려면 `rmmod mt7921soc`. 지금 도는 시도만 기다리고 남은 시도는 건너뛴다. 시도는 보정과 시간 초과로 13초쯤까지이고, `REG_READ`(0xc0)에 답이 없는 시도는 1분이 넘는다(모델에서 71초). 다시 켜 보려면 `echo 1 > /sys/kernel/debug/ieee80211/phy*/mt76/chip_reset`이나 `modprobe`다. 멈춘 뒤의 `chip_reset`은 마지막 재시작에서 10분이 지나야 돈다. 그 전의 `chip_reset`은 거절되고, 이 시간을 늘리지 않는다.
  - 다시 켜기가 실패하면 `WF restart failed`가 나오고, 그 뒤로 드라이버는 WF 쪽과 WFDMA를 건드리지 않는다(`… while the WF part is off`가 찍힌다). `rmmod`로 내려도 된다(링 레지스터는 그동안 메모리를 가리킨다). 다시 올려도 안 되면 재부팅으로 되돌린다.
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

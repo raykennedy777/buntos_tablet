@@ -19,8 +19,7 @@ and verified offline in the cloud without access to the tablet.
   note instead.
 - **Patch-numbering note:** Upstream PR #65 took kernel patch number `0277`
   (`0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch`),
-  so new kernel patches should plan to sit after `0277` (`0278+` once `source/`
-  is rebased).
+  and ours are `0278` to `0281`. The next free number is `0282`.
 
 ## State (2026-12-23)
 
@@ -29,26 +28,27 @@ and results are in the linked issue file.
 
 | Job | Result | On the tablet | Details |
 |---|---|---|---|
-| 1 Sound events | `to-apply/0011` | yes | `issues/power.md` |
-| 2 Window halves | `to-apply/0019` | yes | `issues/desktop.md` |
-| 3 Kernel options, rebase | `to-apply/0012`, `0013`, `rebased/0001` to `0003` | no | `issues/kernel.md` |
-| 4 Cursors drawn by apps | `to-apply/0017` | yes | `issues/desktop.md` |
+| 1 Sound events | `patches/0009` | yes | `issues/power.md` |
+| 2 Window halves | `patches/0017` | yes | `issues/desktop.md` |
+| 3 Kernel options, rebase | `patches/0010`, `0011`, `0023` to `0025` | no | `issues/kernel.md` |
+| 4 Cursors drawn by apps | `patches/0015` | yes | `issues/desktop.md` |
 | 5 Input boost and power modes | `speed/input-boost.c` | yes | `issues/desktop.md` |
-| 6 H.264 and HEVC | `to-apply/0015`, `0016` | yes | `issues/kernel.md` |
+| 6 H.264 and HEVC | `patches/0013`, `0014` | yes | `issues/kernel.md` |
 | 7 Display DMA | No fix needed there; test plan | – | `research/mt6897-disp-ovl-iommu.md` |
 | 8 Diagnosis and zram | `speed/measure/t3-diagnose.py`, `speed/zram-setup.sh` | diagnosis done; zram needs the new kernel | `issues/desktop.md` |
-| 9 Wi-Fi at the start | `to-apply/0014` | no | `issues/kernel.md` |
+| 9 Wi-Fi at the start | `patches/0012` | no | `issues/kernel.md` |
 | 10 Files stays loaded | `speed/files-stay.service` | yes | `issues/desktop.md` |
-| 11 Build flags | `to-apply/0022`, `scripts/cpu-features.sh` | no clear gain, not installed | `issues/desktop.md` |
-| 12 Blur | `to-apply/0018` | yes | `issues/desktop.md` |
-| 13 Pen | `to-apply/0020`, `0021` | yes | `issues/kernel.md` |
+| 11 Build flags | `patches/0020`, `scripts/cpu-features.sh` | no clear gain, not installed | `issues/desktop.md` |
+| 12 Blur | `patches/0016` | yes | `issues/desktop.md` |
+| 13 Pen | `patches/0018`, `0019` | yes | `issues/kernel.md` |
 | 14 Keyring after a fingerprint | `fingerprint/keyring/`, a finger login after a restart opens the keyring | yes | `issues/fingerprint.md` |
-| 15 Dock before the start | `rebased/0004` | no | `issues/kernel.md`, `research/mt6375-preboot-dock.md` |
-| 16 AV1 | `to-apply/0023` | yes | `issues/kernel.md` |
+| 15 Dock before the start | `patches/0026` | no | `issues/kernel.md`, `research/mt6375-preboot-dock.md` |
+| 16 AV1 | `patches/0021` | yes | `issues/kernel.md` |
 | 17 Mount options, library read | `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` | tests pass, not installed | `issues/desktop.md` |
 
-On upstream `aa0831c`, apply `to-apply/` in order but leave out `0003` and `0008`, then all of `rebased/`.
-This was checked with `git am`.
+Since 2026-12-23 all of these are commits on branch `tablet`, on upstream `aa0831c`, and `patches/` is the export of it.
+The jobs below use the old numbers of `to-apply/`. Numbers there → `patches/`: 0001, 0002 stay; 0003 → 0024;
+0004 to 0007 → 0003 to 0006; 0008 → 0025; 0009 to 0024 → 0007 to 0022.
 
 ---
 

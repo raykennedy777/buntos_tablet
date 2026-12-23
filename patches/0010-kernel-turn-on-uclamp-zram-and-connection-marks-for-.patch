@@ -1,7 +1,7 @@
-From 96a60221717877418e78393b96a81d5c64cbd684 Mon Sep 17 00:00:00 2001
+From bc4604b89084b4cee95f7a902881ad85f68738e9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:16:06 +0000
-Subject: [PATCH 12/18] kernel: turn on uclamp, zram and connection marks for
+Subject: [PATCH 10/26] kernel: turn on uclamp, zram and connection marks for
  the TB375FC
 
 The development kernel is arm64 defconfig plus this fragment, and defconfig
@@ -61,5 +61,5 @@ index b8cea01..adba41a 100644
 +CONFIG_ZRAM=m
 +CONFIG_ZRAM_BACKEND_ZSTD=y
 -- 
-2.43.0
+2.54.0 (Apple Git-157)
 

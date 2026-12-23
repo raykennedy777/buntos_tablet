@@ -35,9 +35,9 @@
   tried on hardware.
 - **Votes that count as done too early:** the stock kernel waits until a vote of a
   mux or gate shows, then for "done". BuntOS did not wait for the first part for the
-  muxes and for three peripheral gates. `patches/to-apply/0003-*` (kernel patch 0277)
+  muxes and for three peripheral gates. `patches/0024-*` (kernel patch 0279)
   adds it. This may be why the voter does not release `univpll`; that is not proven,
-  so 0187 stays. The changed files compile; no kernel was built with it.
+  so 0187 stays. It is in kernel `-3`, which has not run yet.
 - **Next:** the [test plan](#test-plan-for-sleep).
 - **Danger:** a write to a vote slot of another processor restarts the tablet
   after about 30 seconds (upstream, `0xEC4`/`0xECC`/`0xED4`). A failed switch-off
@@ -153,16 +153,14 @@ start: polkit did not permit it.
 
 ### Step 6: the test kernel
 
-- **State:** the patches are ready, not built. They compile, and all files in
-  `patches/to-apply/` apply in order. No tablet has run them.
-- **After a rebase on upstream `aa0831c`** the numbers are 0279 and 0280: use
-  `patches/rebased/`.
+- **State:** built on 2026-12-23 as `7.2.12-tb375fc-3`, on upstream `aa0831c`. The package is on the tablet in
+  `~/buntos-build/debs/`, not installed. No tablet has run it.
 - **Read the display MMU bits before and after a display domain goes off and on.** They
   probably come up as 1, and nothing clears them. That can give a gray or black half of the
   screen ([research, step 4](../research/mt6897-disp-ovl-iommu.md#step-4-the-same-bits-around-a-power-cycle)).
   Reading them without power can hang the tablet, so ask the user first.
-- **0277** (`to-apply/0003`): waits for each vote to show.
-- **0278** (`to-apply/0008`): a test switch. No domain goes off that stayed on before, until a
+- **0279** (`patches/0024`): waits for each vote to show.
+- **0280** (`patches/0025`): a test switch. No domain goes off that stayed on before, until a
   write to one of these. It logs the voter at each change, and votes again after a failed
   switch-off. The device tree gets the two ADSP domains and the parent of `DP_TX`.
 
@@ -172,20 +170,25 @@ start: polkit did not permit it.
 | `/sys/kernel/debug/mtk-power-test/off` | `adsp-top-dormant`, then `adsp-ao`: goes off now. Never the other order |
 | `/sys/module/mediatek_drm/parameters/keep_power` | `0`: the screen gives its domains back when it goes off, also awake |
 
-**On the Mac:** pull, then `git am` the files in `patches/to-apply/` on branch `tablet`, export
-and delete them there. [Build the kernel](../build.md#kernel) up to the package, and copy the
-package to the tablet. The user installs it and restarts.
+**On the Mac:** done for `-3`. For a later kernel, [build it](../build.md#kernel) up to the package, and copy
+the package to the tablet. The user installs it and restarts.
 
 **On the tablet, before the restart** (`<n>` is the new build number):
 
+0. Give `kbuild/tb375fc/out-<n>/` the configuration of the new kernel, see below.
 1. `scripts/module-tree.sh <n>`, then `N=<n> sleep/build.sh`.
 2. `KOUT=~/buntos-build/kbuild/tb375fc/out-<n> LOCALVERSION=-<n> fingerprint/build.sh modules`. Copy the
    modules to `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`, with the same names as in the
    folder of `-2`. Without them, only the password works.
 3. Copy `out-<n>/spmlog/spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
 
-Builds for `-3`, the probable next number, are ready in `~/buntos-build/out-3/`. Not
-installed.
+**Do not use the builds in `~/buntos-build/out-3/`.** They were made on 2026-12-23 at 08:36 with the
+configuration of `-2`. Kernel `-3` adds `UCLAMP_TASK`, `SCHED_CLASS_EXT` and BTF, which change `task_struct` and
+`struct module`. The kernel refuses these modules: `gf_tee.ko` there has 0x440 bytes for `struct module`, `-3` needs 0x480.
+
+**The new configuration (step 0):** `module-tree.sh` copies the old one. Put `~/buntos-build/tb375fc/out/.config` of the
+build VM into `~/buntos-build/kbuild/tb375fc/out-3/` first. After step 1, check that this file still has the three
+options. The build turns BTF off without `pahole`; the chroot has it.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.
@@ -222,7 +225,7 @@ in `dmesg`, also when it voted again with success.
 
 ## The tablet stays awake with the screen off
 
-- **State:** solved. Installed on 2026-12-22 (`patches/to-apply/0001-*`). Seen on
+- **State:** solved. Installed on 2026-12-22 (`patches/0001-*`). Seen on
   2026-12-23: T3 Code blocked the sleep at 06:58:15, the screen went off, and the retry
   at 06:59:16 put the tablet to sleep.
 - **Cause:** the compositor asked for sleep one time. If a program blocked sleep at
@@ -234,7 +237,7 @@ in `dmesg`, also when it voted again with success.
 
 ## The shell asks for the sound volume every 3 seconds
 
-- **State:** fixed with `patches/to-apply/0011`, installed on 2026-12-23.
+- **State:** fixed with `patches/0009`, installed on 2026-12-23.
 - **Cause:** `POLL_INTERVAL` in `shell/src/sound.rs` starts `wpctl` and `pw-dump` each 3 seconds,
   all the time.
 - **Measured** (30 s, user's desktop, one sample each): before, 550 ms CPU time in these commands and

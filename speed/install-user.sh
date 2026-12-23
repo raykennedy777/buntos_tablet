@@ -1,6 +1,6 @@
 #!/bin/sh
 # No root. install-user.sh install | undo. All parts take effect at the next login. HOME=<folder> for a test.
-#   the app drawer fades without a change of size (patch 0007 does the same in the source; then remove this part)
+#   the app drawer fades without a change of size (patch 0006 does the same in the source; then remove this part)
 #   files-ready.timer loads Files once after each login
 #   files-stay.service keeps Files loaded without a window, for about 45 MB. After an update of Files: nautilus -q
 set -e
