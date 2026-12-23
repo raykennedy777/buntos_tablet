@@ -13,12 +13,12 @@ and the matching `docs/issues/*.md` file after each change.
   - Keep upstream PR #65's `0277-usb-mtu3-power-port-0-on-again-after-a-sleep-without-a-gadget.patch`.
   - Renumber local kernel patches (`0001` cgroup fix, `0003` HW voter, `0008`
     power-domain switch) to `0278`, `0279`, `0280` in `kernel/tb375fc/patches/series`.
-- [ ] Apply ready patches from `patches/to-apply/` (`0001`–`0010`, plus any
-  finished jobs from `docs/remote-jobs.md`), re-export `patches/`, and refresh
+- [ ] Apply `patches/to-apply/` in order without `0003` and `0008`, then all of
+  `patches/rebased/` (`docs/remote-jobs.md`, State), re-export `patches/`, and refresh
   `~/compsrc` in the Lima VM.
 - [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
-  `CONNMARK`):
+  `CONNMARK`) and Job 15 (dock):
   - Before rebooting, rebuild out-of-tree `fingerprint` and `spmlog` modules
     for the new `-<n>` kernel version (`docs/issues/power.md`).
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
@@ -110,12 +110,13 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] **Job 5 (`input-boost` clamp):** Verify zero `pwrite` errors in
   `power-saver` and `balanced` modes with `buntos-power-profile.service` active.
 - [ ] **Jobs 6 & 16 (`vaapi` H.264/HEVC/AV1):** Verify with `vainfo`,
-  `ffmpeg -hwaccel vaapi`, and Firefox playback (avoid testing video decode
+  `ffmpeg -hwaccel vaapi`, and Firefox playback. First H.264/HEVC alone (`0015`, `0016`),
+  then AV1 (`0023`), with `media.av1.enabled` off in Firefox until `ffmpeg` passes (avoid testing video decode
   with built-in screen off / clamshell until upstream SSPM quirk is fixed).
 - [ ] **Job 7 (`disp-ovl` IOMMU):** Follow the staged hardware test plan from
   `docs/research/mt6897-disp-ovl-iommu.md` in a separate test kernel.
 - [ ] **Jobs 9, 10, 11, 15, 17:** Test shorter Wi-Fi boot kick (Wi-Fi on/off),
-  resident Files idle cost, ARMv9 build A/B timings, pre-boot dock probe, and
+  resident Files idle cost, ARMv9 build A/B timings (first `scripts/cpu-features.sh`), pre-boot dock probe, and
   `btrfs` / `vmtouch` tuning.
 
 ---
@@ -124,6 +125,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [ ] With disposable data, verify KeyMint fingerprint-bound key persistence
   across reboots and invalidation after enrolling/removing a finger.
+- [ ] Before Job 14, look at the current PAM setup: `grep gnome_keyring /etc/pam.d/common-*`.
 - [ ] Once confirmed, install and test Job 14's PAM/greeter keyring unlock flow
   so T3 Code no longer prompts for the keyring password after fingerprint login.
 - [ ] Check why 5 rapid non-matches occurred once at the login screen.

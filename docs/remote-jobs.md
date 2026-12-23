@@ -22,6 +22,34 @@ and verified offline in the cloud without access to the tablet.
   so new kernel patches should plan to sit after `0277` (`0278+` once `source/`
   is rebased).
 
+## State (2026-12-23)
+
+All 17 jobs are finished in the cloud. "On the tablet" means installed, not checked. The checks are in
+the linked issue file.
+
+| Job | Result | On the tablet | Details |
+|---|---|---|---|
+| 1 Sound events | `to-apply/0011` | yes | `issues/power.md` |
+| 2 Window halves | `to-apply/0019` | yes | `issues/desktop.md` |
+| 3 Kernel options, rebase | `to-apply/0012`, `0013`, `rebased/0001` to `0003` | no | `issues/kernel.md` |
+| 4 Cursors drawn by apps | `to-apply/0017` | yes | `issues/desktop.md` |
+| 5 Input boost and power modes | `speed/input-boost.c` | no | `issues/desktop.md` |
+| 6 H.264 and HEVC | `to-apply/0015`, `0016` | no | `issues/kernel.md` |
+| 7 Display DMA | No fix needed there; test plan | – | `research/mt6897-disp-ovl-iommu.md` |
+| 8 Diagnosis and zram | `speed/measure/t3-diagnose.py`, `speed/zram-setup.sh` | no | `issues/desktop.md` |
+| 9 Wi-Fi at the start | `to-apply/0014` | no | `issues/kernel.md` |
+| 10 Files stays loaded | `speed/files-stay.service` | no | `issues/desktop.md` |
+| 11 Build flags | `to-apply/0022`, `scripts/cpu-features.sh` | no | `issues/desktop.md` |
+| 12 Blur | `to-apply/0018` | yes | `issues/desktop.md` |
+| 13 Pen | `to-apply/0020`, `0021` | yes | `issues/kernel.md` |
+| 14 Keyring after a fingerprint | `fingerprint/keyring/`, do not install before its attended test | no | `issues/fingerprint.md` |
+| 15 Dock before the start | `rebased/0004` | no | `issues/kernel.md`, `research/mt6375-preboot-dock.md` |
+| 16 AV1 | `to-apply/0023` | no | `issues/kernel.md` |
+| 17 Mount options, library read | `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` | no | `issues/desktop.md` |
+
+On upstream `aa0831c`, apply `to-apply/` in order but leave out `0003` and `0008`, then all of `rebased/`.
+This was checked with `git am`.
+
 ---
 
 ## Job 1 — Replace `bunt-shell`'s 3-second PipeWire poll with event monitoring
@@ -244,8 +272,6 @@ and verified offline in the cloud without access to the tablet.
 ---
 
 ## Batch 2 (additional cloud-doable jobs)
-
-Jobs 1–9 above are untouched for agents already working on them.
 
 ## Job 10 — Keep GNOME Files (Nautilus) resident (`speed/`)
 
