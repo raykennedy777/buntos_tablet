@@ -234,12 +234,14 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Alt+Tab does nothing
 
-- **State:** cause found on 2026-12-23. The change is written (branch `alt-tab`, `~/buntos-build/alt-tab/src` on the
-  tablet), not installed.
+- **State:** built on 2026-12-23, not installed: `patches/to-apply/0001-comp-switch-apps-with-Alt-Tab-too.patch`, program in
+  `~/buntos-build/alt-tab/ready/`. All 375 compositor tests pass. Nobody has pressed the keys yet.
 - **Cause:** BuntOS switches apps with `⌘⇥` (`⇧⌘⇥` goes back). There is no `Alt+Tab`. A new key in System Settings is
   not sufficient, because the switch ends at the first key release without ⌘.
 - **Fix:** `Alt+Tab` and `Shift+Alt+Tab` do the same as `⌘⇥` and `⇧⌘⇥`. The switch stays open until the key
   that started it is released.
+- **Install:** `sudo speed/install.sh comp ~/buntos-build/alt-tab/ready/bunt-comp`, then `sudo speed/install.sh restart` (closes all apps).
+  Undo: `sudo speed/install.sh undo-comp`, then log out.
 
 ## The speakers are not loud enough
 

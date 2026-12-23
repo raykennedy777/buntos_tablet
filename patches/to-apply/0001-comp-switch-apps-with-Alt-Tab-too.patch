@@ -1,0 +1,186 @@
+From d8396e12bfadd1c1184439ebf106fc16355aea35 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:49:37 +1100
+Subject: [PATCH] comp: switch apps with Alt+Tab too
+
+People who come from Windows, GNOME or KDE press Alt+Tab to switch apps, and
+nothing happens. Only Super+Tab does it, and on some keyboards Super is
+hard to find. Setting the shortcut to Alt+Tab in System Settings does not help:
+the switch ends at the first key release without Super.
+
+Let Alt+Tab and Shift+Alt+Tab do what Super+Tab and Shift+Super+Tab do. A
+shortcut that the person put on these keys comes first, and switching the
+Super+Tab shortcut off switches Alt+Tab off too.
+
+Remember if Alt started the switch. It then ends when Alt is released, and the
+keys of the app switcher (Escape, Q, H, arrows) work while Alt is held.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/input.rs     |  6 +++---
+ comp/src/shortcuts.rs | 48 +++++++++++++++++++++++++++++++++++++++++++
+ comp/src/windows.rs   | 22 +++++++++++++++++++-
+ 3 files changed, 72 insertions(+), 4 deletions(-)
+
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 2cda7ef..0edc693 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -251,8 +251,8 @@ impl BuntState {
+                     modifiers,
+                 );
+                 if !pressed {
+-                    // ⌘를 떼면 앱·윈도우 전환을 마친다
+-                    if !modifiers.logo {
++                    // ⌘(⌥⇥로 시작했으면 ⌥)를 떼면 앱·윈도우 전환을 마친다
++                    if !state.switching_held(Mods::of(modifiers)) {
+                         state.finish_switching();
+                     }
+                     // 단축키로 가로챈 키는 뗄 때도 앱(과 입력기)에 보내지 않는다
+@@ -464,7 +464,7 @@ impl BuntState {
+         modifiers: &ModifiersState,
+         handle: &KeysymHandle<'_>,
+     ) -> Option<SwitcherKey> {
+-        if !modifiers.logo || !self.switching_apps() {
++        if !self.switching_apps() || !self.switching_held(Mods::of(modifiers)) {
+             return None;
+         }
+         let sym = handle.modified_sym();
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index 4bda82a..e6dd3e2 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -48,6 +48,16 @@ impl Mods {
+             .filter(|held| *held)
+             .count()
+     }
++
++    /// ⌥ without ⌘
++    pub fn only_alt(self) -> bool {
++        self.alt && !self.logo
++    }
++
++    /// The modifier that keeps an app or window switch open is held: ⌥ for a switch that ⌥ started, else ⌘
++    pub fn holds_switch(self, alt: bool) -> bool {
++        if alt { self.alt } else { self.logo }
++    }
+ }
+ 
+ const NONE: Mods = Mods {
+@@ -1032,6 +1042,20 @@ impl Shortcuts {
+                 }
+             }
+         }
++        // ⌥⇥ and ⇧⌥⇥, the keys of PC keyboards, do what ⌘⇥ and ⇧⌘⇥ do. A shortcut that the person put on
++        // these keys comes first (above), and switching ⌘⇥ off switches ⌥⇥ off too
++        if pressed.key == Keysym::Tab && pressed.mods.only_alt() && !pressed.mods.ctrl {
++            let switch = if pressed.mods.shift {
++                Builtin::PreviousApp
++            } else {
++                Builtin::NextApp
++            };
++            return DEFS
++                .iter()
++                .zip(&self.entries)
++                .any(|(def, entry)| def.action == Action::Run(switch) && entry.enabled)
++                .then_some(Hit::Run(switch));
++        }
+         // 표에 없는 ⌘ 단축키 (글자, 숫자, 문장 부호, Return)
+         if pressed.mods.logo && !pressed.mods.ctrl && is_command_key(pressed.key) {
+             if place.terminal {
+@@ -1303,6 +1327,30 @@ mod tests {
+         assert_eq!(lookup("<Super>F5", APP), None);
+     }
+ 
++    #[test]
++    fn alt_tab_switches_apps_like_command_tab() {
++        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        for place in [APP, TERMINAL, TYPING] {
++            let lookup = |text: &str| shortcuts.lookup(accel(text), place);
++            assert_eq!(lookup("<Alt>Tab"), Some(Hit::Run(Builtin::NextApp)));
++            assert_eq!(
++                lookup("<Shift><Alt>Tab"),
++                Some(Hit::Run(Builtin::PreviousApp))
++            );
++            assert_eq!(lookup("<Control><Alt>Tab"), None);
++            assert_eq!(lookup("Tab"), None);
++        }
++    }
++
++    #[test]
++    fn a_switch_stays_open_while_its_own_modifier_is_held() {
++        let alt = accel("<Alt>Tab").mods;
++        let logo = accel("<Super>Tab").mods;
++        assert!(alt.only_alt() && !logo.only_alt() && !alt.union(logo).only_alt());
++        assert!(alt.holds_switch(true) && !alt.holds_switch(false));
++        assert!(logo.holds_switch(false) && !logo.holds_switch(true));
++    }
++
+     #[test]
+     fn terminals_get_their_own_keys() {
+         let shortcuts = Shortcuts::new(&BTreeMap::new());
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index 8ae444f..b5f5daa 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -32,7 +32,7 @@ use crate::{
+     dbus::{Command, MinimizedInfo},
+     grabs::{self, MoveSurfaceGrab, ResizeSurfaceGrab},
+     screenshot::Image,
+-    shortcuts::SwitcherKey,
++    shortcuts::{Mods, SwitcherKey},
+     state::{BuntState, RestoreGeometry},
+     toplevels::title_and_app_id,
+     touch::is_window_grab,
+@@ -68,6 +68,8 @@ pub struct HiddenWindow {
+ pub struct Switching {
+     /// 같은 앱의 윈도우를 돈다 (아니면 앱을 돈다)
+     windows: bool,
++    /// Started with ⌥ (⌥⇥), so it ends when ⌥ is released, not ⌘
++    alt: bool,
+     /// 전환을 시작할 때의 최근 순서 (앱 전환은 앱마다 가장 최근 창 하나)
+     order: Vec<Window>,
+     index: usize,
+@@ -520,6 +522,7 @@ impl BuntState {
+             }
+             self.switching = Some(Switching {
+                 windows: false,
++                alt: self.switching_starts_with_alt(),
+                 order,
+                 index: 0,
+             });
+@@ -549,6 +552,7 @@ impl BuntState {
+             }
+             self.switching = Some(Switching {
+                 windows: true,
++                alt: self.switching_starts_with_alt(),
+                 order,
+                 index: 0,
+             });
+@@ -589,6 +593,22 @@ impl BuntState {
+         }
+     }
+ 
++    /// The person holds ⌥ and not ⌘ at the start of a switch
++    fn switching_starts_with_alt(&self) -> bool {
++        self.seat
++            .get_keyboard()
++            .is_some_and(|keyboard| Mods::of(&keyboard.modifier_state()).only_alt())
++    }
++
++    /// The modifier that started the switch is still held: ⌥ after ⌥⇥, else ⌘
++    pub fn switching_held(&self, mods: Mods) -> bool {
++        let alt = self
++            .switching
++            .as_ref()
++            .is_some_and(|switching| switching.alt);
++        mods.holds_switch(alt)
++    }
++
+     /// 앱 전환 창이 떠 있다 (⌘를 누른 채 ⌘⇥로 앱을 고르는 중)
+     pub fn switching_apps(&self) -> bool {
+         self.switching
+-- 
+2.53.0
+
