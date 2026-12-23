@@ -132,9 +132,11 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 7. Untested hardware & hardening (`docs/issues/untested.md`)
 
-- [ ] Test 4 speakers, built-in microphone, and headset audio.
-- [ ] Test Bluetooth pairing (headphones/keyboard/mouse).
-- [ ] Test front camera and face unlock.
+- [x] Test 4 speakers and the built-in microphone (`docs/issues/untested.md`).
+- [ ] Test headset audio.
+- [x] Test Bluetooth headphones.
+- [ ] Test a Bluetooth keyboard and mouse.
+- [x] Test front camera and face unlock (with `sudo`; lock screen not tested).
 - [ ] Test active pen hardware events (`evtest` + desktop after Job 13).
 - [ ] Once kernel/sleep/boot are settled: run `buntos-bootconf init` and switch
   from the `dev` boot image (passwordless USB root shell) to `boot-release.img`.
