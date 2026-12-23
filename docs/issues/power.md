@@ -287,7 +287,9 @@ commands. The rules below stay the same.
 
 - **State:** written on 2026-12-23, now `patches/0031-*`, on top of 0284. It compiles without a warning (`W=1`, four files).
   Its list logic passes a test in user space with a simulated IOMMU. In kernel `-6` (2026-12-24): the full build and both QEMU package
-  tests pass. The package and `modules-6/` are on the tablet in `~/buntos-build/`. **Not run on the tablet.**
+  tests pass. **Runs on the tablet since 2026-12-24 (kernel `-7`), steps 1 and 2 are good:** 2 of 2 pictures mapped. `release-power`, then
+  the screen off for 40 s and on (`~/buntos-build/k5/power/pic.sh`): all four domains and the audio processor off, all back, 0 faults, both
+  halves good. The dock's monitor was not connected.
 - **What it does:** each framebuffer gets a mapping at its own address in the media IOMMUs, and loses it when the buffer is freed. The new
   module `mtk-scanout` keeps the list, because the IOMMU driver loads after the display driver. The IOMMU driver keeps the addresses
   `0xe8000000` to `0xf7ffffff` free.

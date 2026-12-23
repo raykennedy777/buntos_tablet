@@ -25,3 +25,11 @@
   an exit node or subnet router.
 - **Fix:** `patches/0010` adds that option. After a start with that kernel:
   `sudo tailscale set --netfilter-mode=on`, then check `tailscale status` for a warning.
+
+## `sudo` hangs after its command has ended
+
+- **Seen:** one time, 2026-12-24 at 07:28, with kernel `-7`. `sudo true` accepted the password and `true` ended (`<defunct>`), but `sudo` waited in
+  `ppoll` for 4 minutes. The next `sudo` worked.
+- **Probable cause, not proven:** `sudo` missed the signal of the ended child. The face module (`pam_buntos_face.so`) starts four threads inside
+  `sudo`, and a plain `sudo` has none.
+- **Way out:** end the process from another `sudo`. If it comes back, take the face line out of `/etc/pam.d/sudo` (ask the user).
