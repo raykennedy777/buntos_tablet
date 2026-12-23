@@ -36,10 +36,16 @@
 - **Workaround, installed on 2026-12-23:** `scripts/restart-fix/`. It is this hook without the test flag. A restart with an
   argument (`recovery`, `bootloader`) stays a normal one, because a kernel step that the hook skips passes the
   argument on. For one normal restart: `sudo touch /run/normal-restart`.
-- **Best suspect (from the source, not tested):** at a restart `ufshcd_wl_shutdown` calls `ufshcd_suspend`, which switches off
-  VCC and VCCQ of the storage. The stock driver leaves this part out on purpose (comment in `ufs_mtk_shutdown`). The
-  Preloader is read from this storage, so without the supplies it can hang after the reset.
-- **Test, ready:** `scripts/reset-test/ufshold`. It holds both supplies on. Load it, `touch /run/normal-restart`, restart.
+- **Best suspect (from the source, not tested):** at a restart `ufshcd_wl_shutdown` calls `ufshcd_suspend`, which stops the
+  clocks of the storage and switches off its supply VCC (`mt6363_vemc`). VCCQ stays on (`always_on` in `ufs-mediatek.c`).
+  The stock driver leaves this part out on purpose (comment in `ufs_mtk_shutdown`). The Preloader is read from this
+  storage, so without VCC it can hang after the reset. Upstream restarts normally with the same code, on Android 14
+  firmware; here the firmware is of Android 16, or the storage chip is another one (inference).
+- **Test:** `scripts/reset-test/ufshold`. It holds VCC on. Load it, `touch /run/normal-restart`, restart. It does not test
+  the clocks, the link, the device reset or the UFS SRAM. Neon reviewed it (2026-12-23) and found it safe.
+- **If it works, the fix (draft by Neon):** at the end of `ufs_mtk_suspend()`, for `UFS_SHUTDOWN_PM` and
+  `system_state == SYSTEM_RESTART`, set `hba->vreg_info.vcc->always_on = true`. Power off and sleep stay as they are.
+- **If it hangs:** a reboot notifier that switches the watchdog on again (`WDT_MODE` 0x7d) after the core stopped it.
 - **Suspects, drivers here with a `shutdown` function:** `ufs_device_wlun` (switches off the storage and its supply, both
   second opinions name it), `mt6368-regulator` and `mt6315-regulator` (tell the PMICs to switch off), `rtc-mt6685`,
   `mt6375-charger`, `mt6375-tcpc`, `nu2115`, `mediatek-drm`, `pwm-backlight`, `gpio-keys`, `sd`.
