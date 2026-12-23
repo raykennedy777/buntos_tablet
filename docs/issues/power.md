@@ -207,7 +207,9 @@ commands. The rules below stay the same.
      half of the screen is lost (seen by the user). Log: `~/buntos-build/k5/power/ovl1-dmesg.log`. The other three domains wait.
    - **The bits, read at 22:44: the theory is right.** Left half (`1440c`, `1440d`, not switched): all 8 ports 0. Right half (`1460c`, `1460d`,
      switched off and on): all 1. Clearing only the two ports that the research lists (`1460c384`, `1460d380`) is not sufficient: the
-     faults go on. So more ports are in use, and a fix must clear all 8 ports of both larbs. Not tested yet (`larb.py fixall`).
+     faults go on.
+   - **All 16 bits cleared with the picture running: they read 0, and the faults still go on.** So either the hardware takes the bits only
+     when the overlay starts, or something else also returned to its power-on value. Next: screen off and on with the domain held on.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
