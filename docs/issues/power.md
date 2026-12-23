@@ -265,6 +265,9 @@ commands. The rules below stay the same.
    - **Not known:** why `ovl0` came on again (probably an early wake-up, perhaps from a radio), and if the radios matter at all. Linux writes
      no log there, because it stops the console first.
    - **Before a new try:** `echo N > /sys/module/printk/parameters/console_suspend`, so that the log of the sleep entry gets into `pstore`. Ask the user.
+   - **Repeat prepared on 2026-12-24 at 00:28** (`repeat.sh`, the user agreed): the same settings, screen on at the power key, console on in the
+     sleep. One difference: `0xf90` is `0x10`, and it was 0 before the crash. If it crashes, look in `console-ramoops-0` for `ovl0-shutdown`: `on` means a
+     wake-up, `off failed` and `voted again` mean that the retry of patch 0280 asked for it.
    - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
      off, stage 3: 134 mA (563 s, about 6 mA uncertain). So the radios cost little or nothing there. Not measured with the display domains off.
 5. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
