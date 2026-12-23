@@ -232,7 +232,9 @@ commands. The rules below stay the same.
        both IOMMUs**, against about 100,000 interrupts each second without the map. So the right half does go through the IOMMU after a
        power cycle. The user: both halves good.
      - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. The user: both halves good.
-     - **`dis1` with `ovl1`, 23:13, with the map:** off for 20 s and on (voter `79`, `29`, `79`), 0 faults, no `off failed`. `dis0` is not tested yet.
+     - **`dis1` with `ovl1`, 23:13, with the map:** off for 20 s and on (voter `79`, `29`, `79`), 0 faults, no `off failed`. The user: both halves good.
+     - **All four together, 23:15, with the map:** off for 25 s and on (voter `79`, `01`, `79`), 0 faults, no `off failed`. Order off: `ovl1`,
+       `ovl0`, `dis1`, `dis0`. Order on: the reverse. So kernel patches 0153 and 0188 are not needed any more with `-5` (0279) and the map.
        `ovl1` is a child of `dis1`, and `ovl0` of `dis0` (`pm_genpd_summary`). So a `dis` domain goes off only together with its `ovl` domain:
        `side.sh dis1-shutdown ovl1-shutdown`.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
