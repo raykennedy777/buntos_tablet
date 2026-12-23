@@ -50,7 +50,7 @@ started since the install.
 | `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
 | `~/buntos-build/hw-tests` (2026-12-23): source worktree on branch `hw-tests`, the new video driver in `drv-av1/`, test videos, two Mesa builds and two `bunt-comp` builds with and without CPU flags | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hw-tests/src`, delete the folder |
 | More packages in the build chroot only (2026-12-23): `ffmpeg`, `vainfo`, video encoders, `btrfs-progs`, `vmtouch`, `systemd`, build tools of Mesa with LLVM 21 | None needed; gone with the build folder |
-| Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo` | Settings; `/etc/pam.d/sudo` for `sudo` only |
+| Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo`; the user switched that off on 2026-12-23 (`docs/issues/kernel.md`, camera crash) | Settings; `/etc/pam.d/sudo` for `sudo` only |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change

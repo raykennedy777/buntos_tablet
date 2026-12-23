@@ -23,6 +23,27 @@
 - **Still affected:** `7.2.12-tb375fc`, the kernel of the root image. The tablet
   does not start it, but the test VMs do.
 
+## Crash when the camera starts after a video
+
+- **State:** seen once, on 2026-12-23 at 20:37 with kernel `7.2.12-tb375fc-2`. Not fixed. Kernel 4 has the
+  same camera code.
+- **Seen:** the tablet restarted by itself. The log shows a kernel panic 529 s after the start:
+  `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume` ← `camsv_start_streaming`,
+  in the process `CameraManager` (libcamera).
+- **Cause (upstream knows the fault):** `source/docs/tb375fc/camera.md`, section 5.3. After the video decoder
+  has started the clock scaling part (MMDVFS) of the coprocessor firmware (VCP), a write into the camera power domain fails while
+  the VCP is stopped. The camera drivers therefore start the VCP first (patches 0249 and 0253). That was not
+  sufficient here: the trace is in this code path, after `mt6897_vcp_start()` had returned without an error.
+- **Before it:** the decoder ran at 331 s. After it, the decoder stops the VCP, and the
+  camera starts it again without the clock scaling part. That this is the gap is not proven: face
+  recognition after a video usually works.
+- **Not known:** what opened the camera. No `sudo` ran at that time. The lock screen also uses it.
+- **Less risk since 2026-12-23 20:44:** the user switched off "sudo in Terminal" for face recognition. Each `sudo` of an
+  agent had started the camera, up to 133 times that day. The lock screen still uses the camera.
+- **Next:** repeat it on purpose (user's yes: it can crash the tablet). Play a video, stop, start the camera,
+  many times; then the same with the VCP held on (`/sys/kernel/debug/mt6897-vcp/hold`), which upstream found
+  to work. If that helps, keep the VCP on after the first video, and measure the power use.
+
 ## Long gap at restart
 
 - **State:** cause found on 2026-12-23, workaround installed. The kernel fix is in kernel

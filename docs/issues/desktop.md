@@ -232,6 +232,24 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Still to check:** the 4K dock monitor, then unplug it; drag a half window away by touch; open the on-screen
   keyboard over one.
 
+## Alt+Tab does nothing
+
+- **State:** cause found on 2026-12-23. The change is written (branch `alt-tab`, `~/buntos-build/alt-tab/src` on the
+  tablet), not installed.
+- **Cause:** BuntOS switches apps with `⌘⇥` (`⇧⌘⇥` goes back). There is no `Alt+Tab`. A new key in System Settings is
+  not sufficient, because the switch ends at the first key release without ⌘.
+- **Fix:** `Alt+Tab` and `Shift+Alt+Tab` do the same as `⌘⇥` and `⇧⌘⇥`. The switch stays open until the key
+  that started it is released.
+
+## The speakers are not loud enough
+
+- **State:** cause found on 2026-12-23, nothing changed yet.
+- **Seen:** the user finds the highest volume a third to a half of what it should be.
+- **Cause:** `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` sets each of the four amplifiers to `144`, which is
+  -18 dB. Upstream chose it by ear. The volume slider works below that limit.
+- **Next:** try `96` (-12 dB, 2 times the amplitude), then `72` (-9 dB, 2.8 times), with the user listening, from a low
+  slider. The protection of the speakers stays on.
+
 ## Apps scroll at half the frame rate on a full desktop
 
 - **State:** cause found, `patches/0022` fixes it. Installed and active since 2026-12-23 19:18. The build is
