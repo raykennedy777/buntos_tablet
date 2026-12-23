@@ -15,8 +15,9 @@ started since the install.
 | Dropbox in `~/.dropbox-dist`, user service `dropbox.service`, CLI `~/.local/bin/dropbox` | Disable the service, delete the files |
 | `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
-| Package `buntos-tb375fc-kernel-4` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 20:57). It is in `boot_b`, not started yet. Kernel `-2` is now the previous kernel | Recovery menu, previous kernel |
+| Package `buntos-tb375fc-kernel-4` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 20:57). It does not start, see the line about `boot_b` | After the next good kernel: `apt-get remove`, and delete the two folders |
 | Package files of kernels `-3` and `-4` in `~/buntos-build/debs/`, modules for `-4` in `~/buntos-build/modules-4/` (2026-12-23). `-3` was never installed | Delete the files |
+| `boot_b` holds kernel `-2` again since 2026-12-23 21:08. The **previous kernel** in the recovery menu is now `-4`, which does not start: do not select it. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | The next good kernel package replaces both |
 | Four desktop packages `0.1.0+r1001` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |

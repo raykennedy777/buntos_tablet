@@ -170,6 +170,10 @@ cd ~/compsrc && git fetch && git checkout -B tablet origin/tablet               
    and keeps the running kernel as the previous kernel.
 5. Check with `buntos-bootimg status`, then restart.
 
+**Trap:** step 3 links the kernel again. With BTF on, the modules of step 2 then do not load, and the tablet stops in the
+recovery menu. Do not install a package until `btrfs` from the package loads on the final `Image`
+(`docs/issues/kernel.md`, "Kernels 3 and 4 load no modules").
+
 **Go back:** in the recovery menu, select the previous kernel. If the tablet
 cannot reach that menu, start fastboot and run
 `fastboot flash boot_b <old boot.img>`. `flash.sh` refuses, because it is only
