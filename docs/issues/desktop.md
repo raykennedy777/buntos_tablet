@@ -246,13 +246,15 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The speakers are not loud enough
 
-- **State:** listening test on 2026-12-23, not permanent yet.
-- **Seen:** the user finds the highest volume a third to a half of what it should be.
-- **Cause:** `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` sets each of the four amplifiers to `144`, which is
+- **State:** solved on 2026-12-23. The file is changed on the tablet, and the patch for `source` is
+  `patches/to-apply/0002-tb375fc-run-the-speakers-at-the-level-of-the-tuning-.patch`.
+- **Cause:** `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` set each of the four amplifiers to `144`, which is
   -18 dB. Upstream chose it by ear. The volume slider works below that limit.
-- **Test (user, by ear, slider at 100%):** `96` clean, `72` (-9 dB) clean but too quiet, `48` (-6 dB) clean but could be
-  louder. `0` (0 dB, the level of Lenovo's tuning file, the maximum) is set and not heard yet. The protection of the speakers stays on.
-- **Next:** write the chosen value into `HiFi.conf` on the tablet and into a patch. If `0` is too quiet, test a compressor in PipeWire.
+- **Fix:** `0` (0 dB), the level of Lenovo's tuning file and the maximum. The protection of the speakers stays on.
+- **Test (user, music, slider at 100%):** `96`, `72` and `48` were clean but too quiet, `0` is clean and loud enough. After
+  `alsaucm -c hw:0 set _verb HiFi`, all four amplifiers have the value of the file.
+- **Side effect:** the same slider position is 18 dB louder. The start-up sound (slider 55%) is louder too.
+- **Still to check:** the level after a restart, long playback at 100%, and the limit on a low battery.
 
 ## The app switcher shows late
 

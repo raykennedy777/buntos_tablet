@@ -1,0 +1,83 @@
+From 09a4f943fc9260cc5f411fd4e9ba8d41211b06a9 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 20:53:49 +1100
+Subject: [PATCH] tb375fc: run the speakers at the level of the tuning file
+
+The UCM file lowers all four amplifiers by 18 dB, so the speakers are quiet
+even with the volume slider at 100%. The slider is a software volume and
+cannot go above that.
+
+Set the attenuation to 0, the level that the vendor's tuning file asks for. The
+owner of a TB375FC listened to music at -12, -9, -6 and 0 dB, with the
+slider at 100%: no distortion at any step, and only 0 dB was loud enough. The
+protection in the amplifier's DSP, the measured resistance of each speaker and
+the lower limit on a low battery stay as they are.
+
+The start-up sound is louder too, because its slider default stays at 55%.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf      | 11 ++++++-----
+ .../wireplumber.conf.d/50-buntos-tb375fc-volume.conf  |  2 +-
+ docs/tb375fc/DESIGN.md                                |  2 +-
+ 3 files changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
+index a05b87a..30c4f16 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
+@@ -5,7 +5,8 @@
+ #
+ # 스피커: 들고 있는 방향으로 슬롯 0(0x35) 왼쪽 아래, 슬롯 2(0x34) 왼쪽 위, 슬롯 1(0x37) 오른쪽 아래, 슬롯 3(0x36) 오른쪽 위
+ # 앰프의 음량 컨트롤은 감쇠다. 값이 클수록 작아지고 0이 가장 크다. 그래서 PlaybackMixerElem으로 주지 않고, 음량은
+-# PipeWire의 소프트웨어 음량이 맡는다. 값은 1/8 dB 단위고, 144(-18 dB)는 사용자가 슬라이더 100%를 들어 보고 고른 값이다.
++# PipeWire의 소프트웨어 음량이 맡는다. 값은 1/8 dB 단위고, 0(감쇠 없음, 벤더 튜닝 파일의 크기)은 사용자가 음악을 슬라이더
++# 100%로 들어 보고 고른 값이다(왜곡 없음). 144(-18 dB)는 너무 작았다.
+ # 마이크: AIN0을 두 채널에 같이 싣는다. 사용자가 들어 보고 고른 입력이다
+ SectionVerb {
+ 	Value {
+@@ -13,10 +14,10 @@ SectionVerb {
+ 	}
+ 
+ 	EnableSequence [
+-		cset "name='Amp0 PCM Playback Volume' 144"
+-		cset "name='Amp1 PCM Playback Volume' 144"
+-		cset "name='Amp2 PCM Playback Volume' 144"
+-		cset "name='Amp3 PCM Playback Volume' 144"
++		cset "name='Amp0 PCM Playback Volume' 0"
++		cset "name='Amp1 PCM Playback Volume' 0"
++		cset "name='Amp2 PCM Playback Volume' 0"
++		cset "name='Amp3 PCM Playback Volume' 0"
+ 		cset "name='Amp0 Profile Set' Music"
+ 		cset "name='Amp1 Profile Set' Music"
+ 		cset "name='Amp2 Profile Set' Music"
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
+index 424b9eb..508f990 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
+@@ -2,7 +2,7 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+ # 처음 보는 출력의 음량. 값은 선형이고 슬라이더 55%(0.55의 세제곱)다. 로그인 화면의 시동음이 이 음량으로 난다.
+-# 앰프 쪽 상한은 UCM의 감쇠(-18 dB)가 정한다. 이 값을 올려도 슬라이더 100%의 크기는 그대로다. 사용자가 시동음을
++# 앰프 쪽 상한은 UCM의 감쇠(0 dB)가 정한다. 이 값을 올려도 슬라이더 100%의 크기는 그대로다. 사용자가 시동음을
+ # 들어 보고 고른 값이다.
+ wireplumber.settings = {
+   device.routes.default-sink-volume = 0.166375
+diff --git a/docs/tb375fc/DESIGN.md b/docs/tb375fc/DESIGN.md
+index 8b50c26..8a8086b 100644
+--- a/docs/tb375fc/DESIGN.md
++++ b/docs/tb375fc/DESIGN.md
+@@ -450,7 +450,7 @@
+ | 키보드 커버 | 포고 키보드가 붙으면 포인터 모드, 떼면 터치 모드다(지금 규칙 그대로). 붙음은 GPIO26 홀 센서(펌웨어 `hall_2`이자 `plug-gpios`, 낮으면 붙음)로 알고, 드라이버는 그때만 키보드·터치패드 입력 장치를 만든다. 덮개 홀 센서(GPIO1)는 닫힘을 알린다. 뒤로 접음을 재는 센서는 태블릿에 없다. 키보드 MCU가 일반 응답(0x93, sub 3)으로 켬·끔을 밀어 보내고, 스톡은 이것을 `KEY_KB_ENABLE`·`KEY_KB_DISABLE`로 올린다. 이것이 뒤로 접음으로 판단해(접을 때 이 프레임이 오는지는 기기에서 본다) 드라이버가 `SW_TABLET_MODE`로 보낸다(꺼짐이나 키보드 없음이 1). 그때는 키보드·터치패드를 세지 않는 규칙을 더한다(iPad Magic Keyboard처럼). 잠든 사이 잃은 상태는 키나 손가락이 눌리면 `SW_TABLET_MODE`를 0으로 되돌린다. 잠든 사이 접은 것은 키보드가 다시 알려야 안다(기기에서 본다) | `comp/src/input_mode.rs`, 포고 키보드 드라이버 |
+ | 회전 | 가속도·자이로(LSM6DSO)와 조도(TCS37013)가 있지만 SCP(nanohub) 뒤에 있다. AP 장치 트리에 노드가 없다(2026-11-01 실측). 그래서 자동 회전이 막힐 수 있다. 처음에는 시스템 설정의 수동 회전이고(2026-12-09 디스플레이 › 고급 › 「회전」으로 넣었다, v1.122), SCP 길이 열리면 iio-sensor-proxy로 자동 회전한다. 패널의 자연 방향은 가로다 | 시스템 설정 디스플레이 |
+ | 전원 | A715 ×4 + A510 ×4의 EAS, cpufreq-hw, GPU 주파수, s2idle, 덮개(홀)로 잠자기, 45W PD 충전, LVTS 열 관리 | 커널, buntOS 전원 설정 |
+-| 오디오 | 스피커 넷(AW88394)과 AIN0 마이크가 ALSA UCM(`conf.d/TB375FC`)으로 PipeWire에 보인다. 음량은 PipeWire 소프트웨어 음량이고, 앰프 감쇠는 -18 dB로 고정한다. 볼륨 키는 PMIC 키다 | UCM, WirePlumber, `buntos-sound.service` |
++| 오디오 | 스피커 넷(AW88394)과 AIN0 마이크가 ALSA UCM(`conf.d/TB375FC`)으로 PipeWire에 보인다. 음량은 PipeWire 소프트웨어 음량이고, 앰프 감쇠는 0 dB로 고정한다. 볼륨 키는 PMIC 키다 | UCM, WirePlumber, `buntos-sound.service` |
+ | 메모리 | 8·12GB. zram과 GPU 공유 메모리를 맞춘다 | 이미지 설정 |
+ | 그래픽 | Mesa 26.3 이상(G615). PanVK는 실험 플래그가 필요해 GL(Panfrost)로 시작한다 | 이미지의 Mesa 판, `GSK_RENDERER` 기본값 |
+ 
+-- 
+2.53.0
+
