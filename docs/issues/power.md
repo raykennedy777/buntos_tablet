@@ -234,7 +234,7 @@ commands. The rules below stay the same.
      - **`ovl0`, 23:11, with the map:** off for 21 s and on (voter `79`, `59`, `79`), 0 faults on both IOMMUs. The user: both halves good.
      - **`dis1` with `ovl1`, 23:13, with the map:** off for 20 s and on (voter `79`, `29`, `79`), 0 faults, no `off failed`. The user: both halves good.
      - **All four together, 23:15, with the map:** off for 25 s and on (voter `79`, `01`, `79`), 0 faults, no `off failed`. Order off: `ovl1`,
-       `ovl0`, `dis1`, `dis0`. Order on: the reverse. So kernel patches 0153 and 0188 are not needed any more with `-5` (0279) and the map.
+       `ovl0`, `dis1`, `dis0`. Order on: the reverse. In these tests, the holds of kernel patches 0153 and 0188 on the four domains were not needed. `mm-infra` stayed on.
        `ovl1` is a child of `dis1`, and `ovl0` of `dis0` (`pm_genpd_summary`). So a `dis` domain goes off only together with its `ovl` domain:
        `side.sh dis1-shutdown ovl1-shutdown`.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
@@ -244,6 +244,7 @@ commands. The rules below stay the same.
    - Without the module, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
+   `~/buntos-build/k5/power/sleep2.sh` does all of this, and `sleep2.sh` with `mm` also releases `mm-infra` for sleep 3. It needs `idmap.ko`.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
 
