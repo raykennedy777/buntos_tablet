@@ -38,7 +38,7 @@
   camera starts it again without the clock scaling part. That this is the gap is not proven: face
   recognition after a video usually works.
 - **Not known:** what opened the camera. No `sudo` ran at that time. The lock screen also uses it.
-- **Less risk since 2026-12-23 20:44:** the user switched off "sudo in Terminal" for face recognition. Each `sudo` of an
+- **Less risk since 2026-12-23 20:42:** the user switched off "sudo in Terminal" for face recognition. Each `sudo` of an
   agent had started the camera, up to 133 times that day. The lock screen still uses the camera.
 - **Next:** repeat it on purpose (user's yes: it can crash the tablet). Play a video, stop, start the camera,
   many times; then the same with the VCP held on (`/sys/kernel/debug/mt6897-vcp/hold`), which upstream found
