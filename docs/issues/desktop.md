@@ -176,6 +176,30 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Not measured:** the first start of other apps than Files after a restart of the tablet.
 - **Next:** ask the user.
 
+## Apps scroll at half the frame rate on a full desktop
+
+- **State:** cause found, `patches/to-apply/0024` fixes it on console 3. Built, not installed. The build is
+  `~/buntos-build/hands-on/cost/fence/bunt-comp` on the tablet.
+- **Cause:** smithay makes a GPU fence for each texture that it draws and waits for the fence before. The kernel gets
+  the work in small pieces, so each window, bar and shadow costs CPU time. In the scroll on the desktop of the user
+  39% of the CPU time of `bunt-comp` was in `update_read`, and 19% in the blur.
+- **Fix:** no fences while there is only one EGL context. Its commands run in order. All 373 tests of the compositor pass.
+- **Measured** on 2026-12-23, T3 Code settings page, window 1100×684 at 2.25 (`speed/measure/t3-compare.sh`):
+
+  | Desktop | Without 0024 | With 0024 |
+  |---|---|---|
+  | Console 3, shell and 3 windows (4 and 5 runs) | 53–90 frames/s, 3.5–5.3 ms each | 111–116 frames/s, 1.7–2.0 ms each |
+  | The same, blur off (1 run each) | 71 frames/s, 4.5 ms | 111 frames/s, 2.0 ms |
+  | Console 3, empty (1 run each) | 108 frames/s, 2.0 ms | 112 frames/s, 1.6 ms |
+  | Desktop of the user, Helium and T3 Code open | 57–61 frames/s, 5.4 ms | not measured |
+
+  "ms" is the CPU time of `bunt-comp` per frame. A cycle at 120 Hz has 8.3 ms.
+- **Not the cause:** the build of 2026-12-23 and the update of T3 Code (before 104–105, after 108 on the empty desktop).
+- **Traps:** the first T3 Code with a new profile draws no frames, so the script throws the first run away. A `sudo` in
+  a script hung once after its command ended. `kill -9` ends it.
+- **Next:** ask the user to install it (log out and in). Then measure the scroll on their desktop, and look at the blur
+  there.
+
 ## Next speed leads (not yet tested)
 
 Measured on 2026-12-23 with `t3-diagnose.py` (remote branch), new desktop build, T3 Code 6656, Chrome 152,
@@ -186,20 +210,9 @@ the user's desktop. It clicks without `input-boost`:
 - **Chromium draws with the GPU:** `gpu_compositing` and `rasterization` are enabled. It lists no hardware decoders.
 - **Overlays:** none of the three `ovl` devices has an IOMMU. `swiotlb` was full 126 times in 10 hours, and 0 times
   in this test.
-- **The desktop of the user halves the frame rate.** Scroll of the settings page, window 1100×684 at 2.25:
-
-  | Place | `bunt-comp` | Frames per second |
-  |---|---|---|
-  | Empty desktop on console 3 (`t3-compare.sh`, 2 × 2 runs) | before 2026-12-23 | 104–105 |
-  | The same | patches 0009 to 0021 | 108 |
-  | Desktop of the user, Helium and T3 Code open (3 measurements) | patches 0009 to 0021 | 57–61 |
-
-  So neither the new build nor the update of T3 Code is the cause.
+- **More windows on the desktop halve the frame rate.** See [above](#apps-scroll-at-half-the-frame-rate-on-a-full-desktop).
 - **Not the GPU clock or load:** in the scroll T3 Code uses 34% and the compositor about 12% of the GPU at 800 MHz.
   `gpu-users.py` shows the compositor as `fcitx5`, probably because that inherits its open device.
-- **Lead:** on the desktop of the user `bunt-comp` needs 308 ms/s of CPU at 61 frames per second, 5 ms of the 8.3 ms
-  of a cycle. Not measured on the empty desktop. Candidates: the windows and glass below or above. Next: `perf` on
-  `bunt-comp` in the scroll, then the same with the other windows minimised and with `blur = false`.
 
 Notes from 2026-12-23 on where the largest remaining speed gains sit once
 hardware bring-up and sleep are done:

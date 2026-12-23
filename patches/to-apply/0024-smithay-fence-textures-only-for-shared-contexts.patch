@@ -1,0 +1,255 @@
+From 4b3db3b89575b8cf930c2b8a52f98708fe86a896 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 18:08:03 +1100
+Subject: [PATCH] smithay: fence textures only for shared contexts
+
+The GLES renderer of Smithay makes a fence for each texture that it draws
+and waits for the one before. Only another EGL context needs that: the
+commands of one context run in order. On a tiling GPU (panfrost) each
+fence hands the work so far to the kernel, so many windows make a frame
+expensive. In a scroll of an app on the TB375FC, 39% of the CPU time of
+the compositor was in update_read.
+
+Make the fences only if the context is shared, as the way without fences
+already does. The compositor makes one context.
+
+Tested on the tablet on a second console, T3 Code scrolls over three
+windows, the shell runs: 53 to 90 frames per second before, 111 to 116
+after. CPU time of the compositor per frame: 3.5 to 5.3 ms before, 1.7
+to 2.0 ms after.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ REUSE.toml                                    |  2 +-
+ third_party/README.md                         |  9 +-
+ third_party/smithay-fence-shared-only.patch   | 87 +++++++++++++++++++
+ .../smithay/src/backend/renderer/gles/mod.rs  | 50 +++++++----
+ 4 files changed, 127 insertions(+), 21 deletions(-)
+ create mode 100644 third_party/smithay-fence-shared-only.patch
+
+diff --git a/REUSE.toml b/REUSE.toml
+index 9406f50..716fae5 100644
+--- a/REUSE.toml
++++ b/REUSE.toml
+@@ -190,7 +190,7 @@ SPDX-License-Identifier = "MIT"
+ 
+ # 그 사본에 얹은 고침도 MIT다. 업스트림에 그대로 낼 수 있게 한다
+ [[annotations]]
+-path = ["third_party/smithay-layer-ceil.patch", "third_party/smithay-tablet-removed.patch"]
++path = ["third_party/smithay-layer-ceil.patch", "third_party/smithay-tablet-removed.patch", "third_party/smithay-fence-shared-only.patch"]
+ precedence = "override"
+ SPDX-FileCopyrightText = "2026 buntOS contributors"
+ SPDX-License-Identifier = "MIT"
+diff --git a/third_party/README.md b/third_party/README.md
+index a00b0e9..88a674a 100644
+--- a/third_party/README.md
++++ b/third_party/README.md
+@@ -10,7 +10,7 @@
+ ## smithay 0.7.0
+ 
+ - 사본: `smithay/`는 crates.io의 smithay 0.7.0 그대로다(업스트림 커밋 a166cf4c94b5, `smithay/.cargo_vcs_info.json`). 레지스트리 표시 파일 `.cargo-ok`는 뺐고, 저장소의 무시 규칙에 걸리는 `Cargo.toml.orig`(`*.orig`)와 `Cargo.lock`(smithay의 `.gitignore`)은 커밋되지 않는다. 둘 다 빌드에 쓰이지 않는다. 라이선스는 MIT(`smithay/LICENSE.txt`)다.
+-- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch` 셋이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
++- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch`, `smithay-fence-shared-only.patch` 넷이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
+ - 까닭: layer-shell 표면을 놓는 `LayerMap`은 출력의 논리 크기를 반올림하고, 창을 놓는 `Space::output_geometry`는 올림한다. 물리 너비를 배율로 나눈 값이 정수가 아니면 layer 표면이 마지막 물리 픽셀 한 줄을 덮지 못한다. 업스트림 이슈 [Smithay/smithay#1650](https://github.com/Smithay/smithay/issues/1650)(2025-01-27, 고침 없음)과 같다.
+   - 2026-11-30 TB375FC(2944×1840, 225%): 2944 ÷ 2.25 = 1308.4다. 배경화면과 메뉴 막대가 논리 1308(물리 2943)로 놓여, 오른쪽 끝 한 줄에 컴포지터의 그라데이션(위쪽이 파랑)이 보였다. 최대화한 창은 1309로 놓여 덮었다. 시험 VM(2944×1840, 225%, 그림 배경화면)에서 같게 재현했다.
+ - 고친 뒤: `LayerMap`도 올림해 1309로 놓는다. 출력 밖으로 넘치는 1.25 물리 픽셀(1309 × 2.25 = 2945.25)은 잘려 보이지 않는다.
+@@ -29,6 +29,13 @@
+ - 고친 뒤: 뺄 때 모든 앱에 `removed`를 보낸다. 앱이 펜을 받을 수 있는지 묻는 `TabletToolHandle::accepted_by`도 더했다. 받지 못하는 앱에는 컴포지터가 포인터로 보낸다(`comp/src/pen.rs`).
+ - 업그레이드: 0.7.0 뒤의 업스트림은 이 모듈을 새로 썼고 `removed`를 보낸다. smithay를 올리면 이 고침을 지우고 `pen.rs`를 새 API에 맞춘다.
+ 
++### 컨텍스트를 나눌 때만 펜스 두기 (`smithay-fence-shared-only.patch`)
++
++- 까닭: `GlesRenderer`는 텍스처를 하나 그릴 때마다 `glFenceSync`를 부르고 앞의 펜스를 기다린다. 펜스는 다른 EGL 컨텍스트가 같은 텍스처를 쓸 때만 필요하다. 한 컨텍스트의 명령은 차례대로 실행된다. 타일 방식 GPU(panfrost)에서는 펜스마다 그리던 일을 커널에 제출하므로, 창이 많으면 프레임 시간의 많은 부분이 된다.
++  - 2026-12-23 TB375FC: 앱을 스크롤할 때 컴포지터 CPU 시간의 39%가 `update_read`였다.
++- 고친 뒤: `EGLContext::is_shared()`일 때만 펜스를 둔다. 컴포지터는 컨텍스트를 하나만 만든다. 나누는 컨텍스트에서는 전과 같다.
++- 업그레이드: smithay를 올릴 때 업스트림의 `gles/mod.rs`가 펜스를 늘 두는지 보고, 그렇다면 다시 얹는다.
++
+ ## EVDI (DisplayLink 화면의 커널 모듈)
+ 
+ - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
+diff --git a/third_party/smithay-fence-shared-only.patch b/third_party/smithay-fence-shared-only.patch
+new file mode 100644
+index 0000000..4a39eed
+--- /dev/null
++++ b/third_party/smithay-fence-shared-only.patch
+@@ -0,0 +1,87 @@
++--- a/src/backend/renderer/gles/mod.rs
+++++ b/src/backend/renderer/gles/mod.rs
++@@ -899,10 +899,12 @@
++                 self.gl.PixelStorei(ffi::UNPACK_ROW_LENGTH, 0);
++                 self.gl.BindTexture(ffi::TEXTURE_2D, 0);
++ 
++-                if self.capabilities.contains(&Capability::Fencing) {
++-                    sync_lock.update_write(&self.gl);
++-                } else if self.egl.is_shared() {
++-                    self.gl.Finish();
+++                if self.egl.is_shared() {
+++                    if self.capabilities.contains(&Capability::Fencing) {
+++                        sync_lock.update_write(&self.gl);
+++                    } else {
+++                        self.gl.Finish();
+++                    }
++                 }
++             }
++             std::mem::drop(sync_lock);
++@@ -993,11 +995,13 @@
++             }
++ 
++             let mut sync = RwLock::<TextureSync>::default();
++-            if self.capabilities.contains(&Capability::Fencing) {
++-                sync.get_mut().unwrap().update_write(&self.gl);
++-            } else if self.egl.is_shared() {
++-                unsafe {
++-                    self.gl.Finish();
+++            if self.egl.is_shared() {
+++                if self.capabilities.contains(&Capability::Fencing) {
+++                    sync.get_mut().unwrap().update_write(&self.gl);
+++                } else {
+++                    unsafe {
+++                        self.gl.Finish();
+++                    }
++                 }
++             };
++ 
++@@ -1070,10 +1074,12 @@
++             self.gl.PixelStorei(ffi::UNPACK_SKIP_ROWS, 0);
++             self.gl.BindTexture(ffi::TEXTURE_2D, 0);
++ 
++-            if self.capabilities.contains(&Capability::Fencing) {
++-                sync_lock.update_write(&self.gl);
++-            } else if self.egl.is_shared() {
++-                self.gl.Finish();
+++            if self.egl.is_shared() {
+++                if self.capabilities.contains(&Capability::Fencing) {
+++                    sync_lock.update_write(&self.gl);
+++                } else {
+++                    self.gl.Finish();
+++                }
++             }
++         }
++ 
++@@ -2318,8 +2324,10 @@
++             self.renderer.gl.Disable(ffi::BLEND);
++         }
++ 
++-        if let GlesTargetInternal::Texture { sync_lock, .. } = &mut self.target.0 {
++-            sync_lock.update_write(&self.renderer.gl);
+++        if self.renderer.egl.is_shared() {
+++            if let GlesTargetInternal::Texture { sync_lock, .. } = &mut self.target.0 {
+++                sync_lock.update_write(&self.renderer.gl);
+++            }
++         }
++ 
++         // delayed destruction until the next frame rendering.
++@@ -2781,10 +2789,14 @@
++             gl.DisableVertexAttribArray(program.attrib_vert as u32);
++             gl.DisableVertexAttribArray(program.attrib_vert_position as u32);
++ 
++-            if self.renderer.capabilities.contains(&Capability::Fencing) {
++-                sync_lock.update_read(gl);
++-            } else if self.renderer.egl.is_shared() {
++-                gl.Finish();
+++            // Commands of one context run in order, so only another context has to wait. On a tiling
+++            // GPU each fence ends the render pass: with many windows most of the frame time
+++            if self.renderer.egl.is_shared() {
+++                if self.renderer.capabilities.contains(&Capability::Fencing) {
+++                    sync_lock.update_read(gl);
+++                } else {
+++                    gl.Finish();
+++                }
++             };
++         }
++ 
+diff --git a/third_party/smithay/src/backend/renderer/gles/mod.rs b/third_party/smithay/src/backend/renderer/gles/mod.rs
+index 5803a86..2558a95 100644
+--- a/third_party/smithay/src/backend/renderer/gles/mod.rs
++++ b/third_party/smithay/src/backend/renderer/gles/mod.rs
+@@ -899,10 +899,12 @@ impl ImportMemWl for GlesRenderer {
+                 self.gl.PixelStorei(ffi::UNPACK_ROW_LENGTH, 0);
+                 self.gl.BindTexture(ffi::TEXTURE_2D, 0);
+ 
+-                if self.capabilities.contains(&Capability::Fencing) {
+-                    sync_lock.update_write(&self.gl);
+-                } else if self.egl.is_shared() {
+-                    self.gl.Finish();
++                if self.egl.is_shared() {
++                    if self.capabilities.contains(&Capability::Fencing) {
++                        sync_lock.update_write(&self.gl);
++                    } else {
++                        self.gl.Finish();
++                    }
+                 }
+             }
+             std::mem::drop(sync_lock);
+@@ -993,11 +995,13 @@ impl ImportMem for GlesRenderer {
+             }
+ 
+             let mut sync = RwLock::<TextureSync>::default();
+-            if self.capabilities.contains(&Capability::Fencing) {
+-                sync.get_mut().unwrap().update_write(&self.gl);
+-            } else if self.egl.is_shared() {
+-                unsafe {
+-                    self.gl.Finish();
++            if self.egl.is_shared() {
++                if self.capabilities.contains(&Capability::Fencing) {
++                    sync.get_mut().unwrap().update_write(&self.gl);
++                } else {
++                    unsafe {
++                        self.gl.Finish();
++                    }
+                 }
+             };
+ 
+@@ -1070,10 +1074,12 @@ impl ImportMem for GlesRenderer {
+             self.gl.PixelStorei(ffi::UNPACK_SKIP_ROWS, 0);
+             self.gl.BindTexture(ffi::TEXTURE_2D, 0);
+ 
+-            if self.capabilities.contains(&Capability::Fencing) {
+-                sync_lock.update_write(&self.gl);
+-            } else if self.egl.is_shared() {
+-                self.gl.Finish();
++            if self.egl.is_shared() {
++                if self.capabilities.contains(&Capability::Fencing) {
++                    sync_lock.update_write(&self.gl);
++                } else {
++                    self.gl.Finish();
++                }
+             }
+         }
+ 
+@@ -2318,8 +2324,10 @@ impl GlesFrame<'_, '_> {
+             self.renderer.gl.Disable(ffi::BLEND);
+         }
+ 
+-        if let GlesTargetInternal::Texture { sync_lock, .. } = &mut self.target.0 {
+-            sync_lock.update_write(&self.renderer.gl);
++        if self.renderer.egl.is_shared() {
++            if let GlesTargetInternal::Texture { sync_lock, .. } = &mut self.target.0 {
++                sync_lock.update_write(&self.renderer.gl);
++            }
+         }
+ 
+         // delayed destruction until the next frame rendering.
+@@ -2781,10 +2789,14 @@ impl GlesFrame<'_, '_> {
+             gl.DisableVertexAttribArray(program.attrib_vert as u32);
+             gl.DisableVertexAttribArray(program.attrib_vert_position as u32);
+ 
+-            if self.renderer.capabilities.contains(&Capability::Fencing) {
+-                sync_lock.update_read(gl);
+-            } else if self.renderer.egl.is_shared() {
+-                gl.Finish();
++            // Commands of one context run in order, so only another context has to wait. On a tiling
++            // GPU each fence ends the render pass: with many windows most of the frame time
++            if self.renderer.egl.is_shared() {
++                if self.renderer.capabilities.contains(&Capability::Fencing) {
++                    sync_lock.update_read(gl);
++                } else {
++                    gl.Finish();
++                }
+             };
+         }
+ 
+-- 
+2.53.0
+
