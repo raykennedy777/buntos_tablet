@@ -199,7 +199,12 @@ commands. The rules below stay the same.
    - **ADSP: done on 2026-12-23 at 22:39.** `adsp-top-dormant`, then `adsp-ao`: both `off 0, is off`. Bits 12, 13 (`ADSP_INFRA`) and 14 are
      gone from `HWCG` group 0. After it, the speakers played without an error, the microphone recorded, and the bits stayed off. A
      restart turns the processor on again.
-   - Display domains: `~/buntos-build/k5/power/disp.sh <domain>` on the tablet, one at a time. Not run yet.
+   - Display domains: `~/buntos-build/k5/power/disp.sh <domain>` on the tablet, one at a time.
+   - **`ovl1-shutdown`: 2026-12-23 22:42. The voter works now; the picture memory path does not.** Off after the screen went off, on 27 s
+     later, both `0`, no `off failed`. With the screen on again, `1e810000.iommu` reports read faults (`type=0x5`, `larb=0 port=1`)
+     without a stop, about 100,000 interrupts each second. This agrees with the
+     [MMU bit theory](../research/mt6897-disp-ovl-iommu.md#7-power-and-sleep): the larb bits come up as 1 after a power cycle. The bits
+     themselves are not read yet (`~/buntos-build/k5/power/larb.py`). Log: `ovl1-dmesg.log` there. The other three domains wait.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
