@@ -128,7 +128,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **State:** a likely cause from the source. No log from the tablet yet.
 - **Cause (inference):** the dock keeps its role as USB device over the restart. Linux starts as
   USB device too. Its answer to that, error recovery, should open the CC pins, but on this port
-  it keeps them closed. So the dock sees no detach and keeps its role.
+  it keeps its resistor (Rd) on them. So the dock sees no detach and keeps its role.
 - **Do first:** restart once with the dock in, then
   `sudo sh -c 'cat /sys/kernel/debug/usb/tcpm-*/log' | grep -E 'mismatch|HARD_RESET|TOGGLING'`.
   `Data role mismatch` supports this cause.
