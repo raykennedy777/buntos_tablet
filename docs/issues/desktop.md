@@ -106,11 +106,12 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | First opening after a login (3 runs), finished | 318 ms | 216 ms |
 
 - **No gain:** a longer life of the GTK image cache (`GSK_CACHE_TIMEOUT`).
-- **Ready, not built/tested:** `patches/to-apply/0010` opens the drawer immediately on the first
+- **Now:** `patches/to-apply/0010` opens the drawer immediately on the first
   frame (dropping the 16 ms invisible-frame timer and 140 ms opacity fade) and moves `reset()`
   to idle after `hide()`. For keyboard users, `spotlight/` + `patches/to-apply/0009` wires
   `⌘+Space` to Fuzzel (following Light/Dark theme) while keeping the Dock button on this drawer.
-- **Next:** build/test `0009` and `0010`, and install `spotlight/` when back at the tablet.
+- **Installed on 2026-12-23:** `0009`, `0010` and `spotlight/`. The user: Fuzzel is "very fast". The new
+  drawer was not timed.
 
 ## The first start of Files is slow
 
