@@ -25,9 +25,11 @@
 
 ## Crash when the camera starts during a video
 
-- **State:** cause measured on 2026-12-23. The fix works when its register write is done by hand. The kernel patch itself has not run yet:
-  kernel patch 0284 (`patches/0030-*`). It is in kernel `-6` (2026-12-24), which passed both QEMU package tests and is on the
-  tablet in `~/buntos-build/debs/`, not installed. First seen at 20:37 with kernel `-2`, repeated two times with `-5`.
+- **State:** fixed on 2026-12-24 with kernel `-7` (kernel patch 0284, `patches/0030-*`). `race.sh` without `vote.py`: 24 rounds, no crash, 10 of
+  10 frames each time. One camera start 40 s after the last video also works. First seen on 2026-12-23 at 20:37 with kernel `-2`, repeated
+  two times with `-5`.
+- **The kernel now votes by itself** (`vote.py show` each second): while the camera is on, its vote is there and the gate is open. Without the
+  camera, the firmware closes the gate, as before.
 - **Seen:** the tablet restarts by itself. Kernel panic `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume`
   ← `camsv_start_streaming`, in the process `CameraManager`. At 20:37 that was the face service (root), with Firefox active.
 - **Cause:** when a video starts, the decoder driver lets the coprocessor firmware (VCP) set up its clock scaling. The
@@ -54,10 +56,9 @@
   this clock before it goes on. The changed files compile with `W=1` without a warning.
 - **The text of upstream is not complete:** `source/docs/tb375fc/camera.md`, section 5.3, says that the VCP must run. It helps only
   because a new start of the VCP opens the gate.
-- **Next:** install kernel `-7` (`-6` and 0286, both have 0284), start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
-  the tablet. `race.sh` on a kernel without the patch crashes the tablet.
-- **Workaround until then:** `sudo python3 -I ~/buntos-build/k5/cam/vote.py on` after each start. It is on in the current start of the tablet
-  (2026-12-23 22:02), and gone after a restart.
+- **Open:** a real face unlock while Firefox plays a video. Scripts: `~/buntos-build/k5/cam/` on the tablet. `race.sh` on a kernel without the
+  patch crashes the tablet.
+- **On a kernel before `-6`:** `sudo python3 -I ~/buntos-build/k5/cam/vote.py on` after each start, gone after a restart.
 - **Seen beside it, small:** the decoder often needs 3 s to close after an abrupt end (`command 0xa001: -110`). It was as slow
   before the vote.
 - **Until then:** no face unlock while a video plays. "sudo in Terminal" is off for face recognition since 20:42.

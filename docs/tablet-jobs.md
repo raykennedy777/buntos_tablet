@@ -78,7 +78,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [x] (2026-12-23) Cause measured, and the vote for the camera clock tested by hand: 14 of 14 rounds good.
 - [x] (2026-12-24) Mac: build a kernel with patch 0284: `-6`, then `-7`.
-- [ ] Tablet: install kernel `-7`, then run `race.sh` on it.
+- [x] (2026-12-24) Tablet: install kernel `-7`, then run `race.sh` on it: 24 rounds, no crash.
 
 ---
 
