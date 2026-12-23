@@ -1,7 +1,8 @@
-From a1443455f10d520102b3d58e48dff7420c1323d4 Mon Sep 17 00:00:00 2001
+From 77774bf84b301a9e2a3c1d636543823677ae28ba Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:49:26 +1100
-Subject: [PATCH] kernel: map each picture at its own address in the IOMMUs
+Subject: [PATCH 31/31] kernel: map each picture at its own address in the
+ IOMMUs
 
 After a power cycle of the display domains the right overlay reads through
 the display IOMMU, where nothing was mapped. So the domains had to stay on,
@@ -533,5 +534,5 @@ index 27f574b..d988e78 100644
 +# 0285: after a power cycle the right overlay reads through the IOMMU. The mapping lets the display domains go off, if user space asks for it
 +0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

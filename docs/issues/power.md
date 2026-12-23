@@ -4,7 +4,7 @@
 
 - **State:** open. The baseline is **162 mA** (2026-12-23). **Best test: 112 mA**, with the display domains, the audio processor, unused
   clocks and the radios off (sleep 2 of [step 6](#step-6-the-test-kernel)). The core voltage still stays on, because of `MM_INFRA` and PLLs.
-  Nothing of this is permanent yet. The kernel patch for it (0285) is written and compiled, not run: see [the patch](#kernel-patch-0285).
+  Nothing of this is permanent yet. The kernel patch for it (0285) is in kernel `-6` (2026-12-24), not installed: see [the patch](#kernel-patch-0285).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -272,8 +272,9 @@ commands. The rules below stay the same.
 
 ### Kernel patch 0285
 
-- **State:** written on 2026-12-23, in `patches/to-apply/0002-*`, on top of `0001-*` (0284). It compiles without a warning (`W=1`, four files,
-  not a full kernel). Its list logic passes a test in user space with a simulated IOMMU. **Not run on the tablet.**
+- **State:** written on 2026-12-23, now `patches/0031-*`, on top of 0284. It compiles without a warning (`W=1`, four files).
+  Its list logic passes a test in user space with a simulated IOMMU. In kernel `-6` (2026-12-24): the full build and both QEMU package
+  tests pass. The package and `modules-6/` are on the tablet in `~/buntos-build/`. **Not run on the tablet.**
 - **What it does:** each framebuffer gets a mapping at its own address in the media IOMMUs, and loses it when the buffer is freed. The new
   module `mtk-scanout` keeps the list, because the IOMMU driver loads after the display driver. The IOMMU driver keeps the addresses
   `0xe8000000` to `0xf7ffffff` free.

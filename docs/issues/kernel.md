@@ -26,8 +26,8 @@
 ## Crash when the camera starts during a video
 
 - **State:** cause measured on 2026-12-23. The fix works when its register write is done by hand. The kernel patch itself has not run yet:
-  `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`
-  (kernel patch 0284). It needs a new kernel. First seen at 20:37 with kernel `-2`, repeated two times with `-5`.
+  kernel patch 0284 (`patches/0030-*`). It is in kernel `-6` (2026-12-24), which passed both QEMU package tests and is on the
+  tablet in `~/buntos-build/debs/`, not installed. First seen at 20:37 with kernel `-2`, repeated two times with `-5`.
 - **Seen:** the tablet restarts by itself. Kernel panic `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume`
   ← `camsv_start_streaming`, in the process `CameraManager`. At 20:37 that was the face service (root), with Firefox active.
 - **Cause:** when a video starts, the decoder driver lets the coprocessor firmware (VCP) set up its clock scaling. The
@@ -54,7 +54,7 @@
   this clock before it goes on. The changed files compile with `W=1` without a warning.
 - **The text of upstream is not complete:** `source/docs/tb375fc/camera.md`, section 5.3, says that the VCP must run. It helps only
   because a new start of the VCP opens the gate.
-- **Next:** build a kernel with patch 0284, start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
+- **Next:** install kernel `-6` (with 0284), start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
   the tablet. `race.sh` on a kernel without the patch crashes the tablet.
 - **Workaround until then:** `sudo python3 -I ~/buntos-build/k5/cam/vote.py on` after each start. It is on in the current start of the tablet
   (2026-12-23 22:02), and gone after a restart.

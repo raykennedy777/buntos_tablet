@@ -22,6 +22,7 @@ started since the install.
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=on` since 2026-12-23 (kernel `-2` needs `off`), user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | Faster Wi-Fi reload after a start, from `patches/0012` (2026-12-23): `/usr/lib/systemd/system/buntos-wifi-boot-kick.service` and `/usr/libexec/buntos/wifi-boot-kick`. No package owns them | Copy the two files back from `/var/lib/bunt-wifi-old/`, `systemctl daemon-reload` |
 | `~/buntos-build/camfix` (2026-12-23): source worktree on branch `camera-clock`. `~/buntos-build/k5/cam`: scripts for the camera crash | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/camfix/src`, delete the folders |
+| Package file of kernel `-6` (0284 and 0285) in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-6/` (2026-12-24 00:35). Not installed. Both QEMU package tests passed | Delete the files |
 | Four desktop packages `0.1.0+r1003` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |

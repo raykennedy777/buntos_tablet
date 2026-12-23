@@ -1,7 +1,7 @@
-From 70d8743bc113d343a0f5bed92fed5a5dcdf7b455 Mon Sep 17 00:00:00 2001
+From af242a17ab03927423eeb33967cbd0be2e8f2b31 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:07:51 +1100
-Subject: [PATCH] kernel: vote for the camera clock
+Subject: [PATCH 30/31] kernel: vote for the camera clock
 
 The camera clock has its gate behind the hardware voter, and nobody voted
 for it. The firmware of the video coprocessor closes the gate when a video
@@ -89,5 +89,5 @@ index dd857f7..27f574b 100644
 +# 0284: the VCP firmware closes the camera clock when a video starts. A camera start during a video then stops the kernel (SError)
 +0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 
