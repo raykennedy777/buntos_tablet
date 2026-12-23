@@ -33,14 +33,15 @@ started since the install.
 | Attended Goodix and KeyMint test on 2026-12-23 with random data. Updated the local probe binary in `out/keyring` and its staging copy. Paused and restored `tb375fc-fp`, left `tb375fc-teei` running. No installed file changes | Private mounts gone. Any RPMB writes were not measured and cannot be undone |
 | Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal; since 2026-12-23 also the speed patches 0004 to 0006 | Only the speed patches: `sudo speed/install.sh undo-comp`. All: copy `/var/lib/bunt-comp-patch/stock` over it. Then log out |
 | `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU and GPU clocks for 1.5 s after a key or touch, and while a button or finger is down | Old version: `sudo speed/install.sh undo-boost`. None: `systemctl disable --now input-boost`, delete both files and `/var/lib/input-boost-old` |
-| `~/.config/gtk-4.0/gtk.css` (one line: the app drawer only fades) and `~/.config/systemd/user/files-ready.*` (loads Files once, 8 s after a login), since 2026-12-23 | `speed/install-user.sh undo`, then log out |
+| `~/.config/systemd/user/files-ready.*` (loads Files once, 8 s after a login), since 2026-12-23 | `speed/install-user.sh undo`, then log out |
 | Corrected `gf_tee.ko` in `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-2`: no false wake-up event (2026-12-23 06:57). Active since the restart at 07:32 | Copy `~/buntos-build/fp/gf/gf_tee.ko` over it, restart |
 | Test module `stocksleep`, loaded by hand on 2026-12-23 07:33 with stages up to 3, set to 1 since 07:43 | Restart |
 | Unused clocks switched off with `clkoff` (2026-12-23 08:17): MSDC, SPI 3 to 7, PWM, UART 0 to 2, 4 PLLs | Restart |
 | Test hook `/usr/lib/systemd/system-sleep/radio-off-test` (2026-12-23): does nothing unless `/run/radio-off-test` exists | Delete the file |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
-| `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` does not use it yet: that needs patch 0009 and `/etc/buntos/comp.toml` | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |
+| `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` starts it, see the next row | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |
+| `bunt-comp`, `bunt-shell`, `bunt-settings` with patches 0009 to 0011 and 0017 to 0021, `/etc/buntos/comp.toml`, and the pen in `/usr/lib/udev/rules.d/70-buntos-tb375fc-internal-input.rules` (2026-12-23, `scripts/desktop-install.sh`). `comp.toml` hides later changes of the built-in defaults, so compare it after an update | `sudo scripts/desktop-install.sh undo`, then log out |
 | `~/buntos-build/hands-on`: source worktree on branch `hands-on`, build of the desktop patches | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/hands-on/src`, delete the folder |
 | Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo` | Settings; `/etc/pam.d/sudo` for `sudo` only |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
