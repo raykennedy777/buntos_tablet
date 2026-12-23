@@ -219,17 +219,23 @@ commands. The rules below stay the same.
      - Checked: the clock gates that are open match the clocks that the right half uses. So the closed ones are probably harmless.
      - Checked: Android always lets the display read **through** the IOMMU, and sets the secure register with a firmware call
        (`mtk_drm_crtc.c:7861-7901`). A call for the opposite direction is not known.
-   - **Idea for the fix (not tested):** map the picture memory (CMA, `0xe8000000` to `0xf7ffffff`) in the IOMMU at the same address, read only.
+   - **Fix, tested as a module:** map the picture memory (CMA, `0xe8000000` to `0xf7ffffff`) in the IOMMU at the same address, read only.
      Then the picture is right in both states, translated or not. As a module it needs no new kernel. The final way is the one of
      Android: attach the overlays to the IOMMU ([work list](../research/mt6897-disp-ovl-iommu.md#6-what-is-missing)).
      - Before it: one screen off and on with only `keep_power` 0 and all domains held. Astra: this control is missing.
      - Danger: the video decoder and the camera share this page table, and it has no permission bits. So they can also write there.
-     - Module: `sleep/idmap/`, built for `-5` as `~/buntos-build/modules-5/idmap.ko`, not loaded yet. It takes the range out of the address
+     - Module: `sleep/idmap/`, built for `-5` as `~/buntos-build/modules-5/idmap.ko`. It takes the range out of the address
        allocator, and refuses if a part is in use. `check=1` (default) only looks. `check=0` maps. A restart removes it.
      - **Control, 2026-12-23 23:08:** screen off and on with only `keep_power` 0 and all domains held: 0 faults. So the fault needs the power cycle
        of `ovl1`. `insmod idmap.ko` (look only): 9 address ranges in use, none of them in the picture memory.
-     - Order: `~/buntos-build/k5/power/control.sh`, then `insmod idmap.ko` (look), `insmod idmap.ko check=0`, then `disp.sh ovl1-shutdown`.
-   - Until then, do not release a display domain.
+     - **It works, 2026-12-23 23:09.** With `idmap.ko check=0` loaded, `ovl1` went off for 30 s and on again (voter `79`, `39`, `79`): **0 faults on
+       both IOMMUs**, against about 100,000 interrupts each second without the map. So the right half does go through the IOMMU after a
+       power cycle. The same map must be in place for `ovl0`, `dis1` and `dis0`, not tested yet.
+     - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
+       behind them: the root permission gets lost.
+     - **For a kernel:** map only what the display shows, or attach the overlays as Android does. The map of the whole picture memory lets the
+       video decoder and the camera write there too.
+   - Without the module, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
