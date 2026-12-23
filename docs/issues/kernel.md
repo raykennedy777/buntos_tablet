@@ -82,7 +82,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   - **USB-C dock:** a **4K@60Hz** external monitor worked with no issues on the
     owner's dock (upstream only held 1440p@60Hz on their dock). Remaining
     upstream limits: a dock plugged in before boot needs replugging
-    (`tcpci_mt6375` initial CC/VBUS state), and `mtu3` has a hardware USB
+    ([below](#a-dock-plugged-in-before-the-start-is-not-found)), and `mtu3` has a hardware USB
     endpoint cap (mostly relevant with DisplayLink, not needed with DP Alt Mode).
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
     H.264/HEVC/VP9/AV1, but the installed `mt6897_va.c` exposes only VP9 (tested in
@@ -122,3 +122,17 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Order for zram:** this kernel, then the package `systemd-zram-generator`, then
   `sudo speed/zram-setup.sh install`.
 - **Before the restart:** build the `fingerprint` and `spmlog` modules again for the new kernel.
+
+## A dock plugged in before the start is not found
+
+- **State:** a likely cause from the source. No log from the tablet yet.
+- **Cause (inference):** the dock keeps its role as USB device over the restart. Linux starts as
+  USB device too. Its answer to that, error recovery, should open the CC pins, but on this port
+  it keeps them closed. So the dock sees no detach and keeps its role.
+- **Do first:** restart once with the dock in, then
+  `sudo sh -c 'cat /sys/kernel/debug/usb/tcpm-*/log' | grep -E 'mismatch|HARD_RESET|TOGGLING'`.
+  `Data role mismatch` supports this cause.
+- **Then:** a workaround without a new kernel, and a draft kernel patch that is off by default
+  (`patches/rebased/0004`). Both cut the power of the dock for about a second: with an empty
+  battery the tablet turns off. Both worked in a model only. Steps, risks and the other
+  causes: [research](../research/mt6375-preboot-dock.md).

@@ -1,0 +1,114 @@
+From 297a246e8124f14a91b62aa66c8c1ce81c9947e8 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:04:49 +0000
+Subject: [PATCH] kernel: add a hard reset for a dock that kept the other data
+ role
+
+A dock plugged in before the start is not found until it is replugged. A
+likely cause: over a restart the dock keeps its USB data role, and the error
+recovery of TCPM cannot clear it, as it keeps Rd on the CC pins. Patch 0281
+answers with a PD hard reset instead. It is off by default, since a hard
+reset takes VBUS away for about a second. The patch compiles and works with
+a model of the chip and the dock; no tablet has run it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...artner-that-kept-the-other-data-role.patch | 74 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 76 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
+
+diff --git a/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch b/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
+new file mode 100644
+index 0000000..358a484
+--- /dev/null
++++ b/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
+@@ -0,0 +1,74 @@
++From: buntOS contributors
++Subject: [PATCH] usb: typec: tcpm: add a hard reset for a partner that kept the other data role
++
++A USB-C dock that is there when the tablet starts is not found until the
++plug is pulled, while its power arrives. This is a likely cause, read from
++the code and seen in a test with a model of the chip and the dock.
++
++A dock gives power and asks to be the USB device. It keeps that contract
++over a restart of the tablet, as the pins have Rd the whole time. TCPM
++starts as the USB device too. The first answer of the dock carries the data
++role that TCPM has itself, and TCPM goes to ERROR_RECOVERY. That should
++open the CC pins, but on a port that is not self powered it keeps Rd, so
++that a device without a battery does not turn itself off. The dock sees no
++detach, keeps its role, and the next try ends the same.
++
++A hard reset puts the roles of both ends back. Add it as the answer to the
++mismatch, for a sink that cannot open its pins, and at most as often as
++TCPM sends one elsewhere. Then it does what it did before. A charger or a
++computer keeps the role that TCPM expects and never gets here.
++
++The hard reset takes VBUS away for about a second. With an empty battery
++that turns the tablet off, so this is off by default. To turn it on:
++
++  options tcpm role_mismatch_hard_reset=1
++
++Compiled, and run in User Mode Linux with modelled hardware. Not tested on
++the tablet. For tests, not for upstream.
++---
++--- a/drivers/usb/typec/tcpm/tcpm.c
+++++ b/drivers/usb/typec/tcpm/tcpm.c
++@@ -771,6 +771,27 @@ static const char * const pd_rev[] = {
++ #define tcpm_wait_for_discharge(port) \
++ 	(((port)->auto_vbus_discharge_enabled && !(port)->vbus_vsafe0v) ? PD_T_SAFE_0V : 0)
++ 
+++/*
+++ * ERROR_RECOVERY keeps Rd on the pins of a port that is not self powered. The
+++ * partner sees no detach then, and keeps the data role that did not match. A
+++ * hard reset puts the roles of both ends back, but it takes VBUS away for a
+++ * moment, which turns a device with an empty battery off.
+++ */
+++static bool role_mismatch_hard_reset;
+++module_param(role_mismatch_hard_reset, bool, 0644);
+++MODULE_PARM_DESC(role_mismatch_hard_reset,
+++		 "Answer a data role mismatch with a hard reset where error recovery cannot open the CC pins (default off)");
+++
+++static enum tcpm_state tcpm_role_mismatch_state(struct tcpm_port *port)
+++{
+++	if (role_mismatch_hard_reset && !port->self_powered &&
+++	    port->pwr_role == TYPEC_SINK &&
+++	    port->hard_reset_count < PD_N_HARD_RESET_COUNT)
+++		return HARD_RESET_SEND;
+++
+++	return ERROR_RECOVERY;
+++}
+++
++ static enum tcpm_state tcpm_default_state(struct tcpm_port *port)
++ {
++ 	if (port->port_type == TYPEC_PORT_DRP) {
++@@ -4000,9 +4021,12 @@ static void tcpm_pd_rx_handler(struct kthread_work *work)
++ 		 */
++ 		if (!!(le16_to_cpu(msg->header) & PD_HEADER_DATA_ROLE) ==
++ 		    (port->data_role == TYPEC_HOST) && rx_sop_type == TCPC_TX_SOP) {
++-			tcpm_log(port,
++-				 "Data role mismatch, initiating error recovery");
++-			tcpm_set_state(port, ERROR_RECOVERY, 0);
+++			enum tcpm_state state = tcpm_role_mismatch_state(port);
+++
+++			tcpm_log(port, "Data role mismatch, initiating %s",
+++				 state == HARD_RESET_SEND ? "hard reset" :
+++							    "error recovery");
+++			tcpm_set_state(port, state, 0);
++ 		} else {
++ 			if (le16_to_cpu(msg->header) & PD_HEADER_EXT_HDR)
++ 				tcpm_pd_ext_msg_request(port, msg);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index cbc3f12..d41097c 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -386,3 +386,5 @@
+ 0279-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
+ # 0280: test switch for the display and ADSP power domains, all off by default (sleep power, issue 56)
+ 0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch
++# 0281: a dock kept over a restart holds the other USB data role, and error recovery with Rd on the pins cannot clear it. Off by default
++0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
+-- 
+2.43.0
+
