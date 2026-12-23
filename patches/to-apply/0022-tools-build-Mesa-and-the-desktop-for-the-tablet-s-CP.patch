@@ -1,0 +1,163 @@
+From 5f9aa2b5ef8e9e2856fefafd4aeee61ced6f00f3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 06:23:03 +0000
+Subject: [PATCH] tools: build Mesa and the desktop for the tablet's CPU when
+ BUNTOS_CPU is set
+
+Mesa and the Rust programs are built for plain armv8-a. With
+BUNTOS_CPU=mt6897 they now use the instructions that both core types of the
+MT6897 have: armv9-a without SVE. Atomic operations become single
+instructions instead of calls to helper functions, and the compiler may use
+the dot product and half float instructions. Without BUNTOS_CPU nothing
+changes.
+
+SVE stays off. It has the same width as NEON on these cores, and the Mesa
+build runs programs that it has just built: with plain -march=armv9-a they
+stop with SIGILL on a build machine without SVE, such as a VM on an Apple
+Silicon Mac. -mcpu=cortex-a715 is also out: it allows BF16, which the kernel
+hides on this Cortex-A510.
+
+The flags are in tools/image/cpu-flags.sh. The Mesa package gets +mt6897 in
+its version, so that the two builds can be told apart. cargo-debian.sh now
+passes RUSTFLAGS on to its container.
+
+Checked with cross builds of bunt-comp and Mesa 26.2.4 and with QEMU. Not
+tested on the tablet, and the gain is not measured.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/mesa/build.sh |  8 ++++++--
+ tools/image/cargo-debian.sh      |  2 ++
+ tools/image/cpu-flags.sh         | 32 ++++++++++++++++++++++++++++++++
+ tools/image/stage.sh             |  8 +++++++-
+ 4 files changed, 47 insertions(+), 3 deletions(-)
+ create mode 100755 tools/image/cpu-flags.sh
+
+diff --git a/bsp/lenovo-tb375fc/mesa/build.sh b/bsp/lenovo-tb375fc/mesa/build.sh
+index 1674a42..ab965f3 100755
+--- a/bsp/lenovo-tb375fc/mesa/build.sh
++++ b/bsp/lenovo-tb375fc/mesa/build.sh
+@@ -9,6 +9,8 @@
+ # 사용법: bsp/lenovo-tb375fc/mesa/build.sh   (빌드 VM에서. 처음 약 20분, 디스크 약 5GB)
+ # 출력: ~/buntos-build/tb375fc/mesa-deb/buntos-mesa_<판>_arm64.deb (mkosi.conf의 PackageDirectories)
+ # kernel/tb375fc/build.sh image가 지우는 deb/와 다른 폴더다.
++# BUNTOS_CPU=mt6897 builds for this tablet's CPU (tools/image/cpu-flags.sh) and adds +mt6897 to the package version.
++# Default: any arm64. The new package replaces the old one in the output folder, so copy that first for a comparison.
+ set -euo pipefail
+ 
+ version=26.3.0-rc3
+@@ -17,6 +19,8 @@ package_version=26.3.0~rc3-1
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
++cpu_flags=$("$repo/tools/image/cpu-flags.sh" c)
++package_version+=${BUNTOS_CPU:++$BUNTOS_CPU}
+ build_root=${BUNTOS_BUILD_DIR:-$HOME/buntos-build}/tb375fc
+ work=$build_root/mesa
+ out=$build_root/mesa-deb
+@@ -92,7 +96,7 @@ echo "$sha256  $tarball" | sha256sum -c -
+ 
+ # shellcheck disable=SC2016 # 컨테이너 안의 bash가 펼친다
+ docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
+-	--env VERSION="$version" --env PACKAGE_VERSION="$package_version" \
++	--env VERSION="$version" --env PACKAGE_VERSION="$package_version" --env CPU_FLAGS="$cpu_flags" \
+ 	"$image" bash -euo pipefail -c '
+ rm -rf "mesa-$VERSION" pkg
+ tar --no-same-owner -xf "mesa-$VERSION.tar.xz"
+@@ -100,7 +104,7 @@ cd "mesa-$VERSION"
+ meson setup build --prefix=/opt/mesa --libdir=lib --buildtype=release \
+ 	-Dgallium-drivers=panfrost,llvmpipe -Dvulkan-drivers=panfrost -Dplatforms=wayland -Dglx=disabled \
+ 	-Dgbm=enabled -Degl=enabled -Dgles2=enabled -Dglvnd=enabled -Dllvm=enabled -Dmesa-clc=auto -Dvideo-codecs= \
+-	-Dvalgrind=disabled -Dlibunwind=disabled
++	-Dvalgrind=disabled -Dlibunwind=disabled -Dc_args="$CPU_FLAGS" -Dcpp_args="$CPU_FLAGS"
+ ninja -C build -j"$(nproc)"
+ pkg=/work/pkg
+ meson install -C build --destdir "$pkg" --strip >/dev/null
+diff --git a/tools/image/cargo-debian.sh b/tools/image/cargo-debian.sh
+index 1d7d2a6..bc1fd14 100755
+--- a/tools/image/cargo-debian.sh
++++ b/tools/image/cargo-debian.sh
+@@ -15,6 +15,7 @@
+ # 컨테이너는 docker로 띄우고, 호스트와 같은 아키텍처의 바이너리를 만든다.
+ # 환경 변수: BUNTOS_CARGO_CACHE  컨테이너가 쓰는 캐시(내려받은 apt 꾸러미, cargo 레지스트리, rustup 툴체인).
+ #                                기본 $BUNTOS_BUILD_DIR/cargo-debian (BUNTOS_BUILD_DIR의 기본은 ~/buntos-build)
++#           RUSTFLAGS           passed on to cargo in the container (tools/image/cpu-flags.sh)
+ set -euo pipefail
+ 
+ repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+@@ -60,6 +61,7 @@ run=(docker run --rm --init --user "$(id -u):$(id -g)"
+ 	--volume "$repo:$repo" --volume "$target:$target" --volume "$cache:$cache"
+ 	--workdir "$repo"
+ 	--env HOME=/tmp --env CHANNEL="$channel"
++	${RUSTFLAGS:+--env "RUSTFLAGS=$RUSTFLAGS"}
+ 	--env CARGO_TARGET_DIR="$target" --env CARGO_HOME="$cache/cargo" --env RUSTUP_HOME="$cache/rustup"
+ 	"$image")
+ if [[ ${1:-} == --exec ]]; then
+diff --git a/tools/image/cpu-flags.sh b/tools/image/cpu-flags.sh
+new file mode 100755
+index 0000000..d79aea9
+--- /dev/null
++++ b/tools/image/cpu-flags.sh
+@@ -0,0 +1,32 @@
++#!/bin/bash
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++#
++# Prints the compiler flags for the CPU in BUNTOS_CPU. Without BUNTOS_CPU it prints nothing, and the build stays
++# plain armv8-a as before. Read by bsp/lenovo-tb375fc/mesa/build.sh (C) and tools/image/stage.sh (Rust).
++# Usage: tools/image/cpu-flags.sh c|rust
++#   BUNTOS_CPU=mt6897   4x Cortex-A715 and 4x Cortex-A510: armv9-a without SVE
++#
++# Why not plain -march=armv9-a or -mcpu=cortex-a715:
++# - GCC and Clang then use SVE2. SVE is only 128 bits wide here, the same as NEON, and it needs the kernel's support
++#   (arm64.nosve turns it off). The Mesa build also runs programs that it has just built, and a build machine without
++#   SVE (a VM on an Apple Silicon Mac) then stops with SIGILL. cargo does the same with build scripts.
++# - -mcpu and target-cpu for these cores also turn on BF16, which the kernel hides on this Cortex-A510 (r1p1, erratum
++#   2658417), and MTE, which our command line turns off.
++# Rust gets a list of stable feature names: +v9a is unstable, and rustc has no stable option that only tunes for a CPU.
++set -euo pipefail
++
++cpu=${BUNTOS_CPU:-}
++case $cpu:${1:-} in
++:c | :rust) ;;
++mt6897:c) echo "-march=armv9-a+nosve -mtune=cortex-a715" ;;
++mt6897:rust) echo "-C target-feature=+lse,+rcpc,+dotprod,+fp16,+fhm,+rdm,+crc,+fcma,+jsconv,+frintts,+flagm" ;;
++*:c | *:rust)
++	echo "cpu-flags.sh: unknown BUNTOS_CPU: $cpu (known: mt6897)" >&2
++	exit 1
++	;;
++*)
++	echo "usage: tools/image/cpu-flags.sh c|rust" >&2
++	exit 1
++	;;
++esac
+diff --git a/tools/image/stage.sh b/tools/image/stage.sh
+index 9dc5fdf..a7d02d5 100755
+--- a/tools/image/stage.sh
++++ b/tools/image/stage.sh
+@@ -22,6 +22,7 @@
+ #                          컨테이너에서 잰다(cargo-debian.sh --exec)
+ #   BUNTOS_SHLIBDEPS_EXEC  의존성을 재는 명령 앞에 붙일 것(빈칸으로 나눈다). 주면 위의 판단 대신 쓴다
+ #   BUNTOS_COMMIT          bunt --version이 알릴 커밋(아래)
++#   BUNTOS_CPU             build the Rust programs for this CPU (tools/image/cpu-flags.sh). Default: any arm64
+ #   BUNTOS_CARGO_ABOUT     cargo-about 실행 파일(판은 아래 about_version이어야 한다). 없으면 $BUNTOS_BUILD_DIR/tools에
+ #                          한 번 깐다(cargo install, 몇 분). 외부 크레이트 고지는 이 컴퓨터의 cargo로 뽑는다(CI도)
+ set -euo pipefail
+@@ -43,7 +44,12 @@ commit=${BUNTOS_COMMIT:-}
+ if [[ -z "$commit" ]] && commit=$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null); then
+ 	git -C "$repo" diff --quiet HEAD -- 2>/dev/null || commit+=-dirty
+ fi
+-(cd "$repo" && BUNTOS_COMMIT="${commit:-unknown}" "$cargo" build --release --locked --workspace)
++cpu_flags=$("$repo/tools/image/cpu-flags.sh" rust)
++if [[ -n $cpu_flags ]]; then
++	cpu_flags="${RUSTFLAGS:+$RUSTFLAGS }$cpu_flags"
++fi
++(cd "$repo" && BUNTOS_COMMIT="${commit:-unknown}" env ${cpu_flags:+"RUSTFLAGS=$cpu_flags"} \
++	"$cargo" build --release --locked --workspace)
+ rm -rf "$stage" "$shlibs"
+ mkdir -p "$stage" "$shlibs"
+ 
+-- 
+2.43.0
+

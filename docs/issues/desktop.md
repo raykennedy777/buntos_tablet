@@ -258,9 +258,14 @@ hardware bring-up and sleep are done:
   - Biggest app-open gain is bypassing GTK4/gvfs cold start: `fuzzel`/`walker`
     for launcher, `foot --server` + `footclient` for terminal, a lighter
     file manager (`pcmanfm-qt` / `Thunar` / `yazi`).
-  - Targeted ARMv9 rebuilds of the hot path (kernel, `buntos-mesa`, `bunt-comp`)
-    with `-march=armv9-a -mtune=cortex-a715` + ThinLTO/PGO (avoid A715-only
-    instructions so threads on A510 never hit SIGILL).
+  - Build flags for this CPU (Mesa and the desktop programs): `patches/to-apply/0022`, off by default,
+    not on the tablet. Expect little: an estimated 0 to 3 % of CPU time, not measured.
+    - Do not use plain `-march=armv9-a`: it turns on SVE2, which is no wider than NEON here, and the Mesa
+      build should then stop in the VM on the Mac. `-mcpu=cortex-a715` also allows BF16, which the kernel hides.
+    - The kernel needs no flags: it picks newer instructions at boot.
+    - **Check on the tablet:** `scripts/cpu-features.sh` (no root) must say "every core has it". Copy the old
+      Mesa package first, because the build deletes it. Then `BUNTOS_CPU=mt6897 bsp/lenovo-tb375fc/mesa/build.sh`.
+      Compare frame times and app start, one part at a time, and keep the old build without a clear gain
   - *Mount options:* `speed/btrfs-tune.sh check` shows them, `install` adds `noatime` and
     `compress=zstd:1` with a boot service (BuntOS has no `/etc/fstab`). It is about space
     and flash writes; expect little speed. Ask the user first. `discard=async` is already on.
