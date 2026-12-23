@@ -4,8 +4,8 @@
 
 - **State:** open. The baseline is **162 mA** (2026-12-23). The tablet reaches the stock
   sleep state with the radios off, but still draws about 134 mA, because the display and
-  audio power domains hold the core voltage. **Now:** build the kernel of
-  [step 6](#step-6-the-test-kernel) on the Mac.
+  audio power domains hold the core voltage. **Now:** the tests of
+  [step 6](#step-6-the-test-kernel) on kernel `-5`; sleep 1 of 3 is done.
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -37,7 +37,7 @@
   mux or gate shows, then for "done". BuntOS did not wait for the first part for the
   muxes and for three peripheral gates. `patches/0024-*` (kernel patch 0279)
   adds it. This may be why the voter does not release `univpll`; that is not proven,
-  so 0187 stays. It is in kernel `-5`, which has not run on the tablet yet.
+  so 0187 stays. It is in kernel `-5`, which runs since 2026-12-23.
 - **Next:** the [test plan](#test-plan-for-sleep).
 - **Danger:** a write to a vote slot of another processor restarts the tablet
   after about 30 seconds (upstream, `0xEC4`/`0xECC`/`0xED4`). A failed switch-off
@@ -108,7 +108,7 @@ Each step first sleeps for 1 minute, then for 30 to 60 minutes. Build the module
      | On before the sleep | Blocks | Why it is on |
      |---|---|---|
      | `DIS0`, `DIS1`, `OVL0`, `OVL1`, `MM_INFRA` | VCORE, 26 MHz, PMIC, infra, VRF18 | Patches 0153 and 0188 |
-     | `DP_TX` | the same | On while awake with no display; whether it goes off later in the sleep is not known |
+     | `DP_TX` | the same | On while awake with no display. Goes off by itself in the sleep (2026-12-23, 22:30) |
      | `ADSP_TOP` (audio processor) | VCORE, 26 MHz | From the bootloader. Our device tree does not list the domain; Android switches it off |
      | `EMI0`, `EMI1` (memory) | the same as the display | Normal while the CPUs run |
      | Group 2, bits 1 to 4 | VCORE, 26 MHz | PLLs. Bit 3 is `msdcpll` (tested). Bits 1, 2 and 4 are probably from `univpll`, `mmpll`, `tvdpll` and `imgpll`, which are all on |
@@ -153,8 +153,7 @@ start: polkit did not permit it.
 
 ### Step 6: the test kernel
 
-- **State:** built on 2026-12-23 as `7.2.12-tb375fc-4`, on upstream `aa0831c`. The package is on the tablet in
-  `~/buntos-build/debs/`, not installed. No tablet has run it.
+- **State:** in kernel `7.2.12-tb375fc-5`, which runs since 2026-12-23.
 - **Read the display MMU bits before and after a display domain goes off and on.** They
   probably come up as 1, and nothing clears them. That can give a gray or black half of the
   screen ([research, step 4](../research/mt6897-disp-ovl-iommu.md#step-4-the-same-bits-around-a-power-cycle)).
@@ -189,7 +188,13 @@ the package to the tablet. The user installs it and restarts.
 **Shorter order (2026-12-23), 3 sleeps on kernel `-5`.** From the [plan by Neon](../research/mt6897-deep-sleep-plan.md), which has the
 commands. The rules below stay the same.
 
-1. Sleep 1: no switch. It gives the baseline of `-5` and the first valid `[last]` reading.
+1. Sleep 1: no switch. **Done on 2026-12-23, 22:30:52 to 22:37:45: 413 s, 19 mAh, 165 mA (157 to 174, whole mAh).** The same as the
+   baseline of 162 mA, so kernel `-5` alone changes nothing. One kernel sleep, no wake-up, no refusal. Wi-Fi and the
+   fingerprint reader came back. First valid `[last]` reading (`state-1798025452`), against the reading before the domains go off:
+   - `DP_TX` goes off by itself. It needs no work.
+   - All else stays: the four display domains, `MM_INFRA`, `ADSP_TOP`, PLL bits 1, 3 and 4.
+   - The command queue (`GCE`) still asks for memory (`APSRC`), as Neon said. `MCUPM`, `SSPM`, `DISP0`, `DISP1` and `PERISYS` still ask too.
+   - `0xf90` was 0 in this sleep, because videos had played before. PLL bit 2 was off with it, so bit 2 is probably `mmpll`.
 2. Awake: ADSP off, then the four display domains, one at a time, with the screen off for 20 s each.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
@@ -197,7 +202,8 @@ commands. The rules below stay the same.
 
 - **Kernel `-5` alone will probably not reach the deep state:** Linux still holds `univpll` (0187).
 - **The video firmware also held PLLs:** in the last recorded sleep (`state-1797974543`) `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on
-  2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). A camera start without a video can set it again (not checked).
+  2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). It was 6 again a few
+  seconds after the wake-up of sleep 1, probably from the face unlock on the lock screen. So play a video as the last step before a sleep test.
 - **After these tests, in one kernel:** 0187 out, the firmware set up at the start, and the command queue switched off before `mm-infra`.
 - **Seen beside it:** `vufs_vccq: mode operation not allowed` in each boot (26 to 465 times). `ufs-mediatek.c:1762` asks for a different
   mode of the storage supply, and the kernel refuses it, probably because the device tree does not allow a mode change. So this supply
