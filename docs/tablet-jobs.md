@@ -69,12 +69,13 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ## 4. Desktop speed, T3 Code, and Fuzzel checks (`docs/issues/desktop.md`)
 
-- [ ] **Install & test Fuzzel Spotlight (`spotlight/`):**
+- [x] **Install & test Fuzzel Spotlight (`spotlight/`)** (works, 2026-12-23; not timed):
   - `sudo apt-get -s install fuzzel` → `sudo apt-get install fuzzel`
   - `sudo spotlight/install.sh install`
   - Verify `⌘+Space` toggles Fuzzel (Light and Dark theme switching) while the
     Dock button opens the fast `0010` touch app drawer; time both.
-- [ ] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`):
+- [x] **Run T3 Code + `swiotlb` diagnostics** (Job 8's `t3-diagnose.py`; result and next lead in
+  `docs/issues/desktop.md`; the flag tests are open):
   - A/B test `t3-settings.py` normal vs. `taskset -apc 4-7` on `t3code` +
     `bunt-comp` (tests the A510 little-core trap).
   - Dump `chrome://gpu` in both **T3 Code** and **Helium** (and test Helium
@@ -97,8 +98,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [ ] **Job 1 (`sound.rs`):** Measure `bunt-shell` idle CPU/wake-ups over 30 s
   and confirm volume keys, menu-bar slider, and Bluetooth sink switches update.
-- [ ] **Job 2 (Window snapping):** Test Left/Right/Maximize/Restore on the
-  built-in panel and 4K@60Hz dock monitor.
+- [ ] **Job 2 (Window snapping):** works for the user (2026-12-23). Open: the 4K@60Hz
+  dock monitor. On the Lenovo keyboard cover, ⌘ is the globe key.
 - [ ] **Jobs 3 & 8 (`uclamp` / `scx_lavd` / `zram` / `CONNMARK`):**
   - Confirm Tailscale works with netfilter enabled (no `--netfilter-mode=off`).
   - Test `zram` (`zstd`) under multi-app load; test `uclamp` / `scx_lavd` on

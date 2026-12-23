@@ -110,11 +110,12 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | First opening after a login (3 runs), finished | 318 ms | 216 ms |
 
 - **No gain:** a longer life of the GTK image cache (`GSK_CACHE_TIMEOUT`).
-- **Ready, not built/tested:** `patches/to-apply/0010` opens the drawer immediately on the first
+- **Now:** `patches/to-apply/0010` opens the drawer immediately on the first
   frame (dropping the 16 ms invisible-frame timer and 140 ms opacity fade) and moves `reset()`
   to idle after `hide()`. For keyboard users, `spotlight/` + `patches/to-apply/0009` wires
   `⌘+Space` to Fuzzel (following Light/Dark theme) while keeping the Dock button on this drawer.
-- **Next:** build/test `0009` and `0010`, and install `spotlight/` when back at the tablet.
+- **Installed on 2026-12-23:** `0009`, `0010` and `spotlight/`. The user: Fuzzel is "very fast". The new
+  drawer was not timed.
 
 ## The first start of Files is slow
 
@@ -203,7 +204,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## No keys to put windows side by side
 
-- **State:** `patches/to-apply/0019`, installed on 2026-12-23. Not checked by hand yet.
+- **State:** `patches/to-apply/0019`, installed on 2026-12-23. Works for the user on the built-in screen. On the
+  Lenovo keyboard cover, ⌘ is the globe key.
 - **Keys:** `⌃⌘←` and `⌃⌘→` put the window on the left or right half, the same key again puts
   it back. `⌃⌘↑` maximizes it or puts it back. All three are listed in System Settings and can be changed.
   `Ctrl+Alt+arrow` was not used, because apps use it.
@@ -211,10 +213,45 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   its side and overlaps. Fixed-size and full screen windows ignore the keys.
 - **Tested:** the real compositor in a virtual machine at 1280×800, at 2944×1840 with scale 2.25, and with
   a second screen.
-- **Check on the tablet:** the keys on the keyboard cover, with a GTK 4 app, Helium and T3 Code; the 4K dock
-  monitor, then unplug it; drag a half window away by touch; open the on-screen keyboard over one.
+- **Still to check:** the 4K dock monitor, then unplug it; drag a half window away by touch; open the on-screen keyboard over one.
+
+## Apps scroll at half the frame rate on a full desktop
+
+- **State:** cause found, `patches/to-apply/0024` fixes it on console 3. Built, not installed. The build is
+  `~/buntos-build/hands-on/cost/fence/bunt-comp` on the tablet.
+- **Cause:** smithay makes a GPU fence for each texture that it draws and waits for the fence before. The kernel gets
+  the work in small pieces, so each window, bar and shadow costs CPU time. In the scroll on the desktop of the user
+  39% of the CPU time of `bunt-comp` was in `update_read`, and 19% in the blur.
+- **Fix:** no fences while there is only one EGL context. Its commands run in order. All 373 tests of the compositor pass.
+- **Measured** on 2026-12-23, T3 Code settings page, window 1100×684 at 2.25 (`speed/measure/t3-compare.sh`):
+
+  | Desktop | Without 0024 | With 0024 |
+  |---|---|---|
+  | Console 3, shell and 3 windows (4 and 5 runs) | 53–90 frames/s, 3.5–5.3 ms each | 111–116 frames/s, 1.7–2.0 ms each |
+  | The same, blur off (1 run each) | 71 frames/s, 4.5 ms | 111 frames/s, 2.0 ms |
+  | Console 3, empty (1 run each) | 108 frames/s, 2.0 ms | 112 frames/s, 1.6 ms |
+  | Desktop of the user, Helium and T3 Code open | 57–61 frames/s, 5.4 ms | not measured |
+
+  "ms" is the CPU time of `bunt-comp` per frame. A cycle at 120 Hz has 8.3 ms.
+- **Not the cause:** the build of 2026-12-23 and the update of T3 Code (before 104–105, after 108 on the empty desktop).
+- **Traps:** the first T3 Code with a new profile draws no frames, so the script throws the first run away. A `sudo` in
+  a script hung once after its command ended. `kill -9` ends it.
+- **Next:** ask the user to install it (log out and in). Then measure the scroll on their desktop, and look at the blur
+  there.
 
 ## Next speed leads (not yet tested)
+
+Measured on 2026-12-23 with `t3-diagnose.py` (remote branch), new desktop build, T3 Code 6656, Chrome 152,
+the user's desktop. It clicks without `input-boost`:
+
+- **Big cores only (`taskset` 4-7) gives nothing:** settings page 320 and 320 ms, scroll 61 and 60 frames per
+  second. So the small cores are not the cause.
+- **Chromium draws with the GPU:** `gpu_compositing` and `rasterization` are enabled. It lists no hardware decoders.
+- **Overlays:** none of the three `ovl` devices has an IOMMU. `swiotlb` was full 126 times in 10 hours, and 0 times
+  in this test.
+- **More windows on the desktop halve the frame rate.** See [above](#apps-scroll-at-half-the-frame-rate-on-a-full-desktop).
+- **Not the GPU clock or load:** in the scroll T3 Code uses 34% and the compositor about 12% of the GPU at 800 MHz.
+  `gpu-users.py` shows the compositor as `fcitx5`, probably because that inherits its open device.
 
 Notes from 2026-12-23 on where the largest remaining speed gains sit once
 hardware bring-up and sleep are done:
