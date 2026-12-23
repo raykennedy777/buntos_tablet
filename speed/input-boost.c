@@ -23,6 +23,10 @@
  * While a mouse button or a finger on the screen stays down, the first CPU value
  * stays too, for at most HELD_MAX: a window resize is work for the whole drag.
  *
+ * Power-saver mode (buntos-power-profile) lowers scaling_max_freq, and so does the
+ * kernel when the chip is hot. A CPU value never goes above that limit, and while any
+ * policy has one there is no GPU boost.
+ *
  * Usage: input-boost [-t hold_ms] [-g devfreq_dir=MHz] policy=kHz[,kHz]...
  */
 #define _GNU_SOURCE
@@ -44,33 +48,59 @@
 
 #define MAX_POLICY 8
 #define HELD_MAX 15000	/* ms */
+#ifndef CPUFREQ		/* speed/test/input-boost-test.sh sets its own */
+#define CPUFREQ "/sys/devices/system/cpu/cpufreq"
+#define INPUT_DIR "/dev/input"
+#endif
 #define BITS(n) (((n) + 8 * sizeof(long)) / (8 * sizeof(long)))
 #define TEST(a, b) (((a)[(b) / (8 * sizeof(long))] >> ((b) % (8 * sizeof(long)))) & 1)
 
 enum { TAG_TIMER = -1, TAG_INOTIFY = -2, TAG_SIGNAL = -3 };
 
-static struct { int fd; char level[3][16]; } pol[MAX_POLICY];
+static struct { int fd, max_fd; long hw_max, level[3]; } pol[MAX_POLICY];
 static int npol, boosted, ep, held, extend;
 static struct { int fd; long low, high; } gpu = { .fd = -1 };
 
-static long gpu_min(void)
+static long get(int fd)
 {
 	char b[24] = "";
 
-	return pread(gpu.fd, b, sizeof(b) - 1, 0) > 0 ? atol(b) : -1;
+	return pread(fd, b, sizeof(b) - 1, 0) > 0 ? atol(b) : -1;
+}
+
+static int put(int fd, long value)
+{
+	char b[24];
+
+	return pwrite(fd, b, snprintf(b, sizeof(b), "%ld", value), 0);
+}
+
+/* The clock limit of a policy now. Without an answer, assume that there is none */
+static long limit(int i)
+{
+	long max = get(pol[i].max_fd);
+
+	return max > 0 && max < pol[i].hw_max ? max : pol[i].hw_max;
+}
+
+static int capped(void)
+{
+	for (int i = 0; i < npol; i++)
+		if (limit(i) < pol[i].hw_max)
+			return 1;
+	return 0;
 }
 
 static void set_gpu(int up)
 {
 	long now, want = up ? gpu.high : gpu.low;
-	char b[24];
 
-	if (gpu.fd < 0)
+	if (gpu.fd < 0 || (up && capped()))
 		return;
-	now = gpu_min();
+	now = get(gpu.fd);
 	if (up ? now >= want : now != gpu.high)
 		return;
-	if (pwrite(gpu.fd, b, snprintf(b, sizeof(b), "%ld", want), 0) < 0)
+	if (put(gpu.fd, want) < 0)
 		perror("min_freq");
 }
 
@@ -79,8 +109,9 @@ static void set_level(int level)
 	if (boosted == level)
 		return;
 	for (int i = 0; i < npol; i++) {
-		const char *v = pol[i].level[level];
-		if (pwrite(pol[i].fd, v, strlen(v), 0) < 0)
+		long v = pol[i].level[level], max = limit(i);
+
+		if (put(pol[i].fd, v < max ? v : max) < 0)
 			perror("scaling_min_freq");
 	}
 	set_gpu(level == 2);
@@ -126,6 +157,41 @@ static int open_gpu(char *arg)
 	return gpu.fd < 0 || gpu.low <= 0 || gpu.high <= gpu.low ? -1 : 0;
 }
 
+static int open_attr(int policy, const char *name, int flags)
+{
+	char path[160];
+	int fd;
+
+	snprintf(path, sizeof(path), CPUFREQ "/policy%d/%s", policy, name);
+	fd = open(path, flags | O_CLOEXEC);
+	if (fd < 0)
+		perror(path);
+	return fd;
+}
+
+/* 0, or the exit status */
+static int open_policy(const char *arg)
+{
+	int policy, khz, open_khz, got = sscanf(arg, "%d=%d,%d", &policy, &khz, &open_khz);
+	int min_fd, hw_fd;
+
+	if (got < 2)
+		return 2;
+	min_fd = open_attr(policy, "cpuinfo_min_freq", O_RDONLY);
+	hw_fd = open_attr(policy, "cpuinfo_max_freq", O_RDONLY);
+	pol[npol].max_fd = open_attr(policy, "scaling_max_freq", O_RDONLY);
+	pol[npol].fd = open_attr(policy, "scaling_min_freq", O_WRONLY);
+	if (min_fd < 0 || hw_fd < 0 || pol[npol].max_fd < 0 || pol[npol].fd < 0)
+		return 1;
+	pol[npol].hw_max = get(hw_fd);
+	pol[npol].level[0] = get(min_fd);
+	pol[npol].level[1] = khz;
+	pol[npol].level[2] = got > 2 ? open_khz : khz;
+	close(min_fd);
+	close(hw_fd);
+	return pol[npol].level[0] <= 0 || pol[npol].hw_max <= 0;
+}
+
 static void watch(int fd, int tag)
 {
 	struct epoll_event e = { .events = EPOLLIN, .data.fd = tag };
@@ -137,12 +203,12 @@ static void watch(int fd, int tag)
 static void add_device(const char *name)
 {
 	unsigned long ev[BITS(EV_MAX)] = { 0 }, mask[BITS(KEY_MAX)];
-	char path[280];
+	char path[320];
 	int fd;
 
 	if (strncmp(name, "event", 5))
 		return;
-	snprintf(path, sizeof(path), "/dev/input/%s", name);
+	snprintf(path, sizeof(path), INPUT_DIR "/%s", name);
 	fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return;
@@ -182,31 +248,10 @@ int main(int argc, char **argv)
 		}
 	}
 	for (; optind < argc && npol < MAX_POLICY; optind++, npol++) {
-		int policy, khz, open_khz, got;
-		char path[96];
-		ssize_t n;
+		int err = open_policy(argv[optind]);
 
-		got = sscanf(argv[optind], "%d=%d,%d", &policy, &khz, &open_khz);
-		if (got < 2)
-			return 2;
-		snprintf(path, sizeof(path),
-			 "/sys/devices/system/cpu/cpufreq/policy%d/cpuinfo_min_freq", policy);
-		pol[npol].fd = open(path, O_RDONLY | O_CLOEXEC);
-		n = pol[npol].fd < 0 ? -1 : read(pol[npol].fd, pol[npol].level[0], 15);
-		if (n <= 0) {
-			perror(path);
-			return 1;
-		}
-		close(pol[npol].fd);
-		snprintf(path, sizeof(path),
-			 "/sys/devices/system/cpu/cpufreq/policy%d/scaling_min_freq", policy);
-		pol[npol].fd = open(path, O_WRONLY | O_CLOEXEC);
-		if (pol[npol].fd < 0) {
-			perror(path);
-			return 1;
-		}
-		snprintf(pol[npol].level[1], sizeof(pol[npol].level[1]), "%d", khz);
-		snprintf(pol[npol].level[2], sizeof(pol[npol].level[2]), "%d", got > 2 ? open_khz : khz);
+		if (err)
+			return err;
 	}
 	if (!npol)
 		return 2;
@@ -224,12 +269,12 @@ int main(int argc, char **argv)
 	if (ep < 0 || timer < 0 || ino < 0 || sig < 0)
 		return 1;
 	/* A new node gets its permissions a moment after it appears */
-	inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB);
+	inotify_add_watch(ino, INPUT_DIR, IN_CREATE | IN_ATTRIB);
 	watch(timer, TAG_TIMER);
 	watch(ino, TAG_INOTIFY);
 	watch(sig, TAG_SIGNAL);
 
-	dir = opendir("/dev/input");
+	dir = opendir(INPUT_DIR);
 	while (dir && (d = readdir(dir)))
 		add_device(d->d_name);
 	if (dir)

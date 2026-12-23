@@ -173,6 +173,15 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Tried:** an app that already runs opens a window in about 200 ms. Files ends
   itself after less than 40 seconds idle, so nothing was installed for this.
 - **Not measured:** the first start of other apps than Files after a restart of the tablet.
+- **Changed, not installed:** `input-boost` now reads `scaling_max_freq` before a boost. A
+  CPU value never goes above it. While any core group is limited, there is no GPU boost.
+  That is so in power-saver mode, and also when the kernel limits the clock because of heat.
+  `speed/test/input-boost-test.sh` tests it with fake files.
+  - The old version caused no write errors in power-saver mode: kernel 7.2 accepts a minimum
+    above the maximum and lowers it itself. The gain is the GPU, which stayed at 800 MHz.
+  - **Tablet check:** in balanced mode, `scaling_max_freq` must equal `cpuinfo_max_freq` for
+    policy 0, 4 and 7. If not, the GPU boost is off without a message. Then compare the GPU
+    `min_freq` after a key in balanced and in power-saver mode.
 - **Next:** ask the user.
 
 ## Next speed leads (not yet tested)
