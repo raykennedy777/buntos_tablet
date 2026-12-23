@@ -67,6 +67,13 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 ---
 
+## 3b. Camera crash (`docs/issues/kernel.md`, "Crash when the camera starts during a video")
+
+- [x] (2026-12-23) Cause measured, and the vote for the camera clock tested by hand: 14 of 14 rounds good.
+- [ ] Mac: apply `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`, build kernel `-6`. Then run `race.sh` on it.
+
+---
+
 ## 4. Desktop speed, T3 Code, and Fuzzel checks (`docs/issues/desktop.md`)
 
 - [x] **Install & test Fuzzel Spotlight (`spotlight/`)** (works, 2026-12-23; not timed):

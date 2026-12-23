@@ -25,7 +25,8 @@
 
 ## Crash when the camera starts during a video
 
-- **State:** cause measured on 2026-12-23, fix written, not tested: `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`
+- **State:** cause measured on 2026-12-23. The fix works when its register write is done by hand. The kernel patch itself has not run yet:
+  `patches/to-apply/0001-kernel-vote-for-the-camera-clock.patch`
   (kernel patch 0284). It needs a new kernel. First seen at 20:37 with kernel `-2`, repeated two times with `-5`.
 - **Seen:** the tablet restarts by itself. Kernel panic `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume`
   ← `camsv_start_streaming`, in the process `CameraManager`. At 20:37 that was the face service (root), with Firefox active.
@@ -47,14 +48,18 @@
   | Video ends, pause of 0 to 6 s, camera: 12 rounds | No crash |
   | Camera and video start together | Crash in the first round |
   | The same, VCP held on, no video before in that boot | Crash in the first round |
+  | **Camera during a video, with our vote (`vote.py on`): 14 rounds, camera 0.4 s before to 1.8 s after the video** | **No crash, 10 of 10 frames each time, the gate stays open** |
 
 - **Fix:** the clock gets its gate and its vote, as the video encoder clock has. The power domain of the camera already asks for
   this clock before it goes on. The changed files compile with `W=1` without a warning.
 - **The text of upstream is not complete:** `source/docs/tb375fc/camera.md`, section 5.3, says that the VCP must run. It helps only
   because a new start of the VCP opens the gate.
-- **Next:** hold the vote by hand (`vote.py on`, root, writes one register; user's yes), start a video and see if the gate stays
-  open. If yes, run `race.sh`. Then build the kernel. Scripts: `~/buntos-build/k5/cam/` on the tablet. `race.sh` without the vote
-  crashes the tablet.
+- **Next:** build a kernel with patch 0284, start it, and run `race.sh` there **without** `vote.py`. Scripts: `~/buntos-build/k5/cam/` on
+  the tablet. `race.sh` on a kernel without the patch crashes the tablet.
+- **Workaround until then:** `sudo python3 -I ~/buntos-build/k5/cam/vote.py on` after each start. It is on in the current start of the tablet
+  (2026-12-23 22:02), and gone after a restart.
+- **Seen beside it, small:** the decoder often needs 3 s to close after an abrupt end (`command 0xa001: -110`). It was as slow
+  before the vote.
 - **Until then:** no face unlock while a video plays. "sudo in Terminal" is off for face recognition since 20:42.
 
 ## Kernels 3 and 4 load no modules: do not install them
