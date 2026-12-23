@@ -55,9 +55,11 @@ Stop and restart at the first `off failed` in `dmesg`.
   `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`.
 - [x] (2026-12-23) **Step 6.4:** Test the same display domains across a real sleep.
 - [ ] **Step 6.5:** Test `mm-infra` last, only across sleep.
-- [ ] **Patch 0285:** built into kernels `-6` and `-7`. Install `-7`, then the test order in `docs/issues/power.md`, "Kernel patch 0285".
-- [ ] **Sleep that resets the tablet:** kernel `-7` (with 0286) and the desktop packages `r1007` (with the new `bunt-comp`) are built and in
-  `~/buntos-build/debs/` (2026-12-24), not installed. Tablet: test the hook and the new `bunt-comp`, in the order of `docs/issues/power.md`. Only then `scripts/display-power/`.
+- [ ] **Patch 0285:** runs in kernel `-7` (2026-12-24). Screen off and on good, 0 faults. Open: the dock's monitor, and sound and video with a dark screen.
+- [x] (2026-12-24) **Sleep that resets the tablet:** fixed with `bunt-comp` of `r1007` in kernel `-7`. Sleeps of 77 s and 990 s with the screen on at the
+  start. 120 mA, was 162 to 165 mA.
+- [ ] Install `release-power` and its boot service from `scripts/display-power/` (ask the user). The sleep hook is installed.
+- [ ] Prove kernel patch 0286 by itself (`docs/issues/power.md`).
 - [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`
   stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
 - [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter

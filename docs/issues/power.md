@@ -282,7 +282,10 @@ commands. The rules below stay the same.
         in `-6`. Both QEMU package tests pass, but QEMU has no display domains, so the patch itself has not run yet.
      3. `scripts/display-power/sleep-hook`: the same guard for `-5` and `-6`. Waits up to 3 s for the domains, or else holds them on for this sleep.
         Tested on a simulated `/sys`. A touch between the hook and the sleep can still turn the screen on, so 0286 is the better guard.
-   - **Next:** a long sleep, then the boot service of `scripts/display-power/`. Test 0286 later, with the hook deleted and the domains released in a sleep
+   - **Long sleep, 2026-12-24 at 07:42:** 990 s, 33 mAh, **120 mA** (about 5 mA uncertain), radios on, no `stocksleep`, no wake-up between, 0 faults, both
+     halves good. Compare: 162 to 165 mA for a normal sleep, 112 mA in sleep 2 (radios off, `stocksleep` stage 3, PLLs of the video firmware off). So this is
+     the value for daily use. Still open in the sleep: `MM_INFRA`, `AUDIO`, the PLL bits and the peripherals.
+   - **Next:** sound and video with a dark screen, then the boot service of `scripts/display-power/`. Test 0286 later, with the hook deleted and the domains released in a sleep
      that `bunt-comp` does not start.
    - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
      off, stage 3: 134 mA (563 s, about 6 mA uncertain). So the radios cost little or nothing there. Not measured with the display domains off.
