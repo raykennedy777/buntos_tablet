@@ -203,8 +203,11 @@ commands. The rules below stay the same.
    - **`ovl1-shutdown`: 2026-12-23 22:42. The voter works now; the picture memory path does not.** Off after the screen went off, on 27 s
      later, both `0`, no `off failed`. With the screen on again, `1e810000.iommu` reports read faults (`type=0x5`, `larb=0 port=1`)
      without a stop, about 100,000 interrupts each second. This agrees with the
-     [MMU bit theory](../research/mt6897-disp-ovl-iommu.md#7-power-and-sleep): the larb bits come up as 1 after a power cycle. The bits
-     themselves are not read yet (`~/buntos-build/k5/power/larb.py`). Log: `ovl1-dmesg.log` there. The other three domains wait.
+     [MMU bit theory](../research/mt6897-disp-ovl-iommu.md#7-power-and-sleep): the larb bits come up as 1 after a power cycle. The right
+     half of the screen is lost (seen by the user). Log: `~/buntos-build/k5/power/ovl1-dmesg.log`. The other three domains wait.
+   - **The bits, read at 22:44: the theory is right.** Left half (`1440c`, `1440d`, not switched): all 8 ports 0. Right half (`1460c`, `1460d`,
+     switched off and on): all 1. Clearing only the two ports that the research lists (`1460c384`, `1460d380`) is not sufficient: the
+     faults go on. So more ports are in use, and a fix must clear all 8 ports of both larbs. Not tested yet (`larb.py fixall`).
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
