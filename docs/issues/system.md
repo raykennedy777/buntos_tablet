@@ -33,3 +33,10 @@
 - **Probable cause, not proven:** `sudo` missed the signal of the ended child. The face module (`pam_buntos_face.so`) starts four threads inside
   `sudo`, and a plain `sudo` has none.
 - **Way out:** end the process from another `sudo`. If it comes back, take the face line out of `/etc/pam.d/sudo` (ask the user).
+
+## `sudo` says "no new privileges" after an update of T3 Code
+
+- **Seen:** 2026-12-24 at 08:03, in all commands of an agent. T3 Code updated itself and started again. The new app has the flag `NoNewPrivs`, and each
+  command inherits it. A restart from inside T3 Code (08:05) keeps the flag.
+- **Check:** `grep NoNewPrivs /proc/self/status` shows 1.
+- **Way out:** quit T3 Code fully (`pgrep -x t3code` shows nothing), then start it from the dock. The desktop itself does not have the flag. Not checked yet.

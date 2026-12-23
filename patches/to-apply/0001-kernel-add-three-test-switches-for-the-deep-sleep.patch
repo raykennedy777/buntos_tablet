@@ -1,0 +1,497 @@
+From 13646dff2c06fe10684e600e940ff89ba257e8d3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:08:18 +1100
+Subject: [PATCH] kernel: add three test switches for the deep sleep
+
+The power controller of the TB375FC never turns its 26 MHz clock and the
+core voltage off in a system sleep. Add a switch for three of the blockers:
+univpll (0287), the votes of the video firmware (0288) and the memory
+request of the command queue (0289). Without a switch nothing changes.
+Compiled only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...mt6897-add-a-test-switch-for-univpll.patch | 204 ++++++++++++++++++
+ ...t-up-the-clock-scaling-at-each-start.patch |  98 +++++++++
+ ...uest-of-the-command-queue-in-a-sleep.patch | 137 ++++++++++++
+ kernel/tb375fc/patches/series                 |   6 +
+ 4 files changed, 445 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
+ create mode 100644 kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
+ create mode 100644 kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
+
+diff --git a/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch b/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
+new file mode 100644
+index 0000000..769b62f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
+@@ -0,0 +1,204 @@
++From: buntOS contributors
++Subject: [PATCH] clk: mediatek: mt6897: add a test switch for univpll
++
++0187 keeps univpll on, because the hardware voter did not finish when it
++went off in a system sleep, and did not take a new vote on resume. With the
++PLL on, the power controller never turns its 26 MHz clock and the core
++voltage off.
++
++Since then, 0279 waits for each vote to show before it trusts the done bit.
++Votes that counted as done too early may have been the reason. That is not
++proven. So keep the PLL on as before, but let a test release it:
++
++  /sys/module/clk_mt6897_apmixedsys/parameters/keep_univpll
++
++With 0 it goes off with its last user, which happens only in a system sleep.
++When the voter does not finish, print its registers.
++
++Compiled only. For tests, not for upstream.
++---
++--- a/drivers/clk/mediatek/clk-mt6897-apmixedsys.c
+++++ b/drivers/clk/mediatek/clk-mt6897-apmixedsys.c
++@@ -8,7 +8,11 @@
++ #include <dt-bindings/clock/mediatek,mt6897-clock.h>
++ 
++ #include <linux/clk.h>
+++#include <linux/clk-provider.h>
+++#include <linux/kstrtox.h>
++ #include <linux/module.h>
+++#include <linux/moduleparam.h>
+++#include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/of_address.h>
++ #include <linux/of_device.h>
++@@ -120,11 +124,8 @@
++ static const struct mtk_pll_data apmixed_plls[] = {
++ 	PLL_HWV(CLK_APMIXED_MAINPLL, "mainpll", MAINPLL_CON0, PLL_AO,
++ 		MAINPLL_CON1, 24, MAINPLL_CON1, 0, 22, 0),
++-	/*
++-	 * Voted off, the voter neither finishes nor takes a new vote, and I2C,
++-	 * USB and the backlight PWM never get their clocks back after a sleep.
++-	 */
++-	PLL_HWV(CLK_APMIXED_UNIVPLL, "univpll", UNIVPLL_CON0, PLL_AO,
+++	/* The driver keeps this one on, see keep_univpll */
+++	PLL_HWV(CLK_APMIXED_UNIVPLL, "univpll", UNIVPLL_CON0, 0,
++ 		UNIVPLL_CON1, 24, UNIVPLL_CON1, 0, 22, 1),
++ 	PLL(CLK_APMIXED_MSDCPLL, "msdcpll", MSDCPLL_CON0, MSDCPLL_CON3, 0, 0,
++ 	    MSDCPLL_CON1, 24, 0, 0, 0,
++@@ -152,6 +153,74 @@
++ 		IMGPLL_CON1, 24, IMGPLL_CON1, 0, 22, 4),
++ };
++ 
+++/*
+++ * Voted off, the voter neither finished nor took a new vote, and I2C, USB and
+++ * the backlight PWM never got their clocks back after a sleep. That was before
+++ * the driver waited for each vote to show. Test aid: 0 lets univpll go off with
+++ * its last user, 1 keeps it on again.
+++ */
+++static DEFINE_MUTEX(univpll_lock);
+++static struct clk *univpll;
+++static bool keep_univpll = true;
+++
+++static int keep_univpll_set(const char *val, const struct kernel_param *kp)
+++{
+++	bool keep;
+++	int ret;
+++
+++	ret = kstrtobool(val, &keep);
+++	if (ret)
+++		return ret;
+++
+++	mutex_lock(&univpll_lock);
+++	if (univpll && keep && !keep_univpll)
+++		ret = clk_prepare_enable(univpll);
+++	else if (univpll && !keep && keep_univpll)
+++		clk_disable_unprepare(univpll);
+++	if (!ret)
+++		keep_univpll = keep;
+++	mutex_unlock(&univpll_lock);
+++
+++	return ret;
+++}
+++
+++static const struct kernel_param_ops keep_univpll_ops = {
+++	.set = keep_univpll_set,
+++	.get = param_get_bool,
+++};
+++module_param_cb(keep_univpll, &keep_univpll_ops, &keep_univpll, 0644);
+++MODULE_PARM_DESC(keep_univpll, "Keep univpll on without a user (default: on)");
+++
+++static int clk_mt6897_univpll_hold(struct clk_hw *hw)
+++{
+++	struct clk *clk = clk_hw_get_clk(hw, "keep");
+++	int ret = 0;
+++
+++	if (IS_ERR(clk))
+++		return PTR_ERR(clk);
+++
+++	mutex_lock(&univpll_lock);
+++	if (keep_univpll)
+++		ret = clk_prepare_enable(clk);
+++	if (!ret)
+++		univpll = clk;
+++	mutex_unlock(&univpll_lock);
+++	if (ret)
+++		clk_put(clk);
+++
+++	return ret;
+++}
+++
+++static void clk_mt6897_univpll_release(void)
+++{
+++	mutex_lock(&univpll_lock);
+++	if (keep_univpll)
+++		clk_disable_unprepare(univpll);
+++	clk_put(univpll);
+++	univpll = NULL;
+++	mutex_unlock(&univpll_lock);
+++}
+++
++ static int clk_mt6897_apmixed_probe(struct platform_device *pdev)
++ {
++ 	struct device_node *node = pdev->dev.of_node;
++@@ -167,14 +236,21 @@
++ 	if (r)
++ 		goto free_apmixed_data;
++ 
++-	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+++	/* Before anybody can get a clock under it, and give it back */
+++	r = clk_mt6897_univpll_hold(clk_data->hws[CLK_APMIXED_UNIVPLL]);
++ 	if (r)
++ 		goto unregister_plls;
++ 
+++	r = of_clk_add_hw_provider(node, of_clk_hw_onecell_get, clk_data);
+++	if (r)
+++		goto release_univpll;
+++
++ 	platform_set_drvdata(pdev, clk_data);
++ 
++ 	return 0;
++ 
+++release_univpll:
+++	clk_mt6897_univpll_release();
++ unregister_plls:
++ 	mtk_clk_unregister_plls(apmixed_plls, ARRAY_SIZE(apmixed_plls), clk_data);
++ free_apmixed_data:
++@@ -188,6 +264,7 @@
++ 	struct device_node *node = pdev->dev.of_node;
++ 
++ 	of_clk_del_provider(node);
+++	clk_mt6897_univpll_release();
++ 	mtk_clk_unregister_plls(apmixed_plls, ARRAY_SIZE(apmixed_plls), clk_data);
++ 	mtk_free_clk_data(clk_data);
++ }
++--- a/drivers/clk/mediatek/clk-pll.c
+++++ b/drivers/clk/mediatek/clk-pll.c
++@@ -361,6 +361,21 @@
++ 	return (done & mask) && !(pending & mask);
++ }
++ 
+++static void mtk_pll_hwv_report(struct mtk_clk_pll *pll, const char *what, int err)
+++{
+++	const struct mtk_pll_data *data = pll->data;
+++	u32 set, clr, done, set_sta, clr_sta;
+++
+++	regmap_read(pll->regmap_hwv, data->hwv_set_ofs, &set);
+++	regmap_read(pll->regmap_hwv, data->hwv_clr_ofs, &clr);
+++	regmap_read(pll->regmap_hwv, data->hwv_done_ofs, &done);
+++	regmap_read(pll->regmap_hwv, data->hwv_set_sta_ofs, &set_sta);
+++	regmap_read(pll->regmap_hwv, data->hwv_clr_sta_ofs, &clr_sta);
+++	pr_warn("%s: hardware voter did not %s the PLL: %d, bit %u, set %08x clr %08x done %08x set_sta %08x clr_sta %08x con0 %08x\n",
+++		clk_hw_get_name(&pll->hw), what, err, data->hwv_shift, set, clr, done,
+++		set_sta, clr_sta, readl(pll->en_addr));
+++}
+++
++ static int mtk_pll_hwv_prepare(struct clk_hw *hw)
++ {
++ 	struct mtk_clk_pll *pll = to_mtk_clk_pll(hw);
++@@ -368,11 +383,13 @@
++ 	int ret;
++ 
++ 	ret = mtk_pll_hwv_vote(pll, true);
+++	if (!ret)
+++		ret = read_poll_timeout(mtk_pll_hwv_is_on, on, on, 1,
+++					MTK_WAIT_HWV_PLL_DONE_US, false, pll);
++ 	if (ret)
++-		return ret;
+++		mtk_pll_hwv_report(pll, "turn on", ret);
++ 
++-	return read_poll_timeout(mtk_pll_hwv_is_on, on, on, 1,
++-				 MTK_WAIT_HWV_PLL_DONE_US, false, pll);
+++	return ret;
++ }
++ 
++ static void mtk_pll_hwv_unprepare(struct clk_hw *hw)
++@@ -389,8 +406,7 @@
++ 					MTK_WAIT_HWV_PLL_DONE_US, false, pll);
++ 	}
++ 	if (ret)
++-		pr_warn("%s: hardware voter did not release the PLL: %d\n",
++-			clk_hw_get_name(hw), ret);
+++		mtk_pll_hwv_report(pll, "release", ret);
++ }
++ 
++ const struct clk_ops mtk_pll_ops = {
+diff --git a/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch b/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
+new file mode 100644
+index 0000000..27bb515
+--- /dev/null
++++ b/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
+@@ -0,0 +1,98 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-vcp: set up the clock scaling at each start
++
++The video firmware votes for PLLs from its start on, and drops these votes
++when it gets the init message of its clock scaling (MMDVFS). The vendor sends
++it at each ready message (VCP_EVENT_READY in mtk-mmdvfs-v3.c). Here only the
++decoder sends it. After a camera, such as at a face unlock, the votes stay,
++also with the coprocessor stopped. Read on a TB375FC after a sleep:
++
++  0xf90 (votes of MMUP) = 0x16: univpll, mmpll, imgpll
++
++so these PLLs cannot go off in the next sleep.
++
++Send it from the driver of the coprocessor, with the parameter mmdvfs_init=1.
++The default is off. The decoder still sends its own. The firmware closes the
++clock of the cameras with this message, so 0284 is needed.
++
++Compiled only.
++---
++--- a/drivers/soc/mediatek/mt6897-vcp.c
+++++ b/drivers/soc/mediatek/mt6897-vcp.c
++@@ -622,6 +622,67 @@
++ 		readl(vcp->sram + (le32_to_cpu(info.loader_size) & (VCP_TCM_SIZE - 4))));
++ }
++ 
+++/*
+++ * The clock scaling part of the firmware (MMDVFS) votes for the PLLs and muxes of
+++ * the cameras and codecs from its start on, until it gets its init message. The vendor's
+++ * driver (mtk-mmdvfs-v3.c) sends it at each ready message. Here only the decoder does,
+++ * so after a camera the votes stay, also with the coprocessor stopped. Offsets as in
+++ * the vendor's mtk-mmdvfs-v3-memory.h.
+++ */
+++#define MMDVFS_FUNC_INIT		0
+++#define MMDVFS_MAX_OPP			8
+++#define MMDVFS_MEM_SYNC_FUNC		0xc
+++#define MMDVFS_MEM_SYNC_DATA		0x10
+++
+++static bool mmdvfs_init;
+++module_param(mmdvfs_init, bool, 0644);
+++MODULE_PARM_DESC(mmdvfs_init, "Set up the clock scaling at each start of the firmware (default: off)");
+++
+++static void vcp_mmdvfs_init(struct mt6897_vcp *vcp)
+++{
+++	/* In words: rails (forced, voted, level, gear, voltage), users, muxes (level, least, forced), users */
+++	static const struct {
+++		u16 offset, count;
+++	} no_request[] = {
+++		{ 0x30, 4 }, { 0x40, 4 }, { 0x450, 4 }, { 0x460, 4 }, { 0x470, 4 },
+++		{ 0x50, 14 }, { 0x370, 16 }, { 0x3b0, 16 }, { 0x3f0, 16 }, { 0x1f0, 32 },
+++	};
+++	struct mt6897_vcp_mem mem;
+++	struct {
+++		u8 func, idx, opp, ack;
+++		u32 base;
+++	} msg;
+++	unsigned int i, j;
+++	u32 val;
+++	int ret;
+++
+++	ret = mt6897_vcp_mem(vcp, MT6897_VCP_MEM_MMDVFS, &mem);
+++	if (ret)
+++		goto out;
+++	memset(mem.cpu, 0, mem.size);
+++	for (i = 0; i < ARRAY_SIZE(no_request); i++)
+++		for (j = 0; j < no_request[i].count; j++)
+++			WRITE_ONCE(*(u32 *)(mem.cpu + no_request[i].offset + j * 4),
+++				   MMDVFS_MAX_OPP);
+++	WRITE_ONCE(*(u32 *)(mem.cpu + MMDVFS_MEM_SYNC_FUNC), BIT(MMDVFS_FUNC_INIT));
+++
+++	msg.func = MMDVFS_FUNC_INIT;
+++	msg.idx = MMDVFS_MAX_OPP;
+++	msg.opp = MMDVFS_MAX_OPP;
+++	msg.ack = upper_32_bits(mem.iova);
+++	msg.base = lower_32_bits(mem.iova);
+++	ret = mt6897_vcp_ipi_send(vcp, MT6897_VCP_IPI_OUT_MMDVFS, &msg, sizeof(msg));
+++	if (!ret)
+++		ret = read_poll_timeout(READ_ONCE, val, val & BIT(MMDVFS_FUNC_INIT), 100,
+++					200000, false, *(u32 *)(mem.cpu + MMDVFS_MEM_SYNC_DATA));
+++	if (!ret)
+++		WRITE_ONCE(*(u32 *)(mem.cpu + MMDVFS_MEM_SYNC_FUNC), 0);
+++out:
+++	/* The firmware runs: without this it only keeps its votes, as before */
+++	if (ret)
+++		dev_warn(vcp->dev, "clock scaling is not set up: %d\n", ret);
+++}
+++
++ static int vcp_boot(struct mt6897_vcp *vcp)
++ {
++ 	int ret;
++@@ -671,6 +732,8 @@
++ 		ret = -EPROTO;
++ 		goto irqs_off;
++ 	}
+++	if (READ_ONCE(mmdvfs_init))
+++		vcp_mmdvfs_init(vcp);
++ 	return 0;
++ 
++ irqs_off:
+diff --git a/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch b/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
+new file mode 100644
+index 0000000..4db06c9
+--- /dev/null
++++ b/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
+@@ -0,0 +1,137 @@
++From: buntOS contributors
++Subject: [PATCH] memory: mtk-smi: mt6897: clear the request of the command queue in a system sleep
++
++The bootloader leaves the command queue (GCE) with its request for the memory
++bus (APSRC) on. The power controller lists it as a requester in each sleep.
++The vendor clears it before MM_INFRA goes off, and sets it again when the
++domain is back (mtk-mminfra-debug.c).
++
++Do the same in a system sleep, with the parameter gce_idle=1. The default is
++off. The display common has the clocks of the queue, and it suspends after
++its users. Needed before the test of MM_INFRA off (0280).
++
++Compiled only. For tests, not for upstream: Linux has no driver for the queue
++here, and the address belongs in the device tree.
++---
++--- a/drivers/memory/mtk-smi.c
+++++ b/drivers/memory/mtk-smi.c
++@@ -11,6 +11,7 @@
++ #include <linux/io.h>
++ #include <linux/iopoll.h>
++ #include <linux/module.h>
+++#include <linux/moduleparam.h>
++ #include <linux/of.h>
++ #include <linux/of_platform.h>
++ #include <linux/platform_device.h>
++@@ -94,6 +95,10 @@
++ #define MTK_SMI_FLAG_CFG_PORT_SEC_CTL	BIT(3)
++ #define MTK_SMI_CAPS(flags, _x)		(!!((flags) & (_x)))
++ 
+++/* MT6897: the display common, and a register of the command queue (GCE), see gce_idle */
+++#define MT6897_SMI_DISP_COMMON		0x1e801000
+++#define MT6897_GCE_GCTL_VALUE		0x1e980048
+++
++ struct mtk_smi_reg_pair {
++ 	unsigned int		offset;
++ 	u32			value;
++@@ -125,6 +130,7 @@
++ 	bool			has_gals;
++ 	u32			bus_sel; /* Balance some larbs to enter mmu0 or mmu1 */
++ 	bool			skip_bus_sel; /* Leave the selection as it is */
+++	bool			has_gce_gctl; /* The command queue is behind this common */
++ 
++ 	const struct mtk_smi_reg_pair	*init;
++ };
++@@ -148,6 +154,9 @@
++ 	};
++ 	struct device			*smi_common_dev; /* for sub common */
++ 	const struct mtk_smi_common_plat *plat;
+++	void __iomem			*gce_gctl; /* test aid, see gce_idle */
+++	u32				gce_gctl_val;
+++	bool				gce_released;
++ };
++ 
++ struct mtk_smi_larb { /* larb: local arbiter */
++@@ -795,6 +804,7 @@
++ 	.type     = MTK_SMI_GEN2,
++ 	.has_gals = true,
++ 	.skip_bus_sel = true,
+++	.has_gce_gctl = true,
++ };
++ 
++ static const struct mtk_smi_common_plat mtk_smi_common_mt8183 = {
++@@ -918,6 +928,13 @@
++ 			return PTR_ERR(common->base);
++ 	}
++ 
+++	if (common->plat->has_gce_gctl &&
+++	    platform_get_resource(pdev, IORESOURCE_MEM, 0)->start == MT6897_SMI_DISP_COMMON) {
+++		common->gce_gctl = devm_ioremap(dev, MT6897_GCE_GCTL_VALUE, sizeof(u32));
+++		if (!common->gce_gctl)
+++			return -ENOMEM;
+++	}
+++
++ 	/* link its smi-common if this is smi-sub-common */
++ 	if (common->plat->type == MTK_SMI_GEN2_SUB_COMM) {
++ 		ret = mtk_smi_device_link_common(dev, &common->smi_common_dev);
++@@ -970,8 +987,60 @@
++ 	return 0;
++ }
++ 
+++/*
+++ * MT6897: the bootloader leaves the command queue (GCE) with its request for the memory
+++ * bus on, and the power controller then never lets the memory go in a system sleep. Linux
+++ * has no driver for the queue. The vendor clears the request before MM_INFRA goes off and
+++ * sets it again after that (mtk-mminfra-debug.c). The video firmware uses the queue, so do
+++ * this only in a system sleep, when the firmware does not run. The display common has the
+++ * clocks of the queue.
+++ */
+++static bool gce_idle;
+++module_param(gce_idle, bool, 0644);
+++MODULE_PARM_DESC(gce_idle, "MT6897: clear the memory request of the command queue in a system sleep (default: off)");
+++
+++static int __maybe_unused mtk_smi_common_pm_suspend(struct device *dev)
+++{
+++	struct mtk_smi *common = dev_get_drvdata(dev);
+++	int ret;
+++
+++	if (!common->gce_gctl || !READ_ONCE(gce_idle))
+++		return 0;
+++
+++	ret = pm_runtime_resume_and_get(dev);
+++	if (ret < 0)
+++		return ret;
+++	common->gce_gctl_val = readl(common->gce_gctl);
+++	writel(0, common->gce_gctl);
+++	dev_info(dev, "command queue request %#x -> %#x\n", common->gce_gctl_val,
+++		 readl(common->gce_gctl));
+++	common->gce_released = true;
+++	pm_runtime_put_sync(dev);
+++
+++	return 0;
+++}
+++
+++static int __maybe_unused mtk_smi_common_pm_resume(struct device *dev)
+++{
+++	struct mtk_smi *common = dev_get_drvdata(dev);
+++	int ret;
+++
+++	if (!common->gce_released)
+++		return 0;
+++
+++	ret = pm_runtime_resume_and_get(dev);
+++	if (ret < 0)
+++		return ret;
+++	writel(common->gce_gctl_val, common->gce_gctl);
+++	common->gce_released = false;
+++	pm_runtime_put_sync(dev);
+++
+++	return 0;
+++}
+++
++ static const struct dev_pm_ops smi_common_pm_ops = {
++ 	SET_RUNTIME_PM_OPS(mtk_smi_common_suspend, mtk_smi_common_resume, NULL)
+++	SET_SYSTEM_SLEEP_PM_OPS(mtk_smi_common_pm_suspend, mtk_smi_common_pm_resume)
++ 	SET_LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend,
++ 				     pm_runtime_force_resume)
++ };
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 1d10c34..635789a 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -398,3 +398,9 @@
+ 0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
+ # 0286: in the last phase of a sleep the display IOMMUs have stopped. A display domain that goes off there resets the tablet
+ 0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
++# 0287: test switch for univpll, which 0187 keeps on. On by default
++0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
++# 0288: the video firmware keeps votes for PLLs until its clock scaling is set up. Off by default (mmdvfs_init)
++0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
++# 0289: the command queue asks for memory in each sleep. Off by default (gce_idle)
++0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
+-- 
+2.53.0
+
