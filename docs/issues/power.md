@@ -196,6 +196,10 @@ commands. The rules below stay the same.
    - The command queue (`GCE`) still asks for memory (`APSRC`), as Neon said. `MCUPM`, `SSPM`, `DISP0`, `DISP1` and `PERISYS` still ask too.
    - `0xf90` was 0 in this sleep, because videos had played before. PLL bit 2 was off with it, so bit 2 is probably `mmpll`.
 2. Awake: ADSP off, then the four display domains, one at a time, with the screen off for 20 s each.
+   - **ADSP: done on 2026-12-23 at 22:39.** `adsp-top-dormant`, then `adsp-ao`: both `off 0, is off`. Bits 12, 13 (`ADSP_INFRA`) and 14 are
+     gone from `HWCG` group 0. After it, the speakers played without an error, the microphone recorded, and the bits stayed off. A
+     restart turns the processor on again.
+   - Display domains: `~/buntos-build/k5/power/disp.sh <domain>` on the tablet, one at a time. Not run yet.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
