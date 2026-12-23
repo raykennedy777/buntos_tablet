@@ -20,10 +20,11 @@ and the matching `docs/issues/*.md` file after each change.
 - [ ] Build & install **incremental kernel** (`docs/build.md` §5) with Step 6
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
   `CONNMARK`) and Job 15 (dock). Built as `-4` on 2026-12-23, with the restart fix. The package is in
-  `~/buntos-build/debs/` on the tablet. `-5` installed on 2026-12-23 at 21:39. Open: the first start.
+  `~/buntos-build/debs/` on the tablet. `-5` installed and started on 2026-12-23 at 21:39: all modules load, no failed
+  service, fingerprint, sound and Wi-Fi work.
   - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. They are in `~/buntos-build/modules-5/`.
     Do not use the ones in `out-3/` (`docs/issues/power.md`).
-- [ ] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). `-5` is installed instead, not started yet: package in `~/buntos-build/debs/`, modules in
+- [x] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). `-5` runs instead (2026-12-23): package in `~/buntos-build/debs/`, modules in
   `~/buntos-build/modules-5/`. It passes the start test in QEMU.
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
@@ -61,7 +62,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 
 - [x] Cause found (2026-12-23): Linux switches off VCC of the storage. Workaround installed.
 - [x] (2026-12-23) Build a kernel with the fix (`patches/0027`): `-4`.
-- [ ] `-5` is installed. The first restart still runs on `-2`, so it needs the workaround. From `-5`:
+- [ ] From `-5` (the restart from `-2` to `-5` used the workaround):
   `sudo touch /run/normal-restart` and restart, two or three
   times, once with the USB-C dock in. If each one comes back by itself, remove `scripts/restart-fix`.
 

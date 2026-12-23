@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-2`. Kernel `-1` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-5`. Kernel `-2` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -17,7 +17,7 @@ started since the install.
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
 | Package `buntos-tb375fc-kernel-4` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 20:57). It does not start | After the next good kernel: `apt-get remove`, and delete the two folders |
 | Package files of kernels `-3`, `-4` and `-5` in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-4/` and `modules-5/` (2026-12-23). Use only `-5` | Delete the files |
-| Package `buntos-tb375fc-kernel-5` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 21:39). It is in `boot_b`, not started yet. The previous kernel in the recovery menu is `-2`. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | Recovery menu, previous kernel |
+| Package `buntos-tb375fc-kernel-5` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 21:39). It runs since 21:39. The previous kernel in the recovery menu is `-2`. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | Recovery menu, previous kernel |
 | Four desktop packages `0.1.0+r1001` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |

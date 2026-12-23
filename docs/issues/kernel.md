@@ -47,7 +47,7 @@
 ## Kernels 3 and 4 load no modules: do not install them
 
 - **State:** cause found on 2026-12-23. Fixed in `-5`, which passes the start test in QEMU. The tablet
-  is back on `-2`; `-5` is on it, not installed.
+  is back on `-2`; `-5` runs on it since 21:39.
 - **Seen:** the first start of `-4` stopped in the recovery menu (Korean text). The log: `failed to validate module
   [zstd_compress] BTF: -22`, then `modules: none / failed: btrfs`. Without `btrfs` there is no root, and the menu cannot
   show "previous kernel" either.
