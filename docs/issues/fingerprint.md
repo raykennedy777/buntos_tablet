@@ -40,8 +40,7 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## The keyring asks for the password after a fingerprint login
 
-- **State:** option 1 is written and passes with a pretend sensor and KeyMint.
-  Not tested on the tablet, not installed. The installed login path is unchanged.
+- **State:** solved on 2026-12-23 with option 1, installed and tested on the tablet.
 - **Seen:** `gkr-pam: couldn't unlock the login keyring`, then a password window
   when T3 Code opened the keyring.
 - **Cause:** GNOME Keyring encrypts its file with the login password. A finger
@@ -92,9 +91,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   keyring`. The keyring is open, and the user saw no password window.
 - **Login with the password (19:47),** after a restart with `tb375fc-fp` disabled: it works, and it opens the
   keyring of a new daemon. So the login does not depend on the fingerprint services.
-- **After the next restart (19:52):** the fingerprint services started, and the keyring of a new daemon was open
-  4 s after the login, with no password window in the log.
-- **Next:** read the login log with root, to confirm that this login used the finger. A typed password opens it too.
+- **Finger login after a restart (19:52), the full test:** `match for ray` at 19:52:20, then `gkr-pam: unlocked login
+  keyring` at 19:52:22, with a new keyring daemon. No password window came. **Works.**
+- **After a new finger or a new kernel:** see "Install" in the README. Not tested yet: a changed login password.
 - **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
   `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
   `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the

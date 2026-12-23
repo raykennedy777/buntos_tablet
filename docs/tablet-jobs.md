@@ -129,7 +129,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] With disposable data, verify KeyMint fingerprint-bound key persistence
   across reboots and invalidation after enrolling/removing a finger.
 - [x] Before Job 14, look at the current PAM setup: `grep gnome_keyring /etc/pam.d/common-*`.
-- [ ] Once confirmed, install and test Job 14's PAM/greeter keyring unlock flow
+- [x] Once confirmed, install and test Job 14's PAM/greeter keyring unlock flow
   so T3 Code no longer prompts for the keyring password after fingerprint login.
 - [ ] Check why 5 rapid non-matches occurred once at the login screen.
 

@@ -49,7 +49,7 @@
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
   - One restart after `echo warm > /sys/kernel/reboot/mode` (now `cold`; the value is gone after the start).
-    If the firmware offers `SYSTEM_RESET2`, Linux then uses that call.
+    Linux then calls `SYSTEM_RESET2`, which this firmware offers (`/sys/kernel/debug/psci`).
 
 ## Wi-Fi connects late after a start
 
