@@ -25,8 +25,16 @@
 
 ## Crash when the camera starts after a video
 
-- **State:** seen once, on 2026-12-23 at 20:37 with kernel `7.2.12-tb375fc-2`. Not fixed. Kernel 4 has the
-  same camera code.
+- **State:** repeated on purpose two times on 2026-12-23 with kernel `-5`. Not fixed. First seen at 20:37 with kernel `-2`.
+- **Trigger: the camera and a video start in the same moment.** The same trace each time:
+
+  | Test | Result |
+  |---|---|
+  | Video 2 s, ends, pause of 0 to 6 s, camera: 12 rounds | No crash |
+  | Camera and video start together, VCP not held | Crash in the first round |
+  | The same, VCP held on, no video before in that boot | Crash in the first round |
+
+- **So the VCP hold is not a fix,** and "the VCP was stopped after a video" is not the full cause here.
 - **Seen:** the tablet restarted by itself. The log shows a kernel panic 529 s after the start:
   `Asynchronous SError Interrupt`, `scpsys_power_on` ← `camsv_runtime_resume` ← `camsv_start_streaming`,
   in the process `CameraManager` (libcamera).
@@ -37,12 +45,11 @@
 - **Before it:** the decoder ran at 331 s. After it, the decoder stops the VCP, and the
   camera starts it again without the clock scaling part. That this is the gap is not proven: face
   recognition after a video usually works.
-- **Not known:** what opened the camera. No `sudo` ran at that time. The lock screen also uses it.
 - **Less risk since 2026-12-23 20:42:** the user switched off "sudo in Terminal" for face recognition. Each `sudo` of an
   agent had started the camera, up to 133 times that day. The lock screen still uses the camera.
-- **Next:** repeat it on purpose (user's yes: it can crash the tablet). Play a video, stop, start the camera,
-  many times; then the same with the VCP held on (`/sys/kernel/debug/mt6897-vcp/hold`), which upstream found
-  to work. If that helps, keep the VCP on after the first video, and measure the power use.
+- **The face service opened the camera at 20:37:** the process ran as root. Firefox was busy with a video in the same minute.
+- **Next:** find what the start of the decoder changes while `CAM_MAIN` gets its power, and let the drivers do it one after the
+  other. Test scripts: `~/buntos-build/k5/cam/` on the tablet (`race.sh` crashes the tablet: ask the user first).
 
 ## Kernels 3 and 4 load no modules: do not install them
 
