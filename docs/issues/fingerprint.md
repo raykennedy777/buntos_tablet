@@ -90,10 +90,11 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   still refuses a wrong password.
 - **Enabled (19:42) and one finger login (19:43):** the log says `match for ray`, then `gkr-pam: unlocked login
   keyring`. The keyring is open, and the user saw no password window.
-- **Not proven yet:** the keyring daemon of the previous session (PID 1402, opened with a typed password at 19:36:57)
-  survived the log out. So the missing window alone proves nothing, only the log line does. The log also shows no
-  login with a typed password after the installation.
-- **Next:** a finger login after a restart, with a new keyring daemon, and one login with the password.
+- **Login with the password (19:47),** after a restart with `tb375fc-fp` disabled: it works, and it opens the
+  keyring of a new daemon. So the login does not depend on the fingerprint services.
+- **Not proven yet:** a finger login that opens a new keyring daemon. At the login of 19:43 the daemon of the
+  previous session (PID 1402, opened with a typed password) had survived the log out. Only the log line counts there.
+- **Next:** a finger login after a restart.
 - **PAM files on the tablet** (read on 2026-12-23, `libpam-gnome-keyring` 51.1-3): `pam_gnome_keyring.so` is in
   `common-auth` (optional, last line), `common-password`, and `common-session` (`auto_start`). `greetd` includes
   `common-auth` and `common-session`, and `bunt-lock` includes `common-auth`. So a typed password opens the
