@@ -1,0 +1,83 @@
+From 307e29662694a169470e6eee9240c70e70539385 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 08:15:40 +1100
+Subject: [PATCH 2/2] kernel: let the audio domain go off in a system sleep
+
+A sound stream that was open at the entry of a sleep kept the audio domain
+and its clocks on. Kernel patch 0290 suspends the sound driver. Compiled only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...udio-domain-go-off-in-a-system-sleep.patch | 48 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 50 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
+
+diff --git a/kernel/tb375fc/patches/0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch b/kernel/tb375fc/patches/0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
+new file mode 100644
+index 0000000..67a12c3
+--- /dev/null
++++ b/kernel/tb375fc/patches/0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
+@@ -0,0 +1,48 @@
++From: buntOS contributors
++Subject: [PATCH] ASoC: mediatek: mt6897: let the audio domain go off in a system sleep
++
++The driver has only runtime power management, and marks its device as
++syscore, so that genpd does not turn the domain off behind it. A sound
++stream that is open when the system goes to sleep keeps the device active,
++and so its power domain and its clocks stay on for the whole sleep. A sound
++a few seconds before is enough, because the sound server closes the stream
++later. Read from the power controller of a TB375FC:
++
++  sound stream open at the entry: AUDIO blocks 26m and vcore
++  no stream open:                 AUDIO is off
++
++Suspend the device in the late phase, after the sound card has stopped its
++streams, and resume it in the early phase. The registers come back from the
++regmap cache, as after each runtime suspend.
++
++Compiled only.
++---
++--- a/sound/soc/mediatek/mt6897/mt6897-afe-pcm.c
+++++ b/sound/soc/mediatek/mt6897/mt6897-afe-pcm.c
++@@ -716,12 +716,6 @@
++ 	if (ret)
++ 		return ret;
++ 
++-	/*
++-	 * The audio device is part of a genpd domain. As a syscore device the
++-	 * domain is not turned off behind it across suspend.
++-	 */
++-	dev_pm_syscore_device(dev, true);
++-
++ 	/* The regmap reads its defaults from the hardware */
++ 	ret = pm_runtime_resume_and_get(dev);
++ 	if (ret)
++@@ -773,6 +767,13 @@
++ 
++ static const struct dev_pm_ops mt6897_afe_pm_ops = {
++ 	RUNTIME_PM_OPS(mt6897_afe_runtime_suspend, mt6897_afe_runtime_resume, NULL)
+++	/*
+++	 * A stream that is open when the system goes to sleep keeps the device
+++	 * active. Late, because the sound card stops and starts its streams in the
+++	 * normal phase. The domain goes off after it, and the regmap cache brings
+++	 * the registers back, as after each runtime suspend.
+++	 */
+++	LATE_SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)
++ };
++ 
++ static struct platform_driver mt6897_afe_pcm_driver = {
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 635789a..6f44f09 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -404,3 +404,5 @@
+ 0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
+ # 0289: the command queue asks for memory in each sleep. Off by default (gce_idle)
+ 0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
++# 0290: a sound stream that is open at the entry of a sleep kept the audio domain and its clocks on
++0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
+-- 
+2.53.0
+

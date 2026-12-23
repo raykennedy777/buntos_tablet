@@ -285,9 +285,10 @@ commands. The rules below stay the same.
    - **Long sleep, 2026-12-24 at 07:42:** 990 s, 33 mAh, **120 mA** (about 5 mA uncertain), radios on, no `stocksleep`, no wake-up between, 0 faults, both
      halves good. Compare: 162 to 165 mA for a normal sleep, 112 mA in sleep 2 (radios off, `stocksleep` stage 3, PLLs of the video firmware off). So this is
      the value for daily use. Still open in the sleep: `MM_INFRA`, `AUDIO`, the PLL bits and the peripherals.
-   - **`AUDIO` was on in this sleep, and off in sleep 2.** The sound driver (`mt6897-afe-pcm.c`) marks its device as `syscore`, so a sound stream that is
-     open at the entry keeps the domain on. Both sleeps today started directly after a message on the screen, sleep 2 after 62 s of dark screen. Probable, not
-     proven: a short sleep with no sound for 10 s before it shows it. PLL bit 3 (`msdcpll`) was on because `clkoff` did not run.
+   - **`AUDIO` was on in this sleep: a sound stream was open at the entry.** The message on the screen opens the sound device. Checked on 2026-12-24 at 08:14: a
+     sleep of 27 s with no open stream (`~/buntos-build/k5/power/quiet.sh`) had `AUDIO` off, no reset, 0 faults, both halves good. The sound driver had no
+     sleep support. Kernel patch 0290 adds it (compiled only). PLL bit 3 (`msdcpll`) was on because `clkoff` did not run.
+   - **`mmpll` waits for `mm-infra`:** Linux votes for it (`0x190` = 7) as long as `mm-infra` is on, because it is the parent of its clocks.
    - **Next:** sound and video with a dark screen, then the boot service of `scripts/display-power/`. Test 0286 later, with the hook deleted and the domains released in a sleep
      that `bunt-comp` does not start.
    - **The radio question, from older sleeps** (kernel `-2`, display domains on, `stocksleep` loaded): radios on, stage 1: 136 mA (1217 s). Radios
@@ -319,10 +320,11 @@ commands. The rules below stay the same.
      2026-12-09, with the domains held). It is not known if the released domains make this worse.
   4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only together with the fix of that crash (above).
 
-### Kernel patches 0287 to 0289
+### Kernel patches 0287 to 0290
 
 - **State:** written on 2026-12-24, in `patches/to-apply/0001-*`. Compiled without a warning (`W=1`, four files), not run. They are for kernel `-8`.
-  All three are off by default, so without a switch the kernel does what `-7` does.
+  These three are off by default. **0290** (`patches/to-apply/0002-*`) has no switch: the sound driver suspends in each sleep. Test it first: play sound, sleep
+  1 minute, wake. Sound must come back, from the speakers and Bluetooth, and `AUDIO` must be gone from `[last]`.
 
 | Patch | Switch | What it does |
 |---|---|---|
