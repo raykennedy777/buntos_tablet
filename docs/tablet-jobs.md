@@ -60,8 +60,9 @@ Stop and restart at the first `off failed` in `dmesg`.
   start. 120 mA, was 162 to 165 mA.
 - [ ] Install `release-power` and its boot service from `scripts/display-power/` (ask the user). The sleep hook is installed.
 - [ ] Prove kernel patch 0286 by itself (`docs/issues/power.md`).
-- [ ] Mac: apply `patches/to-apply/0001-*` and `0002-*` (kernel patches 0287 to 0290), build kernel `-8`. Then the test order in
-  `docs/issues/power.md`, "Kernel patches 0287 to 0290".
+- [x] (2026-12-24) Mac: build kernel `-8` with patches 0287 to 0289. The package and `modules-8/` are on the tablet.
+- [ ] Tablet: install kernel `-8` (ask the user), then the test order in `docs/issues/power.md`, "Kernel patches 0287 to 0290".
+- [ ] Mac: apply `patches/to-apply/0002-*` (kernel patch 0290, not in `-8`), build kernel `-9`.
 - [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`
   stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
 - [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter

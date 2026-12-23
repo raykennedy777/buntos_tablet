@@ -1,7 +1,7 @@
 From f468fdce881b6451735970267a85a4b0555d298d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:16:59 +0000
-Subject: [PATCH 18/33] smithay: tell apps when a pen is removed
+Subject: [PATCH 18/34] smithay: tell apps when a pen is removed
 
 Smithay 0.7.0 never sends zwp_tablet_v2.removed. It wants to send the
 event of the tool when its last handle is dropped, but the objects of

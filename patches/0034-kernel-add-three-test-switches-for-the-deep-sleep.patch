@@ -1,7 +1,7 @@
-From 13646dff2c06fe10684e600e940ff89ba257e8d3 Mon Sep 17 00:00:00 2001
+From f0f42568d9b0e4e71a1af5d311037623a4321320 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 08:08:18 +1100
-Subject: [PATCH 1/2] kernel: add three test switches for the deep sleep
+Subject: [PATCH 34/34] kernel: add three test switches for the deep sleep
 
 The power controller of the TB375FC never turns its 26 MHz clock and the
 core voltage off in a system sleep. Add a switch for three of the blockers:
@@ -493,5 +493,5 @@ index 1d10c34..635789a 100644
 +# 0289: the command queue asks for memory in each sleep. Off by default (gce_idle)
 +0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

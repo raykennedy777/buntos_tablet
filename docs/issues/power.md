@@ -322,9 +322,12 @@ commands. The rules below stay the same.
 
 ### Kernel patches 0287 to 0290
 
-- **State:** written on 2026-12-24, in `patches/to-apply/0001-*`. Compiled without a warning (`W=1`, four files), not run. They are for kernel `-8`.
-  These three are off by default. **0290** (`patches/to-apply/0002-*`) has no switch: the sound driver suspends in each sleep. Test it first: play sound, sleep
-  1 minute, wake. Sound must come back, from the speakers and Bluetooth, and `AUDIO` must be gone from `[last]`.
+- **State of 0287 to 0289:** now `patches/0034-*`, in kernel `-8` (built 2026-12-24, on the tablet, not installed). Both QEMU package tests pass, but
+  QEMU has none of this hardware, so the patches have not run yet. Read from the built kernel: `keep_univpll` is on, `mmdvfs_init` and `gce_idle` are off. So
+  without a switch `-8` does what `-7` does.
+- **State of 0290:** in `patches/to-apply/0002-*`, compiled only. **Not in `-8`:** it came to `main` during that build, so it needs kernel `-9`. It has no switch:
+  the sound driver suspends in each sleep. Test it first on `-9`: play sound, sleep 1 minute, wake. Sound must come back, from the speakers and
+  Bluetooth, and `AUDIO` must be gone from `[last]`.
 
 | Patch | Switch | What it does |
 |---|---|---|

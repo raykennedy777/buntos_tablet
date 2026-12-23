@@ -178,6 +178,8 @@ scripts/kernel-test/package.sh <package>.deb dev <System.map of dev> ~/buntos-bu
 scripts/kernel-test/package.sh <package>.deb release <System.map of release> ~/buntos-build/modules-<n>
 ```
 
+Run them one after the other. Two at the same time are about 15 times slower, and stop at the limit of 100 s without `PASS` (seen with `-8`).
+
 Install only after two `PASS` lines. Kernel `-4` was installed without this test, loaded no modules, and stopped in the
 recovery menu (`docs/issues/kernel.md`).
 
