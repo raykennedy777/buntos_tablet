@@ -52,8 +52,9 @@
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - **First: `sudo scripts/reset-test/emergency-restart.sh --now`,** unplugged, work saved. It skips the switch-off of
-    the devices and leaves the watchdog (31 s, reset at the second expiry at the latest) on. Wait 90 s.
+  - **First: a restart with `scripts/reset-test/shutdown-hook`** (steps in the file), unplugged. The shutdown is normal
+    until the disks are read-only. Then it skips the switch-off of the devices and leaves the watchdog (31 s, reset at
+    the second expiry at the latest) on. Wait 90 s. SysRq `u` is no way to do this: it skips btrfs.
 
     | Result | Meaning (inference) |
     |---|---|
