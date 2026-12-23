@@ -175,20 +175,16 @@ the package to the tablet. The user installs it and restarts.
 
 **On the tablet, before the restart** (`<n>` is the new build number):
 
-0. Give `kbuild/tb375fc/out-<n>/` the configuration of the new kernel, see below.
-1. `scripts/module-tree.sh <n>`, then `N=<n> sleep/build.sh`.
-2. `KOUT=~/buntos-build/kbuild/tb375fc/out-<n> LOCALVERSION=-<n> fingerprint/build.sh modules`. Copy the
-   modules to `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`, with the same names as in the
-   folder of `-2`. Without them, only the password works.
-3. Copy `out-<n>/spmlog/spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
+1. In the build VM: `scripts/modules-vm.sh <n>`. It builds the fingerprint and sleep modules against the tree of that
+   kernel, into `~/buntos-build/modules-<n>/`. Copy them to the tablet.
+2. Copy `ffa-core`, `ffa-module`, `isee-ffa`, `gf_tee` and `tb375fc_fp_hw` to
+   `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`. Without them, only the password works.
+3. Copy `spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
 
-**Do not use the builds in `~/buntos-build/out-3/`.** They were made on 2026-12-23 at 08:36 with the
-configuration of `-2`. Kernel `-3` adds `UCLAMP_TASK`, `SCHED_CLASS_EXT` and BTF, which change `task_struct` and
-`struct module`. The kernel refuses these modules: `gf_tee.ko` there has 0x440 bytes for `struct module`, `-3` needs 0x480.
-
-**The new configuration (step 0):** `module-tree.sh` copies the old one. Put `~/buntos-build/tb375fc/out/.config` of the
-build VM into `~/buntos-build/kbuild/tb375fc/out-3/` first. After step 1, check that this file still has the three
-options. The build turns BTF off without `pahole`; the chroot has it.
+- **For `-3`:** built on 2026-12-23. Not copied to the tablet and never loaded.
+- **Do not use the older builds in `~/buntos-build/out-3/`.** They have the configuration of `-2`, and kernel `-3`
+  refuses them: `struct module` has 0x440 bytes there, `-3` needs 0x480. `module-tree.sh` copies that old
+  configuration, so it works only for a kernel with the same options.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

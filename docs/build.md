@@ -237,7 +237,8 @@ It is for modules and programs. Kernels and images still come from the VM.
   input of the command. Give the command its own `</dev/null`.
 - Modules are built without the symbol list of the running kernel. Check that each
   unresolved name is in `/proc/kallsyms` before you load a changed module.
-- Modules for another kernel build: `scripts/module-tree.sh <n>` first. `LOCALVERSION`
+- Modules for a new kernel come from the VM: `scripts/modules-vm.sh <n>`. On the tablet, `scripts/module-tree.sh <n>`
+  works only for a kernel with the options of `-2`. `LOCALVERSION`
   alone does not change the version in a module, and the kernel then refuses it.
 - To replace the compositor from the tablet itself, install `compositor-guard/`
   first: keep the stock file as `/var/lib/bunt-comp-patch/stock`.

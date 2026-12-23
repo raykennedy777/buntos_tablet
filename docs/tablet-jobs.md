@@ -18,8 +18,8 @@ and the matching `docs/issues/*.md` file after each change.
   sleep patches + Job 3 kernel config (`uclamp`, `sched_ext`, `zram`,
   `CONNMARK`) and Job 15 (dock). Built as `-3` on 2026-12-23, the package is in
   `~/buntos-build/debs/` on the tablet. Open: the install.
-  - Before rebooting, rebuild out-of-tree `fingerprint` and `spmlog` modules
-    with the new configuration. Do not use the ones in `out-3/` (`docs/issues/power.md`).
+  - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. Built for `-3` in the VM.
+    Do not use the ones in `out-3/` (`docs/issues/power.md`).
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,
