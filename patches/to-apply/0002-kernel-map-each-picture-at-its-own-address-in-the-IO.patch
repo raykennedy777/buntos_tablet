@@ -1,0 +1,537 @@
+From a1443455f10d520102b3d58e48dff7420c1323d4 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 23 Dec 2026 23:49:26 +1100
+Subject: [PATCH] kernel: map each picture at its own address in the IOMMUs
+
+After a power cycle of the display domains the right overlay reads through
+the display IOMMU, where nothing was mapped. So the domains had to stay on,
+also in a system sleep. Now each framebuffer has a mapping, and the domains
+can go off once user space asks for it. Without that, nothing changes.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ure-at-its-own-address-in-the-IOMMUs.patch | 500 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 502 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
+
+diff --git a/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch b/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
+new file mode 100644
+index 0000000..377bc71
+--- /dev/null
++++ b/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
+@@ -0,0 +1,500 @@
++From: buntOS contributors
++Subject: [PATCH] drm/mediatek: map each picture at its own address in the IOMMUs
++
++The overlays of the TB375FC read pictures by physical address, as the
++bootloader set them up. After a power cycle of the OVL1 domain the right
++one reads through the display IOMMU, which has nothing there. That gives
++about 100000 faults each second, and the right half of the panel is lost
++until a restart. For this reason 0153 and 0188 keep the display domains on,
++which costs power in a system sleep. The MMU bits of the larbs are the same
++before and after, so the switch is probably in a secure register.
++
++With the picture memory mapped at its own address, both ways lead to the
++same memory. Tested on the TB375FC with a module that maps the whole CMA
++area: OVL0, OVL1, DIS0 and DIS1 off and on, one by one and together, and a
++system sleep of 16 minutes, without a fault.
++
++Map only the memory that is in a framebuffer, because the page table has no
++write protection and the video decoder and the camera share it. The
++display driver is there long before the IOMMU driver, so a small module
++between the two keeps the list of pictures and maps them when the IOMMU
++comes. The IOMMU driver keeps the addresses of the CMA area free.
++
++The domains stay on as before. To let them go off, write 1 to
++mtk_scanout.required first. That fails if a picture has no mapping, and
++from then on a framebuffer without one is refused. Then release the
++domains with the switches of 0280.
++
++This version is compiled only, not run.
++---
++--- a/drivers/gpu/drm/mediatek/Kconfig
+++++ b/drivers/gpu/drm/mediatek/Kconfig
++@@ -15,6 +15,7 @@ config DRM_MEDIATEK
++ 	select DRM_BRIDGE_CONNECTOR
++ 	select DRM_MIPI_DSI
++ 	select DRM_PANEL
+++	select MTK_SCANOUT
++ 	select VIDEOMODE_HELPERS
++ 	help
++ 	  Choose this option if you have a Mediatek SoCs.
++--- a/drivers/gpu/drm/mediatek/mtk_drm_drv.c
+++++ b/drivers/gpu/drm/mediatek/mtk_drm_drv.c
++@@ -13,6 +13,7 @@
++ #include <linux/pm.h>
++ #include <linux/pm_runtime.h>
++ #include <linux/dma-mapping.h>
+++#include <linux/soc/mediatek/mtk-scanout.h>
++ 
++ #include <drm/clients/drm_client_setup.h>
++ #include <drm/drm_atomic.h>
++@@ -42,15 +43,89 @@ static const struct drm_mode_config_help
++ 	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
++ };
++ 
+++/* A buffer, and what mtk-scanout has to know of it once it is in a framebuffer */
+++struct mtk_gem_object {
+++	struct drm_gem_dma_object	dma;	/* first, drm_gem_dma_free() frees it */
+++	struct mtk_scanout_range	scanout;
+++};
+++
+++static struct mtk_gem_object *to_mtk_gem_object(struct drm_gem_object *obj)
+++{
+++	return container_of(to_drm_gem_dma_obj(obj), struct mtk_gem_object, dma);
+++}
+++
+++static void mtk_gem_free(struct drm_gem_object *obj)
+++{
+++	mtk_scanout_remove(&to_mtk_gem_object(obj)->scanout);
+++	drm_gem_dma_object_free(obj);
+++}
+++
+++static const struct drm_gem_object_funcs mtk_gem_funcs = {
+++	.free = mtk_gem_free,
+++	.print_info = drm_gem_dma_object_print_info,
+++	.get_sg_table = drm_gem_dma_object_get_sg_table,
+++	.vmap = drm_gem_dma_object_vmap,
+++	.mmap = drm_gem_dma_object_mmap,
+++	.vm_ops = &drm_gem_dma_vm_ops,
+++};
+++
+++static struct drm_gem_object *mtk_gem_create_object(struct drm_device *drm, size_t size)
+++{
+++	struct mtk_gem_object *mtk_obj;
+++
+++	BUILD_BUG_ON(offsetof(struct mtk_gem_object, dma));
+++
+++	mtk_obj = kzalloc_obj(*mtk_obj);
+++	if (!mtk_obj)
+++		return ERR_PTR(-ENOMEM);
+++
+++	INIT_LIST_HEAD(&mtk_obj->scanout.node);
+++	mtk_obj->dma.base.funcs = &mtk_gem_funcs;
+++	return &mtk_obj->dma.base;
+++}
+++
+++/*
+++ * The overlays of a path through several controllers have no IOMMU in the device tree, but after
+++ * a power cycle they read through one. Each picture goes through a framebuffer first.
+++ */
+++static int mtk_drm_map_scanout(struct drm_device *drm, struct drm_file *file, u32 handle)
+++{
+++	struct mtk_drm_private *private = drm->dev_private;
+++	struct mtk_gem_object *mtk_obj;
+++	struct drm_gem_object *obj;
+++	int ret;
+++
+++	if (!private->data->num_controllers || device_iommu_mapped(drm_dev_dma_dev(drm)))
+++		return 0;
+++
+++	obj = drm_gem_object_lookup(file, handle);
+++	if (!obj)
+++		return -ENOENT;
+++
+++	/* The DMA address is the physical one here. Two calls for one buffer write the same */
+++	mtk_obj = to_mtk_gem_object(obj);
+++	mtk_obj->scanout.base = mtk_obj->dma.dma_addr;
+++	mtk_obj->scanout.size = obj->size;
+++	ret = mtk_scanout_add(&mtk_obj->scanout);
+++	drm_gem_object_put(obj);
+++	return ret;
+++}
+++
++ static struct drm_framebuffer *
++ mtk_drm_mode_fb_create(struct drm_device *dev,
++ 		       struct drm_file *file,
++ 		       const struct drm_format_info *info,
++ 		       const struct drm_mode_fb_cmd2 *cmd)
++ {
+++	int ret;
+++
++ 	if (info->num_planes != 1)
++ 		return ERR_PTR(-EINVAL);
++ 
+++	ret = mtk_drm_map_scanout(dev, file, cmd->handles[0]);
+++	if (ret)
+++		return ERR_PTR(ret);
+++
++ 	return drm_gem_fb_create(dev, file, info, cmd);
++ }
++ 
++@@ -662,6 +737,7 @@ DEFINE_DRM_GEM_FOPS(mtk_drm_fops);
++ static const struct drm_driver mtk_drm_driver = {
++ 	.driver_features = DRIVER_MODESET | DRIVER_GEM | DRIVER_ATOMIC,
++ 
+++	.gem_create_object = mtk_gem_create_object,
++ 	DRM_GEM_DMA_DRIVER_OPS,
++ 	DRM_FBDEV_DMA_DRIVER_OPS,
++ 
++--- a/drivers/iommu/Kconfig
+++++ b/drivers/iommu/Kconfig
++@@ -329,6 +329,7 @@ config MTK_IOMMU
++ 	select IOMMU_API
++ 	select IOMMU_IO_PGTABLE_ARMV7S
++ 	select MEMORY
+++	select MTK_SCANOUT
++ 	select MTK_SMI
++ 	help
++ 	  Support for the M4U on certain Mediatek SOCs. M4U is MultiMedia
++--- a/drivers/iommu/mtk_iommu.c
+++++ b/drivers/iommu/mtk_iommu.c
++@@ -28,6 +28,7 @@
++ #include <linux/slab.h>
++ #include <linux/spinlock.h>
++ #include <linux/soc/mediatek/infracfg.h>
+++#include <linux/soc/mediatek/mtk-scanout.h>
++ #include <linux/soc/mediatek/mtk_sip_svc.h>
++ #include <linux/string_choices.h>
++ #include <asm/barrier.h>
++@@ -753,6 +754,7 @@ static struct iommu_domain *mtk_iommu_do
++ 
++ static void mtk_iommu_domain_free(struct iommu_domain *domain)
++ {
+++	mtk_scanout_clear_domain(domain);
++ 	kfree(to_mtk_domain(domain));
++ }
++ 
++@@ -817,7 +819,14 @@ static int mtk_iommu_attach_device(struc
++ 		}
++ 	}
++ 
++-	return mtk_iommu_config(data, dev, true, region_id);
+++	ret = mtk_iommu_config(data, dev, true, region_id);
+++	if (ret)
+++		return ret;
+++
+++	/* The first region is the one that keeps the addresses of the pictures free */
+++	if (data->plat_data->m4u_plat == M4U_MT6897 && !region_id && iommu_is_dma_domain(domain))
+++		mtk_scanout_set_domain(domain);
+++	return 0;
++ 
++ err_unlock:
++ 	mutex_unlock(&data->mutex);
++@@ -1766,6 +1775,8 @@ static const struct mtk_iommu_iova_regio
++ 	{ .iova_base = 0x110000000ULL,	.size = SZ_256M * 3ULL},	/* VCP, protected */
++ 	{ .iova_base = 0x140000000ULL,	.size = 0x60000000},	/* VCP */
++ #endif
+++	/* No master has this one: the pictures on the screen, each at its own address */
+++	{ .iova_base = MT6897_SCANOUT_BASE, .size = MT6897_SCANOUT_SIZE},
++ };
++ 
++ static const unsigned int mt6897_larb_region_msk[ARRAY_SIZE(mt6897_multi_dom)][MTK_LARB_NR_MAX] = {
++--- a/drivers/soc/mediatek/Kconfig
+++++ b/drivers/soc/mediatek/Kconfig
++@@ -92,6 +92,10 @@ config MTK_MMSYS
++ 	  Say yes here to add support for the MediaTek Multimedia
++ 	  Subsystem (MMSYS).
++ 
+++# The mappings of the pictures on the screen, between the display and the IOMMU driver
+++config MTK_SCANOUT
+++	tristate
+++
++ config MTK_SVS
++ 	tristate "MediaTek Smart Voltage Scaling(SVS)"
++ 	depends on NVMEM_MTK_EFUSE && NVMEM
++--- a/drivers/soc/mediatek/Makefile
+++++ b/drivers/soc/mediatek/Makefile
++@@ -10,5 +10,6 @@ obj-$(CONFIG_MTK_MCUPM) += mtk-mcupm.o
++ obj-$(CONFIG_MTK_MT6897_VCP) += mt6897-vcp.o
++ obj-$(CONFIG_MTK_MMSYS) += mtk-mmsys.o
++ obj-$(CONFIG_MTK_MMSYS) += mtk-mutex.o
+++obj-$(CONFIG_MTK_SCANOUT) += mtk-scanout.o
++ obj-$(CONFIG_MTK_SVS) += mtk-svs.o
++ obj-$(CONFIG_MTK_SOCINFO) += mtk-socinfo.o
++--- /dev/null
+++++ b/drivers/soc/mediatek/mtk-scanout.c
++@@ -0,0 +1,234 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Keep the pictures on the screen readable through the multimedia IOMMUs.
+++ *
+++ * The overlays of the MT6897 read pictures by physical address, as the bootloader set them up.
+++ * After a power cycle of their domains the reads go through the multimedia IOMMU. A picture that
+++ * is mapped there at its own address is the same memory both ways.
+++ *
+++ * The display driver adds the memory of each framebuffer. The IOMMU driver can come later, and
+++ * then gets all the ranges that are there. This module is between the two, so that neither
+++ * needs the other.
+++ */
+++#define pr_fmt(fmt) KBUILD_MODNAME ": " fmt
+++
+++#include <linux/iommu.h>
+++#include <linux/kstrtox.h>
+++#include <linux/lockdep.h>
+++#include <linux/mm.h>
+++#include <linux/module.h>
+++#include <linux/moduleparam.h>
+++#include <linux/mutex.h>
+++#include <linux/soc/mediatek/mtk-scanout.h>
+++#include <linux/sysfs.h>
+++
+++static DEFINE_MUTEX(scanout_lock);	/* all of the below, and the ranges in the list */
+++static LIST_HEAD(scanout_ranges);
+++static struct iommu_domain *scanout_domain;
+++static bool scanout_required;
+++
+++/* One buffer can come in twice, by two imports. It then has one mapping */
+++static struct mtk_scanout_range *scanout_find_overlap(const struct mtk_scanout_range *range)
+++{
+++	struct mtk_scanout_range *other;
+++
+++	list_for_each_entry(other, &scanout_ranges, node)
+++		if (other != range && other->mapped && other->base < range->base + range->size &&
+++		    range->base < other->base + other->size)
+++			return other;
+++	return NULL;
+++}
+++
+++static int scanout_map(struct mtk_scanout_range *range)
+++{
+++	struct mtk_scanout_range *other;
+++	int ret;
+++
+++	lockdep_assert_held(&scanout_lock);
+++
+++	if (!scanout_domain)
+++		return -ENODEV;
+++	if (!range->size || !PAGE_ALIGNED(range->base) || !PAGE_ALIGNED(range->size))
+++		return -EINVAL;
+++	/* Elsewhere the address can belong to a buffer of another device */
+++	if (range->base < MT6897_SCANOUT_BASE || range->size > MT6897_SCANOUT_SIZE ||
+++	    range->base - MT6897_SCANOUT_BASE > MT6897_SCANOUT_SIZE - range->size)
+++		return -ERANGE;
+++
+++	other = scanout_find_overlap(range);
+++	if (other) {
+++		if (other->base != range->base || other->size != range->size)
+++			return -EBUSY;
+++	} else {
+++		ret = iommu_map(scanout_domain, range->base, range->base, range->size,
+++				IOMMU_READ, GFP_KERNEL);
+++		if (ret)
+++			return ret;
+++	}
+++	range->mapped = true;
+++	return 0;
+++}
+++
+++static void scanout_unmap(struct mtk_scanout_range *range)
+++{
+++	lockdep_assert_held(&scanout_lock);
+++
+++	if (!range->mapped)
+++		return;
+++	range->mapped = false;
+++	if (!scanout_find_overlap(range))
+++		iommu_unmap(scanout_domain, range->base, range->size);
+++}
+++
+++/**
+++ * mtk_scanout_add - announce memory that the display is going to read
+++ * @range: the memory. It stays with this module until mtk_scanout_remove()
+++ *
+++ * A range that is there already is left as it is.
+++ *
+++ * Return: 0, or an error if the display could not read the memory after a power cycle and
+++ * power cycles are allowed. Before they are, a range without a mapping is only reported.
+++ */
+++int mtk_scanout_add(struct mtk_scanout_range *range)
+++{
+++	int ret;
+++
+++	guard(mutex)(&scanout_lock);
+++
+++	if (!list_empty(&range->node))
+++		return 0;
+++
+++	ret = scanout_map(range);
+++	if (ret && ret != -ENODEV)
+++		pr_warn_ratelimited("no mapping for the picture at %pa+0x%zx: %d\n",
+++				    &range->base, range->size, ret);
+++	if (ret && scanout_required)
+++		return ret;
+++
+++	list_add_tail(&range->node, &scanout_ranges);
+++	return 0;
+++}
+++EXPORT_SYMBOL_GPL(mtk_scanout_add);
+++
+++/**
+++ * mtk_scanout_remove - take memory back before it is freed
+++ * @range: the memory. Without an earlier mtk_scanout_add() nothing happens
+++ */
+++void mtk_scanout_remove(struct mtk_scanout_range *range)
+++{
+++	guard(mutex)(&scanout_lock);
+++
+++	if (list_empty(&range->node))
+++		return;
+++	list_del_init(&range->node);
+++	scanout_unmap(range);
+++}
+++EXPORT_SYMBOL_GPL(mtk_scanout_remove);
+++
+++/**
+++ * mtk_scanout_set_domain - map all pictures in a domain, from now on
+++ * @domain: domain of the multimedia IOMMUs, attached, with the scanout addresses reserved
+++ */
+++void mtk_scanout_set_domain(struct iommu_domain *domain)
+++{
+++	struct mtk_scanout_range *range;
+++	int ret;
+++
+++	guard(mutex)(&scanout_lock);
+++
+++	/* All domains of these IOMMUs share one page table, so the first one will do */
+++	if (scanout_domain)
+++		return;
+++	scanout_domain = domain;
+++	list_for_each_entry(range, &scanout_ranges, node) {
+++		ret = scanout_map(range);
+++		if (ret)
+++			pr_warn("no mapping for the picture at %pa+0x%zx: %d\n",
+++				&range->base, range->size, ret);
+++	}
+++}
+++EXPORT_SYMBOL_GPL(mtk_scanout_set_domain);
+++
+++/**
+++ * mtk_scanout_clear_domain - stop the use of a domain that goes away
+++ * @domain: the domain
+++ */
+++void mtk_scanout_clear_domain(struct iommu_domain *domain)
+++{
+++	struct mtk_scanout_range *range;
+++
+++	guard(mutex)(&scanout_lock);
+++
+++	if (scanout_domain != domain)
+++		return;
+++	WARN_ON(scanout_required);
+++	list_for_each_entry(range, &scanout_ranges, node)
+++		scanout_unmap(range);
+++	scanout_domain = NULL;
+++}
+++EXPORT_SYMBOL_GPL(mtk_scanout_clear_domain);
+++
+++/*
+++ * Write 1 to "required" before the display domains may go off. That works only if every picture
+++ * has its mapping, and from then on a framebuffer without one is refused. There is no way back:
+++ * the overlays can have lost the setup of the bootloader.
+++ */
+++static int scanout_required_set(const char *val, const struct kernel_param *kp)
+++{
+++	struct mtk_scanout_range *range;
+++	bool required;
+++	int ret;
+++
+++	ret = kstrtobool(val, &required);
+++	if (ret)
+++		return ret;
+++
+++	guard(mutex)(&scanout_lock);
+++
+++	if (!required)
+++		return scanout_required ? -EPERM : 0;
+++	if (!scanout_domain)
+++		return -ENODEV;
+++	list_for_each_entry(range, &scanout_ranges, node)
+++		if (!range->mapped)
+++			return -EBUSY;
+++	scanout_required = true;
+++	return 0;
+++}
+++
+++static int scanout_required_get(char *buf, const struct kernel_param *kp)
+++{
+++	guard(mutex)(&scanout_lock);
+++	return sysfs_emit(buf, "%c\n", scanout_required ? 'Y' : 'N');
+++}
+++
+++static const struct kernel_param_ops scanout_required_ops = {
+++	.set = scanout_required_set,
+++	.get = scanout_required_get,
+++};
+++module_param_cb(required, &scanout_required_ops, NULL, 0644);
+++MODULE_PARM_DESC(required, "Refuse a framebuffer without a mapping, so that the display domains can go off");
+++
+++/* "<mapped> <all>", for tests */
+++static int scanout_pictures_get(char *buf, const struct kernel_param *kp)
+++{
+++	struct mtk_scanout_range *range;
+++	unsigned int mapped = 0, all = 0;
+++
+++	guard(mutex)(&scanout_lock);
+++
+++	list_for_each_entry(range, &scanout_ranges, node) {
+++		mapped += range->mapped;
+++		all++;
+++	}
+++	return sysfs_emit(buf, "%u %u\n", mapped, all);
+++}
+++
+++static const struct kernel_param_ops scanout_pictures_ops = {
+++	.get = scanout_pictures_get,
+++};
+++module_param_cb(pictures, &scanout_pictures_ops, NULL, 0444);
+++MODULE_PARM_DESC(pictures, "Number of pictures with a mapping, and of all pictures");
+++
+++MODULE_DESCRIPTION("MediaTek mappings of the pictures on the screen");
+++MODULE_LICENSE("GPL");
++--- /dev/null
+++++ b/include/linux/soc/mediatek/mtk-scanout.h
++@@ -0,0 +1,38 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++#ifndef __SOC_MEDIATEK_MTK_SCANOUT_H
+++#define __SOC_MEDIATEK_MTK_SCANOUT_H
+++
+++#include <linux/list.h>
+++#include <linux/sizes.h>
+++#include <linux/types.h>
+++
+++/*
+++ * The default CMA area of the TB375FC, where the pictures are. The multimedia IOMMUs keep these
+++ * addresses free, so that each picture can have its own address there.
+++ */
+++#define MT6897_SCANOUT_BASE	0xe8000000ULL
+++#define MT6897_SCANOUT_SIZE	SZ_256M
+++
+++struct iommu_domain;
+++
+++/**
+++ * struct mtk_scanout_range - memory that the display reads by physical address
+++ * @node: entry in the list of all ranges. Initialize it before the first use
+++ * @base: physical address
+++ * @size: size in bytes
+++ * @mapped: the multimedia IOMMUs have it at its own address
+++ */
+++struct mtk_scanout_range {
+++	struct list_head	node;
+++	phys_addr_t		base;
+++	size_t			size;
+++	bool			mapped;
+++};
+++
+++int mtk_scanout_add(struct mtk_scanout_range *range);
+++void mtk_scanout_remove(struct mtk_scanout_range *range);
+++
+++void mtk_scanout_set_domain(struct iommu_domain *domain);
+++void mtk_scanout_clear_domain(struct iommu_domain *domain);
+++
+++#endif
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 27f574b..d988e78 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -394,3 +394,5 @@
+ 0283-kbuild-btf-let-each-module-carry-its-base-types.patch
+ # 0284: the VCP firmware closes the camera clock when a video starts. A camera start during a video then stops the kernel (SError)
+ 0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
++# 0285: after a power cycle the right overlay reads through the IOMMU. The mapping lets the display domains go off, if user space asks for it
++0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
+-- 
+2.53.0
+

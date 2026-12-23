@@ -1,0 +1,10 @@
+[Unit]
+Description=Let the display and audio power domains go off
+After=buntos-video.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/tb375fc-release-power
+
+[Install]
+WantedBy=multi-user.target

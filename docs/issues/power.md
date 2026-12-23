@@ -4,7 +4,7 @@
 
 - **State:** open. The baseline is **162 mA** (2026-12-23). **Best test: 112 mA**, with the display domains, the audio processor, unused
   clocks and the radios off (sleep 2 of [step 6](#step-6-the-test-kernel)). The core voltage still stays on, because of `MM_INFRA` and PLLs.
-  Nothing of this is permanent yet.
+  Nothing of this is permanent yet. The kernel patch for it (0285) is written and compiled, not run: see [the patch](#kernel-patch-0285).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -238,8 +238,8 @@ commands. The rules below stay the same.
        `side.sh dis1-shutdown ovl1-shutdown`.
      - Scripts: `~/buntos-build/k5/power/`: `control.sh`, `part2.sh` (loads the module, cycles `ovl1`), `disp.sh <domain>`. Do not put a pipe
        behind them: the root permission gets lost.
-     - **For a kernel:** map only what the display shows, or attach the overlays as Android does. The map of the whole picture memory lets the
-       video decoder and the camera write there too.
+     - **For a kernel:** [patch 0285](#kernel-patch-0285) maps only the framebuffers. The map of the whole picture memory lets the video decoder
+       and the camera write there too.
    - Without the module, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
@@ -255,6 +255,28 @@ commands. The rules below stay the same.
    - `0xf90` was `0x10` this time, also after a second video. So a video does not always release all votes of the video firmware.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
+
+### Kernel patch 0285
+
+- **State:** written on 2026-12-23, in `patches/to-apply/0002-*`, on top of `0001-*` (0284). It compiles without a warning (`W=1`, four files,
+  not a full kernel). Its list logic passes a test in user space with a simulated IOMMU. **Not run on the tablet.**
+- **What it does:** each framebuffer gets a mapping at its own address in the media IOMMUs, and loses it when the buffer is freed. The new
+  module `mtk-scanout` keeps the list, because the IOMMU driver loads after the display driver. The IOMMU driver keeps the addresses
+  `0xe8000000` to `0xf7ffffff` free.
+- **Nothing goes off by itself.** Write 1 to `/sys/module/mtk_scanout/parameters/required` first. The kernel refuses it while a picture has
+  no mapping. After that it refuses a framebuffer without one. Then use the switches of 0280.
+- **`scripts/display-power/`** does this at each start: `release-power` and a service. Tested on a simulated `/sys` only, **not installed**. It also
+  turns the audio processor off.
+- **Test order on the new kernel:**
+  1. `cat /sys/module/mtk_scanout/parameters/pictures`: both numbers are equal (mapped, all) after `video-up`, and again with the dock's monitor on.
+     No `no mapping for the picture` in `dmesg`.
+  2. `sudo scripts/display-power/release-power`, then the screen off for 25 s and on: 0 faults, both halves good. A fault at the end of a picture
+     means that the overlay reads past it. The map of the whole memory could hide that.
+  3. Sound and a video with the screen off, with open work saved. The decoder can restart the tablet when it starts with a dark screen (known since
+     2026-12-09, with the domains held). It is not known if the released domains make this worse.
+  4. A sleep with the radios on, then install the service.
+
+### What still blocks the deep state
 
 - **Kernel `-5` alone will probably not reach the deep state:** Linux still holds `univpll` (0187).
 - **The video firmware also held PLLs:** in the last recorded sleep (`state-1797974543`) `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on

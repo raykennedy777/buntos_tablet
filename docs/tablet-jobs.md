@@ -46,16 +46,18 @@ baseline.
 Conditions: USB cable and dock unplugged, no agent working, open work saved.
 Stop and restart at the first `off failed` in `dmesg`.
 
-- [ ] **Step 6.1:** Normal sleep with no switches set; compare against 162 mA
+- [x] (2026-12-23) **Step 6.1:** Normal sleep with no switches set; compare against 162 mA
   baseline and verify `[last]` in the newest `state-*` file.
-- [ ] **Step 6.2:** Turn off `adsp-top-dormant` then `adsp-ao` (never reverse
+- [x] (2026-12-23) **Step 6.2:** Turn off `adsp-top-dormant` then `adsp-ao` (never reverse
   order). Confirm `ADSP_TOP` clears in `spmlog` and sound still plays.
-- [ ] **Step 6.3:** Awake, `keep_power=0`: release `ovl1-shutdown`, screen off
+- [x] (2026-12-23) **Step 6.3:** Awake, `keep_power=0`: release `ovl1-shutdown`, screen off
   20 s, screen on, watch both halves for 2 min; repeat one by one for
   `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`.
-- [ ] **Step 6.4:** Test the same display domains across a real sleep.
+- [x] (2026-12-23) **Step 6.4:** Test the same display domains across a real sleep.
 - [ ] **Step 6.5:** Test `mm-infra` last, only across sleep.
-- [ ] **Step 6.6:** Combine all of the above with `clkoff`, `stocksleep`
+- [ ] **Patch 0285:** Mac: apply `patches/to-apply/0002-*` after `0001-*` and build both into kernel `-6`. Then the test order in
+  `docs/issues/power.md`, "Kernel patch 0285", and install `scripts/display-power/` if it passes.
+- [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`
   stage 3, and radios off; record `[last]`, 26 MHz/VCORE counters, and mA.
 - [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter
   fix `0277` (renumbered `0279`) is proven.

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Let the audio processor and the display domains go off when nothing uses them. Needs kernel
+# patches 0280 and 0285. It changes nothing on a kernel without them. A restart takes it back.
+S=${SYSROOT:-}/sys
+MAP=$S/module/mtk_scanout/parameters
+T=$S/kernel/debug/mtk-power-test
+KEEP=$S/module/mediatek_drm/parameters/keep_power
+if [ ! -e "$MAP/required" ] || [ ! -e "$T/always_on" ] || [ ! -e "$KEEP" ]; then
+	echo "this kernel cannot do it, nothing changed"
+	exit 0
+fi
+
+# video-up loads the IOMMU only after the screen is on. The kernel refuses the 1 until then, and
+# also while a picture has no mapping
+n=0
+until echo 1 2>/dev/null > "$MAP/required"; do
+	n=$((n + 1))
+	if [ "$n" -ge "${TRIES:-360}" ]; then
+		echo "the pictures have no mapping ($(cat "$MAP/pictures")), the domains stay on" >&2
+		exit 1
+	fi
+	sleep "${WAIT:-10}"
+done
+
+fail=0
+write() {
+	echo "$1" > "$2" || { echo "not accepted: $1" >&2; fail=1; }
+}
+write adsp-top-dormant "$T/off"
+write adsp-ao "$T/off"
+for d in ovl1-shutdown ovl0-shutdown dis1-shutdown dis0-shutdown; do
+	write "$d 0" "$T/always_on"
+done
+write 0 "$KEEP"
+exit $fail
