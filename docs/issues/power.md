@@ -196,7 +196,7 @@ commands. The rules below stay the same.
    the stock kernel does.
 
 - **Kernel `-5` alone will probably not reach the deep state:** Linux still holds `univpll` (0187).
-- **The video firmware also held PLLs in all sleeps until now:** `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on
+- **The video firmware also held PLLs:** in the last recorded sleep (`state-1797974543`) `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on
   2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). A camera start without a video can set it again (not checked).
 - **After these tests, in one kernel:** 0187 out, the firmware set up at the start, and the command queue switched off before `mm-infra`.
 - **Radios:** the Wi-Fi driver has an empty `mt7921_soc_fw_own()`. Until that and Bluetooth are done, the deep state needs both
