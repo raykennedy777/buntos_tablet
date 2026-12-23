@@ -40,8 +40,8 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## The keyring asks for the password after a fingerprint login
 
-- **State:** open. The hardware test passed on 2026-12-23.
-  The installed login path is unchanged.
+- **State:** option 1 is written and passes with a pretend sensor and KeyMint.
+  Not tested on the tablet, not installed. The installed login path is unchanged.
 - **Seen:** `gkr-pam: couldn't unlock the login keyring`, then a password window
   when T3 Code opened the keyring.
 - **Cause:** GNOME Keyring encrypts its file with the login password. A finger
@@ -73,10 +73,22 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   authorised decryption of 32 random bytes using a TEE fingerprint-only key.
   KeyMint rejected the same token on a new challenge with `-26`. No login
   password was involved. RPMB writes were not measured in this trial.
-- **Next:** before using a real password, check enrolment invalidation and
-  persistence across boots with disposable data and the owner's consent.
-  Show the design before installation. Options 2 and 3 require an explicit
-  choice by the owner.
+- **Written on 2026-12-23:** the service `fpkeyd`, a PAM module and
+  `tb375fc-fp keyring enable|disable|status`. The one touch that logs in also
+  opens the keyring. The login screen does not change. Design, threat model and
+  exact commands: [`fingerprint/keyring/README.md`](../../fingerprint/keyring/README.md).
+- **Checked without the tablet:** every tested failure ends with the login of today.
+  With the PAM file and each module missing in turn, a wrong password never got in
+  without a finger match. A real `gnome-keyring-daemon` opened with a simulated finger.
+- **Next, with the owner's consent for each step:** the two checks with disposable
+  data (key lives over a restart; a new finger kills the key). If the second one
+  fails, do not install: the Gatekeeper password is on the disk, so a thief could
+  add a finger. Then `keyring/install.sh --owner-agreed`.
+- **Look at first:** `grep gnome_keyring /etc/pam.d/common-*` on the tablet. Newer
+  packages of `libpam-gnome-keyring` add themselves only to `common-password`. Then
+  the installed `host/greetd.pam` would not open the keyring after a typed password
+  either. The keyring installer handles this; `host/greetd.pam` does not.
+- Options 2 and 3 require an explicit choice by the owner.
 
 ## Solved during the work
 

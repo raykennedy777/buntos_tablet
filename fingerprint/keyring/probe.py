@@ -174,15 +174,19 @@ def trial(fp, km, report):
     report("KeyMint rejected the previous token for a new challenge.")
 
 
-def main():
-    if sys.argv[1:] != ["--attended"] or os.geteuid():
-        raise Failure("Requires root and --attended.")
+def prepare():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     if not all(os.path.isfile(ROOT + p) for p in (KM, FP, SHIM, HOOK)):
         raise Failure("The probe is not staged.")
     if subprocess.check_output(["/usr/bin/systemctl", "show", "-p", "ActiveState",
                                 "--value", "tb375fc-fp"], timeout=5).strip() != b"inactive":
         raise Failure("The fingerprint service must be inactive.")
+
+
+def main():
+    if sys.argv[1:] != ["--attended"] or os.geteuid():
+        raise Failure("Requires root and --attended.")
+    prepare()
     with helper(KM, SHIM + ":" + HOOK) as km, helper(FP, "/system/lib64/libfpshim.so") as fp:
         trial(fp, km, lambda msg: print(msg, flush=True))
 

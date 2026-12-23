@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* Compile twice. The service must never send a token, even for a valid match. */
+/* Compile three times. The normal build must never send a token, even for a valid match,
+ * and the keyring build only for a scan that had a number. */
 #include <assert.h>
 #define main sensor_main
 #define write capture
@@ -7,6 +8,9 @@
 #undef main
 
 static char result[256];
+#ifdef KEYRING
+static uint64_t expected;
+#endif
 
 ssize_t capture(int fd, const void *buf, size_t n)
 {
@@ -18,7 +22,12 @@ ssize_t capture(int fd, const void *buf, size_t n)
 
 static int auth(struct device *dev, uint64_t op, uint32_t group)
 {
-	assert(op == UINT64_MAX && group == 0);
+#ifdef KEYRING
+	assert(op == expected);
+#else
+	assert(op == UINT64_MAX);
+#endif
+	assert(group == 0);
 	return 0;
 }
 
@@ -38,6 +47,19 @@ int main(void)
 	assert(!strcmp(result, "ok\n"));
 	command(&dev, "enroll");
 	assert(!strcmp(result, "error -22\n"));
+	command(&dev, "auth 0");
+#elif defined KEYRING
+	assert(!strcmp(result, "match 7\n"));		/* no scan had a number yet */
+	expected = UINT64_MAX;
+	command(&dev, "auth 18446744073709551615");
+	assert(!strcmp(result, "ok\n"));
+	notify(msg);
+	assert(strlen(result) == 8 + 138 + 1 && !strncmp(result, "match 7 abab", 12));
+	expected = 0;
+	command(&dev, "auth");
+	assert(!strcmp(result, "ok\n"));
+	notify(msg);
+	assert(!strcmp(result, "match 7\n"));
 	command(&dev, "auth 0");
 #else
 	assert(!strcmp(result, "match 7\n"));

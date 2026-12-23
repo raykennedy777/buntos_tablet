@@ -1,0 +1,15 @@
+#%PAM-1.0
+# ../host/greetd.pam with the keyring link. Neither of the two modules can let anybody in:
+# [default=ignore] drops each result, also of a module that is missing.
+# The login screen saw a finger of this user a moment ago: accept once, without a password.
+# Otherwise go on behind pam_permit, with the password.
+auth [success=ignore default=3] pam_exec.so quiet /usr/local/bin/tb375fc-fp claim
+-auth [default=ignore] /usr/local/libexec/tb375fc-fp/pam_tb375fc_keyring.so take
+-auth [default=ignore] pam_gnome_keyring.so
+auth sufficient pam_permit.so
+@include common-auth
+# The right password: the reader forgets the wrong fingers, fpkeyd learns a new password
+auth optional pam_exec.so quiet /usr/local/bin/tb375fc-fp password
+-auth [default=ignore] /usr/local/libexec/tb375fc-fp/pam_tb375fc_keyring.so seal
+@include common-account
+@include common-session

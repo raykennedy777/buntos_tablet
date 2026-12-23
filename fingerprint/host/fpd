@@ -10,6 +10,10 @@ A client that closes its connection cancels its request.
   list USER       root or USER                     finger N ..., ok
   enroll USER     root                             acquired N, progress N, enrolled
   remove USER N   root                             ok   (N of "list")
+  link USER       root                             like verify, for "keyring enable"
+
+If the keyring service runs (keyring/README.md), a scan for the login screen carries the number of
+a KeyMint operation, and the token of the match goes to that service. Without it, nothing changes.
 
 SIGUSR1: the system goes to sleep, scan no more. SIGUSR2: it is awake.
 """
@@ -21,6 +25,8 @@ GREETER = "_greetd"
 MAX_FAILURES = 5
 CLAIM_SECONDS = 10
 SETTLE = 0.1            # from a cancel to the next scan
+KEYRING = "/run/tb375fc-fp-keyring/socket"
+KEYRING_SECONDS = 2     # then scan without the keyring
 REPLY_SECONDS = 15      # the sensor program answers each command long before this
 
 
@@ -31,6 +37,7 @@ def log(*a):
 class Client:
     def __init__(self, conn):
         self.conn, self.buf, self.user, self.op = conn, b"", None, None
+        self.key = None         # what to ask the keyring service for: begin, link
         self.uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
 
     def send(self, text):
@@ -47,6 +54,9 @@ class Service:
         self.rearm = None       # when to start the next scan
         self.asleep = False
         self.unanswered, self.reply_by = 0, None
+        self.key, self.key_by = None, None      # keyring service: connection of this scan, when to stop waiting
+        self.keyed = False      # the scan has its number
+        self.no_numbers = False # the sensor program is not the one from keyring/
         self.failures, self.grants = {}, {}
         self.path = BASE + "/fingers.json"
         try:
@@ -90,12 +100,63 @@ class Service:
         self.hal.stdin.write(command.encode() + b"\n")
         self.hal.stdin.flush()
 
+    # --- the keyring service
+    def key_send(self, text):
+        s = socket.socket(socket.AF_UNIX)
+        s.setblocking(False)
+        try:
+            s.connect(KEYRING)
+            s.send(text.encode() + b"\n", socket.MSG_NOSIGNAL)
+            return s
+        except OSError:
+            s.close()
+
+    def key_close(self):
+        if self.key:
+            self.sel.unregister(self.key)
+            self.key.close()
+        self.key, self.key_by, self.keyed = None, None, False
+
+    def arm(self):
+        """Start a scan for a finger."""
+        self.key_close()
+        c = self.active
+        if c.key and not self.no_numbers:
+            self.key = self.key_send(f"{c.key} {c.user}")
+        if self.key:
+            self.key_by = time.monotonic() + KEYRING_SECONDS
+            self.sel.register(self.key, selectors.EVENT_READ, self.key_ready)
+        else:
+            self.no_number()
+
+    def key_ready(self, sock):
+        try:
+            word, _, n = sock.recv(64).decode().strip().partition(" ")
+        except (OSError, UnicodeDecodeError):
+            word = n = ""
+        if self.keyed:
+            self.key_close()        # it gave up; the scan goes on, for the login only
+        elif word == "challenge" and n.isascii() and n.isdigit() and 0 < int(n) < 2**64:
+            self.key_by, self.keyed = None, True
+            self.tell("auth " + n)
+        else:
+            self.no_number()
+
+    def no_number(self):
+        self.key_close()
+        if self.active.key == "link":
+            self.active.send("error")
+            self.release(self.active)
+        else:
+            self.tell("auth")
+
     def signalled(self, sock):
         for sig in sock.recv(16):
             self.asleep = sig == signal.SIGUSR1
             if not self.active:
                 continue
             if self.asleep:
+                self.key_close()
                 self.tell("cancel")
                 self.rearm = None
             else:
@@ -127,6 +188,12 @@ class Service:
             self.failures.pop(c.user, None)
             if c.uid == self.greeter():
                 self.grants[c.user] = time.monotonic() + CLAIM_SECONDS
+            if self.keyed and len(args) == 2:   # before the client hears of the match
+                try:
+                    self.key.send(b"finish " + args[1].encode() + b"\n", socket.MSG_NOSIGNAL)
+                except OSError:
+                    pass
+            self.key_close()
             log(f"match for {c.user}")
             c.send("match")
             self.active = None
@@ -137,6 +204,9 @@ class Service:
             c.send("progress " + args[1])
         elif c.op == "enroll" and word == "enrolled":
             self.tell("enroll-done")
+            s = self.key_send("enrolled")
+            if s:
+                s.close()
             self.fingers[args[0]] = c.user
             self.save()
             log(f"new finger for {c.user}")
@@ -149,6 +219,10 @@ class Service:
                 c.send("error " + args[0])
                 self.release(c)
             else:
+                if word == "error" and args[0] == "-22" and self.keyed:
+                    log("the sensor program takes no number: run keyring/install.sh again")
+                    self.no_numbers = True
+                self.key_close()
                 self.rearm = time.monotonic() + 1
 
     def failed(self, c):
@@ -183,6 +257,7 @@ class Service:
     def release(self, c):
         """End a scan that is still on."""
         self.active = self.rearm = None
+        self.key_close()
         self.tell("cancel")
         if c.op == "enroll":
             self.tell("enroll-done")
@@ -218,6 +293,10 @@ class Service:
         if owner is None or c.uid not in allowed:
             c.send("denied")
             return self.drop(c)
+        if c.op == "link":
+            c.op, c.key = "verify", "link"
+        elif c.op == "verify" and c.uid == self.greeter():
+            c.key = "begin"
         mine = [f for f, u in self.fingers.items() if u == c.user]
         if c.op == "verify":
             if not mine:
@@ -277,7 +356,13 @@ class Service:
                 wait = self.rearm - time.monotonic()
                 if wait <= 0:
                     self.rearm = wait = None
-                    self.tell("auth" if self.active.op == "verify" else "enroll")
+                    self.arm() if self.active.op == "verify" else self.tell("enroll")
+            if self.key_by is not None:
+                left = self.key_by - time.monotonic()
+                if left <= 0:
+                    self.no_number()
+                    continue
+                wait = left if wait is None else min(wait, left)
             if self.reply_by is not None and not self.asleep:
                 left = self.reply_by - time.monotonic()
                 if left <= 0:

@@ -4,6 +4,7 @@
  * events to stdout, one per line. It ends when stdin closes.
  *
  *   auth             -> match FID | nomatch
+ *   auth N           -> match FID TOKEN | nomatch   only with KEYRING, see ../keyring
  *   enroll           -> progress FID REMAINING | enrolled FID
  *   list             -> list N FID...
  *   remove FID       -> removed
@@ -60,15 +61,25 @@ static void out(const char *fmt, ...)
 	write(1, b, n);
 }
 
-#ifdef KEYRING_PROBE
-/* Only the separate probe has a private token channel. fingerprint_notify
+#if defined KEYRING_PROBE || defined KEYRING
+/* Only the probe and the keyring build have a private token channel. fingerprint_notify
  * drops the group ID. The 69 bytes follow the finger ID at offset 12. */
+#ifdef KEYRING
+static volatile uint64_t operation;	/* of this scan; 0: no token */
+#endif
+
 static void matched(const int32_t *d)
 {
 	const uint8_t *token = (const uint8_t *)(d + 1);
 	const char digits[] = "0123456789abcdef";
 	char hex[139];
 
+#ifdef KEYRING
+	if (!operation) {
+		out("match %u\n", d[0]);
+		return;
+	}
+#endif
 	for (int i = 0; i < 69; i++) {
 		hex[2 * i] = digits[token[i] >> 4];
 		hex[2 * i + 1] = digits[token[i] & 15];
@@ -183,6 +194,12 @@ static void command(struct device *dev, const char *c)
 		ret = -22;
 	}
 #else
+#ifdef KEYRING
+	operation = !strncmp(c, "auth ", 5) ? strtoull(c + 5, 0, 10) : 0;
+	if (operation)
+		ret = dev->authenticate(dev, operation, 0);
+	else
+#endif
 	if (!strcmp(c, "auth")) {
 		ret = dev->authenticate(dev, 0, 0);
 	} else if (!strcmp(c, "enroll")) {

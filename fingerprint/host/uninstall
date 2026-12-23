@@ -1,6 +1,7 @@
 #!/bin/sh
 # Removes the fingerprint reader support and puts the original files back.
 P=/var/lib/tb375fc-fp
+[ ! -x /usr/local/libexec/tb375fc-fp/keyring-uninstall ] || /usr/local/libexec/tb375fc-fp/keyring-uninstall
 systemctl disable --now tb375fc-fp.service
 systemctl disable tb375fc-teei.service 2>/dev/null
 cp -a $P/original/greetd.pam /etc/pam.d/greetd

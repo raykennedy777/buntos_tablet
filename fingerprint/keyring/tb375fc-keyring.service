@@ -1,0 +1,30 @@
+[Unit]
+Description=Login keyring for the fingerprint reader
+Requires=tb375fc-teei.service
+After=tb375fc-teei.service
+# so that the first scan of a boot has its number; fpd starts also if this fails
+Before=tb375fc-fp.service
+ConditionPathExists=/var/lib/tb375fc-fp/modules/%v
+
+[Service]
+Type=notify
+ExecStart=/usr/local/libexec/tb375fc-fp/fpkeyd
+TimeoutStartSec=45
+RuntimeDirectory=tb375fc-fp-keyring
+RuntimeDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+# the password and its key: not in a core dump, not in swap
+LimitCORE=0
+LimitMEMLOCK=infinity
+MemorySwapMax=0
+MemoryZSwapMax=0
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=full
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=tb375fc-fp.service

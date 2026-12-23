@@ -7,6 +7,7 @@
  *   new ID            -> key BLOB CERT    ID is the fingerprint authenticator ID
  *   begin BLOB        -> challenge N      N goes into the scan
  *   finish TOKEN DATA TEST -> same        compare with the 32-byte test value
+ *   unwrap TOKEN DATA -> value HEX        only in the build for fpkeyd (KEYRING)
  *   abort             -> ok
  *   all commands      -> error WHERE CODE KeyMint error, or -1
  *
@@ -385,6 +386,19 @@ static void command(const char *c)
 			n = snprintf(text, sizeof text, "same\n");
 		drop_operation();
 		memset(cert, 0, sizeof cert);
+#ifdef KEYRING
+	} else if (!strncmp(c, "unwrap ", 7)) {
+		c += 7;
+		if (unhex(&c, token, TOKEN) == TOKEN && !token[0] &&
+		    (b.len = unhex(&c, blob, sizeof blob)) == KEY_BYTES && !*c &&
+		    !finish((uint8_t *)token, &b, &x) && x.len == sizeof test) {
+			memcpy(text, "value ", 6);
+			n = 6 + hex(text + 6, cert, x.len);
+			text[n++] = '\n';
+		}
+		drop_operation();
+		memset(cert, 0, sizeof cert);
+#endif
 	} else if (!strcmp(c, "abort")) {
 		drop_operation();
 		n = snprintf(text, sizeof text, "ok\n");

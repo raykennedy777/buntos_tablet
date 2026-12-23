@@ -5,8 +5,11 @@
   sudo tb375fc-fp enroll         add a finger
   sudo tb375fc-fp remove N       remove finger N
   tb375fc-fp verify              try it
+  sudo tb375fc-fp keyring ...    let a finger at the login screen also open the keyring
 """
-import os, pwd, socket, sys
+import os, pwd, socket, subprocess, sys
+
+KEYRING = "/usr/local/libexec/tb375fc-fp/fpkey"      # only there after keyring/install.sh
 
 HINT = {1: "Cover more of the sensor.", 2: "Not clear. Keep the finger there a little longer.", 3: "Clean the sensor.",
         4: "Too slow.", 5: "Too fast. Keep the finger there a little longer."}
@@ -28,6 +31,8 @@ def main():
         return 0 if ["yes"] in ask("claim", user) else 1
     if op == "password":
         return 0 if ["ok"] in ask("password", user) else 1
+    if op == "keyring" and os.path.exists(KEYRING):
+        os.execv(KEYRING, [KEYRING, *sys.argv[2:]])
     if op not in ("list", "enroll", "remove", "verify"):
         sys.exit(__doc__.strip())
     last = None
@@ -46,6 +51,9 @@ def main():
             print("The sensor is on.", flush=True)
         else:
             print({"denied": "This needs sudo.", "none": "No finger is stored.", "enrolled": "The finger is stored."}.get(last, " ".join(e)), flush=True)
+    if last == "enrolled" and os.path.exists(KEYRING):
+        print("Login keyring: ", end="", flush=True)
+        subprocess.run([KEYRING, "status"])
     return 0 if last in ("ok", "match", "enrolled") else 1
 
 

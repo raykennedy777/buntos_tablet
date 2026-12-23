@@ -1,10 +1,209 @@
-# Can a Goodix match authorise a KeyMint operation?
+# A finger that also opens the login keyring
+
+- **State:** written and tested with a pretend sensor and KeyMint. **Not tested on
+  the tablet, not installed.** The [probe](#the-probe-can-a-goodix-match-authorise-a-keymint-operation)
+  passed on 2026-12-23 on the real hardware.
+- **Before installation:** the owner agrees, and the
+  [two checks with disposable data](#two-checks-with-disposable-data) pass.
+- **Problem that it solves:** [`docs/issues/fingerprint.md`](../../docs/issues/fingerprint.md),
+  "The keyring asks for the password after a fingerprint login".
+
+## Design
+
+```
+login screen ─ fpd ─ fphal ─ sensor          fpkeyd ─ KeyMint (stock service, kmd.c)
+                │  "begin": number of a KeyMint operation  │
+                │  "finish": signed token of the match     │
+greetd ─ PAM: claim ─ take ─ pam_gnome_keyring             │ the opened password, once, 10 s
+                       └───────────────────────────────────┘
+```
+
+1. `sudo tb375fc-fp keyring enable` asks for the login password and two touches.
+   The first touch gives the authenticator ID of the enrolled fingers. `fpkeyd` makes
+   a KeyMint key for that ID and seals the password. The second touch must open it
+   again. Only then the record is stored.
+2. The login screen asks `fpd` for a scan, as before. `fpd` gets a number from
+   `fpkeyd`: the challenge of a new KeyMint operation. The scan carries this number,
+   so the one touch that logs in also authorises the operation.
+3. After the match, `fpkeyd` holds the password for one request, at most 10 seconds.
+   PAM first asks `fpd` whether there was a match (`claim`). Only then the module
+   takes the password and sets `PAM_AUTHTOK`, and `pam_gnome_keyring` opens the keyring.
+4. After a login with a typed password, the module offers it to `fpkeyd` if the record
+   needs a new one. `fpkeyd` checks it against `/etc/shadow` before it seals it.
+
+The login screen itself does not change.
+
+### What is stored
+
+- The secret is the login password, because GNOME Keyring encrypts its file with it. A
+  random secret would break the keyring after a login with the password.
+- A random 256-bit key K encrypts the password (AES-256-GCM, padded to one length). The
+  KeyMint key (RSA-2048, OAEP) encrypts K. The KeyMint process, which runs as
+  `tb375fc-fp`, sees K but not the record. The record alone does not give K.
+- **Key:** in the secure world; one use for each match, no time window; fingerprint
+  only; bound to the authenticator ID, not to the user ID of the Gatekeeper. `kmd.c`
+  refuses a key if the secure world does not confirm these properties.
+- **File:** `/var/lib/tb375fc-fp/keyring/UID`, mode 600, folder 700, owner root. Another
+  owner, mode or type, a hard link, or a damaged file is not used. It also holds the
+  authenticator ID and a hash of the shadow field, to see a new finger or password.
+- **Who can ask:** only root, over `/run/tb375fc-fp-keyring/socket`. The public socket
+  of `fpd` never carries a token or a password. The user, the login screen and the lock
+  screen cannot get it.
+- **In memory:** the programs that hold the password wipe it, lock their memory and make no
+  core dump. The service cannot swap. The password is never in a command line, an
+  environment or a log. As with a typed password, copies stay for a moment in the
+  memory of PAM, greetd and `pam_gnome_keyring`.
+
+### Protects against
+
+- **A stolen tablet that is switched off.** The disk has no key that opens the record. If
+  the thief adds a finger, the authenticator ID must change, and KeyMint refuses the old
+  key. **This depends on the secure world of this tablet, and check 2 must prove it.** The
+  password of the Gatekeeper is on the disk, so a thief can add a finger.
+- **An old copy of the record.** It is bound to the old fingers and the old password.
+- **Another program of the same user.** It can ask for a scan and gets yes or no, as before.
+
+### Does NOT protect against
+
+- **A changed system.** The bootloader is unlocked. Somebody who had the tablet can change the
+  system so that it steals the password at the next typed login, or the opened password at
+  the next touch. Do not type the password on a tablet that somebody else had.
+- **Root on the running system.** It can wait for a touch, or read the memory.
+- **Programs in an open session.** They can read an open keyring, as before.
+- **A forced, copied or sleeping finger.** Without this link a finger gives the files in
+  `/home`, but not the keyring. With it, a finger gives both.
+- **A hole in the secure world.** With one, the disk is enough.
+
+### When something fails
+
+Each row ends with a login as today: the finger logs in, and the keyring asks for its password.
+The password login never depends on this code.
+
+| Case | Result |
+|---|---|
+| Not enabled, `fpkeyd` or KeyMint not running | Scan without a number |
+| KeyMint hangs | `fpd` waits 2 s, PAM 4 s. Then `fpkeyd` leaves KeyMint alone for 1 minute |
+| A finger was added | The secret is deleted. Off until the next `keyring enable` |
+| The password changed | The old one is not offered. The next login with the password renews the record |
+| KeyMint refuses the key (`-33`, `-62`) | The secret is deleted. The next login with the password renews it |
+| Token used twice, or false | KeyMint gives `-26`. The record stays |
+| Record damaged, wrong owner or mode | Not used. `keyring status` says so |
+| Module missing | PAM ignores it |
+| `../install.sh` put the plain `fphal` back | Scan without a number. Run `install.sh` here again |
+
+The two PAM modules cannot let anybody in: they come after the claim or after
+`common-auth`, they always return `PAM_IGNORE`, and `[default=ignore]` drops each result. A
+password from the record never goes to `pam_unix`, so a wrong one cannot lock the account.
+
+KeyMint has no own error for a new finger. It gives `-26`, as for a false token. `fpkeyd`
+sees the difference from the authenticator ID in the token.
+
+## Files
+
+| File | Content |
+|---|---|
+| `fpkeyd.c`, `record.c` | The service, and the format of the record |
+| `pam_tb375fc_keyring.c`, `greetd.pam` | The PAM module and its place |
+| `fpkey.c` | `tb375fc-fp keyring enable`, `disable`, `status` |
+| `fpkey.h` | The requests on the socket |
+| `kmd.c` | Drives the stock KeyMint. `unwrap` is only in the build for `fpkeyd` |
+| `../user/fphal.c`, `../host/fpd` | `auth N` and `link`. Without `fpkeyd` they work as before |
+| `check.py`, `probe.py`, `attended.sh`, `prepare.sh` | Tests with the owner on the tablet |
+| `mock_tee.py`, `simulator.py`, `test*` | Tests without a tablet |
+
+## Tests without a tablet
+
+```bash
+sudo apt-get install libssl-dev libpam0g-dev libcrypt-dev   # in the build chroot
+make -C fingerprint/keyring OUT=/tmp/keyring host check
+```
+
+`check-keyring` runs the real `fpd`, `fpkeyd` and `fpkey` with `mock_tee.py`. The mock
+speaks the protocols of `fphal.c` and `kmd.c` and enforces one operation for each
+challenge, the signature, the type and the authenticator ID. The probe that passed on the
+hardware also passes against it. Add `SAN='-fsanitize=address,undefined'` for the
+sanitizers.
+
+`check-pam` adds real PAM and a real `gnome-keyring-daemon`. It creates users and a PAM
+service, so run it only as root in a system that you throw away.
+
+Only programs built with `FPKEY_TEST` can use the mock. They have other paths, and
+`install.sh` refuses them.
+
+## Two checks with disposable data
+
+They need the owner, two touches each time, one restart and one new finger. Ask for each of
+these. No password is involved. Do this **before** `install.sh`: `attended.sh` refuses to run
+over an installed KeyMint. Build and prepare first:
+
+```bash
+scripts/build-chroot.sh "make -C $PWD/fingerprint/keyring CC=gcc-14 all login check"
+scripts/build-chroot.sh "$PWD/fingerprint/keyring/prepare.sh"
+```
+
+Paste this helper in the terminal. It stops the reader for one test and starts it again:
+
+```bash
+keycheck() (
+    set -e
+    sudo systemctl stop tb375fc-fp
+    trap 'sudo systemctl start tb375fc-fp' EXIT
+    sudo fingerprint/keyring/attended.sh --attended "$HOME/buntos-build/out/keyring/extra" "$1"
+)
+```
+
+1. **Restart.** Does the key live longer than one boot?
+   ```bash
+   keycheck save
+   ```
+   Restart the tablet. Paste the helper again.
+   ```bash
+   keycheck open        # must say PASSED
+   ```
+2. **New finger.** Is the old key dead?
+   ```bash
+   sudo tb375fc-fp enroll       # a finger that is not stored yet
+   keycheck refused             # must say PASSED: the new finger, then an old one
+   ```
+3. Look at the results and delete the test data:
+   ```bash
+   sudo python3 -I fingerprint/keyring/check.py result
+   sudo python3 -I fingerprint/keyring/check.py forget
+   sudo tb375fc-fp list; sudo tb375fc-fp remove N      # if the new finger is not wanted
+   ```
+
+If a check says FAILED, do not install. If `refused` says that the new finger opens the key,
+a thief can do the same, and this design gives no protection.
+
+## Install
+
+A separate step. **The owner must agree first**, and `install.sh` also asks for the results of
+both checks. It changes `/etc/pam.d/greetd`: keep a root terminal open until a login worked.
+
+```bash
+sudo fingerprint/keyring/install.sh --owner-agreed
+sudo systemctl restart tb375fc-fp       # never tb375fc-teei
+sudo tb375fc-fp keyring enable          # login password, two touches
+sudo tb375fc-fp keyring status
+```
+
+Then log out and test, in this order: a login with the password; a login with the finger;
+`journalctl -b -u tb375fc-keyring -u tb375fc-fp -u greetd`. Add the change to
+`docs/tablet-state.md`.
+
+- **After `../install.sh`** (new kernel): run `install.sh` here again.
+- **After a new finger:** `sudo tb375fc-fp keyring enable` again.
+- **Undo:** `sudo tb375fc-fp keyring disable` forgets the password.
+  `sudo /usr/local/libexec/tb375fc-fp/keyring-uninstall` removes everything. The finger login
+  stays.
+
+## The probe: can a Goodix match authorise a KeyMint operation?
 
 This is a disposable hardware test for [option 1](../../docs/issues/fingerprint.md).
-It has no password input, PAM module or persistent key store. The normal build
-and installer leave it out. Never redirect either Android helper to a log.
+`probe.py` has no password input, PAM module or persistent key store. The normal
+build and installer leave it out. Never redirect either Android helper to a log.
 
-## What counts as success
+### What counts as success
 
 1. Ask for a real match with a random nonzero operation ID. In this Goodix ABI,
    message 5 has a 69-byte token at byte 12. The wrapper drops the group ID
@@ -23,7 +222,7 @@ and installer leave it out. Never redirect either Android helper to a log.
    error `-26` (user not authenticated). A timeout or protocol error fails
    the test. See [KeyMint authorisation enforcement](https://source.android.com/docs/security/features/keystore/implementer-ref#authorization_enforcement).
 
-## Offline build and checks
+### Offline build and checks
 
 From the repo on the tablet, with the existing build tree and fingerprint
 userspace build. The checks use synthetic token fields, temporary in-memory
@@ -40,7 +239,7 @@ overwrite an existing `~/buntos-build/out/keyring/extra`. Keep that private
 directory outside git. It contains the stock service, extra libraries and
 probe binaries. Move it aside before preparing a new build.
 
-## Attended test
+### Attended test
 
 Passed on 2026-12-23 with the enrolled finger and a disposable test value.
 A non-match leaves the scan running. Each stage allows up to three misses
@@ -69,32 +268,3 @@ systemctl is-active tb375fc-teei tb375fc-fp
 If interrupted, check that `tb375fc-fp` came back. Start only that service
 if needed. The namespace and its mounts end with the probe. Delete only
 `~/buntos-build/out/keyring` to discard the build and local Android copies.
-
-## Before using a login password
-
-Even success proves only compatibility for the current fingers and boot.
-
-- Check with disposable data that the key still works across boots and that
-  adding a finger invalidates the old authorisation. Get the owner's consent
-  before changing enrolment or rebooting. The existing enrolment helper keeps
-  its own Gatekeeper credential on disk. A key bound just to that user ID
-  would not establish that the finger was enrolled when the key was made.
-  [Android's enrolment invalidation rules](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setInvalidatedByBiometricEnrollment(boolean))
-  describe the property to test. This chroot does not run Android Keystore.
-- The sensor has one group. The Linux finger-to-account map alone cannot give
-  hardware isolation between users. Restrict any pilot to one owner. Verify
-  the vendor's trust boundary before treating the result as theft protection.
-  With the bootloader unlocked, a modified OS could capture a future login.
-- Proposed login design for review: after successful password authentication,
-  atomically refresh a per-user encrypted record on every password login,
-  including the first after a change. Use a fresh TEE key and its returned
-  certificate. Never trust a cached public key from writable storage. If refresh
-  fails, invalidate the old record. Keep plaintext out of files, logs,
-  command lines, swap and core dumps.
-- On a greeter scan, start a fresh operation before the touch. Verify ownership
-  and bind that operation to the existing short-lived, single-use root claim.
-  Only the PAM transaction consuming the claim may pass the result to
-  `pam_gnome_keyring`. Cancel on timeout, disconnect, sleep or enrolment
-  change. Preserve today's login and keyring prompt on every failure. Never
-  offer password retrieval over the public sensor socket. Test with synthetic
-  credentials and show the owner the design before any installation.
