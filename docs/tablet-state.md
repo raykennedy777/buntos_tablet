@@ -16,6 +16,7 @@ started since the install.
 | `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
 | Package files of kernels `-3` and `-4` in `~/buntos-build/debs/`, modules for `-4` in `~/buntos-build/modules-4/` (2026-12-23), not installed. Use `-4` | Delete the files |
+| `boot_b` holds kernel `-2` again since 2026-12-23 21:08. The **previous kernel** in the recovery menu is now `-4`, which does not start: do not select it. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | The next good kernel package replaces both |
 | Four desktop packages `0.1.0+r1001` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=off`, user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |

@@ -20,6 +20,7 @@ and the matching `docs/issues/*.md` file after each change.
   `~/buntos-build/debs/` on the tablet. Open: the install.
   - Before rebooting, install the `fingerprint` and `spmlog` modules for that kernel. They are in `~/buntos-build/modules-4/`.
     Do not use the ones in `out-3/` (`docs/issues/power.md`).
+- [ ] **Kernels `-3` and `-4` do not start** (`docs/issues/kernel.md`). Build the next one with the BTF fix and new modules.
 - [ ] Build & install **`buntos-desktop_*.deb`** (`tools/image/stage.sh` +
   `tools/package/build.sh` in Lima VM) so updated `v1.0.4` gschemas/icons/i18n
   land together with your patched `bunt-comp`, `bunt-shell`, `bunt-greeter`,

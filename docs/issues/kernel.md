@@ -44,6 +44,31 @@
   many times; then the same with the VCP held on (`/sys/kernel/debug/mt6897-vcp/hold`), which upstream found
   to work. If that helps, keep the VCP on after the first video, and measure the power use.
 
+## Kernels 3 and 4 load no modules: do not install them
+
+- **State:** cause found on 2026-12-23. The tablet is back on `-2`. The build is not corrected yet.
+- **Seen:** the first start of `-4` stopped in the recovery menu (Korean text). The log: `failed to validate module
+  [zstd_compress] BTF: -22`, then `modules: none / failed: btrfs`. Without `btrfs` there is no root, and the menu cannot
+  show "previous kernel" either.
+- **Cause:** the modules refer by number to the type data (BTF) in the kernel. `build-test.sh` links the kernel
+  again for the start-up image, after the modules are built. `pahole` runs with several threads, so the numbers
+  come out different. The kernel then refuses each module that has BTF. `-2` has no BTF, so it is not affected. The build
+  steps of `-3` were the same.
+- **Proof:** the same five modules load on the running `-4` after their `.BTF` section gets another name.
+- **Not found before the install:** `scripts/kernel-test/` runs before the start-up image is made, on another link of the kernel,
+  and loads no packaged module.
+- **Fix to make, in the next kernel:** `--btf_features=reproducible_build` for `pahole`, and
+  `CONFIG_MODULE_ALLOW_BTF_MISMATCH=y`, so that a mismatch costs only the type data. Before packaging, start the final `Image` in
+  QEMU and load `btrfs` from the packaged modules.
+- **Way back that worked:** in the menu, open `터미널 (개발자용)` (last entry). Over USB, the Legion gets a shell on `/dev/ttyACM0`
+  (`sudo setfacl -m u:ray:rw /dev/ttyACM0`). Load the five modules with `.BTF` renamed
+  (`xor`, `libblake2b`, `raid6_pq`, `zstd_compress`, `btrfs`), then run
+  `/usr/libexec/buntos/recovery-action prev-kernel`, close the terminal, and select `다시 시도하기` (first entry).
+- **Keys:** volume moves, a short press of power selects. `이전 시스템으로 켜기` goes back to an older system, `공장 초기화`
+  erases everything.
+- **Good sign for the restart fix:** `-4` restarted from the menu two times and the tablet came back with
+  boot reason `reboot`. A restart from the full system on `-4` is still to test.
+
 ## Long gap at restart
 
 - **State:** cause found on 2026-12-23, workaround installed. The kernel fix is in kernel
