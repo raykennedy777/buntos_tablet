@@ -209,7 +209,13 @@ commands. The rules below stay the same.
      switched off and on): all 1. Clearing only the two ports that the research lists (`1460c384`, `1460d380`) is not sufficient: the
      faults go on.
    - **All 16 bits cleared with the picture running: they read 0, and the faults still go on.** So either the hardware takes the bits only
-     when the overlay starts, or something else also returned to its power-on value. Next: screen off and on with the domain held on.
+     when the overlay starts, or something else also returned to its power-on value. It is not the first: the
+     screen went off and on at 22:46 with the domain held on and the bits at 0, and the faults came back at the same rate.
+   - **So the power cycle loses another setting too.** With the fault, `ovlsys1` (`0x14600000`, right) differs from `ovlsys0` (left) in
+     17 registers, among them `0x0f0`, `0x0f4`, `0x0f8`, the clock gates `0x100` to `0x1a0`, and `0x308`. Some of these can be normal.
+     All values: `~/buntos-build/k5/power/broken-ovl1/` on the tablet.
+   - **Next, after a restart:** read the same registers of `ovlsys1` before a power cycle, and compare. That shows what gets lost. Do not
+     release a display domain again until then. Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.
