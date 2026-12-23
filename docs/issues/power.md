@@ -316,8 +316,14 @@ commands. The rules below stay the same.
      No `no mapping for the picture` in `dmesg`.
   2. `sudo scripts/display-power/release-power`, then the screen off for 25 s and on: 0 faults, both halves good. A fault at the end of a picture
      means that the overlay reads past it. The map of the whole memory could hide that.
-  3. Sound and a video with the screen off, with open work saved. The decoder can restart the tablet when it starts with a dark screen (known since
-     2026-12-09, with the domains held). It is not known if the released domains make this worse.
+  3. Sound and a video with the screen off, with open work saved. **Not done yet, script ready** (2026-12-24): source `~/buntos-build/k5/power/av.sh` with a `sudo`
+     ticket. It plays a tune, and VP9 1080p60 in one decoder session without a window. Each part needs the user for one screen off and on:
+     1. `MODE=released START=before`: the video and the sound run already when the screen goes off.
+     2. `MODE=held START=dark`: the decoder starts 8 s and 17 s after the screen went off, with the domains held. **It can reset the tablet:** on
+        2026-12-09 the power-on of `vde0` about 1 s or more after the screen went off stopped the SSPM (`vde0 on bus_prot timeout`), two times
+        (`source/docs/tb375fc/video-decode.md`, 7.4). It is not known if kernel `-7` still has this fault.
+     3. `MODE=released START=dark`, only if 2 is good.
+     After it, hold the domains on again by hand.
   4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only together with the fix of that crash (above).
 
 ### Kernel patches 0287 to 0290
