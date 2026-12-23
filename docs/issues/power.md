@@ -202,20 +202,19 @@ commands. The rules below stay the same.
    - Display domains: `~/buntos-build/k5/power/disp.sh <domain>` on the tablet, one at a time.
    - **`ovl1-shutdown`: 2026-12-23 22:42. The voter works now; the picture memory path does not.** Off after the screen went off, on 27 s
      later, both `0`, no `off failed`. With the screen on again, `1e810000.iommu` reports read faults (`type=0x5`, `larb=0 port=1`)
-     without a stop, about 100,000 interrupts each second. This agrees with the
-     [MMU bit theory](../research/mt6897-disp-ovl-iommu.md#7-power-and-sleep): the larb bits come up as 1 after a power cycle. The right
+     without a stop, about 100,000 interrupts each second. The right
      half of the screen is lost (seen by the user). Log: `~/buntos-build/k5/power/ovl1-dmesg.log`. The other three domains wait.
-   - **The bits, read at 22:44: the theory is right.** Left half (`1440c`, `1440d`, not switched): all 8 ports 0. Right half (`1460c`, `1460d`,
-     switched off and on): all 1. Clearing only the two ports that the research lists (`1460c384`, `1460d380`) is not sufficient: the
-     faults go on.
-   - **All 16 bits cleared with the picture running: they read 0, and the faults still go on.** So either the hardware takes the bits only
-     when the overlay starts, or something else also returned to its power-on value. It is not the first: the
-     screen went off and on at 22:46 with the domain held on and the bits at 0, and the faults came back at the same rate.
-   - **So the power cycle loses another setting too.** With the fault, `ovlsys1` (`0x14600000`, right) differs from `ovlsys0` (left) in
-     17 registers, among them `0x0f0`, `0x0f4`, `0x0f8`, the clock gates `0x100` to `0x1a0`, and `0x308`. Some of these can be normal.
-     All values: `~/buntos-build/k5/power/broken-ovl1/` on the tablet.
-   - **Next, after a restart:** read the same registers of `ovlsys1` before a power cycle, and compare. That shows what gets lost. Do not
-     release a display domain again until then. Sleep 2 can run without the display domains, with ADSP off.
+   - **The MMU bit theory does not explain it.** In the healthy state after a restart, bit 0 is already 1 on all 8 ports of the right
+     half (`1460c`, `1460d`) and 0 on the left half (`1440c`, `1440d`), with a good picture and 0 faults. So the power cycle did not set
+     these bits. With the fault, all 16 were cleared by hand (`larb.py fixall`): they read 0, the faults go on, also after the screen
+     went off and on at 22:46 with the domain held on.
+   - **What changed in `ovlsys1` (`0x14600000`), healthy to broken:** `0x0f4` `f500` to `3ffff000`, `0x0f8` 3 to 0, `0x308` 3 to 0, `0x524`
+     `7510` to `7500`, and most clock gates closed (`0x100`, `0x110`, `0x1a0`). `mmsys0` and `mmsys1` differ only in values that also
+     change on the healthy side. Not proven which one matters. The healthy values were read before any video.
+     Files on the tablet: `~/buntos-build/k5/power/compare.txt`, `healthy/`, `broken-ovl1/`.
+   - **Asked:** Neon (what stock restores) and Astra (cause and smallest fix), 2026-12-23. Facts: `~/buntos-build/consult/ovl1-facts.md`,
+     reports: `ovl1-neon.md`, `ovl1-astra.md` there. Do not release a display domain again until then.
+   - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
 4. Sleep 3: the same and `mm-infra`. Highest risk: BuntOS does not switch off the memory request of the command queue first, as
    the stock kernel does.

@@ -435,6 +435,9 @@ tail -80 trace; echo > trace
 
 ### Step 3: the MMU bits of the display larbs
 
+**Done on 2026-12-23.** larb0 and larb1: all 8 ports 0. larb20 and larb21: all 8 ports 1, with a good picture. So the row "If different"
+applies, and the inference in section 7 about these bits is wrong for `ovl1`. See [power.md](../issues/power.md#step-6-the-test-kernel).
+
 A read of a block without power or clock can hang the tablet. **Ask the user first** and have open
 work saved. Do it with the screen on. In `0x10321410`, bits 3 to 6 (DIS0, DIS1, OVL0, OVL1)
 must all be 1, otherwise stop. The larb clock is on while the screen is on.
