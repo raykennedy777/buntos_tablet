@@ -1,0 +1,15 @@
+# User unit, installed by vmtouch-pin.sh. Reads the files of the list once, 15 seconds after the login and after the
+# start of files-ready.timer, so that the first start of an app finds its libraries in RAM. The kernel can drop them again.
+[Unit]
+Description=Read the libraries of the usual apps once, so that the first start of an app is fast
+
+[Service]
+Type=exec
+Nice=19
+IOSchedulingClass=idle
+# 123: a file of the list is gone. The sleep is in here, not in ExecStartPre, so that the login does not wait for it.
+SuccessExitStatus=123
+ExecStart=/bin/sh -c 'sleep 15; exec xargs -a "$$1" -d "\\n" cat -- > /dev/null' sh %h/.config/buntos-library-read.list
+
+[Install]
+WantedBy=default.target

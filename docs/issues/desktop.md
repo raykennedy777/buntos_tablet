@@ -236,6 +236,10 @@ hardware bring-up and sleep are done:
   - Targeted ARMv9 rebuilds of the hot path (kernel, `buntos-mesa`, `bunt-comp`)
     with `-march=armv9-a -mtune=cortex-a715` + ThinLTO/PGO (avoid A715-only
     instructions so threads on A510 never hit SIGILL).
-  - Check btrfs mount options (`compress=zstd:1,noatime,discard=async`), optional
-    `vmtouch` pinning of hot libraries, or an A/B second btrfs subvolume sharing
-    the same kernel/modules/firmware if testing another userspace.
+  - *Mount options:* `speed/btrfs-tune.sh check` shows them, `install` adds `noatime` and
+    `compress=zstd:1` with a boot service (BuntOS has no `/etc/fstab`). It is about space
+    and flash writes; expect little speed. Ask the user first. `discard=async` is already on.
+  - *Hot libraries:* `speed/vmtouch-pin.sh list`, then `install` without sudo reads them once
+    after each login. The lock (`--lock`) is only for when `status` shows that they leave RAM.
+  - Optional: an A/B second btrfs subvolume sharing the same kernel/modules/firmware if
+    testing another userspace.
