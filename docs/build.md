@@ -281,6 +281,9 @@ It is for modules and programs. Kernels and images still come from the VM.
   input of the command. Give the command its own `</dev/null`.
 - Modules are built without the symbol list of the running kernel. Check that each
   unresolved name is in `/proc/kallsyms` before you load a changed module.
+- One module on the tablet for the running kernel: copy `/proc/config.gz` as `.config` into a copy of `kbuild/tb375fc/out`, run
+  `make olddefconfig prepare0` with `LOCALVERSION=-<n>`, build with `M=`. Compare the size of `struct module` with a module from the VM
+  (`~/buntos-build/k5/mk5.sh` and `idmap.sh`). `modules_prepare` stops in the chroot at `resolve_btfids`.
 - Modules for a new kernel come from the VM: `scripts/modules-vm.sh <n>`. On the tablet, `scripts/module-tree.sh <n>`
   works only for a kernel with the options of `-2`. `LOCALVERSION`
   alone does not change the version in a module, and the kernel then refuses it.

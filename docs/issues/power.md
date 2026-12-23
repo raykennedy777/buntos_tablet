@@ -223,7 +223,10 @@ commands. The rules below stay the same.
      Then the picture is right in both states, translated or not. As a module it needs no new kernel. The final way is the one of
      Android: attach the overlays to the IOMMU ([work list](../research/mt6897-disp-ovl-iommu.md#6-what-is-missing)).
      - Before it: one screen off and on with only `keep_power` 0 and all domains held. Astra: this control is missing.
-     - Danger: the video decoder and the camera share this page table. Check first that no address in this range is in use.
+     - Danger: the video decoder and the camera share this page table, and it has no permission bits. So they can also write there.
+     - Module: `sleep/idmap/`, built for `-5` as `~/buntos-build/modules-5/idmap.ko`, not loaded yet. It takes the range out of the address
+       allocator, and refuses if a part is in use. `check=1` (default) only looks. `check=0` maps. A restart removes it.
+     - Order: `~/buntos-build/k5/power/control.sh`, then `insmod idmap.ko` (look), `insmod idmap.ko check=0`, then `disp.sh ovl1-shutdown`.
    - Until then, do not release a display domain.
    - Sleep 2 can run without the display domains, with ADSP off.
 3. Sleep 2: all that passed, with `clkoff`, `stocksleep` stage 3 and the radios off. Play a short video before it.
