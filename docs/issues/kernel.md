@@ -25,7 +25,16 @@
 
 ## Long gap at restart
 
-- **State:** open. Seen multiple times (2026-12-22 and later).
+- **State:** narrowed down on 2026-12-23. The hang comes from a switch-off step of Linux at a restart. No kernel fix yet.
+- **Works (2026-12-23 20:18, unplugged):** a restart with `scripts/reset-test/shutdown-hook`. The logo came by itself after
+  about 9 s, the next kernel started 14 s after the end of the log, `buntos.lk_bootreason=reboot` for the first time here,
+  `reset-test:` is the last own line in `console-ramoops`, and btrfs reports no error.
+- **What this proves:** the same firmware call works. So the cause is a step that the hook skips: the reboot notifiers
+  (they stop the watchdog too) or the `shutdown` function of a driver. The hook leaves the SCP on as well, so the SCP is
+  not the cause.
+- **Suspects, drivers here with a `shutdown` function:** `ufs_device_wlun` (switches off the storage and its supply, both
+  second opinions name it), `mt6368-regulator` and `mt6315-regulator` (tell the PMICs to switch off), `rtc-mt6685`,
+  `mt6375-charger`, `mt6375-tcpc`, `nu2115`, `mediatek-drm`, `pwm-backlight`, `gpio-keys`, `sd`.
 - **Seen:** on 2026-12-22 BuntOS finished its shutdown at 22:22:42, and the next
   kernel started at 22:25:31. The owner also reports that `reboot` does not
   power back on by itself and takes two long presses (~15 s) to get back up
@@ -52,20 +61,8 @@
   - After a forced recovery, check `buntos.lk_bootmode=` / `buntos.lk_bootreason=`
     in `/proc/cmdline` and check `/var/lib/buntos/kedump/` for a matching dump.
   - Compare `systemctl poweroff` (plus normal ~2 s press) vs `systemctl reboot`.
-  - **First: a restart with `scripts/reset-test/shutdown-hook`** (steps in the file), unplugged. The shutdown is normal
-    until the disks are read-only. Then it skips the switch-off of the devices and leaves the watchdog (31 s, reset at
-    the second expiry at the latest) on. Wait 90 s. SysRq `u` is no way to do this: it skips btrfs.
-
-    | Result | Meaning (inference) |
-    |---|---|
-    | Logo after about 10 s | The firmware reset works. The switch-off of a device or of the watchdog causes the hang |
-    | Logo after 40 to 75 s, new kedump | The firmware hangs before the reset, and the watchdog ended it |
-    | Black after 90 s, a press of 2 s starts it | The tablet was off |
-    | Black, only Power + Volume Up for 10 s helps | On, but hung. Probably in the Preloader, after the reset |
-  - Then one restart with the test module `scripts/reset-test/wdtreset` loaded (`build.sh`, `insmod`; ask the user
-    first). It resets through the watchdog before PSCI is tried. A hang alone proves nothing: look for
-    `wdtreset: no reset` in `console-ramoops`.
-  - Then one start without `tb375fc_scp` (light sensor), and a restart from there.
+  - Find the step: a test module that takes away one `shutdown` function, UFS first, then a normal restart.
+  - Until then the hook can stay as a workaround, without its test for `/run/reset-test`. The user decides.
 - **Second opinions (Astra and Neon, 2026-12-23):** both say hung with the power on, not off, with low confidence.
   - *Watchdog and firmware (Neon):* the crash on 2026-12-22 at 20:09:49 came back in 47 s. That fits 31 s of watchdog
     and a normal start, so a watchdog reset probably works. A normal restart switches the watchdog off first.
