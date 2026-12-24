@@ -504,6 +504,13 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   ```
 - **If a risky step triggers a watchdog reboot or SSPM reset:** SSH back in after ~60 s and inspect `/var/lib/sleep-log/auto-latest/state`, `/var/lib/sleep-log/auto-latest/report.log`, `/sys/fs/pstore/`, and `/var/lib/buntos/kedump/`.
 
+### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
+
+- **State:** the cause is not proven. The test switches are written and compiled (`source`, branch `job/infra`), all off by default. Not in a kernel and not run yet.
+- **Known:** in all five resets INFRA was free to go off. Probably no CPU comes back, so a register that Linux does not restore is not the first cause (inference).
+- **First candidate:** the MCUPM, which switches the CPUs on, loses its power with INFRA. The test needs no new kernel: `lpmset` with `flagset 0x4` and `peri 1 0x7ffed`.
+- **Causes, switches and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md). Each failed step restarts the tablet, so ask the user first.
+
 ### Next steps
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
