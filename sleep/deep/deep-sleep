@@ -3,12 +3,13 @@
 #   deep-sleep on		the boot service. It only prepares; a restart takes all of it back
 #   deep-sleep pre|post		the systemd sleep hook. On battery: radio drivers off, stage 3. With a charger the tablet
 #				wakes each 10 s, so it stays at stage 1 with the radios on
-#   deep-sleep wifi		after a wake-up: if Wi-Fi cannot log in, load both radio drivers again (seen in about 1 of 50 loads)
+#   deep-sleep wifi		after a wake-up: if Wi-Fi cannot log in, load both radio drivers again (seen in about 1 of 50 loads,
+#				also without a sleep, so "on" starts this check too)
 #   deep-sleep status
 #   deep-sleep retry		forget earlier failures
 # Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
 # tablet sleeps as without it. It also does nothing on a kernel that has no modules in /var/lib/sleep-log/<release>/.
-# If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot.ko), and INFRA, 26 MHz and VCORE go off in a sleep.
+# If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot.ko) and the USB repair (usbback.ko), and INFRA, 26 MHz and VCORE go off in a sleep.
 # After 1 failure of a start or of such a sleep it leaves that part out until "retry". The SPM timer looks for a missed wake-up every 10 minutes.
 R=${SYSROOT:-} S=$R/sys RUN=$R/run/deep-sleep V=$R/var/lib/deep-sleep
 MODS=$R/var/lib/sleep-log/${RELEASE:-$(uname -r)}
@@ -63,17 +64,24 @@ on() {
 	if [ -e "$V/infra-try" ]; then
 		say "a sleep with INFRA off failed, so INFRA stays on until \"deep-sleep retry\""
 	elif [ -e "$V/infra" ] && [ -e "$MODS/apuboot.ko" ]; then
+		# USB loses its state in such a sleep. Without the repair it is dead until a restart
+		[ -d "$P/usbback" ] || "$INSMOD" "$MODS/usbback.ko" && usb=1 || usb=0
 		touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null
 		"$INSMOD" "$MODS/apuboot.ko"
 		r=$(cat "$P/apuboot/parameters/result" 2>/dev/null)
-		if [ "$r" = 0 ]; then touch "$RUN/infra"; else say "the AI processor does not answer (${r:-not loaded}), so INFRA stays on"; fi
+		if [ "$r" != 0 ]; then say "the AI processor does not answer (${r:-not loaded}), so INFRA stays on"
+		elif [ $usb = 0 ]; then say "the USB repair does not load, so INFRA stays on"
+		else touch "$RUN/infra"; fi
 		rm "$V/infra-try"
 	fi
 	touch "$RUN/ready"
 	say "ready$([ ! -e "$RUN/infra" ] || echo ", INFRA can go off")"
+	check_wifi
 	sleep "$SETTLE" & wait $!
 	unmark
 }
+
+check_wifi() { "$SYSTEMD_RUN" --quiet --collect --unit=tb375fc-deep-sleep-wifi "$(readlink -f "$0")" wifi || say "no check of Wi-Fi"; }
 
 # infra <infra_sleep> <wake_timer> <sleep_sync>
 infra() {
@@ -98,21 +106,23 @@ pre() {
 	set_to $s "$STAGE"
 }
 
-# Only both radios off and on again cures it, a new load of the Wi-Fi driver alone does not
+# Only both radios off and on again cures it, a new load of the Wi-Fi driver alone does not. One time 3 short breaks did not
+# help and a try 9 minutes later did, so the breaks get longer
 timeouts() { "$DMESG" | grep -c 'wlan0: authentication with .* timed out'; }
 connected() { "$NMCLI" -t -f DEVICE,STATE dev 2>/dev/null | grep -q '^wlan0:connected'; }
 wifi() {
 	try=0 i=0 base=$(timeouts)
 	while [ $i -lt 20 ]; do
 		sleep $((PULSE * 3)); i=$((i + 1))
-		! connected || return 0
+		! connected || { [ $try = 0 ] || say "Wi-Fi logs in after $try new loads"; return 0; }
 		[ $(($(timeouts) - base)) -ge 3 ] || continue
-		[ $try -lt 3 ] || { say "Wi-Fi does not log in after 3 new loads"; return 1; }
+		[ $try -lt 10 ] || { say "Wi-Fi does not log in after 10 new loads"; return 1; }
 		try=$((try + 1)) i=0
-		say "Wi-Fi does not log in, both radio drivers load again"
+		case $try in 1|2) t=2 ;; 3) t=15 ;; 4) t=30 ;; *) t=60 ;; esac
+		say "Wi-Fi does not log in, both radio drivers load again after $t s"
 		"$SYSTEMCTL" stop buntos-bluetooth.service
 		timeout 15 "$MODPROBE" -r btmtkbeif mt7921soc
-		sleep $((PULSE * 2))
+		sleep $((PULSE * t))
 		"$MODPROBE" mt7921soc
 		sleep $((PULSE * 4))	# first Wi-Fi calibrates, then Bluetooth
 		"$SYSTEMCTL" restart buntos-bluetooth.service
@@ -129,7 +139,7 @@ post() {
 	"$MODPROBE" mt7921soc || say "the Wi-Fi driver did not load"
 	# This loads the Bluetooth driver and sets the address, as at start-up
 	"$SYSTEMCTL" restart --no-block buntos-bluetooth.service || say "Bluetooth did not start"
-	"$SYSTEMD_RUN" --quiet --collect --unit=tb375fc-deep-sleep-wifi "$(readlink -f "$0")" wifi || say "no check of Wi-Fi"
+	check_wifi
 }
 
 case $1 in
@@ -142,5 +152,5 @@ status)
 	[ -e "$RUN/ready" ] && echo "on" || echo "off"
 	echo "failures in a row: $(marks)"
 	tail -n 5 "$V/log" 2>/dev/null ;;
-*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*) sed -n '2,14s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

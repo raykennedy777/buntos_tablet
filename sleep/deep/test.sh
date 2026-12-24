@@ -46,17 +46,19 @@ fresh; mkdir -p $SYSROOT/var/lib/deep-sleep; echo 2 >$SYSROOT/var/lib/deep-sleep
 ds retry; ds on; ok "retry" "$(stage) $(marks)" "1 0"
 fresh; SETTLE=30 sh "$A/deep-sleep" on >/dev/null 2>&1 & p=$!; sleep 1; m=$(marks); kill $p; wait $p; ok "shutdown soon after the start: mark gone" "$m $(marks)" "1 0"
 infra() { echo "$(get mt6897_sleep/parameters/infra_sleep) $(get mt6897_sleep/parameters/wake_timer) $(get mtk_mcupm/parameters/sleep_sync)"; }
-apu() { fresh; mkdir -p $SYSROOT/var/lib/deep-sleep $M/apuboot/parameters; touch $SYSROOT/var/lib/{deep-sleep/infra,sleep-log/x/apuboot.ko}; echo "$1" >$M/apuboot/parameters/result; }
+apu() { fresh; mkdir -p $SYSROOT/var/lib/deep-sleep $M/apuboot/parameters; touch $SYSROOT/var/lib/{deep-sleep/infra,sleep-log/x/{apuboot,usbback}.ko}; echo "$1" >$M/apuboot/parameters/result; }
 fresh; touch $SYSROOT/var/lib/sleep-log/x/apuboot.ko; ds on; ds pre; ok "without the file infra: no apuboot, INFRA stays" "$(grep -c apuboot $W/calls) $(infra)" "0 0 0 0"
 apu 0; ds on; ok "apuboot loaded, nothing set while awake" "$(grep -c apuboot $W/calls) $(infra)" "1 0 0 0"
+ok "USB repair loaded, Wi-Fi check after the start" "$(grep -c usbback $W/calls) $(grep -c '^systemd-run.*wifi' $W/calls)" "1 1"
 ds pre; ok "INFRA off with the safety timer" "$(stage) $(infra)" "3 2 600 1"; ds post; ok "awake: taken back" "$(stage) $(infra)" "1 0 0 0"
 regs 0 00000020; ds pre; ok "wake signal: stage 1, INFRA stays" "$(stage) $(infra)" "1 0 0 0"; ds post
 regs 0 00000000; ds pre; rm -rf $SYSROOT/run/*; for i in infra_sleep wake_timer; do echo 0 >$M/mt6897_sleep/parameters/$i; done; echo 0 >$M/mtk_mcupm/parameters/sleep_sync; ds on; ds pre
 ok "after 1 failed sleep: deep, but INFRA stays" "$(stage) $(infra) $(marks)" "3 0 0 0 2"
 ds post; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "a good sleep later does not turn INFRA on again" "$(stage) $(infra) $(marks)" "3 0 0 0 1"
 ds post; ds retry; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "retry turns it on" "$(infra)" "2 600 1"
+apu 0; printf '#!/bin/sh\ncase $* in *usbback*) exit 1 ;; esac\n' >$W/insmod2; chmod +x $W/insmod2; INSMOD=$W/insmod2 ds on; ds pre; ok "no USB repair: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"; ds post
 apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
-ds post; ok "the Wi-Fi check starts after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 1
+ds post; ok "the Wi-Fi check runs after the start and after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 2
 bad3() { for i in 1 2 3; do echo "wlan0: authentication with x timed out"; done; }
 : >$W/calls; bad3 >$W/log; ds wifi; ok "Wi-Fi connected: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
 echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
@@ -64,5 +66,6 @@ echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(wc 
 printf '#!/bin/sh\necho "modprobe $*" >>%s\nn=$(grep -c "^modprobe mt7921soc" %s)\n[ "$n" -ge "$(cat %s)" ] && echo wlan0:connected >%s\nexit 0\n' $W/calls $W/calls $W/good $W/net >$W/modprobe
 printf '#!/bin/sh\ncat %s; for i in 1 2 3; do echo "wlan0: authentication with x timed out" >>%s; done\n' $W/log $W/log >$W/dmesg
 echo 1 >$W/good; ds wifi; ok "no login: both off and on, one time" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'restart buntos-bluetooth' $W/calls)" "1 1"
-echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 3" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 3
+echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 10" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 10
+echo wlan0:disconnected >$W/net; echo 7 >$W/good; : >$W/calls; ds wifi; ok "login after 7 loads: the log says so" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'logs in after 7' $SYSROOT/var/lib/deep-sleep/log)" "7 1"
 echo "$n checks, $bad failed"; [ $bad = 0 ]
