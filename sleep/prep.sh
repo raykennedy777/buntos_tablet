@@ -17,4 +17,9 @@ echo 1 >/sys/module/mtk_smi/parameters/gce_idle
 echo "mm-infra 0" >/sys/kernel/debug/mtk-power-test/always_on
 echo 0 >/sys/module/clk_mt6897_apmixedsys/parameters/keep_univpll
 [ ! -e /sys/module/mt6897_sleep/parameters/mem_sleep ] || echo 1 >/sys/module/mt6897_sleep/parameters/mem_sleep
+# A monitor that went off before keep_power was 0 keeps its power, and with it the memory, on in each sleep
+if [ "$(cat /sys/class/drm/card*-DP-1/enabled)" = disabled ] &&
+	[ "$(cat /sys/bus/platform/devices/14404000.ovl/power/runtime_status)" = active ]; then
+	echo "the monitor output still has power: plug the dock's monitor in and out once" >&2
+fi
 echo "prep done"

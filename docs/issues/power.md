@@ -457,6 +457,15 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
 - **Tested:** close and open on battery (sleep after 2 s) and with the charger (3 checks of `charge-sleep`, then "woken early"); close after the power key (stays asleep);
   open again within 2 s (only locks); close with the dock's monitor (clamshell as before).
 
+**From a stage 3 sleep on `-11` (2026-12-24):** the cover wakes the tablet (16:52:54, `Lid opened`, `released 0x1c`), and the
+radios come back. A second sleep at 16:53:13 also woke, but the log shows only the power key for it.
+
+**Trap: the memory stayed on in both sleeps** (`978=0x10000000`, `DIS0`, `OVL0` and `MM_INFRA` on). When a monitor output goes
+off, `mtk_crtc_atomic_disable()` reads `keep_power` once and keeps the domains if it is `Y`. The dock's monitor went off at
+16:50:38, and `prep.sh` set `keep_power` to `0` at 16:51:12. So the hold stayed until the next use of the monitor or a restart.
+On `-10`, `keep_power` was `0` before the dock was used, and the sleep after it was good (16:18). `prep.sh` now warns about it.
+The permanent version must set `keep_power` before a monitor can go off, or the kernel must release the hold when it changes.
+
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
 - **Why unplugged + detached over Wi-Fi/Tailscale:** plugging in USB triggers `charge-sleep` (10 s wakes), skips `sleep-log` mA recording (`mt6375-charger/online != 0`), and keeps `mtu3` / `PERISYS` bit 17 / `univpll` active. Instead, leave the tablet unplugged on battery and kick off `sleep/auto-test.sh --detach` over SSH from the Mac or Legion. Because `bunt-comp` (`patches/0033`) handles `PrepareForSleep`, `rtcwake -m no -s <secs>` + `systemctl suspend` blanks the screen, sleeps, and wakes automatically without anyone touching the tablet.
