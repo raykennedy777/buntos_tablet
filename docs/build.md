@@ -294,3 +294,9 @@ It is for modules and programs. Kernels and images still come from the VM.
 - Test a compositor build on the real screen, without a restart of the desktop:
   `speed/measure/second-console.sh start <bunt-comp> <seconds>` (root). It runs on
   console 3 and goes back by itself. The desktop is hidden in that time, so ask first.
+
+## 9. Several jobs at the same time
+
+`scripts/vm-job.sh <job> '<command>'` runs a command in the build VM with a private view of the kernel tree and its build output.
+A module compiles in a few seconds, and the real tree does not change. The real tree must stay as it is while a job is open: before a full
+kernel build, take the results of the jobs over and reset them.
