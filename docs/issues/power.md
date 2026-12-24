@@ -527,7 +527,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   place of the full one saves 110 mA at 120 Hz, but only 21 to 43 mA at 30 Hz.
 - **Dark screen at 30 Hz** (`patches/0053-*`, 2026-12-25): the dark screen takes the lowest refresh rate of the panel. All 398 tests of `bunt-comp` pass.
   Tested on the second console: dark within 1.4 s, back to 120 Hz within 0.6 s. The change switches the display off for a moment, so the decoder
-  was started 93 times during 16 changes: no reset, no bad picture. **Not installed:** `~/buntos-build/music-fix/bunt-comp-30hz` on the tablet.
+  was started 93 times during 16 changes: no reset, no bad picture. Installed on 2026-12-25 at 09:46. Open: the current with music in Firefox after a login.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
@@ -613,9 +613,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 1. The current over a longer sleep, one or more days: `/var/lib/sleep-log/log`.
 2. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
-3. Install kernel `-14` (ask the user): it has `apuboot` and `usbback` as its own modules (patch 0360).
-   Built on 2026-12-25; the only change against `-13` is 0360. Both start tests in QEMU pass, 1665 modules load, 0 errors. The package is in the VM in
-   `~/buntos-build/tb375fc/kernel-deb/`, the fingerprint modules in `~/buntos-build/modules-14/`. Install the new `sleep/deep/deep-sleep` before it.
+3. Done on 2026-12-25 at 09:46: kernel `-14` with its own sleep modules (patch 0360) and the new `deep-sleep` script. The service loads them with `modprobe`,
+   and a sleep of 23 s gave `released 0x1f`. Wi-Fi and Bluetooth came back, no failed service.
 4. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
