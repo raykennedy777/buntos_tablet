@@ -13,6 +13,21 @@ In the VM: `~/buntos-build/tb375fc/kernel-deb/`, `~/buntos-build/desktop/debs-ne
 - One change at a time. Stop at the first `off failed`, `Oops` or missing radio, read the log, and restart before the next part.
 - If the tablet hangs: hold power and volume up for 10 s. If `-12` does not start: recovery menu, previous kernel (`-11`).
 
+## Order without a user
+
+Only after "go afk" from the user. The cover stays open, the tablet is on battery near the router. The agent works from the Mac.
+Order: 1, 3, 4 (only the camera chip and the sensor values), 5, 6, 2 (with `restartlog.ko` for `-12`), 7. Part 2 moves to the end, because only
+a complete hang needs a hand on the power key. The rest of part 4 needs a login, so it waits for the user.
+
+- **Limits:** 12 restarts in total, with those of the watchdog. Stop at 30% charge. No sleep above 20 s with an INFRA switch.
+- **After each start,** wait for SSH for 5 minutes. No answer: stop, and tell the user what the last step was.
+- **Awake for the tests:** hold a sleep inhibitor between the sleeps, and release it before each one, because `auto-test.sh` waits for it.
+- **Part 6** uses `sleep/infra-step.sh -d <label> …`. It saves the marks after a reset, runs `prep.sh`, and starts each step from the defaults.
+  Its log is `/var/lib/sleep-log/infra/log`. Wake-up by the SPM timer shows as "woke 12s before the alarm": that is the pass.
+- **Part 7** starts with `systemctl suspend` over SSH, with the cover open, if part 1 is good and the user is not back.
+
+## Order with the user
+
 | Part | Time | Restarts | User |
 |---|---|---|---|
 | 1. Result of the 2-hour sleep | 5 min | 0 | Opens the cover |
