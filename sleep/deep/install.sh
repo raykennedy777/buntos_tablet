@@ -13,6 +13,8 @@ if [ "$1" = undo ]; then
 fi
 [ -x $H/tb375fc-display-power ] || { echo "install scripts/display-power/sleep-hook first" >&2; exit 1; }
 mkdir -p /var/lib/deep-sleep
+# INFRA, 26 MHz and VCORE off too. Delete the file to go without them
+touch /var/lib/deep-sleep/infra
 install -D -m755 "$A/deep-sleep" $L/$U
 install -m755 "$A/../../scripts/display-power/release-power" $L/tb375fc-release-power
 install -m644 "$A/$U.service" /etc/systemd/system/$U.service
