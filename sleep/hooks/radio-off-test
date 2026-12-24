@@ -1,10 +1,18 @@
 #!/bin/sh
-# Test hook for one system sleep: Wi-Fi and Bluetooth drivers off, and stage 3 of stocksleep.
+# Test hook for one system sleep: Wi-Fi and Bluetooth drivers off, and stage 3 of
+# mt6897_sleep (kernel -9+) or stocksleep.ko.
 # Arm it with `touch /run/radio-off-test`. The next sleep uses it up; later ones are normal.
 # Stage 3 is only set when the wake signal of connsys (bit 5 of SPM register 0x800) is gone:
 # with it the power controller wakes at once.
 R=${RUN:-/run} M=${MODPROBE:-/usr/sbin/modprobe}
-STAGE=${STAGE:-/sys/module/stocksleep/parameters/stage} SPM=${SPM:-/sys/kernel/debug/spmlog/state}
+if [ -z "${STAGE:-}" ]; then
+	if [ -e /sys/module/mt6897_sleep/parameters/stage ]; then
+		STAGE=/sys/module/mt6897_sleep/parameters/stage
+	else
+		STAGE=/sys/module/stocksleep/parameters/stage
+	fi
+fi
+SPM=${SPM:-/sys/kernel/debug/spmlog/state}
 L=${LOG:-/var/lib/sleep-log/radio-off}
 log() { echo "$(date '+%F %T') $*" >> $L; }
 raw() { awk '/^\[now/ { n = 1 } n && $2 == "800" { print $3; exit }' $SPM; }

@@ -25,7 +25,13 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   optional `SRCLKEN_RC`/`DVFSRC` lines, from a `state-*` file. Pass `-` instead of `spm_reg.h`
   to inspect milestones/HWV/stats without the stock header.
 - `hooks/radio-off-test` is a test hook for one sleep: Wi-Fi and Bluetooth off, stage 3 of
-  `stocksleep`. See the comment at its top.
+  `mt6897_sleep` (kernel `-9`+) or `stocksleep.ko`. See the comment at its top.
+- `auto-test.sh` is an unattended `rtcwake` + `systemctl suspend` test runner designed to be
+  launched detached over SSH (`--detach`) while the tablet is unplugged on battery. It enforces
+  USB/battery/inhibitor guards, arms `mtk_wdt` one-shot `sleep_timeout=31` (patch `0295`) only
+  for short `<= 20 s` pass/fail sleeps (never for long `soak` runs), aborts on `dmesg` faults,
+  and logs `sleep-log` + `spm-requests.py` summaries to `/var/lib/sleep-log/auto-latest/report.log`.
+  See `docs/issues/power.md`, "Unattended remote sleep testing".
 
 The two test modules change the running system. Ask the user before you load one, and
 follow the test plan in `docs/issues/power.md`.

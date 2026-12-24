@@ -1,0 +1,153 @@
+From 2d84d31ec25665e76cad9d1ee81a08c89826029f Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 02:49:09 +0000
+Subject: [PATCH] kernel: add one-shot sleep_timeout to mtk_wdt for unattended
+ sleep tests
+
+Add kernel patch 0295 exposing /sys/module/mtk_wdt/parameters/sleep_timeout
+(default 0, matching 0184). When set to 2..31 seconds before a short
+rtcwake sleep test, mtk_wdt_suspend() keeps the hardware watchdog armed in
+pure reset mode so a noirq/EL3 hang auto-reboots into pstore/kedump.
+mtk_wdt_resume() restores the previous settings and clears sleep_timeout
+back to 0 automatically.
+
+Compiled with W=1 offline; not tested on hardware yet.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ut-switch-for-unattended-sleep-tests.patch | 112 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 114 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
+
+diff --git a/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch b/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
+new file mode 100644
+index 0000000..b156c4f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
+@@ -0,0 +1,112 @@
++From: buntOS contributors
++Subject: [PATCH] watchdog: mtk_wdt: add one-shot sleep_timeout switch for unattended sleep tests
++
++Patch 0184 stops the watchdog during system sleep, which is required for
++normal sleeps longer than 31 s. During unattended suspend testing of risky
++switches (such as keep_univpll=0 or mm-infra=0), a hang inside noirq or EL3
++then stays frozen until a human holds Power + Volume Up for 10 s.
++
++Add an opt-in one-shot module parameter sleep_timeout (default 0: stop the
++watchdog on suspend, matching 0184). Writing 2..31 to
++/sys/module/mtk_wdt/parameters/sleep_timeout arms pure hardware reset mode
++(pretimeout disabled) for the next single suspend so a hung test sleep
++reboots back into Linux with pstore/kedump. On resume, mtk_wdt_resume()
++restores the original timeout/pretimeout and automatically clears
++sleep_timeout back to 0 so later normal sleeps are unaffected.
++
++Compiled with W=1 offline; not tested on hardware yet.
++---
++diff --git a/drivers/watchdog/mtk_wdt.c b/drivers/watchdog/mtk_wdt.c
++index 4bd34ccde..53597bf1d 100644
++--- a/drivers/watchdog/mtk_wdt.c
+++++ b/drivers/watchdog/mtk_wdt.c
++@@ -68,6 +68,7 @@
++ 
++ static bool nowayout = WATCHDOG_NOWAYOUT;
++ static unsigned int timeout;
+++static unsigned int sleep_timeout;
++ 
++ struct mtk_wdt_dev {
++ 	struct watchdog_device wdt_dev;
++@@ -77,6 +78,10 @@ struct mtk_wdt_dev {
++ 	bool disable_wdt_extrst;
++ 	bool reset_by_toprgu;
++ 	bool has_swsysrst_en;
+++	bool sleep_armed;
+++	bool sleep_was_running;
+++	unsigned int sleep_saved_timeout;
+++	unsigned int sleep_saved_pretimeout;
++ };
++ 
++ struct mtk_wdt_data {
++@@ -472,10 +477,26 @@ static int mtk_wdt_probe(struct platform_device *pdev)
++ static int mtk_wdt_suspend(struct device *dev)
++ {
++ 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
+++	struct watchdog_device *wdt = &mtk_wdt->wdt_dev;
+++	unsigned int st = READ_ONCE(sleep_timeout);
+++	bool running = watchdog_active(wdt) || watchdog_hw_running(wdt);
+++
+++	if (st) {
+++		st = clamp_t(unsigned int, st, WDT_MIN_TIMEOUT, WDT_MAX_TIMEOUT);
+++		mtk_wdt->sleep_armed = true;
+++		mtk_wdt->sleep_was_running = running;
+++		mtk_wdt->sleep_saved_timeout = wdt->timeout;
+++		mtk_wdt->sleep_saved_pretimeout = wdt->pretimeout;
+++		wdt->timeout = st;
+++		wdt->pretimeout = 0;
+++		mtk_wdt_start(wdt);
+++		mtk_wdt_ping(wdt);
+++		dev_info(dev, "watchdog armed for one sleep (%u s)\n", st);
+++		return 0;
+++	}
++ 
++-	if (watchdog_active(&mtk_wdt->wdt_dev) ||
++-	    watchdog_hw_running(&mtk_wdt->wdt_dev))
++-		mtk_wdt_stop(&mtk_wdt->wdt_dev);
+++	if (running)
+++		mtk_wdt_stop(wdt);
++ 
++ 	return 0;
++ }
++@@ -483,11 +504,25 @@ static int mtk_wdt_suspend(struct device *dev)
++ static int mtk_wdt_resume(struct device *dev)
++ {
++ 	struct mtk_wdt_dev *mtk_wdt = dev_get_drvdata(dev);
+++	struct watchdog_device *wdt = &mtk_wdt->wdt_dev;
+++
+++	if (mtk_wdt->sleep_armed) {
+++		mtk_wdt->sleep_armed = false;
+++		WRITE_ONCE(sleep_timeout, 0);
+++		wdt->timeout = mtk_wdt->sleep_saved_timeout;
+++		wdt->pretimeout = mtk_wdt->sleep_saved_pretimeout;
+++		if (mtk_wdt->sleep_was_running) {
+++			mtk_wdt_start(wdt);
+++			mtk_wdt_ping(wdt);
+++		} else {
+++			mtk_wdt_stop(wdt);
+++		}
+++		return 0;
+++	}
++ 
++-	if (watchdog_active(&mtk_wdt->wdt_dev) ||
++-	    watchdog_hw_running(&mtk_wdt->wdt_dev)) {
++-		mtk_wdt_start(&mtk_wdt->wdt_dev);
++-		mtk_wdt_ping(&mtk_wdt->wdt_dev);
+++	if (watchdog_active(wdt) || watchdog_hw_running(wdt)) {
+++		mtk_wdt_start(wdt);
+++		mtk_wdt_ping(wdt);
++ 	}
++ 
++ 	return 0;
++@@ -530,6 +565,10 @@ module_param(nowayout, bool, 0);
++ MODULE_PARM_DESC(nowayout, "Watchdog cannot be stopped once started (default="
++ 			__MODULE_STRING(WATCHDOG_NOWAYOUT) ")");
++ 
+++module_param(sleep_timeout, uint, 0644);
+++MODULE_PARM_DESC(sleep_timeout,
+++		 "One-shot reset timeout in seconds for the next system sleep (0 = stop, default; 2..31 = arm)");
+++
++ MODULE_LICENSE("GPL");
++ MODULE_AUTHOR("Matthias Brugger <matthias.bgg@gmail.com>");
++ MODULE_DESCRIPTION("Mediatek WatchDog Timer Driver");
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index f283112..6b48e8d 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -414,3 +414,5 @@
+ 0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
+ # 0294: in-tree opt-in MT6897 stock s2idle protocol (mt6897_sleep.stage=0..3, default 0)
+ 0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
++# 0295: opt-in one-shot watchdog reset timeout (2..31 s, default 0) for unattended test sleeps
++0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
+-- 
+2.56.1
+
