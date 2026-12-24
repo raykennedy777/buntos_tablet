@@ -572,14 +572,15 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 - **USB loses its state in such a sleep** (found by the user at 23:11: no keyboard, mouse or sound at the dock). The controller comes back in reset (`SSUSB_IP_SW_RST`) and the
   PHY has its default values. `mtu3` expects that both keep their state: `clks of sts1 are not stable`, `Host halt failed -110`. Only a restart brought USB back.
   - **Repair:** `sleep/usbback/`, a module that sets both up again before `mtu3` resumes, and binds xHCI again. `deep-sleep on` loads it; without it INFRA stays on.
-  - Checked: the Legion sees the tablet again and SSH over the cable works; the change to host and back works. **Not checked: the dock with its devices after a deep sleep.**
+  - Checked: the Legion sees the tablet again and SSH over the cable works; the change to host and back works. **Checked by the user (2026-12-24): keyboard, mouse and sound at the
+    dock work after a sleep.**
   - Later: the same repair in the kernel, in `mtu3_resume_common()`.
 - **Older causes and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md).
 
 ### Next steps
 
-1. By hand: keyboard, mouse and sound at the dock after a sleep with INFRA off.
-2. The current over a whole night (unplugged): `/var/lib/sleep-log/log`.
+1. The current over a whole night (unplugged, cover closed): `/var/lib/sleep-log/log`. Started in the night to 2026-12-25.
+2. The cause of the Wi-Fi fault: `/var/lib/sleep-log/wifi-hunt.sh` stops at the first bad load and tries longer and longer breaks.
 3. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
 4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
 5. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
