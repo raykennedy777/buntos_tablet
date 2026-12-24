@@ -1,7 +1,7 @@
 From 04c3d0defeae15ee84ba9d2f8f1ecd5c91fb8894 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:38:10 +0000
-Subject: [PATCH 21/40] vaapi: decode AV1
+Subject: [PATCH 21/41] vaapi: decode AV1
 
 The driver had no AV1, so players decoded it on the CPU. Offer AV1 Main,
 8-bit.

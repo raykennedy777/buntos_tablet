@@ -1,6 +1,6 @@
 #!/bin/bash
 # prep.sh: as root, after each restart: every switch that passed on kernel -9 (docs/issues/power.md), for sleep tests.
-# A restart takes all of it back. For the deepest set that passes, also:
+# A restart takes all of it back. For the deepest set that passes, on kernel -10 and later only the last line. On -9 also:
 #   insmod /var/lib/sleep-log/<release>/lpmset.ko
 #   for r in 2 3 4; do echo "peri $r 0x7ffed" >/sys/kernel/debug/lpmset; done	(never "peri 1": the tablet does not wake)
 #   touch /run/radio-off-test	(before each sleep)
@@ -16,4 +16,5 @@ insmod "$L/clkoff.ko" mask="${CLKOFF:-8191}" 2>/dev/null
 echo 1 >/sys/module/mtk_smi/parameters/gce_idle
 echo "mm-infra 0" >/sys/kernel/debug/mtk-power-test/always_on
 echo 0 >/sys/module/clk_mt6897_apmixedsys/parameters/keep_univpll
+[ ! -e /sys/module/mt6897_sleep/parameters/mem_sleep ] || echo 1 >/sys/module/mt6897_sleep/parameters/mem_sleep
 echo "prep done"

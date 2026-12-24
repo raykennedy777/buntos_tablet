@@ -1,7 +1,7 @@
 From 6a9fdfba7df74e93c567278dc5f38a03ca88d563 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:17:00 +1100
-Subject: [PATCH 04/40] comp: tell apps to draw the next frame before drawing
+Subject: [PATCH 04/41] comp: tell apps to draw the next frame before drawing
  this one
 
 Frame callbacks went out after the compositor had drawn the frame. On the

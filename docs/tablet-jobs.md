@@ -65,9 +65,11 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24) Mac: patches 0290 to 0295 applied, kernel `-9` built, both QEMU package tests pass.
 - [x] (2026-12-24) Tablet: kernel `-9` installed and its ladder run ("Results on kernel `-9`" in `docs/issues/power.md`). Fail: Bluetooth firmware own, Wi-Fi firmware own at stage 3.
   Not run: `k9-connsys-lp`.
-- [ ] Listen after a sleep on `-9`: speakers and Bluetooth (0290). Look at both screen halves, touch, fingerprint, and the keyboard cover.
+- [x] (2026-12-24 15:57) The user checked after a sleep on `-9` with the switches on: screen halves, touch, fingerprint, keyboard cover, sound. All good. The switch of 0290 was not part of it.
 - [ ] Find why the tablet does not wake when INFRA goes off ("Next steps" in `docs/issues/power.md`).
-- [ ] Bluetooth firmware own: cause known and solved by hand; write the kernel patch (same place).
+- [ ] Bluetooth firmware own: cause known and solved by hand. Kernel patches 0297 and 0298 are written; test them on `-10`.
+- [ ] Install kernel `-10` (ask the user) and test 0296 to 0298 (`docs/issues/power.md`).
+- [ ] Wake the tablet from a stage 3 sleep with the power key, the keyboard cover and the charger.
 - [ ] One night of sleep with the best set, for the real current.
 - [ ] Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.

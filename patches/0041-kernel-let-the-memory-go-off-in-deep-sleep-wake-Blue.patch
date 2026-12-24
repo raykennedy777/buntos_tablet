@@ -1,0 +1,424 @@
+From 4bea8811f8093c37f4292dcb179f48d974a77f03 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 15:54:48 +1100
+Subject: [PATCH 41/41] kernel: let the memory go off in deep sleep, wake
+ Bluetooth after fw_own
+
+Add kernel patches 0296 to 0298. All of it is off by default.
+
+0296 adds mt6897_sleep.mem_sleep: at stage 3 UART3 may not hold SYSPLL and
+the memory on. The same calls from a test module gave 1 mAh in 1798 s.
+
+0297 and 0298 switch the clock request entry that Bluetooth shares with
+PCIe, so that BGF gets its clock acknowledge after firmware own. The
+register is a new entry of the bluetooth node.
+
+Compiled with W=1; not tested on hardware yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/dts/README.md                  |   2 +-
+ kernel/tb375fc/dts/mediatek/mt6897.dtsi       |   5 +-
+ ...eep-let-the-memory-go-off-at-stage-3.patch | 133 +++++++++++++++
+ ...h-mt6897-add-the-clock-request-entry.patch |  43 +++++
+ ...kbeif-wake-BGF-up-after-firmware-own.patch | 154 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   5 +
+ 6 files changed, 339 insertions(+), 3 deletions(-)
+ create mode 100644 kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
+ create mode 100644 kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
+ create mode 100644 kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
+
+diff --git a/kernel/tb375fc/dts/README.md b/kernel/tb375fc/dts/README.md
+index cd0ec7d..4b1c282 100644
+--- a/kernel/tb375fc/dts/README.md
++++ b/kernel/tb375fc/dts/README.md
+@@ -88,7 +88,7 @@ dtschema는 VM의 venv(`~/buntos-build/tb375fc/venv-dtschema`)에만 설치했
+ | `mipi_tx0`, `mipi_tx1` | `0x11e50000`, `0x11e60000` | 펌웨어 | `disabled` |
+ | `aliases` | `mmsys0`~`3`, `mutex0`~`3`, `ovl-2l0/1`, `dsc0/1`, `dsi0/1` | `mtk_drm_drv.c`의 컨트롤러 표 | dtsi에 있고 켜진 노드가 없어도 해가 없다 |
+ | `wifi`, `consys` | `wifi@18000000`(SPI 889, 둘째 `reg`는 PCCIF가 있는 `0x10001000`), `consys@18001000`(`cfg-on`, `iocfg-rt`, conn 도메인), LK가 읽는 크기 | 펌웨어, 벤더 | `disabled`(2d). LK는 경로 `/soc/consys`, `/soc/wifi`로 찾고 유닛 주소와 status를 보지 않는다. 유닛 주소가 겹치지 않게 consys를 `18001000`으로 뒀다 |
+-| `bluetooth` | `bluetooth@18800000`(`bgf`, `conn`, SPI 614·891) | 펌웨어, 벤더 | `disabled`(2d). LK는 이 노드를 찾지 않는다. 트리의 892는 BEIF 빌드에서 쓰지 않는다 |
++| `bluetooth` | `bluetooth@18800000`(`bgf`, `conn`, `clk-req` = SRCLKEN_RC `0x1c00d03c`, SPI 614·891) | 펌웨어, 벤더 | `disabled`(2d). LK는 이 노드를 찾지 않는다. 트리의 892는 BEIF 빌드에서 쓰지 않는다 |
+ | `efuse` | `mediatek,mt6897-devinfo`, 셀 `calib@310`(0x38)·`@2d4`(0x28)·`@364`(4)·`@2fc`(0x10) | 펌웨어 `mediatek,devinfo`, OEM `mtk-devinfo.c`, LK | `disabled`. `reg`가 없다: LK가 `/chosen`의 `atag,devinfo`로 넘긴다. 칸 순서가 값의 순서다(310, 2d4, 364, 2fc) |
+ | `lvts_ap`·`lvts_mcu`·`lvts_apu`·`lvts_gpu` | `0x10315000`/SPI 264, `0x10316000`/265, `0x19004000`/635, `0x13ff0000`/592. 각 0x1000 | 펌웨어(`reg`·`interrupts` 차례가 벤더 도메인 차례다), OEM | `disabled`. 클럭·리셋 없음. 켜는 차례: AP·MCU 먼저, APU·GPU는 그다음 |
+ | `thermal-zones` | 센서마다 하나, 32개. `polling-delay` 1000 ms, `critical` 115 °C, 쿨링 지도 없음 | 이름은 펌웨어 구역, 온도는 우리 값 | 펌웨어 구역의 119 °C(`soc_max`)보다 4 °C 낮다. 하드웨어 리셋이 켜져 있는지는 미확인이니 이 trip이 유일한 보호일 수 있다. 드라이버가 문턱을 쓰지 않으니 폴링이 있어야 한다 |
+diff --git a/kernel/tb375fc/dts/mediatek/mt6897.dtsi b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
+index 3f04569..2cee643 100644
+--- a/kernel/tb375fc/dts/mediatek/mt6897.dtsi
++++ b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
+@@ -2382,8 +2382,9 @@
+ 		bluetooth: bluetooth@18800000 {
+ 			compatible = "mediatek,mt6897-bluetooth";
+ 			reg = <0 0x18800000 0 0x21000>,
+-			      <0 0x18000000 0 0x80000>;
+-			reg-names = "bgf", "conn";
++			      <0 0x18000000 0 0x80000>,
++			      <0 0x1c00d03c 0 0x4>;
++			reg-names = "bgf", "conn", "clk-req";
+ 			interrupts = <GIC_SPI 614 IRQ_TYPE_LEVEL_HIGH 0>,
+ 				     <GIC_SPI 891 IRQ_TYPE_LEVEL_HIGH 0>;
+ 			interrupt-names = "sw", "bus-hang";
+diff --git a/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
+new file mode 100644
+index 0000000..621052c
+--- /dev/null
++++ b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
+@@ -0,0 +1,133 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: let the memory go off at stage 3
++
++UART3 has its clock on for the keyboard cover, and the SPM takes that as a
++request for every resource. So the memory, SYSPLL, INFRA and the 26 MHz
++clock stay on in each sleep.
++
++mem_sleep=1 masks that request for SYSPLL, APSRC/EMI and DDREN from the
++start of a sleep at stage 3 to its end, with the debug call that the stock
++kernel has for it (/proc/mtk_lpm/peri_req). INFRA and 26M/PMIC keep it: with
++INFRA off the tablet does not wake up, 3 of 3 tries.
++
++Measured on the TB375FC with the same calls from a test module, radios off:
++1798 s for 1 mAh by the gauge, 2 mA. A sleep of 170 s with the memory held
++on took 105 mA. Off by default.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index 79461af..be25b28 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -11,6 +11,9 @@
++  *            pause COMMON_SODI5 during suspend
++  *   stage=3  also enter the stock suspend PSCI state (0x020180ff)
++  *
+++ * mem_sleep=1, only with stage 3: UART3 may not hold the memory and SYSPLL
+++ * on in the sleep.
+++ *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++  */
++@@ -35,12 +38,20 @@
++ #define LPM_ID(user, uid)	(0xda000000 | ((user) << 16) | (uid))
++ #define SODI5_CTRL		LPM_ID(1, 45)
++ #define SET_PENDING_IRQ_INIT	LPM_ID(2, 5)
+++#define PERI_REQ_SETTING	LPM_ID(1, 38)
++ #define SUSPEND_SRC		LPM_ID(3, 6)
++ #define ACT_SET			1
++ #define ACT_CLR			2
++ #define ACT_GET			4
++ #define SPM_SPI			0x140	/* mediatek,sleep in stock DT */
++ 
+++/* Which peripherals may hold a resource on in a sleep, a mask per resource */
+++#define PERI_RES(res)		((u64)(res) << 32)
+++#define PERI_RES_SYSPLL		2
+++#define PERI_RES_DDREN		4
+++#define PERI_MASK		0x7ffff
+++#define PERI_UART3		BIT(4)
+++
++ static DEFINE_MUTEX(mt6897_sleep_lock);
++ static unsigned int stage;
++ static unsigned int active_stage;	/* latched at PM_SUSPEND_PREPARE */
++@@ -63,6 +74,11 @@ static bool mt6897_irq_done;
++ static int spm_virq;
++ static unsigned long saved_sodi;
++ 
+++static bool mem_sleep;
+++module_param(mem_sleep, bool, 0644);
+++MODULE_PARM_DESC(mem_sleep, "Let the memory and SYSPLL go off at stage 3 (default: off)");
+++static unsigned int released;	/* resources that UART3 may not hold now */
+++
++ static __always_inline unsigned long mt6897_lpm_smc(u32 id, u32 act, u64 a, u64 b)
++ {
++ 	struct arm_smccc_res r;
++@@ -137,6 +153,46 @@ static void mt6897_set_sodi(unsigned long v)
++ 	cpuidle_resume_and_unlock();
++ }
++ 
+++/*
+++ * The clock of UART3 stays on for the keyboard cover, and the SPM takes that as
+++ * a request for every resource. Memory and SYSPLL come back after a sleep, so
+++ * the request is masked for them. It stays for INFRA (1) and 26M/PMIC (0): the
+++ * tablet does not wake up when INFRA has gone off.
+++ */
+++static void mt6897_release_mem(void)
+++{
+++	unsigned long now;
+++	int res;
+++
+++	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++) {
+++		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, PERI_RES(res), 0);
+++		if (now & ~PERI_MASK) {
+++			pr_warn("mt6897-sleep: can't read the mask of resource %d: %ld\n",
+++				res, (long)now);
+++			continue;
+++		}
+++		if (!(now & PERI_UART3))
+++			continue;
+++
+++		mt6897_lpm_smc(PERI_REQ_SETTING, ACT_CLR, PERI_RES(res), PERI_UART3);
+++		released |= BIT(res);
+++		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, PERI_RES(res), 0);
+++		if (now & PERI_UART3)
+++			pr_warn("mt6897-sleep: UART3 still holds resource %d\n", res);
+++	}
+++}
+++
+++static void mt6897_restore_mem(void)
+++{
+++	int res;
+++
+++	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++)
+++		if (released & BIT(res))
+++			mt6897_lpm_smc(PERI_REQ_SETTING, ACT_SET, PERI_RES(res),
+++				       PERI_UART3);
+++	released = 0;
+++}
+++
++ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			   void *unused)
++ {
++@@ -158,6 +214,8 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			     mt6897_lpm_smc(SODI5_CTRL, ACT_GET, 0, 0) : 0;
++ 		if (saved_sodi == 1)
++ 			mt6897_set_sodi(0);
+++		if (active_stage >= 3 && READ_ONCE(mem_sleep))
+++			mt6897_release_mem();
++ 	} else if (event == PM_POST_SUSPEND) {
++ 		if (saved_sodi == 1)
++ 			mt6897_set_sodi(1);
++@@ -171,10 +229,11 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 					s->ticks * 1000 / hz,
++ 					s->longest * 1000 / hz);
++ 			}
++-			pr_info("mt6897-sleep: stage %u state %#x sodi %ld\n",
+++			pr_info("mt6897-sleep: stage %u state %#x sodi %ld released %#x\n",
++ 				active_stage, READ_ONCE(state),
++-				(long)saved_sodi);
+++				(long)saved_sodi, released);
++ 		}
+++		mt6897_restore_mem();
++ 		active_stage = 0;
++ 	}
++ 
+diff --git a/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch b/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
+new file mode 100644
+index 0000000..fd491f5
+--- /dev/null
++++ b/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
+@@ -0,0 +1,43 @@
++From: buntOS contributors
++Subject: [PATCH] dt-bindings: net: bluetooth: mt6897: add the clock request entry
++
++Bluetooth has an entry in the clock request controller (SRCLKEN_RC), which it
++shares with PCIe. The driver has to switch it to wake a sleeping MCU up.
++---
++diff --git a/Documentation/devicetree/bindings/net/bluetooth/mediatek,mt6897-bluetooth.yaml b/Documentation/devicetree/bindings/net/bluetooth/mediatek,mt6897-bluetooth.yaml
++index b6bbf5d..147afd4 100644
++--- a/Documentation/devicetree/bindings/net/bluetooth/mediatek,mt6897-bluetooth.yaml
+++++ b/Documentation/devicetree/bindings/net/bluetooth/mediatek,mt6897-bluetooth.yaml
++@@ -24,14 +24,20 @@ properties:
++     const: mediatek,mt6897-bluetooth
++ 
++   reg:
+++    minItems: 2
++     items:
++       - description: the registers of the BGF subsystem with the MCU
++       - description: the registers of the common part it uses
+++      - description:
+++          the configuration of its entry in the clock request controller. Without
+++          it the MCU can't be left to sleep.
++ 
++   reg-names:
+++    minItems: 2
++     items:
++       - const: bgf
++       - const: conn
+++      - const: clk-req
++ 
++   interrupts:
++     items:
++@@ -68,8 +74,9 @@ examples:
++ 
++         bluetooth@18800000 {
++             compatible = "mediatek,mt6897-bluetooth";
++-            reg = <0 0x18800000 0 0x21000>, <0 0x18000000 0 0x80000>;
++-            reg-names = "bgf", "conn";
+++            reg = <0 0x18800000 0 0x21000>, <0 0x18000000 0 0x80000>,
+++                  <0 0x1c00d03c 0 0x4>;
+++            reg-names = "bgf", "conn", "clk-req";
++             interrupts = <GIC_SPI 614 IRQ_TYPE_LEVEL_HIGH>,
++                          <GIC_SPI 891 IRQ_TYPE_LEVEL_HIGH>;
++             interrupt-names = "sw", "bus-hang";
+diff --git a/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch b/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
+new file mode 100644
+index 0000000..d4ef74c
+--- /dev/null
++++ b/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
+@@ -0,0 +1,154 @@
++From: buntOS contributors
++Subject: [PATCH] Bluetooth: btmtkbeif: wake BGF up after firmware own
++
++After firmware own (0293) the MCU sleeps and driver own times out: BGF asks for
++its oscillator (0x18001344 bit 1), and the acknowledge (bit 22) never comes.
++
++Its entry in SRCLKEN_RC is "pcie-bt" in the stock device tree. The PCIe side
++asks for the clock all the time, also with both radio drivers unloaded, so the
++request of BGF makes no edge and gets no answer. Switch the entry off after
++firmware own, and back to the hardware request 50 ms after the first write of
++driver own.
++
++The same order by hand, with a test module, woke BGF up 2 of 2 times after
++0.3 s and 3 s asleep, and a scan found devices. Not tested in a system sleep
++yet. While the entry is off BGF can't get its clock, so Bluetooth can't wake the
++tablet up. All of this only runs with sleep_fw_own, which stays off by default.
++---
++diff --git a/drivers/bluetooth/btmtkbeif.c b/drivers/bluetooth/btmtkbeif.c
++index 7eb502c..92a9abe 100644
++--- a/drivers/bluetooth/btmtkbeif.c
+++++ b/drivers/bluetooth/btmtkbeif.c
++@@ -16,6 +16,7 @@
++  * way until the driver has seen real use.
++  */
++ 
+++#include <linux/bitfield.h>
++ #include <linux/bits.h>
++ #include <linux/debugfs.h>
++ #include <linux/delay.h>
++@@ -193,11 +194,19 @@
++ #define BTMTKBEIF_POLL_US		500
++ #define BTMTKBEIF_POLL_TIMEOUT_US	(100 * BTMTKBEIF_POLL_US)
++ #define BTMTKBEIF_OWN_TIMEOUT_MS	2000
+++#define BTMTKBEIF_CLK_REQ_MS		50
++ #define BTMTKBEIF_ROM_RETRIES		100
++ #define BTMTKBEIF_WMT_TIMEOUT		msecs_to_jiffies(2000)
++ #define BTMTKBEIF_MAX_RESETS		3
++ #define BTMTKBEIF_STABLE_AFTER		(60 * HZ)
++ 
+++/*
+++ * The entry for Bluetooth in SRCLKEN_RC. Mode 0 follows the hardware request, as
+++ * in the stock kernel. The bootloader leaves mode 2.
+++ */
+++#define SRCLKEN_RC_MODE			GENMASK(5, 3)
+++#define SRCLKEN_RC_MODE_OFF		1
+++
++ #define BTMTKBEIF_WMT_DIR_HOST		1
++ #define BTMTKBEIF_WMT_DIR_CHIP		2
++ #define BTMTKBEIF_WMT_MISC		0xf0
++@@ -237,6 +246,8 @@ struct btmtkbeif_dev {
++ 	void __iomem *conn;
++ 	void __iomem *emi;
++ 	void __iomem *ring;
+++	void __iomem *clk_req;
+++	bool clk_req_off;
++ 	int irq[BTMTKBEIF_NR_IRQS];
++ 
++ 	/* A thread takes them off when it has seen enough, close does as well */
++@@ -899,9 +910,33 @@ static irqreturn_t btmtkbeif_bus_hang_irq(int irq, void *data)
++ }
++ 
++ /* The MCU sleeps unless it belongs to the driver. It stays ours while awake. */
+++/*
+++ * The entry for Bluetooth in the clock controller (SRCLKEN_RC) also belongs to
+++ * PCIe, whose side asks for the clock all the time. So the request of a waking
+++ * BGF changes nothing there, no acknowledge comes, and BGF waits for its clock
+++ * forever. With the entry off while BGF sleeps, turning it on once BGF asks
+++ * gives the acknowledge. BGF can't get a clock by itself while it is off.
+++ */
+++static void btmtkbeif_clk_req(struct btmtkbeif_dev *bdev, bool on)
+++{
+++	u32 val;
+++
+++	if (!bdev->clk_req || bdev->clk_req_off == !on)
+++		return;
+++
+++	val = readl(bdev->clk_req) & ~SRCLKEN_RC_MODE;
+++	if (!on)
+++		val |= FIELD_PREP(SRCLKEN_RC_MODE, SRCLKEN_RC_MODE_OFF);
+++	writel(val, bdev->clk_req);
+++	/* The delay of the caller starts when the write has arrived */
+++	readl(bdev->clk_req);
+++	bdev->clk_req_off = !on;
+++}
+++
++ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ {
++ 	unsigned long timeout = jiffies + msecs_to_jiffies(BTMTKBEIF_OWN_TIMEOUT_MS);
+++	unsigned long clk_on = jiffies + msecs_to_jiffies(BTMTKBEIF_CLK_REQ_MS);
++ 	bool woke;
++ 	int i;
++ 
++@@ -917,7 +952,11 @@ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ 		      CONN_CSR_BGF_OWNER_SYNC))
++ 			break;
++ 
+++		if (time_after(jiffies, clk_on))
+++			btmtkbeif_clk_req(bdev, true);
+++
++ 		if (time_after(jiffies, timeout)) {
+++			btmtkbeif_clk_req(bdev, true);
++ 			btmtkbeif_dump_own(bdev, "drv_own-timeout");
++ 			if (woke)
++ 				btmtkbeif_conn_sleep(bdev);
++@@ -930,6 +969,9 @@ static int btmtkbeif_driver_own(struct btmtkbeif_dev *bdev)
++ 		usleep_range(BTMTKBEIF_POLL_US, BTMTKBEIF_POLL_US + 50);
++ 	}
++ 
+++	/* A BGF that was not asleep yet is here before it has to ask */
+++	btmtkbeif_clk_req(bdev, true);
+++
++ 	writel(CONN_CSR_BGF_IRQ_FW_OWN, bdev->conn + CONN_CSR_BGF_IRQ_STAT);
++ 	if (woke)
++ 		btmtkbeif_conn_sleep(bdev);
++@@ -968,6 +1010,7 @@ static int btmtkbeif_fw_own(struct btmtkbeif_dev *bdev)
++ 
++ 	writel(CONN_CSR_BGF_IRQ_FW_OWN, bdev->conn + CONN_CSR_BGF_IRQ_STAT2);
++ 	WRITE_ONCE(bdev->fw_owned, true);
+++	btmtkbeif_clk_req(bdev, false);
++ 
++ 	return 0;
++ }
++@@ -1067,6 +1110,7 @@ static int btmtkbeif_close(struct hci_dev *hdev)
++ 
++ 	mutex_lock(&bdev->tx_lock);
++ 	clear_bit(BTMTKBEIF_RUNNING, &bdev->flags);
+++	btmtkbeif_clk_req(bdev, true);
++ 	mutex_unlock(&bdev->tx_lock);
++ 
++ 	btmtkbeif_irqs_off(bdev);
++@@ -1487,6 +1531,8 @@ static int btmtkbeif_own_show(struct seq_file *m, void *v)
++ 		   test_bit(BTMTKBEIF_DEAD, &bdev->flags),
++ 		   READ_ONCE(bdev->fw_owned),
++ 		   READ_ONCE(sleep_fw_own));
+++	if (bdev->clk_req)
+++		seq_printf(m, "clk_req=%08x\n", readl(bdev->clk_req));
++ 	seq_printf(m, "lpctl=%08x stat=%08x en=%08x stat2=%08x pc=%08x pwr=%08x\n",
++ 		   readl(bdev->conn + CONN_CSR_BGF_LPCTL),
++ 		   readl(bdev->conn + CONN_CSR_BGF_IRQ_STAT),
++@@ -1688,6 +1734,14 @@ static int btmtkbeif_probe(struct platform_device *pdev)
++ 	if (!bdev->conn)
++ 		return -ENOMEM;
++ 
+++	/* Optional: without it BGF does not wake up after firmware own */
+++	res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "clk-req");
+++	if (res) {
+++		bdev->clk_req = devm_ioremap(dev, res->start, resource_size(res));
+++		if (!bdev->clk_req)
+++			return -ENOMEM;
+++	}
+++
++ 	/*
++ 	 * This memory is shared with a bus master that sees no cache. It fails
++ 	 * here if the bootloader left it to the kernel, in its linear map.
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 6b48e8d..19b7f7c 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -416,3 +416,8 @@
+ 0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
+ # 0295: opt-in one-shot watchdog reset timeout (2..31 s, default 0) for unattended test sleeps
+ 0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
++# 0296: UART3 (keyboard cover) holds the memory and SYSPLL on in each sleep. Off by default (mt6897_sleep.mem_sleep)
++0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
++# 0297, 0298: Bluetooth gets no clock after firmware own, because PCIe holds the shared request. Only with sleep_fw_own
++0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
++0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
+-- 
+2.54.0 (Apple Git-157)
+

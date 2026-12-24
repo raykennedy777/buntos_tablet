@@ -739,7 +739,10 @@ step_k9_bt_awake() {
 	[ -e "$own" ] || die "missing $own (needs kernel -9+ / patch 0293 and btmtkbeif loaded)"
 	log "k9-bt-awake: initial status: $(sys_read "$own" | tr '\n' ' ')"
 	capture_dmesg "$pre"
-	sys_write "$own" "cycle"
+	# "cycle" waits only 50 ms: the chip is not asleep then, and it passes without a wake-up
+	sys_write "$own" "fw"
+	[ "$DRY_RUN" -eq 1 ] || sleep 3
+	sys_write "$own" "drv"
 	[ "$DRY_RUN" -eq 1 ] || sleep 1
 	capture_dmesg "$post"
 	diff_dmesg "$pre" "$post" "$delta"

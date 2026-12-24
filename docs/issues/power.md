@@ -418,6 +418,22 @@ radios off, stage 3:
 - **Doubt:** the gauge counts whole mAh and can ignore very small currents. It is right awake (560 mA, the same as `current_now`). A sleep of one night gives the real value.
 - `suspend 26m` and `vcore` stay +0 in both.
 
+### Kernel patches for `-10` (0296 to 0298)
+
+Written on 2026-12-24, all off by default. Not tested on the tablet.
+
+| Patch | Switch | What it does |
+|---|---|---|
+| 0296 | `/sys/module/mt6897_sleep/parameters/mem_sleep` = 1 | At stage 3, UART3 may not hold SYSPLL, APSRC/EMI and DDREN, from the start of the sleep to its end. Replaces `lpmset` in the best set. INFRA and PMIC stay held |
+| 0297, 0298 | `/sys/module/btmtkbeif/parameters/sleep_fw_own` = 1 (exists since 0293) | Switches the shared clock request of Bluetooth off after firmware own, and on again 50 ms after driver own starts. Needs the new `clk-req` register in the device tree, so the module alone is not enough |
+
+Test order (ask the user before each): `auto-test.sh step k9-bt-awake` (now with 3 s asleep, because the old 50 ms cycle also passes without a wake-up), `k9-bt-sleep`,
+then `sleep/prep.sh` and a sleep with the hook `radio-off-test`. `prep.sh` sets `mem_sleep` when it exists. The `released` value in `dmesg` must be `0x1c`.
+
+**Still outside the kernel** for a permanent set: `clkoff` (unused clocks, `tvdpll`, `imgpll`), the release of the display domains, and the hook that unloads the radio drivers.
+
+**Not tested yet at stage 3:** a wake-up by the power key, the keyboard cover, its lid, or the charger. All stage 3 tests on `-9` woke by the alarm.
+
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
 - **Why unplugged + detached over Wi-Fi/Tailscale:** plugging in USB triggers `charge-sleep` (10 s wakes), skips `sleep-log` mA recording (`mt6375-charger/online != 0`), and keeps `mtu3` / `PERISYS` bit 17 / `univpll` active. Instead, leave the tablet unplugged on battery and kick off `sleep/auto-test.sh --detach` over SSH from the Mac or Legion. Because `bunt-comp` (`patches/0033`) handles `PrepareForSleep`, `rtcwake -m no -s <secs>` + `systemctl suspend` blanks the screen, sleeps, and wakes automatically without anyone touching the tablet.
@@ -447,10 +463,10 @@ radios off, stage 3:
 ### Next steps
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
-2. Bluetooth: a kernel patch that does the `rcbt` sequence in firmware own and driver own of `btmtkbeif`, then `k9-bt-awake` and `k9-bt-sleep`.
+2. Kernel `-10`: install it (ask the user), then the tests in "Kernel patches for `-10`".
 3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
 4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
-5. Make the set of 14:32 permanent (ask the user): in the kernel, UART3 must release memory and SYSPLL without `lpmset`.
+5. Make the set of 14:32 permanent (ask the user), after the night and a wake-up by the power key at stage 3.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.
