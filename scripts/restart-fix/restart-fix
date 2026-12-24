@@ -2,15 +2,28 @@
 # Workaround for the restart hang of the TB375FC (docs/issues/kernel.md, "Long gap at restart").
 # systemd-shutdown runs this last, when every process has ended and the disks are read-only. It then
 # restarts at once, without the switch-off of the devices that causes the hang.
-# A normal restart follows if: /run/normal-restart exists (for tests), the restart has an argument such as
-# "recovery" (a kernel step that is skipped here passes it on), or a disk is not read-only.
+# A normal restart follows if /run/normal-restart exists (for tests) or the restart has an argument such as
+# "recovery" (a kernel step that is skipped here passes it on). The watchdog then ends a hang after 31 s.
+# A hang before this point ends after 30 s (RebootWatchdogSec, see install.sh).
+# For tests: "hang" or "rw" in /run/restart-fix-test.
 [ "$1" = reboot ] || exit 0
 say() { echo "restart-fix: $1" > /dev/kmsg; }
+rw() { grep -E '^/dev/[^ ]+ [^ ]+ [^ ]+ rw[, ]' /proc/mounts; }
+T=$(cat /run/restart-fix-test 2>/dev/null)
+echo 31 > /sys/module/mtk_wdt/parameters/restart_timeout || say "no watchdog for a normal restart"
 [ ! -e /run/normal-restart ] || { say "normal restart, asked for by /run/normal-restart"; exit 0; }
 [ ! -s /run/systemd/reboot-param ] || { say "normal restart, because it has an argument"; exit 0; }
-if grep -qE '^/dev/[^ ]+ [^ ]+ [^ ]+ rw[, ]' /proc/mounts; then
-	say "normal restart, because a disk is not read-only"
-	exit 0
+[ "$T" != rw ] || mount -o remount,rw /
+[ "$T" != hang ] || { say "test: hang"; sleep 80; }
+echo 1 > /proc/sys/kernel/sysrq
+if rw > /dev/null; then
+	# Until 2026-12-25 this was a normal restart, which can hang
+	say "still writable: $(rw | cut -d' ' -f2 | tr '\n' ' ')"
+	for p in /proc/[0-9]*; do [ ! -e "$p/exe" ] || say "still runs: ${p#/proc/} $(cat "$p/comm" 2>/dev/null)"; done
+	sync
+	echo u > /proc/sysrq-trigger	# all disks read-only. It runs in the background
+	i=0; while rw > /dev/null && [ $i -lt 5 ]; do sleep 1; i=$((i + 1)); done
+	say "writable after $i s: $(rw | cut -d' ' -f2 | tr '\n' ' ')"
 fi
 say "restart without the switch-off of the devices"
 sync
