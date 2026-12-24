@@ -170,9 +170,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 - **Not working yet:**
   - Deep sleep (tracked in [power.md](power.md)).
-  - Auto-rotation (accelerometer/gyro behind the SCP sensor hub; manual rotation
-    works in Settings). Note: upstream added patch `0276` for the SCP ambient
-    light sensor.
+  - Auto-rotation: driver (patch `0310`, off by default) and desktop part are written and pass their tests on the Mac, but did not run on the
+    tablet yet. Next: the test in [tb375fc-rotation.md](../research/tb375fc-rotation.md). Manual rotation works in Settings.
   - Rear camera (held in reset in DT; only front camera `SC820CS` is enabled).
   - Active pen in `bunt-comp`: [below](#the-pen-does-nothing-on-the-desktop).
   - MicroSD card slot (`vmc`/`vmch`, `MSDC 1/2`) and vibration motor (`vibr`),
