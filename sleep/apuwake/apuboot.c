@@ -340,6 +340,10 @@ static int run(void)
 	return are_answers() ? 0 : -EIO;
 }
 
+static int result = -EINPROGRESS;
+module_param(result, int, 0444);
+MODULE_PARM_DESC(result, "0: the APU answers the SPM");
+
 static int __init apuboot_init(void)
 {
 	int ret;
@@ -364,7 +368,8 @@ static int __init apuboot_init(void)
 		platform_device_unregister(pdev);
 		return ret;
 	}
-	pr_info("apuboot: result %d\n", run());
+	result = run();
+	pr_info("apuboot: result %d\n", result);
 	return 0;	/* stays, also after a failure: the APU can still use the buffers */
 }
 module_init(apuboot_init);

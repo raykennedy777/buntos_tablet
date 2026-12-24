@@ -7,6 +7,8 @@
 #   deep-sleep retry		forget earlier failures
 # Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
 # tablet sleeps as without it. It also does nothing on a kernel that has no modules in /var/lib/sleep-log/<release>/.
+# If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot.ko), and INFRA, 26 MHz and VCORE go off in a sleep.
+# After 1 failure of a start or of such a sleep it leaves that part out until "retry". The SPM timer looks for a missed wake-up every 10 minutes.
 R=${SYSROOT:-} S=$R/sys RUN=$R/run/deep-sleep V=$R/var/lib/deep-sleep
 MODS=$R/var/lib/sleep-log/${RELEASE:-$(uname -r)}
 P=$S/module T=$S/kernel/debug/mtk-power-test SPM=$S/kernel/debug/spmlog/state
@@ -56,10 +58,25 @@ on() {
 	*) say "the video firmware still votes for clocks (${v:-no reading}), univpll stays on" ;;
 	esac
 	set_to 1 "$P/mt6897_sleep/parameters/mem_sleep" && set_to 1 "$STAGE" || { unmark; return 1; }
+	if [ -e "$V/infra-try" ]; then
+		say "a sleep with INFRA off failed, so INFRA stays on until \"deep-sleep retry\""
+	elif [ -e "$V/infra" ] && [ -e "$MODS/apuboot.ko" ]; then
+		touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null
+		"$INSMOD" "$MODS/apuboot.ko"
+		r=$(cat "$P/apuboot/parameters/result" 2>/dev/null)
+		if [ "$r" = 0 ]; then touch "$RUN/infra"; else say "the AI processor does not answer (${r:-not loaded}), so INFRA stays on"; fi
+		rm "$V/infra-try"
+	fi
 	touch "$RUN/ready"
-	say "ready"
+	say "ready$([ ! -e "$RUN/infra" ] || echo ", INFRA can go off")"
 	sleep "$SETTLE" & wait $!
 	unmark
+}
+
+# infra <infra_sleep> <wake_timer> <sleep_sync>
+infra() {
+	set_to "$2" "$P/mt6897_sleep/parameters/wake_timer" && set_to "$3" "$P/mtk_mcupm/parameters/sleep_sync" &&
+		set_to "$1" "$P/mt6897_sleep/parameters/infra_sleep"
 }
 
 pre() {
@@ -74,6 +91,7 @@ pre() {
 	s=1 a=$(reg spm 800)
 	case $a in ??????[014589cdCD]?) s=3 ;; ????????) ;; *) a="no reading" ;; esac
 	[ $s = 3 ] || say "wake signals $a, so stage 1"
+	[ $s != 3 ] || [ ! -e "$RUN/infra" ] || { touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null; infra 2 600 1; } || set_to 0 "$P/mt6897_sleep/parameters/infra_sleep"
 	set_to $s "$STAGE"
 }
 
@@ -82,6 +100,7 @@ post() {
 	rm "$RUN/active"
 	clear_mark
 	set_to 1 "$STAGE"
+	[ ! -e "$RUN/infra" ] || { infra 0 0 0; rm -f "$V/infra-try"; }
 	"$MODPROBE" mt7921soc || say "the Wi-Fi driver did not load"
 	# This loads the Bluetooth driver and sets the address, as at start-up
 	"$SYSTEMCTL" restart --no-block buntos-bluetooth.service || say "Bluetooth did not start"
@@ -91,10 +110,10 @@ case $1 in
 on) on ;;
 pre) pre; exit 0 ;;
 post) post; exit 0 ;;
-retry) clear_mark; echo "failures forgotten. It is on after \"systemctl restart tb375fc-deep-sleep\" or a restart" ;;
+retry) clear_mark; rm -f "$V/infra-try"; echo "failures forgotten. It is on after \"systemctl restart tb375fc-deep-sleep\" or a restart" ;;
 status)
 	[ -e "$RUN/ready" ] && echo "on" || echo "off"
 	echo "failures in a row: $(marks)"
 	tail -n 5 "$V/log" 2>/dev/null ;;
-*) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

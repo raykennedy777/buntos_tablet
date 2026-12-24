@@ -4,10 +4,10 @@ A=$(cd "$(dirname "$0")" && pwd); W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; n=0 b
 ok() { n=$((n + 1)); if [ "$2" = "$3" ]; then echo "ok   $1"; else bad=$((bad + 1)); echo "FAIL $1: '$2', expected '$3'"; fi; }
 fresh() {
 	rm -rf "$W/r"; export SYSROOT=$W/r RELEASE=x PULSE=0 SETTLE=0 TRIES=2 WAIT=0; M=$SYSROOT/sys/module D=$SYSROOT/sys/kernel/debug
-	mkdir -p $M/{mtk_scanout,mt6897_sleep,mt6897_vcp,mtk_smi,clk_mt6897_apmixedsys,mediatek_drm}/parameters $D/{mtk-power-test,spmlog,mt6897-vcp} \
+	mkdir -p $M/{mtk_scanout,mt6897_sleep,mt6897_vcp,mtk_smi,mtk_mcupm,clk_mt6897_apmixedsys,mediatek_drm}/parameters $D/{mtk-power-test,spmlog,mt6897-vcp} \
 		$SYSROOT/{run,var/lib/sleep-log/x,sys/class/power_supply/mt6375-charger}
 	touch $M/mtk_scanout/parameters/{required,pictures} $D/mtk-power-test/{always_on,off} $SYSROOT/var/lib/sleep-log/x/{spmlog,clkoff}.ko
-	for p in mt6897_sleep/parameters/{stage,mem_sleep} mt6897_vcp/parameters/mmdvfs_init mtk_smi/parameters/gce_idle; do echo 0 >$M/$p; done
+	for p in mt6897_sleep/parameters/{stage,mem_sleep,infra_sleep,wake_timer} mtk_mcupm/parameters/sleep_sync mt6897_vcp/parameters/mmdvfs_init mtk_smi/parameters/gce_idle; do echo 0 >$M/$p; done
 	echo Y >$M/clk_mt6897_apmixedsys/parameters/keep_univpll; echo Y >$M/mediatek_drm/parameters/keep_power; echo 0 >$D/mt6897-vcp/hold
 	echo 0 >$SYSROOT/sys/class/power_supply/mt6375-charger/online; regs 00000000 00000000; : >$W/calls
 }
@@ -44,4 +44,15 @@ fresh; ds on; ds pre; rm -rf $SYSROOT/run/*; ds on; ds pre; ds post; ok "a good 
 fresh; mkdir -p $SYSROOT/var/lib/deep-sleep; echo 2 >$SYSROOT/var/lib/deep-sleep/marks; ds on; ds pre; ok "2 failures: off" "$(stage) $(get mediatek_drm/parameters/keep_power)" "0 Y"
 ds retry; ds on; ok "retry" "$(stage) $(marks)" "1 0"
 fresh; SETTLE=30 sh "$A/deep-sleep" on >/dev/null 2>&1 & p=$!; sleep 1; m=$(marks); kill $p; wait $p; ok "shutdown soon after the start: mark gone" "$m $(marks)" "1 0"
+infra() { echo "$(get mt6897_sleep/parameters/infra_sleep) $(get mt6897_sleep/parameters/wake_timer) $(get mtk_mcupm/parameters/sleep_sync)"; }
+apu() { fresh; mkdir -p $SYSROOT/var/lib/deep-sleep $M/apuboot/parameters; touch $SYSROOT/var/lib/{deep-sleep/infra,sleep-log/x/apuboot.ko}; echo "$1" >$M/apuboot/parameters/result; }
+fresh; touch $SYSROOT/var/lib/sleep-log/x/apuboot.ko; ds on; ds pre; ok "without the file infra: no apuboot, INFRA stays" "$(grep -c apuboot $W/calls) $(infra)" "0 0 0 0"
+apu 0; ds on; ok "apuboot loaded, nothing set while awake" "$(grep -c apuboot $W/calls) $(infra)" "1 0 0 0"
+ds pre; ok "INFRA off with the safety timer" "$(stage) $(infra)" "3 2 600 1"; ds post; ok "awake: taken back" "$(stage) $(infra)" "1 0 0 0"
+regs 0 00000020; ds pre; ok "wake signal: stage 1, INFRA stays" "$(stage) $(infra)" "1 0 0 0"; ds post
+regs 0 00000000; ds pre; rm -rf $SYSROOT/run/*; for i in infra_sleep wake_timer; do echo 0 >$M/mt6897_sleep/parameters/$i; done; echo 0 >$M/mtk_mcupm/parameters/sleep_sync; ds on; ds pre
+ok "after 1 failed sleep: deep, but INFRA stays" "$(stage) $(infra) $(marks)" "3 0 0 0 2"
+ds post; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "a good sleep later does not turn INFRA on again" "$(stage) $(infra) $(marks)" "3 0 0 0 1"
+ds post; ds retry; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "retry turns it on" "$(infra)" "2 600 1"
+apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
 echo "$n checks, $bad failed"; [ $bad = 0 ]
