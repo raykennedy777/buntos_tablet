@@ -1,0 +1,76 @@
+From c2ce13efba511f0260cb0e0474bc3518421897cd Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:21:13 +1100
+Subject: [PATCH 42/43] kernel: wake only when the lid opens, read the right
+ mask in 0296
+
+The lid switch could wake the TB375FC for both directions. With
+wakeup-event-action it wakes only when the cover opens, so closing the
+cover of a sleeping tablet leaves it asleep.
+
+0296 read the mask of resource 0 back instead of the one that it had
+changed, and warned "UART3 still holds resource" in each sleep. The
+release itself worked: the memory and SYSPLL went off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts       | 3 +++
+ ...atek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch | 6 +++---
+ 2 files changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+index eb8fbcc..d79d67f 100644
+--- a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
++++ b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+@@ -8,6 +8,7 @@
+ /dts-v1/;
+ #include <dt-bindings/gpio/gpio.h>
+ #include <dt-bindings/iio/adc/mediatek,mt6363-auxadc.h>
++#include <dt-bindings/input/gpio-keys.h>
+ #include <dt-bindings/input/input.h>
+ #include <dt-bindings/interrupt-controller/irq.h>
+ #include <dt-bindings/spmi/spmi.h>
+@@ -102,6 +103,8 @@
+ 			linux,code = <SW_LID>;
+ 			debounce-interval = <100>;
+ 			wakeup-source;
++			/* Only the opening wakes, not the closing of a tablet that sleeps */
++			wakeup-event-action = <EV_ACT_DEASSERTED>;
+ 		};
+ 	};
+ 
+diff --git a/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
+index 621052c..acca16a 100644
+--- a/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
++++ b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
+@@ -39,7 +39,7 @@ index 79461af..be25b28 100644
+  #define ACT_GET			4
+  #define SPM_SPI			0x140	/* mediatek,sleep in stock DT */
+  
+-+/* Which peripherals may hold a resource on in a sleep, a mask per resource */
+++/* Peripheral mask of a resource: in the high word for SET and CLR, in the low word for GET */
+ +#define PERI_RES(res)		((u64)(res) << 32)
+ +#define PERI_RES_SYSPLL		2
+ +#define PERI_RES_DDREN		4
+@@ -77,7 +77,7 @@ index 79461af..be25b28 100644
+ +	int res;
+ +
+ +	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++) {
+-+		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, PERI_RES(res), 0);
+++		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
+ +		if (now & ~PERI_MASK) {
+ +			pr_warn("mt6897-sleep: can't read the mask of resource %d: %ld\n",
+ +				res, (long)now);
+@@ -88,7 +88,7 @@ index 79461af..be25b28 100644
+ +
+ +		mt6897_lpm_smc(PERI_REQ_SETTING, ACT_CLR, PERI_RES(res), PERI_UART3);
+ +		released |= BIT(res);
+-+		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, PERI_RES(res), 0);
+++		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
+ +		if (now & PERI_UART3)
+ +			pr_warn("mt6897-sleep: UART3 still holds resource %d\n", res);
+ +	}
+-- 
+2.54.0 (Apple Git-157)
+

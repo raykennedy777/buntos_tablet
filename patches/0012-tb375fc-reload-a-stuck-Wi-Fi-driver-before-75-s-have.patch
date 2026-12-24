@@ -1,7 +1,7 @@
 From edf9fefdd2cfffb21bfc9dea8ffd6fbe3e84b9f1 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:18:55 +0000
-Subject: [PATCH 12/41] tb375fc: reload a stuck Wi-Fi driver before 75 s have
+Subject: [PATCH 12/43] tb375fc: reload a stuck Wi-Fi driver before 75 s have
  passed
 
 On some starts (3 of 22 upstream) Wi-Fi only gets "authentication with ...

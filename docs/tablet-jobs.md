@@ -71,7 +71,9 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24 15:59) Kernel `-10` installed, both QEMU package tests pass.
 - [x] (2026-12-24 16:02) Kernel `-10` runs; 0296 and 0298 pass in sleeps of 15 s (`docs/issues/power.md`).
 - [x] (2026-12-24) Wake-up from a stage 3 sleep: power key and dock yes, keyboard cover no (accepted).
-- [ ] One night of sleep with the best set, for the real current.
+- [x] (2026-12-24 16:18) Bluetooth loaded at stage 3 with `sleep_fw_own`: pass.
+- [ ] Install kernel `-11`, `bunt-comp`, `charge-sleep` and the udev rule for sleep and wake-up with the cover, then test ("Sleep and wake-up with the keyboard cover").
+- [ ] A sleep of 2 hours with the best set, later one night.
 - [ ] Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
 - [x] (2026-12-24) `univpll` hold: patch 0287 makes 0187 a switch, and `keep_univpll=0` passes.

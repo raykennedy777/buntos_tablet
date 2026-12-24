@@ -1,7 +1,7 @@
 From f4c1e2aa1c9ed559c5bcf549a0d4d45a8f02e54b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:29:31 +0000
-Subject: [PATCH 15/41] comp: use the hardware cursor for a cursor that an app
+Subject: [PATCH 15/43] comp: use the hardware cursor for a cursor that an app
  draws
 
 At scale 2.25, each move of the pointer over an app that draws its own cursor (wl_pointer.set_cursor) made the

@@ -1,7 +1,7 @@
 From bb16029795fe05b7ccdc3a831b1d110430dac01d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:49:09 +0000
-Subject: [PATCH 40/41] kernel: add one-shot sleep_timeout to mtk_wdt for
+Subject: [PATCH 40/43] kernel: add one-shot sleep_timeout to mtk_wdt for
  unattended sleep tests
 
 Add kernel patch 0295 exposing /sys/module/mtk_wdt/parameters/sleep_timeout

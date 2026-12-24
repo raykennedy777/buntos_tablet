@@ -424,8 +424,11 @@ Written on 2026-12-24, all off by default. Kernel `-10` runs since 16:01.
 
 **Results (2026-12-24 16:01, battery, login screen):**
 - 0298 awake, 3 s asleep: pass. The chip slept (`pwr` `…f6f0`), and driver own came back after 57 ms.
-- 0298 in a sleep of 15 s at stage 1 (`k9-bt-sleep`): pass, back after 56 ms, Bluetooth on. Not tested: a Bluetooth device that is connected, and Bluetooth loaded at stage 3.
+- 0298 in a sleep of 15 s at stage 1 (`k9-bt-sleep`): pass, back after 56 ms, Bluetooth on. Not tested: a Bluetooth device that is connected.
+- 0298 at stage 3 (16:18, 15 s, Wi-Fi unloaded, Bluetooth loaded): pass. Asleep 14.85 s, memory and SYSPLL off, back after 56 ms, a scan finds devices. In this sleep
+  connsys also asks for 26 MHz (`SRCCLKENA CONN`, `CONN(9)` in SRCLKEN_RC), which it does not without Bluetooth. The current of that is not measured.
 - 0296 after `prep.sh`, radios off, stage 3, 15 s: pass, `released 0x1c`, `APSRC_SLEEP`, `EMI_SLEEP`, without `lpmset`.
+  The lines `UART3 still holds resource` in `dmesg` of `-10` are wrong: the patch read the mask of resource 0. Corrected in `-11`.
 
 | Patch | Switch | What it does |
 |---|---|---|
@@ -438,9 +441,21 @@ then `sleep/prep.sh` and a sleep with the hook `radio-off-test`. `prep.sh` sets 
 **Still outside the kernel** for a permanent set: `clkoff` (unused clocks, `tvdpll`, `imgpll`), the release of the display domains, and the hook that unloads the radio drivers.
 
 **Wake-up from stage 3** (2026-12-24 16:06 to 16:08, by the user, 4 sleeps with the memory released, 0 errors): the power key and the dock wake the tablet at once.
-A key on the keyboard cover does not. The user accepts that; nobody knows if it works in Android. Not tested: a plain charger.
+A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (`70-buntos-tb375fc-wakeup.rules`), because a closed cover pressed keys in a bag. Not tested: a plain charger.
 
 **For a permanent set:** with a charger the tablet wakes each 10 s, and the hook would unload and load the radio drivers each time. Use it only on battery.
+
+### Sleep and wake-up with the keyboard cover
+
+- **State:** `patches/0042-*` and `0043-*` written on 2026-12-24 (user's decision). Not tested on the tablet.
+- **Before:** closing the cover locked the tablet and turned the screen off, no more. In Android the kernel driver (`hall.c`) reports both directions and can wake the
+  tablet; what Android then does is not known.
+- **Closing** (`comp/src/lid.rs`): without an external screen the compositor asks for sleep after 2 s. After a wake-up with the cover closed it sleeps again after 10 s, so a
+  dock has time to bring its screen. A program that blocks sleep, or "stay awake", keeps the tablet awake. It asks again each minute.
+- **Opening** wakes the tablet. `wakeup-event-action` in the device tree (kernel `-11`) lets the kernel wake for this direction only. With a charger, `charge-sleep` ends its loop.
+- **Parts:** `bunt-comp`, kernel `-11`, and by hand `/usr/libexec/buntos/charge-sleep` and `/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules`. Without `-11` closing also wakes.
+- **Test:** close and open on battery, with the charger, and at the login screen; close after the power key (stays asleep); close with the dock's monitor (clamshell as before);
+  a stage 3 sleep.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
@@ -471,7 +486,7 @@ A key on the keyboard cover does not. The user accepts that; nobody knows if it 
 ### Next steps
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
-2. Bluetooth loaded at stage 3 with `sleep_fw_own`.
+2. The current of a long sleep with Bluetooth loaded at stage 3, against one without it.
 3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
 4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
 5. Make the set of 14:32 permanent (ask the user), after the night.

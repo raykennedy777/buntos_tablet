@@ -1,7 +1,7 @@
 From 6162f03745e1d2525f24f610b283b4aef1c31d50 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:04:49 +0000
-Subject: [PATCH 26/41] kernel: add a hard reset for a dock that kept the other
+Subject: [PATCH 26/43] kernel: add a hard reset for a dock that kept the other
  data role
 
 A dock plugged in before the start is not found until it is replugged. A

@@ -1,0 +1,436 @@
+From 5ed33892b6f200ba3bcf2377f20cee0b7ba2890e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 16:21:13 +1100
+Subject: [PATCH 43/43] comp: sleep when the lid closes, wake when it opens
+
+A closed lid without an external screen now puts the device to sleep two
+seconds later, also with a charger. After a wake-up with the lid closed it
+sleeps again after ten seconds, which leaves a dock time to bring its
+screen. "Stay awake" and a program that blocks sleep keep it awake. With an
+external screen nothing changes.
+
+On the TB375FC the lid may wake the tablet again, and the kernel does so
+only for the opening. charge-sleep ends its loop when the lid opens. The
+keys of the cover stay off as a wake-up source.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../lib/systemd/logind.conf.d/50-tb375fc.conf |  2 +
+ .../rules.d/70-buntos-tb375fc-wakeup.rules    |  4 +-
+ .../usr/libexec/buntos/charge-sleep           | 84 +++++++++++++++----
+ comp/src/lid.rs                               | 80 +++++++++++++++++-
+ comp/src/udev.rs                              | 12 +++
+ 5 files changed, 161 insertions(+), 21 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
+index d109bda..4a6de20 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
+@@ -14,6 +14,8 @@
+ # 컴포지터가 한다(comp/src/lid.rs).
+ # 바뀐 곳(2026-12-10): 기기에는 2026-11-19부터 손으로 넣어 두었던 덮개 무시를 이미지에도 넣는다. comp/src/lid.rs와
+ # charge-sleep이 logind가 덮개를 무시한다고 보고 짜여 있어, 이것이 없으면 systemd 기본값대로 덮개를 닫을 때 잠든다.
++# Changed on 2026-12-24: the lid sleeps and wakes the tablet, but the compositor asks for that sleep, because it knows
++# the external screens and "stay awake" (comp/src/lid.rs). So logind still ignores the lid.
+ [Login]
+ HandlePowerKey=suspend
+ HandlePowerKeyLongPress=ignore
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
+index 20ca1ec..3932fbe 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
+@@ -17,5 +17,7 @@
+ # - power/wakeup은 드라이버가 붙은 뒤에 생긴다. udev가 뜨기 전에 붙은 장치는 add(DRIVER가 이미 있다)에서, 뒤에 붙는
+ #   장치는 bind에서 걸린다.
+ # 바뀐 곳(2026-12-10): 기기에는 2026-11-19부터 손으로 넣어 두었던 이 규칙을 이미지에도 넣는다(내용은 그때와 같다).
++# Changed on 2026-12-24 (user's decision): opening the lid wakes the tablet, and closing it sleeps (comp/src/lid.rs).
++# The device tree lets the lid switch wake only when it opens (wakeup-event-action), so closing it after the power key
++# does not wake. The keys of the cover stay off: pressed in a bag, they were the reason for this rule.
+ ACTION=="add|bind", SUBSYSTEM=="serial", DRIVER=="oneplus-pogo-kbd", ATTR{power/wakeup}="disabled"
+-ACTION=="add|bind", SUBSYSTEM=="platform", DRIVER=="gpio-keys", ATTR{power/wakeup}="disabled"
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+index 6d2b836..547e7ac 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+@@ -16,9 +16,10 @@ the ExecStart of systemd-suspend.service:
+   seconds and a PPS source a new request every 10. The system stays up with the screen
+   off until the pump stops, the power key, or the charger goes.
+ - The power key ends the job whenever it goes down: before a suspend, while the system
+-  goes to sleep, asleep, and in the short wakes of the alarm. Only the power key wakes
+-  the tablet (the user's decision of 2026-11-19), so the lid does not end it. Anything
+-  else that woke the system before the alarm ends it too, as a normal resume does.
++  goes to sleep, asleep, and in the short wakes of the alarm. Opening the lid ends it in
++  the same places (2026-12-24: the compositor sleeps when the lid closes, and opening it
++  wakes the tablet). Closing it does not. Anything else that woke the system before the
++  alarm ends it too, as a normal resume does.
+ - A press while the system goes to sleep must stop the suspend, or the screen stays
+   off until the next alarm (10 seconds, seen on 2026-11-30) or, without a charger, the
+   next press. So each suspend is guarded with /sys/power/wakeup_count: the count is
+@@ -48,6 +49,7 @@ ends the job at that time, and "writes" ([{"cycle": n, "path": p, "value": v}])
+ values to files at the given check.
+ """
+ 
++import fcntl
+ import json
+ import os
+ import select
+@@ -73,7 +75,7 @@ SLACK_MS = 5000
+ # The driver's check runs right after the resume; give up waiting for it after this
+ CHECK_WAIT_S = 3.0
+ # How often to look while the pump runs and the system stays up
+-PUMP_LOOK_S = 5.0
++PUMP_LOOK_S = 1.0
+ # The guard looks every 30 seconds awake: every third check of 10 seconds here
+ GUARD = "/usr/libexec/buntos/charge-guard"
+ GUARD_UNIT = "buntos-charge.service"
+@@ -106,6 +108,10 @@ SLEEP_SIGNAL = ("type='signal',sender='org.freedesktop.login1',"
+                 "path='/org/freedesktop/login1',"
+                 "interface='org.freedesktop.login1.Manager',member='PrepareForSleep'")
+ 
++# ioctl EVIOCGSW for 8 bytes: the switches of an input device
++EVIOCGSW = 2 << 30 | 8 << 16 | ord("E") << 8 | 0x1b
++SW_LID = 0
++
+ EV_KEY = 0x01
+ KEY_POWER = 116
+ EVENT = struct.Struct("llHHi")
+@@ -188,6 +194,39 @@ def key_held():
+     return any(int(read(f"{w}/active_time_ms", "0") or 0) > 0 for w in key_sources())
+ 
+ 
++def lid_closed():
++    """The lid switch: True when closed, False when open or when there is none"""
++    base = "/sys/class/input"
++    for e in os.listdir(base) if os.path.isdir(base) else []:
++        # A bitmap in hexadecimal words, the last word is the lowest
++        words = read(f"{base}/{e}/device/capabilities/sw").split()
++        if not e.startswith("event") or not words or not int(words[-1], 16) & 1 << SW_LID:
++            continue
++        try:
++            fd = os.open(f"/dev/input/{e}", os.O_RDONLY | os.O_NONBLOCK)
++        except OSError:
++            continue
++        try:
++            state = fcntl.ioctl(fd, EVIOCGSW, bytes(8))
++            return bool(state[0] & 1 << SW_LID)
++        except OSError:
++            continue
++        finally:
++            os.close(fd)
++    return False
++
++
++class Lid:
++    """Sees the lid open. A lid that was open all the time does not count"""
++
++    def __init__(self):
++        self.closed = lid_closed()
++
++    def opened(self):
++        before, self.closed = self.closed, lid_closed()
++        return before and not self.closed
++
++
+ def suspend_attempts():
+     """Suspends the kernel tried since boot, whether they slept or failed"""
+     return sum(int(read(f"{SUSPEND_STATS}/{name}", "0") or 0) for name in ("success", "fail"))
+@@ -332,14 +371,17 @@ def suspend_once():
+     return subprocess.run(["/usr/lib/systemd/systemd-sleep", "suspend"]).returncode
+ 
+ 
+-def suspend_guarded(keys):
++def suspend_guarded(keys, lid):
+     """One suspend that a press of the power key while going to sleep gives up.
+ 
+-    Returns "slept" after a resume, "key" when the power key went down, "busy" when
+-    another wakeup event stopped the suspend, or "suspend failed"."""
++    Returns "slept" after a resume, "key" when the power key went down, "lid" when the
++    lid opened, "busy" when another wakeup event stopped the suspend, or "suspend
++    failed"."""
+     count = wakeup_count()
+     if key_count() != keys:
+         return "key"
++    if lid.opened():
++        return "lid"
+     if count is not None and not guard_wakeups(count):
+         return "key" if key_count() != keys else "busy"
+     if suspend_once() == 0:
+@@ -349,10 +391,10 @@ def suspend_guarded(keys):
+     return "busy" if count is not None else "suspend failed"
+ 
+ 
+-def plain(keys):
++def plain(keys, lid):
+     """Suspend without the alarm (no charger, or no alarm): one resume ends it"""
+     for _ in range(BUSY_RETRIES):
+-        slept = suspend_guarded(keys)
++        slept = suspend_guarded(keys, lid)
+         if slept != "busy":
+             return "plain" if slept == "slept" else slept
+         time.sleep(BUSY_WAIT_S)
+@@ -407,7 +449,7 @@ def user_input(fds, timeout):
+     return False
+ 
+ 
+-def stay_up_while_pumping(test):
++def stay_up_while_pumping(test, lid):
+     """The pump runs: keep the system up, screen off. Returns why it stopped"""
+     inhibit = subprocess.Popen(
+         ["systemd-inhibit", "--what=handle-power-key:handle-lid-switch",
+@@ -420,6 +462,8 @@ def stay_up_while_pumping(test):
+         while True:
+             if user_input(fds, PUMP_LOOK_S):
+                 return "key"
++            if lid.opened():
++                return "lid"
+             if test_over(test):
+                 return "test"
+             if not charger_in():
+@@ -436,8 +480,9 @@ def stay_up_while_pumping(test):
+         inhibit.wait()
+ 
+ 
+-def watch(keys):
+-    """`keys`: the power key's count when the job began. Any press after it ends the job"""
++def watch(keys, lid):
++    """`keys`: the power key's count when the job began. Any press after it ends the job,
++    and so does the lid when it opens"""
+     test = load_test()
+     check = 0
+     busy = 0
+@@ -450,9 +495,9 @@ def watch(keys):
+         if not charger_in():
+             disarm()
+             log("unplugged: plain suspend")
+-            return plain(keys)
++            return plain(keys, lid)
+         if pump_on():
+-            why = stay_up_while_pumping(test)
++            why = stay_up_while_pumping(test, lid)
+             log(f"pump: {why}, " + state())
+             if why != "pump off":
+                 return why
+@@ -462,10 +507,10 @@ def watch(keys):
+         write(PARAMS + "/sleep_check_ms", INTERVAL_S * 1000 + SLACK_MS)
+         if not arm(INTERVAL_S):
+             disarm()
+-            plain(keys)
++            plain(keys, lid)
+             return "no alarm"
+         due = time.time() + INTERVAL_S
+-        slept = suspend_guarded(keys) if busy < BUSY_RETRIES else None
++        slept = suspend_guarded(keys, lid) if busy < BUSY_RETRIES else None
+         if slept is None:
+             # Other wakeup events keep stopping the guarded suspend: as before the guard
+             release_wakeups()
+@@ -489,6 +534,8 @@ def watch(keys):
+         while int(read(PARAMS + "/sleep_checks", "0") or 0) == checks:
+             if key_count() != keys:
+                 return "key"
++            if lid.opened():
++                return "lid"
+             if time.monotonic() > end:
+                 break
+             time.sleep(0.05)
+@@ -509,10 +556,11 @@ def main():
+         log("power key while the suspend waited: not suspending")
+     # The power key's input device, to see whether the driver reported a click (let_go)
+     fds = input_devices()
++    lid = Lid()
+     try:
+         if not can_watch():
+             try:
+-                why = plain(keys)
++                why = plain(keys, lid)
+                 if why == "key":
+                     let_go(fds)
+                 return 1 if why == "suspend failed" else 0
+@@ -520,7 +568,7 @@ def main():
+                 release_wakeups()
+         why = "error"
+         try:
+-            why = watch(keys)
++            why = watch(keys, lid)
+             if why == "key":
+                 why += " (" + let_go(fds) + ")"
+         finally:
+diff --git a/comp/src/lid.rs b/comp/src/lid.rs
+index e7cb485..d29ba35 100644
+--- a/comp/src/lid.rs
++++ b/comp/src/lid.rs
+@@ -10,6 +10,11 @@
+ //! - 덮개가 닫힌 동안 내장 터치와 덮개 키보드·트랙패드의 입력은 버린다. 닫힌 덮개 밑에서 눌린 것이 바깥 화면을
+ //!   누르거나, 에이전트가 사람의 입력으로 보고 멈추지 않게 사람 입력을 세기(agent_guard) 전에 거른다
+ //!
++//! Changed on 2026-12-24 (user's decision, on the TB375FC): a closed lid without an external screen also puts the
++//! device to sleep ([`Lid::sleep_due`]), and opening it wakes the device. The kernel wakes only for the opening, and
++//! the keys of the cover stay off as a wake-up source, so a closed cover in a bag does not wake it. With an external
++//! screen nothing changes: clamshell, or locked. "Stay awake" and a program that blocks sleep keep the device awake.
++//!
+ //! 덮개 상태는 libinput의 스위치 이벤트로 받는다. 기기의 BSP가 덮개 스위치를 믿을 만하다고 알리면(libinput
+ //! quirks의 `AttrLidSwitchReliability`) libinput이 시작할 때의 닫힌 상태도 알린다. 내장 입력 장치는 BSP가
+ //! udev 속성 [`INTERNAL_PROPERTY`]로 단다.
+@@ -30,6 +35,13 @@ pub const INTERNAL_PROPERTY: &str = "BUNTOS_INPUT_INTERNAL";
+ /// 세션이 돌아올 때 장치를 한꺼번에 알리므로 넉넉하다(TB375FC에서 마지막 장치까지 20ms 안팎)
+ pub const SETTLE: Duration = Duration::from_secs(1);
+ 
++/// How long the lid must be closed without input before the device sleeps: a lid that opens again only locks
++pub const SLEEP_AFTER: Duration = Duration::from_secs(2);
++
++/// The same after a wake-up with the lid closed. A dock that woke the device needs about 4 seconds until its screen
++/// and its keyboard are there, and they can make it a clamshell
++pub const SLEEP_AFTER_WAKE: Duration = Duration::from_secs(10);
++
+ /// 정할 때 보는 것
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct Inputs {
+@@ -50,6 +62,8 @@ pub struct Outcome {
+     pub builtin_on: bool,
+     /// 잠근다 (덮개를 닫은 순간에만 쓴다: 닫힌 채 화면이 빠져도 다시 잠그지 않는다)
+     pub lock: bool,
++    /// The device sleeps while this holds, not only at the moment the lid closes
++    pub sleep: bool,
+ }
+ 
+ impl Outcome {
+@@ -65,12 +79,14 @@ pub fn decide(inputs: Inputs) -> Outcome {
+         return Outcome {
+             builtin_on: true,
+             lock: false,
++            sleep: false,
+         };
+     }
+     let clamshell = inputs.clamshell && inputs.external_display && inputs.external_input;
+     Outcome {
+         builtin_on: false,
+         lock: !clamshell,
++        sleep: !inputs.external_display,
+     }
+ }
+ 
+@@ -121,6 +137,14 @@ impl Lid {
+         (outcome.lock && now < until && self.applied != Some(outcome)).then_some(until)
+     }
+ 
++    /// The closed lid asks for sleep now. `last_input` also counts the lid itself and a wake-up (idle_wake)
++    pub fn sleep_due(&self, last_input: Instant, resumed_at: Option<Instant>, now: Instant) -> bool {
++        self.closed
++            && self.applied.is_some_and(|outcome| outcome.sleep)
++            && now.saturating_duration_since(last_input) >= SLEEP_AFTER
++            && resumed_at.is_none_or(|at| now.saturating_duration_since(at) >= SLEEP_AFTER_WAKE)
++    }
++
+     /// 덮개가 닫혀 내장 입력을 버려야 한다
+     pub fn blocks_internal_input(&self) -> bool {
+         self.closed
+@@ -150,14 +174,24 @@ mod tests {
+     const ON: Outcome = Outcome {
+         builtin_on: true,
+         lock: false,
++        sleep: false,
+     };
+     const CLAMSHELL: Outcome = Outcome {
+         builtin_on: false,
+         lock: false,
++        sleep: false,
+     };
++    /// No external screen
+     const LOCKED_OFF: Outcome = Outcome {
+         builtin_on: false,
+         lock: true,
++        sleep: true,
++    };
++    /// An external screen shows the lock screen
++    const LOCKED_BESIDE: Outcome = Outcome {
++        builtin_on: false,
++        lock: true,
++        sleep: false,
+     };
+ 
+     /// 설계의 표 (외장 디스플레이 2차 2.1절, 잠자기 대신 잠그기)
+@@ -177,9 +211,9 @@ mod tests {
+         // 닫힘 + 바깥 화면 없음 → 잠그고 내장 화면만 끈다
+         assert_eq!(decide(inputs(true, false, true, true)), LOCKED_OFF);
+         // 닫힘 + 바깥 입력 없음 → 쓸 입력이 없다
+-        assert_eq!(decide(inputs(true, true, false, true)), LOCKED_OFF);
++        assert_eq!(decide(inputs(true, true, false, true)), LOCKED_BESIDE);
+         // 닫힘 + 클램쉘 끔
+-        assert_eq!(decide(inputs(true, true, true, false)), LOCKED_OFF);
++        assert_eq!(decide(inputs(true, true, true, false)), LOCKED_BESIDE);
+         assert_eq!(decide(inputs(true, false, false, false)), LOCKED_OFF);
+     }
+ 
+@@ -307,4 +341,46 @@ mod tests {
+         lid.closed = true;
+         assert!(lid.blocks_internal_input());
+     }
++
++    #[test]
++    fn a_closed_lid_asks_for_sleep_after_a_moment_without_input() {
++        let start = Instant::now();
++        let mut lid = Lid::default();
++        let later = start + SLEEP_AFTER;
++        assert!(!lid.sleep_due(start, None, later), "open");
++        lid.closed = true;
++        assert!(!lid.sleep_due(start, None, later), "nothing decided yet");
++        lid.update(LOCKED_OFF);
++        assert!(!lid.sleep_due(start, None, start + Duration::from_secs(1)));
++        assert!(lid.sleep_due(start, None, later));
++        assert!(!lid.sleep_due(later, None, later), "input just now");
++    }
++
++    #[test]
++    fn a_wake_up_with_the_lid_closed_sleeps_again_but_leaves_a_dock_time() {
++        let start = Instant::now();
++        let mut lid = Lid {
++            closed: true,
++            ..Lid::default()
++        };
++        lid.update(LOCKED_OFF);
++        assert!(!lid.sleep_due(start, Some(start), start + Duration::from_secs(9)));
++        assert!(lid.sleep_due(start, Some(start), start + SLEEP_AFTER_WAKE));
++        // The screen of the dock came: it stays awake
++        lid.update(LOCKED_BESIDE);
++        assert!(!lid.sleep_due(start, Some(start), start + SLEEP_AFTER_WAKE));
++    }
++
++    #[test]
++    fn a_clamshell_that_loses_its_screen_locks_and_sleeps() {
++        let start = Instant::now();
++        let mut lid = Lid {
++            closed: true,
++            ..Lid::default()
++        };
++        lid.update(CLAMSHELL);
++        assert!(!lid.sleep_due(start, None, start + SLEEP_AFTER));
++        assert_eq!(lid.update(LOCKED_OFF).map(|change| change.lock), Some(true));
++        assert!(lid.sleep_due(start, None, start + SLEEP_AFTER));
++    }
+ }
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 9ca9c50..38c9594 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2583,6 +2583,18 @@ impl BuntState {
+             self.idle.sleep_refused_at = None;
+             self.idle.sleep_requested = false;
+         }
++        // A closed lid without an external screen sleeps, also with a charger, and again after a wake-up that did not
++        // open it (lid.rs). A refusal asks again after a minute, as for the power key
++        if !self.idle.sleep_requested
++            && !self.idle.sleeping
++            && !self.idle.stay_awake
++            && self
++                .lid
++                .sleep_due(self.idle.last_input, self.idle.resumed_at, now)
++        {
++            tracing::info!("lid: closed, asking logind to sleep");
++            self.ask_for_sleep();
++        }
+         if self.idle.blanked && !self.idle.sleep_requested {
+             let env = std::env::var(crate::idle::SLEEP_ENV).ok();
+             let limit = crate::idle::sleep_timeout(self.prefs.idle_sleep_secs, env.as_deref());
+-- 
+2.54.0 (Apple Git-157)
+
