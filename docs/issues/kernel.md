@@ -93,8 +93,22 @@
 
 ## Long gap at restart
 
-- **State:** the workaround works (3 of 3 restarts). **The kernel fix 0282 is not sufficient:** with kernel `-5` a normal
-  restart hung on 2026-12-23 at 21:41. The cause is open again.
+- **State:** the workaround has a watchdog since 2026-12-25, so a hang ends by itself after about 1 minute. The cause is still open.
+- **2026-12-25 06:37, `-13`: a hang with the workaround installed** (the user restarted from the shell, boot reason `PowerKey`, no log). The journal is as in a good restart up to
+  `systemd-shutdown`. Likely (inference): a disk was still writable, and the old `restart-fix` then chose the normal restart, which can hang with the watchdog off.
+  A repeat did not hang: not after a fresh start, not after a deep sleep.
+- **Changed on 2026-12-25:** `restart-fix` never chooses the normal restart for a writable disk; it writes the disks and running processes to the log, syncs, and restarts.
+  `RebootWatchdogSec=30s` (was 10 minutes) and `mtk_wdt.restart_timeout=31` (0330) end a hang. After one, read `/run/buntos/pstore/console-ramoops-0` before the next restart.
+
+  | Test on `-13`, 2026-12-25 | Result, network back after |
+  |---|---|
+  | 06:41 workaround, and 06:42 after a deep sleep | Good, 27 s and 28 s |
+  | 06:44 disk writable on purpose (`rw` in `/run/restart-fix-test`) | Good, 31 s |
+  | 06:44 hang on purpose (`hang`) | The watchdog ends it, 85 s |
+  | 06:46 normal restart, watchdog on | Good, 28 s |
+
+- **Lead:** with the watchdog on, the normal restart was good each time (`restartlog` or 0330, `-12` and `-13`). All its hangs had the watchdog off.
+- **The kernel fix 0282 is not sufficient:** with kernel `-5` a normal restart hung on 2026-12-23 at 21:41.
 - **Seen:** after a restart the screen stayed black until the owner used the power button several times, with
   `buntos.lk_bootreason=PowerKey`. The shutdown itself was clean, up to `reboot: Restarting system`.
 - **Suspected cause, not proven:** at a restart Linux switches off VCC, a supply of the storage (`ufshcd_wl_shutdown`). The Preloader is on this
@@ -113,9 +127,7 @@
 - **Analysis (2026-12-24):** [tb375fc-restart-hang.md](../research/tb375fc-restart-hang.md). Only an *extra* step of the normal
   restart can be the cause, because SysRq `b` works. Most likely (inference): Linux blocks before the display is off. The
   hang never ends because Linux stops the watchdog first. The stock system leaves it on.
-- **Next:** with the user's yes, one normal restart with the test module `scripts/reset-test/restartlog` (steps in the analysis).
-  It names the device and normally ends the hang by itself. Compiled for `-11`, not tried on the tablet.
-- **Safety net, not in a kernel yet:** kernel patch 0330, `mtk_wdt.restart_timeout=31` (off by default). Turn it on after the test.
+- **Next:** more normal restarts with the watchdog on. If they stay good, the workaround can go.
 - Keep the workaround, and do not offer 0282 to upstream.
 
 | Restart on 2026-12-23, unplugged | Result |
