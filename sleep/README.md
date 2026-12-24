@@ -19,7 +19,11 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
 - `clkoff/` is a test module: it switches off clocks and PLLs that no driver uses. `insmod` then says
   "No such device", which is correct: nothing stays loaded. The result is in `dmesg`.
   Groups 0–8 match `mask=511`; groups 9 (`peri_ao_disp_pwm1`, bit 9) and 10 (`peri_ao_spi0_bclk`,
-  bit 10) are opt-in for the two unused HWV-voted peripheral gates.
+  bit 10) are opt-in for the two unused HWV-voted peripheral gates, 11 (`tvdpll`) and 12 (`imgpll`) for the two
+  PLLs that the bootloader leaves on.
+- `lpmset/` is a test module: it releases the resources that UART3 holds, one at a time, and traces the CPUs into the
+  crash log. See the comment at the top. **Danger:** with INFRA released the tablet does not wake.
+- `prep.sh` sets every switch that passed, after a restart.
 - `spm-requests.py` shows who asks the power controller for clocks and voltages, plus
   `0x978`/`0x97c` sleep milestones and aborts, `R13`, HWV votes, suspend counter deltas, and
   optional `SRCLKEN_RC`/`DVFSRC` lines, from a `state-*` file. Pass `-` instead of `spm_reg.h`

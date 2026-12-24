@@ -30,13 +30,14 @@ static const struct { u8 group, id; const char *of, *name; } clks[] = {
 	/* HWV-voted peripheral gates (unused on TB375FC: backlight is pwm0, fp is spi1, touch is spi2) */
 	{ 9, 11, PERI, "peri_ao_disp_pwm1" },
 	{ 10, 12, PERI, "peri_ao_spi0_bclk" },
+	/* HWV-voted PLLs the bootloader leaves on without a vote: a set and a clear switch them off */
+	{ 11, 5, PLL, "tvdpll" }, { 12, 10, PLL, "imgpll" },
 	{ LOOK, 3, PERI, "peri_ao_uart3" }, { LOOK, 10, PERI, "peri_ao_disp_pwm0" },
 	{ LOOK, 0, PLL, "mainpll" }, { LOOK, 1, PLL, "univpll" }, { LOOK, 3, PLL, "mmpll" },
-	{ LOOK, 5, PLL, "tvdpll" }, { LOOK, 10, PLL, "imgpll" },
 };
 static uint mask;
 module_param(mask, uint, 0444);
-MODULE_PARM_DESC(mask, "bit 0 msdcpll, 1 adsppll, 2 apll1, 3 apll2, 4 msdc, 5 spi3-7, 6 pwm, 7 uart1-2, 8 uart0, 9 disp_pwm1, 10 spi0");
+MODULE_PARM_DESC(mask, "bit 0 msdcpll, 1 adsppll, 2 apll1, 3 apll2, 4 msdc, 5 spi3-7, 6 pwm, 7 uart1-2, 8 uart0, 9 disp_pwm1, 10 spi0, 11 tvdpll, 12 imgpll");
 
 /* A PLL has no is_enabled, so __clk_is_enabled() and clk_summary do not show its hardware state */
 static bool is_on(int i, struct clk *clk)
