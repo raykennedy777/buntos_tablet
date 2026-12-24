@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-12`. Kernel `-11` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-13`. Kernel `-12` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -28,7 +28,9 @@ started since the install.
 | Package `buntos-tb375fc-kernel-9` (2026-12-24 14:05), its fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `spmlog.ko`, `clkoff.ko` and `lpmset.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-9/`, package file and `~/buntos-build/modules-9/`. All sleep switches are off after a restart. `apt-guard` made the snapshot `apt-20261224-140526` and deleted its oldest one, `apt-20261223-221939` | Recovery menu, previous kernel |
 | Package `buntos-tb375fc-kernel-10` (2026-12-24 15:59), its fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `spmlog.ko`, `clkoff.ko` and `lpmset.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-10/`, package file and `~/buntos-build/modules-10/`. Ran from 16:01 to 16:43. `apt-guard` made the snapshot `apt-20261224-155914` and deleted `apt-20261223-232251` | Recovery menu, previous kernel |
 | Package `buntos-tb375fc-kernel-11` (2026-12-24, runs since 16:44), its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/7.2.12-tb375fc-11/`, package file and `~/buntos-build/modules-11/` | Recovery menu, previous kernel (`-10`) |
-| Package `buntos-tb375fc-kernel-12` (2026-12-24, runs since 18:13), its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/7.2.12-tb375fc-12/`, package file and `~/buntos-build/modules-12/` | Recovery menu, previous kernel (`-11`) |
+| Package `buntos-tb375fc-kernel-12` (2026-12-24, ran from 18:13 to 18:42), its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/7.2.12-tb375fc-12/`, package file and `~/buntos-build/modules-12/` | Recovery menu, previous kernel (`-11`) |
+| Package `buntos-tb375fc-kernel-13` (2026-12-24, runs since 18:42): `-12` with the rear camera on (OV13B10). Its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/7.2.12-tb375fc-13/`, package file and `~/buntos-build/modules-13/` | Recovery menu, previous kernel (`-12`) |
+| `buntos-libcamera` `0.7.2-1+buntos2` (2026-12-24): knows the rear camera | Install `buntos1` again from the package cache or the image |
 | Desktop packages `0.1.0+r1030` (2026-12-24 18:12): music with a closed cover, automatic rotation. The line `export GSK_RENDERER=gl` was put back in `greeter-session`. Old `bunt-comp` files in `/var/lib/comp-old/`; `/var/lib/bunt-comp-patch/stock` is the one with 0043 | Install the four `r1007` files from `~/buntos-build/debs/` with `--allow-downgrades`, put the line back, copy `/var/lib/comp-old/bunt-comp-0043` to `/usr/bin/bunt-comp`, restart |
 | `/etc/modprobe.d/tb375fc-accel.conf` (2026-12-24): turns the motion sensor on for the rotation | Delete the file, restart |
 | `/var/lib/sleep-log/restart-test`, `/var/lib/wifi-test/` (2026-12-24): test helper and test logs | Delete them |

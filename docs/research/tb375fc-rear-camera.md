@@ -9,6 +9,9 @@ Written on 2026-12-24 from source code. Nothing here ran on the tablet yet. Stat
 **Result on the tablet (2026-12-24 18:14, kernel `-12`): OV13B10 at 0x36.** Register `0x300a` = `0x560d42`. No answer at `0x11` and `0x10`. `0x50` (EEPROM) answers, `0x0c`
 (focus motor, without power) does not. The rails were the same before and after, and the front camera gave 10 frames. `TB375FC_REAR_CAMERA` is 2.
 
+**The rear camera works on kernel `-13` (18:43):** `cam -l` shows both cameras, the rear one gives frames at 30 fps (some are dropped: software ISP), and ten changes between the cameras
+gave no error. Open: a first picture (user), colours, focus motor (`TB375FC_REAR_LENS`), the EEPROM at `0x50`.
+
 ## 1. Sources
 
 | Short name | Source |

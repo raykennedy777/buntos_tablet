@@ -6,6 +6,8 @@ and the boot logs of the stock system in the private backup. Nothing here was tr
 
 **Result 1 (2026-12-24 18:23, kernel `-12`, `restartlog` with the watchdog on): no hang.** The log reaches "step 5 reset call", all devices shut down, and the network was back 28 s after it went away. So the running watchdog can be the difference: next, more samples, then one run with `wdt=0` while the user is near.
 
+**Result 2 (18:42, `-12` to `-13`):** the same, no hang, network back after 28 s.
+
 ## Conclusion
 
 1. **The cause is not proven.** The most likely one (inference, about 60 %): Linux itself blocks before it switches the

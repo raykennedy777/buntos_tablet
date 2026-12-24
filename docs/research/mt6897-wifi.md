@@ -3,6 +3,14 @@
 Written on 2026-12-24 from source code. The kernel patches 0350 to 0356 compile, link and pass checkpatch.
 **Nothing here was tried on the tablet.** The tests are in [Tests](#tests).
 
+
+**Results on the tablet (2026-12-24, kernel `-12`):**
+
+- **Late connect:** `loop 45 both` gave 1 bad load of 45, with an overlap in all 45. So the overlap alone is not the cause. The bad load did not recover with Bluetooth off, nor with a
+  chip reset (a new Wi-Fi calibration, "alone"). It recovered when both radios were off and the driver loaded again. That points to the shared power-up of the chip (inference).
+  Log: `/var/lib/wifi-test/bad-36.txt` on the tablet. `loop 45 serial` was stopped after 22 good loads: with 2% it proves nothing.
+- **Deep sleep:** see `docs/issues/power.md`, "Wi-Fi in the deep sleep".
+
 ## Conclusion
 
 1. **Late connect, most likely cause (inference): Wi-Fi and Bluetooth calibrate at the same time.** They share

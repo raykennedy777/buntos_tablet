@@ -534,7 +534,17 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
-- **State:** the cause is not proven. The test switches are written and compiled (`source`, branch `job/infra`), all off by default. Not in a kernel and not run yet.
+- **State:** not solved. In kernels `-12` and `-13`, all off by default. Tests on `-13`, 2026-12-24 18:44 to 18:49, all with `wake_timer=8` (`sleep/infra-step.sh`):
+
+  | `infra_sleep` | Held back | Result |
+  |---|---|---|
+  | 0 | nothing | Pass, two sleeps. The SPM timer woke a CPU after 8003 ms |
+  | 1 | MCUPM power off (`0x4`) | Reset by the watchdog |
+  | 1 | INFRA power off (`0x1`) | Reset |
+  | 1 | `0xe5`, flags1 `0x300001`, MCUPM time base, UART0 clock on | Reset |
+
+  So the single steps of the SPM are probably not the cause, if the firmware uses these flags. The marks of 0345 do not survive the restart, and the bootloader clears the
+  SPM registers.
 - **Known:** in all five resets INFRA was free to go off. Probably no CPU comes back, so a register that Linux does not restore is not the first cause (inference).
 - **First candidate:** the MCUPM, which switches the CPUs on, loses its power with INFRA. The test needs no new kernel: `lpmset` with `flagset 0x4` and `peri 1 0x7ffed`.
 - **Causes, switches and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md). Each failed step restarts the tablet, so ask the user first.
