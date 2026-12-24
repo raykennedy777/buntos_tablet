@@ -8,11 +8,13 @@
 #   deep-sleep status
 #   deep-sleep retry		forget earlier failures
 # Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
-# tablet sleeps as without it. It also does nothing on a kernel that has no modules in /var/lib/sleep-log/<release>/.
-# If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot.ko) and the USB repair (usbback.ko), and INFRA, 26 MHz and VCORE go off in a sleep.
+# tablet sleeps as without it. It also does nothing on a kernel without our modules (patch 0360, or /var/lib/sleep-log/<release>/).
+# If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot) and the USB repair (usbback), and INFRA, 26 MHz and VCORE go off in a sleep.
 # After 1 failure of a start or of such a sleep it leaves that part out until "retry". The SPM timer looks for a missed wake-up every 10 minutes.
 R=${SYSROOT:-} S=$R/sys RUN=$R/run/deep-sleep V=$R/var/lib/deep-sleep
-MODS=$R/var/lib/sleep-log/${RELEASE:-$(uname -r)}
+REL=${RELEASE:-$(uname -r)}
+# The kernel brings our modules since patch 0360. Before that they were built by hand
+MODS=$R/var/lib/sleep-log/$REL OWN=$R/lib/modules/$REL/kernel/drivers/soc/mediatek/tb375fc-sleep
 P=$S/module T=$S/kernel/debug/mtk-power-test SPM=$S/kernel/debug/spmlog/state
 STAGE=$P/mt6897_sleep/parameters/stage
 RELEASE_POWER=${RELEASE_POWER:-/usr/local/libexec/tb375fc-release-power}
@@ -30,8 +32,12 @@ set_to() { printf '%s\n' "$1" > "$2" || { say "not accepted: $1 > ${2#"$R"}"; re
 # reg <spm|hwv> <offset>: the value now
 reg() { awk -v k="$1" -v r="$2" '/^\[/ { n = /^\[now/ } n && $1 == k && $2 == r { print $3; exit }' "$SPM"; }
 
+has() { [ -d "$OWN" ] || [ -e "$MODS/$1.ko" ]; }
+load() { m=$1; shift; if [ -d "$OWN" ]; then "$MODPROBE" "$m" "$@"; else "$INSMOD" "$MODS/$m.ko" "$@"; fi; }
+
 need() {
-	for f in "$P/mtk_scanout/parameters/required" "$MODS/spmlog.ko" "$MODS/clkoff.ko" "$STAGE" "$P/mt6897_sleep/parameters/mem_sleep" "$T/always_on" \
+	for f in spmlog clkoff; do has $f || { say "no module $f for this kernel. Nothing changed, the tablet sleeps as before"; return 1; }; done
+	for f in "$P/mtk_scanout/parameters/required" "$STAGE" "$P/mt6897_sleep/parameters/mem_sleep" "$T/always_on" \
 		"$P/mt6897_vcp/parameters/mmdvfs_init" "$S/kernel/debug/mt6897-vcp/hold" "$P/mtk_smi/parameters/gce_idle" \
 		"$P/clk_mt6897_apmixedsys/parameters/keep_univpll" "$P/mediatek_drm/parameters/keep_power" "$RELEASE_POWER"; do
 		[ -e "$f" ] || { say "missing: ${f#"$R"}. Nothing changed, the tablet sleeps as before"; return 1; }
@@ -48,9 +54,9 @@ on() {
 	mark
 	trap 'unmark; exit 0' TERM
 	"$RELEASE_POWER" || { say "the display power stays on, so no deep sleep"; unmark; return 1; }
-	[ -d "$P/spmlog" ] || "$INSMOD" "$MODS/spmlog.ko" || { say "spmlog does not load"; unmark; return 1; }
+	[ -d "$P/spmlog" ] || load spmlog || { say "spmlog does not load"; unmark; return 1; }
 	# clkoff always answers "No such device": the work is done and nothing stays loaded
-	"$INSMOD" "$MODS/clkoff.ko" mask=8191 2>/dev/null
+	load clkoff mask=8191 2>/dev/null
 	set_to 1 "$P/mt6897_vcp/parameters/mmdvfs_init" && set_to 1 "$S/kernel/debug/mt6897-vcp/hold" && sleep "$PULSE" &&
 		set_to 0 "$S/kernel/debug/mt6897-vcp/hold" && sleep "$PULSE" || { unmark; return 1; }
 	v=$(reg hwv 0f90)
@@ -63,11 +69,11 @@ on() {
 	set_to 1 "$P/mt6897_sleep/parameters/mem_sleep" && set_to 1 "$STAGE" || { unmark; return 1; }
 	if [ -e "$V/infra-try" ]; then
 		say "a sleep with INFRA off failed, so INFRA stays on until \"deep-sleep retry\""
-	elif [ -e "$V/infra" ] && [ -e "$MODS/apuboot.ko" ]; then
+	elif [ -e "$V/infra" ] && has apuboot; then
 		# USB loses its state in such a sleep. Without the repair it is dead until a restart
-		[ -d "$P/usbback" ] || "$INSMOD" "$MODS/usbback.ko" && usb=1 || usb=0
+		[ -d "$P/usbback" ] || load usbback && usb=1 || usb=0
 		touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null
-		"$INSMOD" "$MODS/apuboot.ko"
+		load apuboot
 		r=$(cat "$P/apuboot/parameters/result" 2>/dev/null)
 		if [ "$r" != 0 ]; then say "the AI processor does not answer (${r:-not loaded}), so INFRA stays on"
 		elif [ $usb = 0 ]; then say "the USB repair does not load, so INFRA stays on"

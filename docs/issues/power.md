@@ -180,7 +180,7 @@ the package to the tablet. The user installs it and restarts.
    kernel, into `~/buntos-build/modules-<n>/`. Copy them to the tablet.
 2. Copy `ffa-core`, `ffa-module`, `isee-ffa`, `gf_tee` and `tb375fc_fp_hw` to
    `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-<n>/`. Without them, only the password works.
-3. Copy `spmlog.ko` to `/var/lib/sleep-log/7.2.12-tb375fc-<n>/`.
+3. Nothing for the deep sleep: kernels from `-14` on bring those modules (patch 0360).
 
 - **For `-5`:** built on 2026-12-23, on the tablet in `~/buntos-build/modules-5/`. Loaded in QEMU only.
 - **Do not use the older builds in `~/buntos-build/out-3/`.** They have the configuration of `-2`, and `-3`
@@ -449,7 +449,9 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
 
 ### Permanent deep sleep (`sleep/deep/`)
 
-- **State:** written on 2026-12-24, tested with a simulated `/sys` only (`sleep/deep/test.sh`). Not installed: it waits for the 2-hour sleep and the user's yes.
+- **State:** installed on 2026-12-24 and in use. `sleep/deep/test.sh` tests it with a simulated `/sys`.
+- **Modules:** a kernel with patch 0360 (`-14` and later) brings `spmlog`, `clkoff`, `apuboot` and `usbback`, and the service loads them with `modprobe`. For an older
+  kernel they are built by hand into `/var/lib/sleep-log/<release>/`. The sources stay in `sleep/`; after a change there, put it into 0360 too.
 - **What it does:** the service sets the switches of `prep.sh` at each start. The hook unloads the radio drivers and sets stage 3 for a sleep on battery. With a
   charger the tablet stays at stage 1 with the radios on.
 - **Protection:** a start or sleep that does not come back leaves a mark, and after 2 in a row it stays off. `deep-sleep retry` turns it on again. On a kernel without its
@@ -592,7 +594,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 1. The current over a longer sleep, one or more days: `/var/lib/sleep-log/log`.
 2. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
-3. Drivers in the kernel in place of `apuboot.ko` and `usbback.ko` (ask the user before a new kernel).
+3. Install kernel `-14` (ask the user): it has `apuboot` and `usbback` as its own modules (patch 0360).
 4. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`

@@ -59,6 +59,8 @@ ds post; ds retry; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "retry turns it on" 
 apu 0; printf '#!/bin/sh\ncase $* in *usbback*) exit 1 ;; esac\n' >$W/insmod2; chmod +x $W/insmod2; INSMOD=$W/insmod2 ds on; ds pre; ok "no USB repair: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"; ds post
 apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
 ds post; ok "the Wi-Fi check runs after the start and after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 2
+apu 0; rm $SYSROOT/var/lib/sleep-log/x/*.ko; mkdir -p $SYSROOT/lib/modules/x/kernel/drivers/soc/mediatek/tb375fc-sleep; ds on; ds pre
+ok "modules of the kernel: loaded by name, INFRA off" "$(grep -c '^insmod' $W/calls) $(grep -cE '^modprobe (spmlog|clkoff mask=8191|usbback|apuboot)$' $W/calls) $(stage) $(infra)" "0 4 3 2 600 1"; ds post
 bad3() { for i in 1 2 3; do echo "wlan0: authentication with x timed out"; done; }
 : >$W/calls; bad3 >$W/log; ds wifi; ok "Wi-Fi connected: nothing" "$(grep -vc is-active $W/calls)" 0
 echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(grep -vc is-active $W/calls)" 0
