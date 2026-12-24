@@ -447,7 +447,7 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
 
 ### Sleep and wake-up with the keyboard cover
 
-- **State:** `patches/0042-*` and `0043-*` written on 2026-12-24 (user's decision). Not tested on the tablet.
+- **State:** `patches/0042-*` and `0043-*`, installed on 2026-12-24 16:44 (user's decision). Not tested with the cover yet.
 - **Before:** closing the cover locked the tablet and turned the screen off, no more. In Android the kernel driver (`hall.c`) reports both directions and can wake the
   tablet; what Android then does is not known.
 - **Closing** (`comp/src/lid.rs`): without an external screen the compositor asks for sleep after 2 s. After a wake-up with the cover closed it sleeps again after 10 s, so a
