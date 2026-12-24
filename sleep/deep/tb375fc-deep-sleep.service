@@ -1,0 +1,10 @@
+[Unit]
+Description=Prepare the deep sleep of the tablet
+After=buntos-video.service
+
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/tb375fc-deep-sleep on
+
+[Install]
+WantedBy=multi-user.target

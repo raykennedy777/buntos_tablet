@@ -11,6 +11,9 @@ if [ ! -e "$MAP/required" ] || [ ! -e "$T/always_on" ] || [ ! -e "$KEEP" ]; then
 	exit 0
 fi
 
+# First, because a monitor that goes off before this keeps its power until its next use. The domains are still held here
+echo 0 > "$KEEP" || exit 1
+
 # video-up loads the IOMMU only after the screen is on. The kernel refuses the 1 until then, and
 # also while a picture has no mapping
 n=0
@@ -32,5 +35,4 @@ write adsp-ao "$T/off"
 for d in ovl1-shutdown ovl0-shutdown dis1-shutdown dis0-shutdown; do
 	write "$d 0" "$T/always_on"
 done
-write 0 "$KEEP"
 exit $fail

@@ -445,6 +445,16 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
 
 **For a permanent set:** with a charger the tablet wakes each 10 s, and the hook would unload and load the radio drivers each time. Use it only on battery.
 
+### Permanent deep sleep (`sleep/deep/`)
+
+- **State:** written on 2026-12-24, tested with a simulated `/sys` only (`sleep/deep/test.sh`). Not installed: it waits for the 2-hour sleep and the user's yes.
+- **What it does:** the service sets the switches of `prep.sh` at each start. The hook unloads the radio drivers and sets stage 3 for a sleep on battery. With a
+  charger the tablet stays at stage 1 with the radios on.
+- **Protection:** a start or sleep that does not come back leaves a mark, and after 2 in a row it stays off. `deep-sleep retry` turns it on again. On a kernel without its
+  modules it changes nothing.
+- **`keep_power`** is now the first switch that `release-power` sets, so a monitor that goes off later gives its power back.
+- **Cost:** each wake-up connects Wi-Fi and Bluetooth again. Remote access ends during a sleep.
+
 ### Sleep and wake-up with the keyboard cover
 
 - **State:** `patches/0042-*` and `0043-*`, installed on 2026-12-24 16:44 (user's decision). **Works in the normal sleep:** the user did the five tests at 16:46 to 16:50, and the log agrees. Open: a stage 3 sleep, and the login screen.

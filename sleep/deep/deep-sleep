@@ -1,0 +1,100 @@
+#!/bin/sh
+# deep-sleep: every switch that passed the sleep tests (docs/issues/power.md), at each start, and the deepest sleep on battery.
+#   deep-sleep on		the boot service. It only prepares; a restart takes all of it back
+#   deep-sleep pre|post		the systemd sleep hook. On battery: radio drivers off, stage 3. With a charger the tablet
+#				wakes each 10 s, so it stays at stage 1 with the radios on
+#   deep-sleep status
+#   deep-sleep retry		forget earlier failures
+# Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
+# tablet sleeps as without it. It also does nothing on a kernel that has no modules in /var/lib/sleep-log/<release>/.
+R=${SYSROOT:-} S=$R/sys RUN=$R/run/deep-sleep V=$R/var/lib/deep-sleep
+MODS=$R/var/lib/sleep-log/${RELEASE:-$(uname -r)}
+P=$S/module T=$S/kernel/debug/mtk-power-test SPM=$S/kernel/debug/spmlog/state
+STAGE=$P/mt6897_sleep/parameters/stage
+RELEASE_POWER=${RELEASE_POWER:-/usr/local/libexec/tb375fc-release-power}
+MODPROBE=${MODPROBE:-/usr/sbin/modprobe} INSMOD=${INSMOD:-/usr/sbin/insmod} SYSTEMCTL=${SYSTEMCTL:-systemctl}
+PULSE=${PULSE:-1} SETTLE=${SETTLE:-60}
+
+say() { echo "$*"; [ ! -d "$V" ] || echo "$(date '+%F %T') $*" >> "$V/log"; }
+marks() { cat "$V/marks" 2>/dev/null || echo 0; }
+mark() { echo $(($(marks) + 1)) > "$V/marks"; sync "$V/marks" 2>/dev/null || :; }
+clear_mark() { rm -f "$V/marks"; }
+# A good start takes only its own mark back. Marks of failed sleeps stay until a sleep is good
+unmark() { if [ "$old" = 0 ]; then clear_mark; else echo "$old" > "$V/marks"; fi; }
+set_to() { printf '%s\n' "$1" > "$2" || { say "not accepted: $1 > ${2#"$R"}"; return 1; }; }
+# reg <spm|hwv> <offset>: the value now
+reg() { awk -v k="$1" -v r="$2" '/^\[/ { n = /^\[now/ } n && $1 == k && $2 == r { print $3; exit }' "$SPM"; }
+
+need() {
+	for f in "$P/mtk_scanout/parameters/required" "$MODS/spmlog.ko" "$MODS/clkoff.ko" "$STAGE" "$P/mt6897_sleep/parameters/mem_sleep" "$T/always_on" \
+		"$P/mt6897_vcp/parameters/mmdvfs_init" "$S/kernel/debug/mt6897-vcp/hold" "$P/mtk_smi/parameters/gce_idle" \
+		"$P/clk_mt6897_apmixedsys/parameters/keep_univpll" "$P/mediatek_drm/parameters/keep_power" "$RELEASE_POWER"; do
+		[ -e "$f" ] || { say "missing: ${f#"$R"}. Nothing changed, the tablet sleeps as before"; return 1; }
+	done
+}
+
+on() {
+	mkdir -p "$V" "$RUN"
+	[ ! -e "$RUN/ready" ] || { echo "already on"; return 0; }
+	[ "$(marks)" -lt 2 ] || { say "off after 2 failures in a row. \"deep-sleep retry\" turns it on again"; return 0; }
+	need || return 0
+	# The protection counts from here. A tablet that hangs leaves the mark, a normal shutdown does not
+	old=$(marks)
+	mark
+	trap 'unmark; exit 0' TERM
+	"$RELEASE_POWER" || { say "the display power stays on, so no deep sleep"; unmark; return 1; }
+	[ -d "$P/spmlog" ] || "$INSMOD" "$MODS/spmlog.ko" || { say "spmlog does not load"; unmark; return 1; }
+	# clkoff always answers "No such device": the work is done and nothing stays loaded
+	"$INSMOD" "$MODS/clkoff.ko" mask=8191 2>/dev/null
+	set_to 1 "$P/mt6897_vcp/parameters/mmdvfs_init" && set_to 1 "$S/kernel/debug/mt6897-vcp/hold" && sleep "$PULSE" &&
+		set_to 0 "$S/kernel/debug/mt6897-vcp/hold" && sleep "$PULSE" || { unmark; return 1; }
+	v=$(reg hwv 0f90)
+	set_to 1 "$P/mtk_smi/parameters/gce_idle" && set_to "mm-infra 0" "$T/always_on" || { unmark; return 1; }
+	# With a vote of the video firmware left, univpll must stay on: I2C and USB would not come back
+	case $v in
+	00000000) set_to 0 "$P/clk_mt6897_apmixedsys/parameters/keep_univpll" ;;
+	*) say "the video firmware still votes for clocks (${v:-no reading}), univpll stays on" ;;
+	esac
+	set_to 1 "$P/mt6897_sleep/parameters/mem_sleep" && set_to 1 "$STAGE" || { unmark; return 1; }
+	touch "$RUN/ready"
+	say "ready"
+	sleep "$SETTLE" & wait $!
+	unmark
+}
+
+pre() {
+	[ -e "$RUN/ready" ] || return 0
+	[ "$(cat "$S/class/power_supply/mt6375-charger/online")" = 0 ] || return 0
+	[ "$(marks)" -lt 2 ] || return 0
+	touch "$RUN/active"
+	mark
+	timeout 15 "$MODPROBE" -r btmtkbeif mt7921soc || say "a radio driver stayed loaded"
+	sleep "$PULSE"
+	# Bit 5 of 0x800 is the wake signal of the radios. With it, stage 3 wakes at once
+	s=1 a=$(reg spm 800)
+	case $a in ??????[014589cdCD]?) s=3 ;; ????????) ;; *) a="no reading" ;; esac
+	[ $s = 3 ] || say "wake signals $a, so stage 1"
+	set_to $s "$STAGE"
+}
+
+post() {
+	[ -e "$RUN/active" ] || return 0
+	rm "$RUN/active"
+	clear_mark
+	set_to 1 "$STAGE"
+	"$MODPROBE" mt7921soc || say "the Wi-Fi driver did not load"
+	# This loads the Bluetooth driver and sets the address, as at start-up
+	"$SYSTEMCTL" restart --no-block buntos-bluetooth.service || say "Bluetooth did not start"
+}
+
+case $1 in
+on) on ;;
+pre) pre; exit 0 ;;
+post) post; exit 0 ;;
+retry) clear_mark; echo "failures forgotten. It is on after \"systemctl restart tb375fc-deep-sleep\" or a restart" ;;
+status)
+	[ -e "$RUN/ready" ] && echo "on" || echo "off"
+	echo "failures in a row: $(marks)"
+	tail -n 5 "$V/log" 2>/dev/null ;;
+*) sed -n '2,10s/^# \{0,1\}//p' "$0"; exit 1 ;;
+esac

@@ -24,6 +24,8 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
 - `lpmset/` is a test module: it releases the resources that UART3 holds, one at a time, and traces the CPUs into the
   crash log. See the comment at the top. **Danger:** with INFRA released the tablet does not wake.
 - `prep.sh` sets every switch that passed, after a restart.
+- `deep/` is the permanent version of `prep.sh`: `deep-sleep` (boot service and sleep hook, only on battery, off after 2 failures in a row),
+  `install.sh [undo]`, and `test.sh` with a simulated `/sys`. It needs `spmlog.ko` and `clkoff.ko` in `/var/lib/sleep-log/<release>/`.
 - `spm-requests.py` shows who asks the power controller for clocks and voltages, plus
   `0x978`/`0x97c` sleep milestones and aborts, `R13`, HWV votes, suspend counter deltas, and
   optional `SRCLKEN_RC`/`DVFSRC` lines, from a `state-*` file. Pass `-` instead of `spm_reg.h`

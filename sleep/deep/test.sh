@@ -1,0 +1,47 @@
+#!/bin/bash
+# test.sh: deep-sleep against a simulated /sys. Needs no tablet and no root.
+A=$(cd "$(dirname "$0")" && pwd); W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; n=0 bad=0
+ok() { n=$((n + 1)); if [ "$2" = "$3" ]; then echo "ok   $1"; else bad=$((bad + 1)); echo "FAIL $1: '$2', expected '$3'"; fi; }
+fresh() {
+	rm -rf "$W/r"; export SYSROOT=$W/r RELEASE=x PULSE=0 SETTLE=0 TRIES=2 WAIT=0; M=$SYSROOT/sys/module D=$SYSROOT/sys/kernel/debug
+	mkdir -p $M/{mtk_scanout,mt6897_sleep,mt6897_vcp,mtk_smi,clk_mt6897_apmixedsys,mediatek_drm}/parameters $D/{mtk-power-test,spmlog,mt6897-vcp} \
+		$SYSROOT/{run,var/lib/sleep-log/x,sys/class/power_supply/mt6375-charger}
+	touch $M/mtk_scanout/parameters/{required,pictures} $D/mtk-power-test/{always_on,off} $SYSROOT/var/lib/sleep-log/x/{spmlog,clkoff}.ko
+	for p in mt6897_sleep/parameters/{stage,mem_sleep} mt6897_vcp/parameters/mmdvfs_init mtk_smi/parameters/gce_idle; do echo 0 >$M/$p; done
+	echo Y >$M/clk_mt6897_apmixedsys/parameters/keep_univpll; echo Y >$M/mediatek_drm/parameters/keep_power; echo 0 >$D/mt6897-vcp/hold
+	echo 0 >$SYSROOT/sys/class/power_supply/mt6375-charger/online; regs 00000000 00000000; : >$W/calls
+}
+# regs <hwv 0f90> <spm 800>: the old reading before [now] must not count
+regs() { printf 'spm 800 00000020\nhwv 0f90 00000006\n[last] ns 1\nspm 800 00000020\n[now] ns 2\nspm 800 %s\nhwv 0f90 %s\n' "$2" "$1" >$SYSROOT/sys/kernel/debug/spmlog/state; }
+for t in modprobe insmod systemctl; do printf '#!/bin/sh\necho "%s $*" >>%s\n' $t "$W/calls" >$W/$t; chmod +x $W/$t; done
+export MODPROBE=$W/modprobe INSMOD=$W/insmod SYSTEMCTL=$W/systemctl RELEASE_POWER=$A/../../scripts/display-power/release-power
+command -v timeout >/dev/null || { printf '#!/bin/sh\nshift; exec "$@"\n' >$W/timeout; chmod +x $W/timeout; PATH=$PATH:$W; }
+ds() { sh "$A/deep-sleep" "$@" >>$W/out 2>&1; }
+get() { cat "$M/$1" 2>/dev/null; }
+marks() { cat $SYSROOT/var/lib/deep-sleep/marks 2>/dev/null || echo 0; }
+stage() { get mt6897_sleep/parameters/stage; }
+
+fresh; ds on
+ok "all switches" "$(stage) $(get mt6897_sleep/parameters/mem_sleep) $(get mt6897_vcp/parameters/mmdvfs_init) $(get mtk_smi/parameters/gce_idle) $(get clk_mt6897_apmixedsys/parameters/keep_univpll) $(get mediatek_drm/parameters/keep_power)" "1 1 1 1 0 0"
+ok "mm-infra released last" "$(cat $D/mtk-power-test/always_on)" "mm-infra 0"
+ok "ready, no mark" "$([ -e $SYSROOT/run/deep-sleep/ready ] && echo yes) $(marks)" "yes 0"
+ds pre; ok "battery: stage 3, radios off, mark" "$(stage) $(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(marks)" "3 1 1"
+ds post; ok "wake-up: stage 1, radios on, no mark" "$(stage) $(grep -c '^modprobe mt7921soc' $W/calls) $(grep -c buntos-bluetooth $W/calls) $(marks)" "1 1 1 0"
+ds post; ok "a second post does nothing" "$(grep -c '^modprobe mt7921soc' $W/calls)" 1
+regs 0 00000020; ds pre; ok "wake signal of the radios: stage 1" "$(stage)" 1; ds post
+regs 0 ""; ds pre; ok "no reading: stage 1" "$(stage)" 1; ds post
+regs 0 000001d0; ds pre; ok "other wake signals: stage 3" "$(stage)" 3; ds post
+echo 1 >$SYSROOT/sys/class/power_supply/mt6375-charger/online; : >$W/calls; ds pre; ds post
+ok "charger: nothing" "$(stage) $(wc -l <$W/calls | tr -d ' ') $(marks)" "1 0 0"
+fresh; regs 00000006 00000000; ds on; ok "vote of the video firmware: univpll stays, rest on" "$(get clk_mt6897_apmixedsys/parameters/keep_univpll) $(stage)" "Y 1"
+fresh; rm $SYSROOT/var/lib/sleep-log/x/clkoff.ko; ds on; ds pre; ok "other kernel: nothing changed" "$(stage) $(get mediatek_drm/parameters/keep_power) $(marks)" "0 Y 0"
+fresh; echo x >$W/x; rm $M/mtk_scanout/parameters/required; mkdir $M/mtk_scanout/parameters/required; ds on
+ok "no picture mapping: no deep sleep, keep_power 0" "$(stage) $(get mediatek_drm/parameters/keep_power) $(marks) $([ -e $SYSROOT/run/deep-sleep/ready ] && echo ready)" "0 0 0 "
+fresh; ds on; ds pre; rm -rf $SYSROOT/run/*; ds on; ok "1 failed sleep: tries again, mark stays" "$(stage) $(marks)" "1 1"
+ds pre; ok "the sleep after it is deep" "$(stage) $(marks)" "3 2"; rm -rf $SYSROOT/run/*; echo 0 >$M/mt6897_sleep/parameters/stage; ds on; ds pre
+ok "2 failed sleeps with good starts between: off" "$(stage) $(marks)" "0 2"
+fresh; ds on; ds pre; rm -rf $SYSROOT/run/*; ds on; ds pre; ds post; ok "a good sleep forgets the failure" "$(marks)" 0
+fresh; mkdir -p $SYSROOT/var/lib/deep-sleep; echo 2 >$SYSROOT/var/lib/deep-sleep/marks; ds on; ds pre; ok "2 failures: off" "$(stage) $(get mediatek_drm/parameters/keep_power)" "0 Y"
+ds retry; ds on; ok "retry" "$(stage) $(marks)" "1 0"
+fresh; SETTLE=30 sh "$A/deep-sleep" on >/dev/null 2>&1 & p=$!; sleep 1; m=$(marks); kill $p; wait $p; ok "shutdown soon after the start: mark gone" "$m $(marks)" "1 0"
+echo "$n checks, $bad failed"; [ $bad = 0 ]
