@@ -298,7 +298,11 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Video decode in Chromium and Helium
 
-- **State (2026-12-25):** works on the tablet in a test folder. **Not installed.** The code is on branch `job/chromium-decode` of `source/`.
+- **State (2026-12-25):** works on the tablet in a test folder. **Not installed.** The code is on branch `job/chromium-decode` of `source/`
+  (head `47bdbed`, on top of `tablet`).
+- **The tablet tests used the driver before the review.** Commit `47bdbed` then closed six gaps that a second review found, in error paths and in
+  the import of memory. It passes the mock test (55 of 55), but did not run on the tablet yet. Repeat the browser and Firefox test before the install.
+- **Left as it is:** a stream that mixes imported surfaces of different layouts ends in an error, and the browser goes on in software.
 - **Result:** Debian's Chromium 156 and Helium 0.23.4.1 (engine 159) use `VaapiVideoDecoder` for H.264, HEVC, VP9 and AV1, 480p to 2160p. The
   decoder writes into the memory of the browser, without a copy (854×480 H.264 is copied).
 - **What it needs:** the changed `mt6897_va.c`, and the option `--render-node-override=/dev/dri/renderD128`, because Chromium looks only at PCI GPUs.
@@ -330,8 +334,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Sandbox:** Chromium starts its GPU process without a sandbox when Mesa already has threads. That is so on this tablet, with or without video. So the
   browser can open `/dev/video0`, and needs no rule for it. If a later version turns the sandbox on, hardware decode stops.
 - **YouTube: not tested.** It asks a new profile to sign in ("confirm you're not a bot").
-- **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (commit on the same branch, not built
-  yet). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
+- **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (commit on the same branch; it
+  builds, 397 of 397 unit tests pass, not installed). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
 - **Install and way back:** `docs/tablet-jobs.md`, "Hardware video in Chromium and Helium".
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).

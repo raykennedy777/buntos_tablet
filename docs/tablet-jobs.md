@@ -88,8 +88,11 @@ Stop and restart at the first `off failed` in `dmesg`.
   2. Press the power key: the lock screen shows the title. Pause there, wait 15 s: dark, then asleep.
   3. Volume and pause keys, also of a Bluetooth headset, with a dark screen: they work and the screen stays dark.
   4. Pause, then close the cover: asleep after 2 s. Play a video in Firefox and close the cover: asleep, no reset.
-- [ ] **Hardware video in Chromium and Helium** (`docs/issues/kernel.md`; ask the user before each step, screen on). The order matters: step 1 first.
+- [ ] **Hardware video in Chromium and Helium** (`docs/issues/kernel.md`; ask the user before each step, screen on). The order matters: step 0 first.
+  0. Build the driver from `job/chromium-decode` into `~/buntos-build/chromium/dri/`, then repeat `browser-test.py` and a Firefox video with
+     `LIBVA_DRIVERS_PATH`. The review fixes (`47bdbed`) did not run on the tablet yet.
   1. Build and install `bunt-comp` with `"chromium"` in `DECODES_LATER`, then log out and in.
+     Built in the VM: `~/chromium-decode/bunt-comp-47bdbed` (`tablet` at `50787ba`). Build again if `tablet` has moved.
   2. Keep the old driver: `sudo cp -n /usr/lib/aarch64-linux-gnu/dri/mt6897_vdec_drv_video.so /var/lib/vaapi-old/before-chromium.so`. Install the new one
      over it, restart Firefox, and play a video there.
   3. `sudo apt-get -s install --no-install-recommends chromium` (15 new packages, 0 upgrades on 2026-12-25), then without `-s`.
