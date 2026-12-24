@@ -2,10 +2,11 @@
 
 ## Sleep uses too much power
 
-- **State:** open. The baseline is **162 mA** (2026-12-23). With the memory and SYSPLL off a sleep really uses **about 40 to 50 mA** (2026-12-24, see
-  "Long sleeps"). The 2 mA and 6 mA of short sleeps were never true: the gauge does not see a small current, and corrects itself later in one jump.
-  With the AI processor started one time (`sleep/apuwake/apuboot.c`), INFRA, 26 MHz and VCORE go off too. That current is not measured yet.
-  **Installed for good since 2026-12-24 23:07** (`sleep/deep/`): each sleep on battery uses all of it.
+- **State:** solved, one longer measurement is left. The baseline was **162 mA** (2026-12-23). Since 2026-12-24 23:07 each sleep on battery switches everything off
+  (`sleep/deep/`): memory, SYSPLL, INFRA, 26 MHz and VCORE.
+- **First night (2026-12-24 23:50 to 06:16, 23129 s in one piece, kernel `-13`): 16 mAh by the gauge, 2.5 mA.** VCORE was off for more than 99.9 % of the time. The gauge does not see a
+  small current and corrects itself later in one jump, up to 40 mAh seen. 6 minutes after the wake-up, with the screen on, it had counted 80 mAh in all. So the real current is
+  **at most about 12 mA**, or at least 4 weeks of standby. A sleep of some days gives the exact value.
 - **What blocks now:** see [Results on kernel -9](#results-on-kernel--9-2026-12-24).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
@@ -565,10 +566,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 - **The RTC wakes the tablet with INFRA, 26 MHz and VCORE off** (`wake 0x40` = EINT). A `wake_timer` is still a good safety net: the SPM then looks for a missed wake-up.
 - **Wi-Fi after the sleep of 21:15:** the known fault of the late connect (`docs/issues/kernel.md`): the radio hears all networks, each login has `authentication timed out`. A new load of
   the Wi-Fi driver alone did not cure it, also not a restart of NetworkManager. Both radio drivers off and on did (23:00). `sleep/deep/deep-sleep wifi` does that by itself.
-  - Rate: 3 of about 135 loads, one of them without a sleep. So the sleep is probably not the cause.
-  - At 23:19 three new loads with breaks of 2 s did not help, one at 23:29 did. So it now tries 10 times, with breaks up to 60 s. Not known: does it need the longer break?
-  - In the bad state the radio hears all networks, but its own frames get no answer (new try each 12 ms). It survives a full power cycle of the chip. The registers of the
-    PMIC, the clocks, the pins and the SPM are as in a good state.
+  - **Cause found on 2026-12-25: Bluetooth powered on while Wi-Fi logged in.** See `docs/issues/kernel.md`, "Wi-Fi connects late". The sleep has no part in it.
 - **USB loses its state in such a sleep** (found by the user at 23:11: no keyboard, mouse or sound at the dock). The controller comes back in reset (`SSUSB_IP_SW_RST`) and the
   PHY has its default values. `mtu3` expects that both keep their state: `clks of sts1 are not stable`, `Host halt failed -110`. Only a restart brought USB back.
   - **Repair:** `sleep/usbback/`, a module that sets both up again before `mtu3` resumes, and binds xHCI again. `deep-sleep on` loads it; without it INFRA stays on.
@@ -579,11 +577,10 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### Next steps
 
-1. The current over a whole night (unplugged, cover closed): `/var/lib/sleep-log/log`. Started in the night to 2026-12-25.
-2. The cause of the Wi-Fi fault: `/var/lib/sleep-log/wifi-hunt.sh` stops at the first bad load and tries longer and longer breaks.
-3. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
-4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
-5. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
+1. The current over a longer sleep, one or more days: `/var/lib/sleep-log/log`.
+2. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
+3. Drivers in the kernel in place of `apuboot.ko` and `usbback.ko` (ask the user before a new kernel).
+4. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

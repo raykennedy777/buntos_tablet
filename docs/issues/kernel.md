@@ -141,8 +141,23 @@
 
 ## Wi-Fi connects late after a start
 
-- **State:** known upstream fault. The faster workaround, `patches/0012`, is installed and worked on a bad start
-  (2026-12-23). The cause in the driver is still there.
+- **State:** cause found and prevented (2026-12-25), `scripts/bt-after-wifi/`. `patches/0012` stays as the second line.
+- **Cause (proven by tests on `-13`): Bluetooth powers on while Wi-Fi sets itself up, searches or logs in.** Then Wi-Fi hears all networks, but no login gets an answer. It stays
+  so until both drivers load again. The same Wi-Fi without Bluetooth logged in each time:
+
+  | Order after both drivers were off | Result |
+  |---|---|
+  | Wi-Fi, Bluetooth 4 s later (during the login) | Bad, 16 of 16 |
+  | Wi-Fi, Bluetooth at once (as BuntOS does it) | Mostly good, bad in 4 of about 137 |
+  | Wi-Fi alone | Good, 4 of 4 |
+  | Bluetooth while Wi-Fi is on without a login, then the login | Good, 2 of 2 |
+  | Bluetooth on, only a new login | Good |
+  | Bad state, then the Wi-Fi switch off and on, also with a new start of Bluetooth | Stays bad |
+
+- **Cure:** `buntos-bluetooth.service` waits until `wlan0` is up, 15 s at most (`ExecStartPre`). It counts for a start, a wake-up and each repair.
+  30 of 30 loads were good (06:29 to 06:35), both radios ready after 7.5 to 8.6 s.
+- **Trap:** the first repair in `deep-sleep wifi` started Bluetooth 4 s after Wi-Fi. It made the fault come back 11 times and looked like a fault that survives a power cycle.
+- **Not known:** which part of the chip or firmware blocks it. The vendor calibrates Bluetooth before anything uses Wi-Fi.
 - **Seen:** no address for 85 seconds after the start on 2026-12-22.
 - **Cause:** on ~15% of boots (upstream: 3 of 22), Wi-Fi stalls in
   `authentication timed out`. `buntos-wifi-boot-kick.service` sleeps 75 seconds,
@@ -161,8 +176,7 @@
 - **Cause, 2026-12-24 (inference, not tested):** Wi-Fi and Bluetooth calibrate at the same time after a start. The vendor's driver keeps them
   apart. Kernel patches 0350 to 0352 log an overlap, and `mtk_connsys.serial_cal=1` prevents it (off by default). They compile, but did not run on
   the tablet.
-- **After a deep sleep, 2026-12-24:** the same fault, 2 of about 40 loads. `sleep/deep/deep-sleep wifi` repairs it. Numbers and signs of the bad state: `docs/issues/power.md`, "INFRA".
-- **Next:** `scripts/wifi-test.sh`, tests A1 and A2 in the [research](../research/mt6897-wifi.md#tests). 19 good starts in a row prove something at a rate of 15%.
+- **No longer needed for the cause:** `scripts/wifi-test.sh`, tests A1 and A2 in the [research](../research/mt6897-wifi.md#tests). 19 good starts in a row prove something at a rate of 15%.
 
 ## Missing drivers and hardware limits (upstream + board)
 

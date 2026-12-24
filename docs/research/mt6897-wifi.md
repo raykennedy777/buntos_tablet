@@ -1,5 +1,7 @@
 # Wi-Fi of the TB375FC: late connect and wake-ups from deep sleep
 
+**Answered on 2026-12-25:** the late connect comes from Bluetooth that powers on while Wi-Fi logs in. Tests and cure: `docs/issues/kernel.md`, "Wi-Fi connects late".
+
 Written on 2026-12-24 from source code. The kernel patches 0350 to 0356 compile, link and pass checkpatch.
 **Nothing here was tried on the tablet.** The tests are in [Tests](#tests).
 
