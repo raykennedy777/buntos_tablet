@@ -5,7 +5,7 @@
 - **State:** open. The baseline is **162 mA** (2026-12-23). With the memory and SYSPLL off a sleep really uses **about 40 to 50 mA** (2026-12-24, see
   "Long sleeps"). The 2 mA and 6 mA of short sleeps were never true: the gauge does not see a small current, and corrects itself later in one jump.
   With the AI processor started one time (`sleep/apuwake/apuboot.c`), INFRA, 26 MHz and VCORE go off too. That current is not measured yet.
-  All switches are off after a restart, so nothing of this is permanent yet.
+  **Installed for good since 2026-12-24 23:07** (`sleep/deep/`): each sleep on battery uses all of it.
 - **What blocks now:** see [Results on kernel -9](#results-on-kernel--9-2026-12-24).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
@@ -537,7 +537,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
-- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). Four of four sleeps passed.
+- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). Ten of ten sleeps passed, one of them with the permanent version.
 - **Cause (proven): the AI processor (APU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the APU (`0x1c001414` bit 4) and waits, without
   a limit, for the answer (bit 8) to clear. The APU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
   Linux has no driver for it. So the SPM waited until the watchdog reset the tablet. `sleep/apu-ack.py` shows the two bits.
@@ -556,6 +556,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   | 21:11, 21:14 | After `apuboot.ko`: `infra_sleep=1`, two sleeps | **Pass**, `released 0x1e`, 26M and VCORE off 99.9 % of the time |
   | 21:14 | After `apuboot.ko`: `infra_sleep=2` | **Pass**, `released 0x1f`, 6.4 s |
   | 21:15 | The same, but without `wake_timer` | **Pass**, 10.6 s in one piece, ended by the RTC. Wi-Fi did not log in after it, so the tablet seemed to be gone |
+  | 23:03 to 23:05 | Five sleeps in a row of 12 to 20 s, `infra_sleep=2` | **Pass**, 5 of 5, `released 0x1f`, all ended by the RTC, Wi-Fi back each time |
+  | 23:07 | After a restart, the permanent version, without `boot_setup` | **Pass**, 26M off for 18.6 s of 20 s |
 
 - **The RTC wakes the tablet with INFRA, 26 MHz and VCORE off** (`wake 0x40` = EINT). A `wake_timer` is still a good safety net: the SPM then looks for a missed wake-up.
 - **Wi-Fi after the sleep of 21:15:** the known fault of the late connect (`docs/issues/kernel.md`): the radio hears all networks, each login has `authentication timed out`. A new load of
@@ -565,9 +567,9 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### Next steps
 
-1. INFRA: five or more sleeps in a row, then test the power key, the cover, the dock and USB data.
-2. Measure the current with INFRA, 26 MHz and VCORE off: 50 minutes or more.
-3. Then put `apuboot.ko` and `infra_sleep=2` into `sleep/deep/`, and make it permanent (ask the user).
+1. By hand: the power key, the cover, the dock and USB data after a sleep with INFRA off.
+2. The current over a whole night (unplugged): `/var/lib/sleep-log/log`.
+3. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
 4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
 5. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
