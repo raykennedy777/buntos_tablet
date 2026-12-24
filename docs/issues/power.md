@@ -2,9 +2,10 @@
 
 ## Sleep uses too much power
 
-- **State:** open. The baseline is **162 mA** (2026-12-23). **Best test: 112 mA**, with the display domains, the audio processor, unused
-  clocks and the radios off (sleep 2 of [step 6](#step-6-the-test-kernel)). The core voltage still stays on, because of `MM_INFRA` and PLLs.
-  Nothing of this is permanent yet. The kernel patch for it (0285) is in kernels `-6` and `-7` (2026-12-24), not installed: see [the patch](#kernel-patch-0285).
+- **State:** open. The baseline is **162 mA** (2026-12-23). Best long sleep before kernel `-9`: 112 mA. **Best test on `-9`: 1798 s for 1 mAh, 2 mA by the gauge**
+  (2026-12-24 14:32, radios off, memory and SYSPLL released). See "Long sleeps" below for the doubt about the exact value.
+  Kernel `-9` runs since 2026-12-24. All its switches are off after a restart, so nothing of this is permanent yet.
+- **What blocks now:** see [Results on kernel -9](#results-on-kernel--9-2026-12-24).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.
@@ -322,12 +323,8 @@ commands. The rules below stay the same.
 
 ### Kernel patches 0287 to 0290
 
-- **State of 0287 to 0289:** now `patches/0034-*`, in kernel `-8` (built 2026-12-24, on the tablet, not installed). Both QEMU package tests pass, but
-  QEMU has none of this hardware, so the patches have not run yet. Read from the built kernel: `keep_univpll` is on, `mmdvfs_init` and `gce_idle` are off. So
-  without a switch `-8` does what `-7` does.
-- **State of 0290:** in `patches/to-apply/0002-*`, compiled only. **Not in `-8`:** it came to `main` during that build, so it needs kernel `-9`. It has no switch:
-  the sound driver suspends in each sleep. Test it first on `-9`: play sound, sleep 1 minute, wake. Sound must come back, from the speakers and
-  Bluetooth, and `AUDIO` must be gone from `[last]`.
+- **State:** tested on the tablet in kernel `-9` on 2026-12-24, all four pass ([results](#results-on-kernel--9-2026-12-24)). Off after a restart, except 0290,
+  which has no switch. Kernel `-8` was never installed: `-9` contains it, and only `-9` has the watchdog (0295) for the risky steps.
 
 | Patch | Switch | What it does |
 |---|---|---|
@@ -335,46 +332,100 @@ commands. The rules below stay the same.
 | 0288 | `/sys/module/mt6897_vcp/parameters/mmdvfs_init` = 1 | The video firmware drops its PLL votes at each start, as with the vendor |
 | 0289 | `/sys/module/mtk_smi/parameters/gce_idle` = 1 | The command queue does not ask for memory in a sleep |
 
-- **Test order on `-8`, one at a time, each with the user's yes:**
-  1. `mmdvfs_init` = 1, then `1` and `0` to `/sys/kernel/debug/mt6897-vcp/hold`. `hwv.py`: `0xf90` must go to 0. Then `race.sh`, a face unlock, and `0xf90` again.
-  2. `gce_idle` = 1, a sleep of 1 minute. `dmesg`: `command queue request 0x… -> 0`. `GCE` must be gone from `[last]`. Then a video.
-  3. `mm-infra 0` in `always_on` (0280), a sleep of 1 minute.
-  4. `keep_univpll` = 0, with 1 done and `0xf90` = 0, a sleep of 1 minute with `console_suspend` off. A failure now prints the registers of the voter.
 - **Compile without `sudo`:** `~/buntos-build/k5/userchroot.sh "bash ~/buntos-build/k5/scan8.sh"`.
 
-### Kernel patches for `-9`: UFS LP, radios `fw_own`, built-in s2idle and sleep watchdog (`patches/to-apply/0003` to `0007`)
+### Kernel patches for `-9`: UFS LP, radios `fw_own`, built-in s2idle and sleep watchdog (0291 to 0295)
 
-- **State:** written and cross-compiled with `W=1` offline against Linux 7.2.12 + `0001`..`0290` (0 warnings, DTB builds cleanly, clean-room `git am` verified); **not tested on hardware yet**. Ready in `patches/to-apply/` on top of `0002` (`0290`) for kernel `-9`. All new kernel behavior except the `vufs_vccq` DTS mode list is **off by default** until toggled.
+- **State:** in `patches/0036-*` to `0040-*`, in kernel `-9`, tested on 2026-12-24 ([results](#results-on-kernel--9-2026-12-24)). Everything except the
+  `vufs_vccq` mode list is off until switched on.
 
-| `to-apply/` | Kernel patch | Switch (default off) | What it does |
-|---|---|---|---|
-| `0003` | DTS (`mt6897-lenovo-tb375fc.dts`) | none (`regulator-allowed-modes = <0 2>`) | Allows AUTO (`0`) and LP (`2`) modes on `vufs_vccq` (`mt6319_8_vbuck3`), fixing `vufs_vccq: mode operation not allowed` |
-| `0004` | `0291` (`mt7921soc`) | `/sys/module/mt7921soc/parameters/sleep_fw_own` = 1 | Quiesces work/timers/NAPI/WFDMA/IRQ and hands WF MCU ownership to firmware in suspend; reclaims driver own and restores DMASHDL on WFDMA reinit in resume |
-| `0004` | `0292` (`mtk_connsys`) | `/sys/module/mtk_connsys/parameters/lp_mode` = 1 | Switches the five active connectivity LDOs (`VRFIO18`, `VCN13`, `VCN33_1`, `VCN33_2`, `VANT18`) between `REGULATOR_MODE_NORMAL` and `REGULATOR_MODE_IDLE` |
-| `0005` | `0293` (`btmtkbeif`) | `/sys/module/btmtkbeif/parameters/sleep_fw_own` = 1 or 2; `/sys/kernel/debug/btmtkbeif/own` | Wakes conninfra around `driver_own`, reclaims ownership on `sw_irq`, logs the six BGF ownership CSRs (`0x60030/34/38/3c/22c/a10`), adds awake `fw`/`drv`/`fw_blank`/`drv_unblank`/`cycle` debugfs commands, and adds suspend/resume `fw_own` (`2` also sends `WMT_MISC_BLANK`) |
-| `0006` | `0294` (`mt6897_sleep`) | `/sys/module/mt6897_sleep/parameters/stage` = 1..3 (or `mt6897_sleep.stage=`) | Built-in replacement for `stocksleep.ko` calling `psci_cpu_suspend_enter()` directly (no `kallsyms` lookup or out-of-tree module rebuild) |
-| `0007` | `0295` (`mtk_wdt`) | `/sys/module/mtk_wdt/parameters/sleep_timeout` = 2..31 (default 0) | One-shot hardware reset watchdog for the next single short sleep (`<= 20 s` `rtcwake`). Disables pretimeout during that sleep so a `noirq`/EL3 hang auto-reboots into `pstore`/`kedump`; `mtk_wdt_resume()` restores the original settings and clears `sleep_timeout` back to `0` automatically |
+| Kernel patch | Switch (default off) | What it does |
+|---|---|---|
+| DTS (`mt6897-lenovo-tb375fc.dts`) | none (`regulator-allowed-modes = <0 2>`) | Allows AUTO (`0`) and LP (`2`) modes on `vufs_vccq` (`mt6319_8_vbuck3`), fixing `vufs_vccq: mode operation not allowed` |
+| `0291` (`mt7921soc`) | `/sys/module/mt7921soc/parameters/sleep_fw_own` = 1 | Quiesces work/timers/NAPI/WFDMA/IRQ and hands WF MCU ownership to firmware in suspend; reclaims driver own and restores DMASHDL on WFDMA reinit in resume |
+| `0292` (`mtk_connsys`) | `/sys/module/mtk_connsys/parameters/lp_mode` = 1 | Switches the five active connectivity LDOs (`VRFIO18`, `VCN13`, `VCN33_1`, `VCN33_2`, `VANT18`) between `REGULATOR_MODE_NORMAL` and `REGULATOR_MODE_IDLE` |
+| `0293` (`btmtkbeif`) | `/sys/module/btmtkbeif/parameters/sleep_fw_own` = 1 or 2; `/sys/kernel/debug/btmtkbeif/own` | Wakes conninfra around `driver_own`, reclaims ownership on `sw_irq`, logs the six BGF ownership CSRs (`0x60030/34/38/3c/22c/a10`), adds awake `fw`/`drv`/`fw_blank`/`drv_unblank`/`cycle` debugfs commands, and adds suspend/resume `fw_own` (`2` also sends `WMT_MISC_BLANK`) |
+| `0294` (`mt6897_sleep`) | `/sys/module/mt6897_sleep/parameters/stage` = 1..3 (or `mt6897_sleep.stage=`) | Built-in replacement for `stocksleep.ko` calling `psci_cpu_suspend_enter()` directly (no `kallsyms` lookup or out-of-tree module rebuild) |
+| `0295` (`mtk_wdt`) | `/sys/module/mtk_wdt/parameters/sleep_timeout` = 2..31 (default 0) | One-shot hardware reset watchdog for the next single short sleep (`<= 20 s` `rtcwake`). Disables pretimeout during that sleep so a `noirq`/EL3 hang auto-reboots into `pstore`/`kedump`; `mtk_wdt_resume()` restores the original settings and clears `sleep_timeout` back to `0` automatically |
 
-- **Upgraded sleep diagnostics (`sleep/`, compiled with `W=1` / mock-tested offline, not rebuilt on tablet yet):**
+- **Sleep diagnostics (`sleep/`), in use on the tablet:**
   - `sleep/spmlog/spmlog.c`: adds SPM `PWR_STATUS` (`0xfb0..0xfbc`) and opt-in `extra=1` passive reads of `SRCLKEN_RC` (`0x1c00d114..0x148`, including UFS sub-ID 13) and `DVFSRC` (`+0x18`, `+0x80`, `+0x5f0`). Default `extra=0` makes no new MMIO reads outside SPM.
   - `sleep/spm-requests.py`: also decodes `0x978`/`0x97c` milestones and aborts, `R13` (`0x110`), `wake` (`0x634`/`0x800`), `hwv` PLL/domain enable bits, `pcm_timer` 26M/VCORE percentages, `suspend` counter deltas, and optional `rc`/`dvfsrc` lines (accepts `-` for `SPM_REG_H` to inspect these without `spm_reg.h`).
   - `sleep/clkoff/clkoff.c`: adds optional group 9 (`peri_ao_disp_pwm1`, `mask` bit 9 = `512`) and group 10 (`peri_ao_spi0_bclk`, bit 10 = `1024`) — both unused on TB375FC (backlight is `disp_pwm0`, fingerprint is `spi1`, touch/pen is `spi2`) — and reports `peri_ao_uart3` and `peri_ao_disp_pwm0` read-only.
   - `sleep/hooks/radio-off-test`: auto-detects `/sys/module/mt6897_sleep/parameters/stage` on kernel `-9`+ before falling back to `stocksleep.ko`.
   - `sleep/auto-test.sh`: unattended `rtcwake` + `systemctl suspend` ladder runner (see below).
-- **Test order on `-9`, one at a time, each with the user's yes:**
-  1. Check `dmesg | grep vufs_vccq`: confirm `mode operation not allowed` is gone and storage works normally across boot and sleep.
-  2. Test `0290` (audio suspend): play sound, sleep 1 minute, wake; confirm speakers + Bluetooth return and `AUDIO` is gone from `[last]`.
-  3. Test `mt6897_sleep` (`0294`): set `stage=1`, then `stage=2`, then `stage=3` (with radios off first) and confirm `suspend ap` ticks advance without `stocksleep.ko`.
-  4. Test `btmtkbeif` awake first: `cat /sys/kernel/debug/btmtkbeif/own`, then `echo cycle > /sys/kernel/debug/btmtkbeif/own` (and `fw_blank`/`drv_unblank` if needed); inspect the six CSRs in `dmesg`. Only after awake cycling passes, test `sleep_fw_own=1` (or `2`) across a short sleep.
-  5. Test `mt7921soc` `sleep_fw_own=1` across a short sleep (check `dmesg` for `WF: driver own after sleep (reinit=...)` and Wi-Fi reconnect); then combine Wi-Fi + BT `sleep_fw_own` with `mt6897_sleep` `stage=3` and verify `CONN2AP` (`0x20`) no longer wakes the tablet.
-  6. Test `mtk_connsys` `lp_mode=1` while awake (check Wi-Fi + BT traffic), then measure current across a 30-minute `soak` sleep.
+  - `sleep/lpmset/`: test module. It masks the vote of a peripheral for one resource (`peri`), so that each resource can be released alone, and prints CPU
+    entries and exits into the crash log (`trace`).
+
+### Results on kernel `-9` (2026-12-24)
+
+Sleeps of 15 s on battery, at the login screen, with `sleep/auto-test.sh`. "Radios off" is the hook `radio-off-test`.
+
+| Step | Result |
+|---|---|
+| `k9-vufs` | Pass. No `mode operation not allowed`. `vufs_vccq` changes mode, storage reads back the same |
+| `spmlog extra=1` | Pass, the first read is safe. DVFSRC has no VCORE vote. UFS drops its clock request |
+| `k9-audio-0290` | Pass with an open stream: `AUDIO` gone, the stream runs on. Not checked: if it can be heard |
+| `k8-mmdvfs` (0288) | Pass, `0xf90` 6 -> 0 and stays 0 |
+| `k8-gce-idle` (0289) | Pass, `0x20002 -> 0x0`, `GCE` gone |
+| `k8-mm-infra` | Pass, stage 1 and stage 3. `MM_INFRA` and `mmpll` gone |
+| `k8-univpll` (0287) | Pass, stage 1 and stage 3. `univpll` gone |
+| `k9-stage1`, `k9-stage2`, `k9-stage3-noradio` (0294) | Pass, 0 refused. At stage 3 `suspend ap` counts the full sleep |
+| `clkoff` `mask=511`, then `1536` | Pass awake. Of the peripherals only bit 4 (UART3) stays in `[last]` |
+| `k9-wifi-sleep` (0291) at stage 1 | Pass, the WFDMA is set up again, Wi-Fi is back in 2 s |
+| Wi-Fi `sleep_fw_own` at stage 3, Bluetooth unloaded | **Fail**, 3 of 3: wakes after 0 to 4 s with `CONN2AP` (`0x20`), also with `wlan0` down |
+| `k9-bt-awake` (0293) | **Fail**, see below. So `k9-bt-sleep`, `k9-bt-sleep-blank` and `k9-radios-stage3` did not run |
+| `k9-connsys-lp` (0292) | Not run. It puts the radio regulators in low-power mode while the radios work. Stock does that only on a request of the hardware |
+
+**The next resources.** After all of these, UART3 is the only vote that holds memory, SYSPLL, INFRA and PMIC on. `lpmset` removed it for one resource at a time,
+radios off, stage 3:
+
+| UART3 may no longer hold | Result |
+|---|---|
+| DDREN | Pass |
+| and APSRC/EMI | Pass. First `APSRC_SLEEP` and `EMI_SLEEP` on this tablet: the memory slept and came back |
+| and SYSPLL | Pass, 2 of 2, `SYSPLL_OFF` |
+| and INFRA | **Reset by the watchdog**, 3 of 3 |
+| all (UART3 clock off, keyboard driver unbound) | **Reset by the watchdog**, 2 of 2 |
+
+- **INFRA does not come back.** The last line of the kernel is `mm-infra: off`. No resume line follows. All CPUs are off, no bus timeout, the SSPM is idle.
+  `buntos.lk_bootreason=SPM_reboot` is the armed watchdog here.
+  - Both crash dumps that were read have one failed read at the second of the sleep entry: address `0x10207000` (DEVAPC, INFRA part), master `0x6c6` (SSPM). It is not
+    known if this also occurs in a good sleep.
+  - The third run had `trace=40`, `tvdpll` and `imgpll` off, and the console on. The log ends 0.7 ms after `mm-infra: off`, at the entry of the first CPU: no interrupt
+    was pending, and no exit follows. The entries of the other CPUs are missing too, so the console can have stopped before the sleep. This does not show if a CPU came back.
+  - **Not done here, but in stock:** the list of retained interrupts and wake-up sources and the resource settings at boot (`lpm_irqremain.c`, `lpm_resource_ctrl.c`,
+    `lpm_rc.c`), and the save and restore of the DEVAPC registers (`devapc-mt6897.c`).
+  - **Do not switch the UART3 clock off in a sleep** (keyboard driver unbound) until this is solved: now that vote prevents the reset.
+- **26 MHz and VCORE:** counters still 0. Group 2 bit 2 was a PLL: the bootloader leaves `tvdpll` and `imgpll` on without a vote. `clkoff` groups 11 and 12
+  switch them off (pass), and the bit is gone in the next sleeps. What still asks for 26 MHz and PMIC: UART3 (with INFRA), and `suspend` (0) in SRCLKEN_RC.
+- **Bluetooth (0293):** after firmware own, the chip sleeps and does not wake. Measured with a probe: the wake interrupt is enabled (`0x18001600` = `0x3ff`), the request stays
+  pending (`0x18001640` = 2), the Bluetooth oscillator request is on (`0x18001344` bit 1) and its acknowledge (bit 22) never comes, the power acknowledges (`0x18000424`)
+  stay 0. A cycle without a delay passes, because the chip does not sleep yet. To get Bluetooth back: unload `btmtkbeif` and `mt7921soc` together, then load them.
+  - **Cause:** entry 7 of SRCLKEN_RC is `pcie-bt` in the stock device tree, shared with PCIe. It asks for the clock all the time, also with both radio drivers unloaded.
+    So the request of the chip makes no change, and the acknowledge does not come.
+  - **Works by hand** (`lpmset`, 2 of 2, 0.3 s and 3 s asleep): firmware own, `rcbt 1` (no request), sleep, driver own, 50 ms later `rcbt 0` (hardware).
+    The chip wakes, Bluetooth is on, and a scan finds devices. Not tested across a system sleep. While `rcbt 1` is set, the chip cannot start its clock by itself, so it cannot wake the tablet.
+
+**Long sleeps** (battery, stage 3, radios off, all switches above):
+
+| Sleep | UART3 may hold | Gauge |
+|---|---|---|
+| 14:32, 1798 s, one piece | INFRA, PMIC | 8629 to 8628 mAh: **2 mA** |
+| 15:06, 170 s, `tvdpll` and `imgpll` off too | everything | 5 mAh: **105 mA** |
+
+- So the step from about 105 mA to a few mA is the release of memory and SYSPLL. The second sleep is short: 1 mAh is 21 mA there.
+- **Doubt:** the gauge counts whole mAh and can ignore very small currents. It is right awake (560 mA, the same as `current_now`). A sleep of one night gives the real value.
+- `suspend 26m` and `vcore` stay +0 in both.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
 - **Why unplugged + detached over Wi-Fi/Tailscale:** plugging in USB triggers `charge-sleep` (10 s wakes), skips `sleep-log` mA recording (`mt6375-charger/online != 0`), and keeps `mtu3` / `PERISYS` bit 17 / `univpll` active. Instead, leave the tablet unplugged on battery and kick off `sleep/auto-test.sh --detach` over SSH from the Mac or Legion. Because `bunt-comp` (`patches/0033`) handles `PrepareForSleep`, `rtcwake -m no -s <secs>` + `systemctl suspend` blanks the screen, sleeps, and wakes automatically without anyone touching the tablet.
-- **Safety guards (verified offline against a mock `/sys`, not yet run on hardware):**
+- **Safety guards (used on hardware since 2026-12-24):**
   - Refuses to start if USB charger is online (unless `--allow-usb` for awake checks) or battery `< 20%`.
   - Waits for blocking `systemd-inhibit` sleep locks (e.g. T3 Code's 60 s lock) while allowing `delay` inhibitors (`bunt-comp`).
+  - Waits for the real sleep. `systemctl suspend` returns before the sleep starts, so an earlier version took the watchdog away too early.
+  - Fails a step that wakes before its alarm, and compares `dmesg` by time stamp, because the kernel buffer is full.
   - Persists `STEP`/`PHASE` to `/var/lib/sleep-log/auto-latest/state` and calls `sync` *before* each suspend so a hard crash/reboot leaves exact evidence of the failing step.
   - On kernels with patch `0295`, automatically arms `mtk_wdt` `sleep_timeout=31` **only** for short pass/fail sleeps (`<= 20 s`, default `15 s`), clears it immediately on resume and in an `EXIT` trap, and **never** arms it for long `soak` sleeps (`> 20 s`).
   - Sets `console_suspend=N` on risky steps (`k8-mm-infra`, `k8-univpll`), checks `hwv 0xf90 == 0` before `keep_univpll=0`, scans each step's `dmesg` delta for `off failed`, IOMMU faults, voter timeouts, `no driver own`, or `BUG:`/`Oops:` (aborting immediately on first error), checks Wi-Fi returns, and appends `sleep-log` + `sleep/spm-requests.py` output to `/var/lib/sleep-log/auto-latest/report.log`.
@@ -383,15 +434,9 @@ commands. The rules below stay the same.
   # Check switches, battery, inhibitors, and last run
   ssh ray@xiaoxin-pad '/home/ray/Projects/buntos_tablet/sleep/auto-test.sh status'
 
-  # Kernel -8 ladder (mmdvfs_init, gce_idle, mm-infra, keep_univpll)
-  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach --release-display k8'
-
-  # Kernel -9 ladder (vufs, stage 1/2/3, btmtkbeif awake+sleep, mt7921soc, combined stage=3, connsys lp)
-  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach --release-display k9'
-
   # Single step or 30-minute battery current soak (watchdog NOT armed for soak)
-  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach step k9-bt-sleep-blank'
-  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach soak 1800'
+  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach --release-display step baseline'
+  ssh ray@xiaoxin-pad 'sudo /home/ray/Projects/buntos_tablet/sleep/auto-test.sh --detach --release-display soak 1800'
 
   # Read report after wake (or after watchdog auto-reboot)
   ssh ray@xiaoxin-pad '/home/ray/Projects/buntos_tablet/sleep/auto-test.sh last'
@@ -399,38 +444,13 @@ commands. The rules below stay the same.
   ```
 - **If a risky step triggers a watchdog reboot or SSPM reset:** SSH back in after ~60 s and inspect `/var/lib/sleep-log/auto-latest/state`, `/var/lib/sleep-log/auto-latest/report.log`, `/sys/fs/pstore/`, and `/var/lib/buntos/kedump/`.
 
-### Handoff for Mac/tablet thread (next steps for Claude)
+### Next steps
 
-1. **Kernel `-8` (already built, in `~/buntos-build/debs/` and `modules-8/` on the tablet):**
-   - Ask the user before installing `-8` and rebooting.
-   - Test `-8` either manually (steps 1–4 above) or unplugged via `sleep/auto-test.sh --detach --release-display k8` (note: `-8` does not have `0295` watchdog yet, so `k8-mm-infra` and `k8-univpll` will still require a manual hard reboot if they hang — consider testing `k8-mmdvfs` + `k8-gce-idle` first, or jumping straight to `-9` once `-8`'s `mmdvfs_init`/`gce_idle` check passes so `0295` protects the risky steps).
-2. **Apply `patches/to-apply/0002`–`0007` on the Mac and build kernel `-9`:**
-   ```sh
-   git pull --rebase origin main
-   git -C source checkout tablet
-   git -C source am "$PWD"/patches/to-apply/000[2-7]-*.patch
-   rm -f patches/[0-9]*.patch
-   git -C source format-patch origin/main -o ../patches
-   rm -f patches/to-apply/000[2-7]-*.patch
-   ```
-   Then build kernel `-9` in `buntos-dev` (`docs/build.md`), plus `scripts/modules-vm.sh 9` (which picks up the updated `sleep/spmlog/spmlog.c` and `sleep/clkoff/clkoff.c`), copy the deb + `modules-9/` to the tablet, install `/var/lib/sleep-log/7.2.12-tb375fc-9/spmlog.ko` and updated `sleep/hooks/radio-off-test` (if using `k9-stage3-noradio`), and commit + push the re-exported `patches/`.
-3. **Run kernel `-9` tests with `sleep/auto-test.sh`:**
-   - Enable `spmlog` `extra=1` (`step spmlog-extra`) before a sleep so `SRCLKEN_RC` (including UFS sub-ID 13) and `DVFSRC` are captured in `state-*`.
-   - Run `k9` (and `k8` steps if not yet proven) on battery, then run `soak 1800` once all switches are active to measure real deep-sleep mA and verify `suspend 26m` / `suspend vcore` counters advance > 0.
-4. **Known remaining hardware unknowns to watch in `[last]` / `spmlog extra=1`:**
-   - `PERISYS` bits 4–6 (`UART3`, backlight PWM `disp_pwm0`, `SPI0`): test `clkoff` bits 9/10 (`mask=1536`) for `disp_pwm1`/`spi0`; if `UART3` or `disp_pwm0` still holds `PERISYS` in `[last]`, investigate `mtk-uart` / `pwm-mtk-disp` runtime suspend next.
-   - `DVFSRC` (`dvfsrc` lines in `spmlog extra=1`): if `26m` turns off (`suspend 26m > 0`) while `vcore` stays `0`, check `dvfsrc` `sw_req`/`vcore`/`level` for a leftover VCORE floor vote.
-   - `tvdpll` / `imgpll`: unused HWV-gated PLLs; check whether they still appear in `hwv` `pll_en` once `mmdvfs_init=1`, `mm-infra=0`, and `keep_univpll=0` are proven.
-
-### What still blocks the deep state
-
-- **Kernel `-5` alone will probably not reach the deep state:** Linux still holds `univpll` (0187).
-- **The video firmware also held PLLs:** in the last recorded sleep (`state-1797974543`) `0xf90` was 6 (`univpll` and `mmpll`). After a video it is 0, measured on
-  2026-12-23 with `~/buntos-build/k5/cam/hwv.py` (reads only). It was 6 again a few
-  seconds after the wake-up of sleep 1, probably from the face unlock on the lock screen. So play a video as the last step before a sleep test.
-- **After these tests, in one kernel:** 0187 out, the firmware set up at the start, and the command queue switched off before `mm-infra`.
-- **Seen beside it:** `vufs_vccq: mode operation not allowed` in each boot (26 to 465 times). `ufs-mediatek.c:1762` asks for `REGULATOR_MODE_IDLE`/`NORMAL` on `mt6319_8_vbuck3`, which had no `regulator-allowed-modes`. Fixed in `patches/to-apply/0003` (compiled only, not tested on hardware yet).
-- **Radios:** draft opt-in patches for `mt7921soc` (`0291`), `mtk_connsys` (`0292`) and `btmtkbeif` (`0293`) are ready in `patches/to-apply/0004`–`0005` for kernel `-9`. Until tested, `stage=3` deep sleep still needs both drivers unloaded.
+1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
+2. Bluetooth: a kernel patch that does the `rcbt` sequence in firmware own and driver own of `btmtkbeif`, then `k9-bt-awake` and `k9-bt-sleep`.
+3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
+4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
+5. Make the set of 14:32 permanent (ask the user): in the kernel, UART3 must release memory and SYSPLL without `lpmset`.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

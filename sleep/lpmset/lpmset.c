@@ -9,7 +9,7 @@
  * echo "res <mask>"	request resources (0 releases them). Without effect on the TB375FC: no user shows up
  * echo "flagset <v>" / "flagclr <v>"			pcm_flags bits of the suspend state, on top of the default
  * echo "rcbt <0..7>"	clock request mode of Bluetooth in SRCLKEN_RC (bits 5:3 of 0x1c00d03c): 0 hardware
- *			(stock), 3 forced on
+ *			(stock), 1 no request. The entry is shared with PCIe and asks for the clock in modes 0, 2 and 3
  *
  * trace=<n>: print the next n CPU entries and exits of a system sleep. With console_suspend off they
  * reach the pstore console, also when the tablet does not come back.

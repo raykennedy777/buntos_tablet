@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-5`. Kernel `-2` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-9`. Kernel `-7` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -25,6 +25,8 @@ started since the install.
 | Package file of kernel `-6` (0284 and 0285) in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-6/` (2026-12-24 00:35). Not installed. Both QEMU package tests passed | Delete the files |
 | Package `buntos-tb375fc-kernel-7`, its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/`, and the desktop packages `0.1.0+r1007` (2026-12-24 06:52). Runs from the next start. The previous kernel in the recovery menu is `-5`. The packages replace `greeter-session`: the line `export GSK_RENDERER=gl` was put back, with a copy in `/var/lib/bunt-comp-patch/`. Package files in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-7/` | Kernel: recovery menu, previous kernel. Desktop: install the four `r1003` files from `~/buntos-build/debs/` with `--allow-downgrades`, then put the line back |
 | Package file of kernel `-8` (0287 to 0289, not 0290) in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-8/` (2026-12-24 08:20). Not installed. Both QEMU package tests passed | Delete the files |
+| Package `buntos-tb375fc-kernel-9` (2026-12-24 14:05), its fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `spmlog.ko`, `clkoff.ko` and `lpmset.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-9/`, package file and `~/buntos-build/modules-9/`. All sleep switches are off after a restart. `apt-guard` made the snapshot `apt-20261224-140526` and deleted its oldest one, `apt-20261223-221939` | Recovery menu, previous kernel |
+| Sleep tests on `-9` (2026-12-24): five watchdog resets (14:17, 14:22, 14:26, 14:28, 15:10). They pushed the two older crash dumps out of `/var/lib/buntos/kedump/`; the dump of 00:31 has a partial copy in `~/buntos-build/k5/power/crash5` | None |
 | Four desktop packages `0.1.0+r1003` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
@@ -51,7 +53,7 @@ started since the install.
 | `bunt-comp` with patch 0022 (2026-12-23), active since 19:18. The guard is on | `sudo speed/install.sh undo-comp`, then log out |
 | `~/.config/systemd/user/files-ready.*` and `~/.local/share/dbus-1/services/org.gnome.Nautilus.service`: Files is loaded 8 s after a login and stays loaded (2026-12-23) | `speed/install-user.sh undo`, then log out |
 | Corrected `gf_tee.ko` in `/var/lib/tb375fc-fp/modules/7.2.12-tb375fc-2`: no false wake-up event (2026-12-23 06:57). Active since the restart at 07:32 | Copy `~/buntos-build/fp/gf/gf_tee.ko` over it, restart |
-| Test hook `/usr/lib/systemd/system-sleep/radio-off-test` (2026-12-23): does nothing unless `/run/radio-off-test` exists | Delete the file |
+| Test hook `/usr/lib/systemd/system-sleep/radio-off-test` (2026-12-23, newer version 2026-12-24 for `mt6897_sleep`): does nothing unless `/run/radio-off-test` exists | Delete the file |
 | Sleep recorder `/usr/lib/systemd/system-sleep/sleep-log`, data in `/var/lib/sleep-log`; only sleeps on battery | Delete the file and the folder |
 | `~/buntos-build/speed` (3.2 GB): compositor worktree on branch `speed`, builds, unpacked `perf` and `strace` | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/speed/comp`, delete the folder |
 | `fuzzel` 1.15.0 from Debian; `/usr/local/bin/bunt-spotlight` and `/usr/local/share/bunt-spotlight` (2026-12-23). `⌘+Space` starts it, see the next row | `sudo spotlight/install.sh undo`, `apt remove fuzzel` |

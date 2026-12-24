@@ -54,19 +54,24 @@ Stop and restart at the first `off failed` in `dmesg`.
   20 s, screen on, watch both halves for 2 min; repeat one by one for
   `ovl0-shutdown`, `dis1-shutdown`, `dis0-shutdown`.
 - [x] (2026-12-23) **Step 6.4:** Test the same display domains across a real sleep.
-- [ ] **Step 6.5:** Test `mm-infra` last, only across sleep.
+- [x] (2026-12-24) **Step 6.5:** `mm-infra` off in a sleep: passes on kernel `-9`, stage 1 and stage 3.
 - [ ] **Patch 0285:** runs in kernel `-7` (2026-12-24). Screen off and on good, 0 faults. Open: the dock's monitor, and sound and video with a dark screen.
 - [x] (2026-12-24) **Sleep that resets the tablet:** fixed with `bunt-comp` of `r1007` in kernel `-7`. Sleeps of 77 s and 990 s with the screen on at the
   start. 120 mA, was 162 to 165 mA.
 - [ ] Install `release-power` and its boot service from `scripts/display-power/` (ask the user). The sleep hook is installed.
 - [ ] Prove kernel patch 0286 by itself (`docs/issues/power.md`).
 - [x] (2026-12-24) Mac: build kernel `-8` with patches 0287 to 0289. The package and `modules-8/` are on the tablet.
-- [ ] Tablet: install kernel `-8` (ask the user), then run the `-8` tests (`docs/issues/power.md`, "Kernel patches 0287 to 0290", or unplugged via `sleep/auto-test.sh --detach --release-display k8`).
-- [ ] Mac: apply `patches/to-apply/0002-*` through `0007-*` (kernel patches `0290` audio suspend, `vufs_vccq` DTS allowed-modes, `0291` Wi-Fi `sleep_fw_own`, `0292` connsys `lp_mode`, `0293` BT `fw_own` + awake debugfs, `0294` built-in `mt6897_sleep`, `0295` one-shot `mtk_wdt` `sleep_timeout`), re-export `patches/`, and build kernel `-9` (plus updated `spmlog.ko`/`clkoff.ko` from `sleep/`). See "Handoff for Mac/tablet thread" in `docs/issues/power.md`.
-- [ ] Tablet: on kernel `-9`, run the `-9` ladder unplugged via `sleep/auto-test.sh --detach --release-display k9` (or step-by-step in `docs/issues/power.md`: `vufs_vccq`, `0290`, `mt6897_sleep`, awake `btmtkbeif/own` cycle, `mt7921soc` `sleep_fw_own`, `mtk_connsys` `lp_mode`, plus `spmlog` `extra=1` and `clkoff` bits 9/10), then `soak 1800`.
-- [ ] **Step 6.6:** (done without `mm-infra`: 112 mA) Combine all of the above with `clkoff`, `stocksleep`/`mt6897_sleep` stage 3, and radios off (then radios on with `0291`–`0293`); record `[last]`, 26 MHz/VCORE counters, and mA.
-- [ ] *(Follow-up)* Build kernel without `0187` (`univpll` hold) once HW voter
-  fix `0277` (renumbered `0279`) is proven.
+- [x] (2026-12-24) Kernel `-8` skipped: `-9` contains it and has the watchdog. The four `-8` steps pass on `-9`.
+- [x] (2026-12-24) Mac: patches 0290 to 0295 applied, kernel `-9` built, both QEMU package tests pass.
+- [x] (2026-12-24) Tablet: kernel `-9` installed and its ladder run ("Results on kernel `-9`" in `docs/issues/power.md`). Fail: Bluetooth firmware own, Wi-Fi firmware own at stage 3.
+  Not run: `k9-connsys-lp`.
+- [ ] Listen after a sleep on `-9`: speakers and Bluetooth (0290). Look at both screen halves, touch, fingerprint, and the keyboard cover.
+- [ ] Find why the tablet does not wake when INFRA goes off ("Next steps" in `docs/issues/power.md`).
+- [ ] Bluetooth firmware own: cause known and solved by hand; write the kernel patch (same place).
+- [ ] One night of sleep with the best set, for the real current.
+- [ ] Make the passing set permanent (ask the user).
+- [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
+- [x] (2026-12-24) `univpll` hold: patch 0287 makes 0187 a switch, and `keep_univpll=0` passes.
 
 ---
 

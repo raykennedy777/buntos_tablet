@@ -10,7 +10,7 @@ lsmod | grep -q ^spmlog || insmod "$L/spmlog.ko" || exit 1
 echo 1 >/sys/module/spmlog/parameters/extra
 sh "$A/scripts/display-power/release-power" || exit 1
 # clkoff always answers "No such device": the work is done and nothing stays loaded
-insmod "$L/clkoff.ko" mask="${CLKOFF:-2047}" 2>/dev/null
+insmod "$L/clkoff.ko" mask="${CLKOFF:-8191}" 2>/dev/null
 "$A/sleep/auto-test.sh" step k8-mmdvfs | tail -2
 [ "${PIPESTATUS[0]}" = 0 ] || exit 1
 echo 1 >/sys/module/mtk_smi/parameters/gce_idle
