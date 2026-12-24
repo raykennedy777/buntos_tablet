@@ -1,0 +1,41 @@
+#!/bin/bash
+# restart-test: one test of a normal restart of the TB375FC (docs/research/tb375fc-restart-hang.md). Run as root
+# on the tablet. It never restarts by itself.
+#   restart-test arm <restartlog.ko> [parameter=value ...]   load the module and ask for a normal restart
+#   restart-test undo                                         take all of it back, without a restart
+#   restart-test read                                         after the restart: what the last kernel wrote
+set -e -o pipefail
+P=/sys/module/kernel/parameters/initcall_debug
+case $1 in
+arm)
+	[ "$(modinfo -F vermagic "$2" | cut -d' ' -f1)" = "$(uname -r)" ] || { echo "$2 is not for $(uname -r)" >&2; exit 1; }
+	[ ! -e /sys/module/restartlog ] || rmmod restartlog
+	insmod "$2" "${@:3}"
+	echo Y > $P
+	cat /proc/sys/kernel/sysrq > /run/restart-test.sysrq
+	echo 1 > /proc/sys/kernel/sysrq
+	touch /run/normal-restart
+	dmesg | grep restartlog: | tail -1
+	grep -H . /sys/module/restartlog/parameters/*
+	echo "armed: the next restart is a normal one. Start it with: systemctl reboot"
+	;;
+undo)
+	[ ! -e /sys/module/restartlog ] || rmmod restartlog
+	echo N > $P
+	[ ! -s /run/restart-test.sysrq ] || cat /run/restart-test.sysrq > /proc/sys/kernel/sysrq
+	rm -f /run/normal-restart /run/restart-test.sysrq
+	echo "undone: the workaround is active again"
+	;;
+read)
+	grep -o 'buntos.lk_bootreason=[^ ]*' /proc/cmdline || echo "no boot reason"
+	echo "this start: $(uptime -s)"
+	# Files of the last end and of this start. A panic record has the time of the panic. The systemd service moves
+	# the files away from /sys/fs/pstore
+	find /sys/fs/pstore /var/lib/systemd/pstore /run/buntos/pstore /var/lib/buntos/kedump -type f \
+		-newermt "$(uptime -s) 5 minutes ago" 2>/dev/null | while read -r f; do
+		echo "== $(date -r "$f" +%T) $f"
+		{ grep -aE 'restartlog|shutdown$|reboot: |Kernel panic|restart-fix' "$f" || true; } | tail -n 60
+	done
+	;;
+*)	sed -n '2,6s/^# *//p' "$0"; exit 1 ;;
+esac

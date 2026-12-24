@@ -10,7 +10,7 @@ O=~/buntos-build/modules-$1; rm -rf "$O"; mkdir -p "$O/build"
 size() { readelf -SW "$1" | awk '/ .gnu.linkonce.this_module/ { print $(NF-5) }'; }
 want=$(size "$(find $B/modules/lib/modules/$REL -name zram.ko)")
 X=
-for m in fingerprint/kernel/{ffa,hw,isee,gf} sleep/{spmlog,stocksleep,clkoff,idmap,lpmset} scripts/reset-test/{ufshold,wdtreset}; do
+for m in fingerprint/kernel/{ffa,hw,isee,gf} sleep/{spmlog,stocksleep,clkoff,idmap,lpmset} scripts/reset-test/{ufshold,wdtreset,restartlog}; do
 	[ -d "$R/$m" ] || continue
 	D=$O/build/$(basename $m); cp -r "$R/$m" "$D"
 	[ ! -f "$D/tb375fc_fp_hw.dtso" ] || gcc-14 -E -nostdinc -undef -D__DTS__ -x assembler-with-cpp -I$K/include \

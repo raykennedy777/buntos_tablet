@@ -110,9 +110,13 @@
 - **Lead (user, 21:41):** in the hang the screen was black, but its light was on. So the backlight kept its power and its enable
   signal. Either the reset did not happen, or the first boot stage stopped before it touched them. Not known for the earlier hangs.
 - **Lead:** kernel `-4` restarted two times without the hang from the recovery menu, where most drivers are not loaded.
-- **Next:** with the user's yes, load `~/buntos-build/modules-5/ufshold.ko` and do a normal restart, two times. If both are good,
-  test with VCC held but the module loaded just before the restart. If one hangs, VCC is not the cause: look at the other drivers.
-  Keep the workaround, and do not offer 0282 to upstream.
+- **Analysis (2026-12-24):** [tb375fc-restart-hang.md](../research/tb375fc-restart-hang.md). Only an *extra* step of the normal
+  restart can be the cause, because SysRq `b` works. Most likely (inference): Linux blocks before the display is off. The
+  hang never ends because Linux stops the watchdog first. The stock system leaves it on.
+- **Next:** with the user's yes, one normal restart with the test module `scripts/reset-test/restartlog` (steps in the analysis).
+  It names the device and normally ends the hang by itself. Compiled for `-11`, not tried on the tablet.
+- **Safety net, not in a kernel yet:** kernel patch 0330, `mtk_wdt.restart_timeout=31` (off by default). Turn it on after the test.
+- Keep the workaround, and do not offer 0282 to upstream.
 
 | Restart on 2026-12-23, unplugged | Result |
 |---|---|
@@ -128,7 +132,7 @@
 | 21:41 normal, kernel `-5` with 0282 | Hangs, boot reason `PowerKey`, empty ramoops as at 19:35 to 19:59 |
 | 21:53 workaround, `-5`, dock plugged in | No hang, 16 s from the end of the old log to the start of the new kernel, boot reason `reboot` |
 
-- **Not the cause:** the watchdog stop, the PMIC drivers and the light sensor hub. They were the same in the last test.
+- **Not the cause of the hang:** the watchdog stop, the PMIC drivers and the light sensor hub. They were the same in the last test.
 - **Why upstream does not see it (inference):** it has the same code, but Android 14 firmware. Here the firmware is of
   Android 16. The storage chip can be another one too.
 - **If it hangs again:** hold Power + Volume Up for 10 s (not tried yet). The PMIC resets on these two keys
