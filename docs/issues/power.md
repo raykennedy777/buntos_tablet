@@ -530,7 +530,9 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
 2. The current of a long sleep with Bluetooth loaded at stage 3, against one without it.
-3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
+3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`). State 2026-12-24: most likely the driver does not prepare the firmware (full power, log on).
+   Kernel patches 0353 to 0356 are ready, off by default, not tested: `sleep_prep`, `sleep_wake_mask`, `sleep_report` and an awake test.
+   Next: `scripts/wifi-test.sh -d own` (2 minutes, awake), see the [research](../research/mt6897-wifi.md#tests).
 4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
 5. Make the set of 14:32 permanent (ask the user), after the night.
 

@@ -158,6 +158,10 @@
 - **Checked without the tablet:** 24 checks with a pretend log and `nmcli`.
 - **Still to check:** a start with Wi-Fi off, then
   `journalctl -b -u buntos-wifi-boot-kick`.
+- **Cause, 2026-12-24 (inference, not tested):** Wi-Fi and Bluetooth calibrate at the same time after a start. The vendor's driver keeps them
+  apart. Kernel patches 0350 to 0352 log an overlap, and `mtk_connsys.serial_cal=1` prevents it (off by default). They compile, but did not run on
+  the tablet.
+- **Next:** `scripts/wifi-test.sh`, tests A1 and A2 in the [research](../research/mt6897-wifi.md#tests). 19 good starts in a row prove something at a rate of 15%.
 
 ## Missing drivers and hardware limits (upstream + board)
 
