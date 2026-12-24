@@ -1,0 +1,43 @@
+From 31a87425aefde3a49708b541943114af7a9a277d Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:46:27 +1100
+Subject: [PATCH 57/58] comp: count Chromium as a player that decodes in
+ hardware
+
+With the new VA-API driver Chromium and Helium start the hardware decoder
+for the next video, and one that starts while the built-in screen is off
+can reset the TB375FC. Both have the MPRIS name chromium.instance<pid>.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/media.rs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/comp/src/media.rs b/comp/src/media.rs
+index 3ebc3bd..5510c6d 100644
+--- a/comp/src/media.rs
++++ b/comp/src/media.rs
+@@ -52,8 +52,9 @@ const BUS: &str = "org.freedesktop.DBus";
+ /// Names after [`PREFIX`] that are no players of this device: playerctld repeats the last player, KDE Connect shows
+ /// the players of a phone
+ const RELAYS: &[&str] = &["playerctld", "kdeconnect"];
+-/// Names after [`PREFIX`] of programs that start the hardware decoder by themselves later, for the next video
+-const DECODES_LATER: &[&str] = &["firefox"];
++/// Names after [`PREFIX`] of programs that start the hardware decoder by themselves later, for the next video.
++/// Helium calls itself "chromium" here too, and so do Electron apps
++const DECODES_LATER: &[&str] = &["firefox", "chromium"];
+ 
+ /// How long nothing must play before the device sleeps
+ pub const QUIET: Duration = Duration::from_secs(60);
+@@ -487,6 +488,7 @@ mod tests {
+             ("firefox.instance_1_9", true),
+             ("firefox", true),
+             ("firefoxy", false),
++            ("chromium.instance4711", true),
+             ("spotify", false),
+         ] {
+             assert_eq!(
+-- 
+2.54.0 (Apple Git-157)
+

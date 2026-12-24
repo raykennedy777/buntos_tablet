@@ -1,0 +1,315 @@
+From 9d756415e119ae37009c7d2992cf231dab5bfb41 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:26:14 +1100
+Subject: [PATCH 55/58] vaapi: lay out H.264 surfaces as the decoder does
+
+Measured on the device: H.264 frames go up to a multiple of 32 lines, the
+others to 64. With the same layout the decoder writes into the memory of
+the surface, and 720p needs no copy.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/browser-test.py     |  11 +-
+ bsp/lenovo-tb375fc/vaapi/mock/export-first.c | 112 ++++++++++++-------
+ bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c    |   6 +-
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c         |  24 ++--
+ 4 files changed, 105 insertions(+), 48 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/browser-test.py b/bsp/lenovo-tb375fc/vaapi/browser-test.py
+index 8b9d1dd..8929fec 100644
+--- a/bsp/lenovo-tb375fc/vaapi/browser-test.py
++++ b/bsp/lenovo-tb375fc/vaapi/browser-test.py
+@@ -6,7 +6,8 @@
+ browser-test.py [options] <file or folder or URL>... -- <browser> [browser options...]
+   --seconds N    how long each video plays (6)
+   --seek         jump around in the video while it plays
+-  --shot DIR     save what the page shows at the end, one PNG for each video
++  --shot DIR     stop in the middle of the video and save what the page shows, one PNG for each video: to compare
++                 hardware with software (--disable-accelerated-video-decode)
+   --size WxH     size of the video on the page (960x540)
+   --need-panel   stop the browser at once when the built-in screen is off (needed on the tablet)
+ 
+@@ -175,6 +176,7 @@ def main():
+         sys.exit("the built-in screen is off: no test, a decoder that starts now can reset the tablet")
+     Files.files = {os.path.basename(f): f for f in names if "://" not in f}
+     Files.size = opt["size"].split("x")
++    http.server.ThreadingHTTPServer.handle_error = lambda *a: None     # a browser drops connections when it seeks
+     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
+     threading.Thread(target=srv.serve_forever, daemon=True).start()
+     prof = tempfile.mkdtemp(prefix="browser-test-")
+@@ -235,6 +237,10 @@ def main():
+                 return {t:v.currentTime,n:q.totalVideoFrames,d:q.droppedVideoFrames,w:v.videoWidth,h:v.videoHeight,
+                     e:v.error&&v.error.message,p:v.paused}})()""")
+             if opt["shot"]:
++                c.js('''new Promise(d=>{const v=document.querySelector('video');if(!v||!v.duration)return d();v.pause();
++                    v.onseeked=()=>requestAnimationFrame(()=>requestAnimationFrame(d));setTimeout(d,5000);
++                    v.currentTime=(Math.floor(v.duration*15)+.5)/30})''')
++                time.sleep(0.3)
+                 with open(f"{opt['shot']}/{name}.png", "wb") as o:
+                     o.write(base64.b64decode(c.call("Page.captureScreenshot", format="png")["data"]))
+             prop, err = {}, []
+@@ -266,4 +272,5 @@ def main():
+     sys.exit(1 if bad else 0)
+ 
+ 
+-main()
++if __name__ == "__main__":
++    main()
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/export-first.c b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
+index f744ae7..8849959 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
++++ b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
+@@ -1,8 +1,8 @@
+ // SPDX-License-Identifier: MIT
+ // SPDX-FileCopyrightText: 2026 buntOS contributors
+ /*
+- * Makes any VA-API program do what Chromium does: export each surface as soon as
+- * it is made, and expect the frame there when vaEndPicture() comes back. Loaded
++ * Makes any VA-API program do what Chromium does: export each surface before the
++ * first picture, as soon as there is a context, and expect the frame there when vaEndPicture() comes back. Loaded
+  * with LD_PRELOAD. Works with the real decoder and with mock-vdec.c.
+  * After each picture the surface must still be the memory exported at the start,
+  * and nothing may be written to it any more. AV1 tiles come behind their bytes.
+@@ -15,6 +15,7 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <unistd.h>
++#include <stdbool.h>
+ #include <stdint.h>
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+@@ -26,7 +27,8 @@
+ #define REAL(name) ({ static __typeof__(name) *p_; if (!p_) p_ = dlsym(RTLD_NEXT, #name); p_; })
+ #define MAXS 256
+ 
+-static struct { VASurfaceID id; VADRMPRIMESurfaceDescriptor d; } made[MAXS];
++static struct { VASurfaceID id; bool out; VADRMPRIMESurfaceDescriptor d; } made[MAXS];
++static int contexts;
+ static VASurfaceID target;
+ static unsigned char type_of[65536];	/* of a buffer, by the end of its number */
+ static int av1;
+@@ -39,6 +41,67 @@ __attribute__((destructor)) static void at_end(void)
+ 			pictures, late, moved, errors);
+ }
+ 
++/* A surface that is gone, as a new one from its memory */
++static VAStatus again(VADisplay dpy, VASurfaceID *id, const VADRMPRIMESurfaceDescriptor *d)
++{
++	uintptr_t fd = d->objects[0].fd;
++	VASurfaceAttribExternalBuffers e = {
++		.pixel_format = VA_FOURCC_NV12, .width = d->width, .height = d->height,
++		.data_size = d->objects[0].size, .num_planes = 2, .num_buffers = 1, .buffers = &fd,
++		.pitches = { d->layers[0].pitch[0], d->layers[1].pitch[0] },
++		.offsets = { d->layers[0].offset[0], d->layers[1].offset[0] },
++	};
++	VASurfaceAttrib a[2] = {
++		{ .type = VASurfaceAttribMemoryType, .flags = VA_SURFACE_ATTRIB_SETTABLE,
++		  .value = { VAGenericValueTypeInteger, { .i = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME } } },
++		{ .type = VASurfaceAttribExternalBufferDescriptor, .flags = VA_SURFACE_ATTRIB_SETTABLE,
++		  .value = { VAGenericValueTypePointer, { .p = &e } } },
++	};
++	VASurfaceID old = *id;
++	VAStatus st;
++
++	REAL(vaDestroySurfaces)(dpy, id, 1);
++	st = REAL(vaCreateSurfaces)(dpy, VA_RT_FORMAT_YUV420, d->width, d->height, id, 1, a, 2);
++	if (st == VA_STATUS_SUCCESS && *id != old)
++		abort();	/* the program knows it by the old number */
++	return st;
++}
++
++static VAStatus export(VADisplay dpy, int k)
++{
++	VADRMPRIMESurfaceDescriptor *d = &made[k].d;
++	VAStatus st;
++
++	vaSyncSurface(dpy, made[k].id);
++	st = vaExportSurfaceHandle(dpy, made[k].id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
++				   VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, d);
++	if (st == VA_STATUS_SUCCESS && getenv("EXPORT_AGAIN"))
++		st = again(dpy, &made[k].id, d);
++	made[k].out = st == VA_STATUS_SUCCESS;
++	if (!made[k].out)
++		fprintf(stderr, "export-first: %s\n", vaErrorStr(st));
++	return st;
++}
++
++VAStatus vaCreateContext(VADisplay dpy, VAConfigID config, int w, int h, int flag, VASurfaceID *ids, int num,
++			 VAContextID *ctx)
++{
++	VAStatus st = REAL(vaCreateContext)(dpy, config, w, h, flag, ids, num, ctx);
++	int k;
++
++	contexts++;
++	for (k = 0; st == VA_STATUS_SUCCESS && k < MAXS; k++)
++		if (made[k].id && !made[k].out)
++			st = export(dpy, k);
++	return st;
++}
++
++VAStatus vaDestroyContext(VADisplay dpy, VAContextID ctx)
++{
++	contexts--;
++	return REAL(vaDestroyContext)(dpy, ctx);
++}
++
+ VAStatus vaCreateSurfaces(VADisplay dpy, unsigned int format, unsigned int w, unsigned int h, VASurfaceID *ids,
+ 			  unsigned int num, VASurfaceAttrib *attribs, unsigned int n)
+ {
+@@ -46,43 +109,15 @@ VAStatus vaCreateSurfaces(VADisplay dpy, unsigned int format, unsigned int w, un
+ 	unsigned int i, k;
+ 
+ 	for (i = 0; st == VA_STATUS_SUCCESS && i < num; i++) {
+-		VADRMPRIMESurfaceDescriptor d;
+-
+-		vaSyncSurface(dpy, ids[i]);
+-		st = vaExportSurfaceHandle(dpy, ids[i], VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+-					   VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d);
+-		if (st != VA_STATUS_SUCCESS) {
+-			fprintf(stderr, "export-first: %s\n", vaErrorStr(st));
+-			break;
+-		}
+ 		for (k = 0; k < MAXS && made[k].id; k++)
+ 			;
+ 		if (k == MAXS)
+ 			abort();
+-		if (getenv("EXPORT_AGAIN")) {
+-			uintptr_t fd = d.objects[0].fd;
+-			VASurfaceAttribExternalBuffers e = {
+-				.pixel_format = VA_FOURCC_NV12, .width = w, .height = h, .data_size = d.objects[0].size,
+-				.num_planes = 2, .num_buffers = 1, .buffers = &fd,
+-				.pitches = { d.layers[0].pitch[0], d.layers[1].pitch[0] },
+-				.offsets = { d.layers[0].offset[0], d.layers[1].offset[0] },
+-			};
+-			VASurfaceAttrib a[2] = {
+-				{ .type = VASurfaceAttribMemoryType, .flags = VA_SURFACE_ATTRIB_SETTABLE,
+-				  .value = { VAGenericValueTypeInteger, { .i = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME } } },
+-				{ .type = VASurfaceAttribExternalBufferDescriptor, .flags = VA_SURFACE_ATTRIB_SETTABLE,
+-				  .value = { VAGenericValueTypePointer, { .p = &e } } },
+-			};
+-
+-			REAL(vaDestroySurfaces)(dpy, &ids[i], 1);
+-			st = REAL(vaCreateSurfaces)(dpy, format, w, h, &ids[i], 1, a, 2);
+-			if (st != VA_STATUS_SUCCESS) {
+-				fprintf(stderr, "export-first: import: %s\n", vaErrorStr(st));
+-				break;
+-			}
+-		}
+ 		made[k].id = ids[i];
+-		made[k].d = d;
++		made[k].out = false;
++		if (contexts)
++			st = export(dpy, k);
++		ids[i] = made[k].id;
+ 	}
+ 	return st;
+ }
+@@ -94,7 +129,8 @@ VAStatus vaDestroySurfaces(VADisplay dpy, VASurfaceID *ids, int num)
+ 	for (i = 0; i < num; i++)
+ 		for (k = 0; k < MAXS; k++)
+ 			if (made[k].id == ids[i]) {
+-				close(made[k].d.objects[0].fd);
++				if (made[k].out)
++					close(made[k].d.objects[0].fd);
+ 				made[k].id = 0;
+ 			}
+ 	return REAL(vaDestroySurfaces)(dpy, ids, num);
+@@ -151,7 +187,7 @@ static uint64_t sum(VASurfaceID id)
+ 	size_t i, n;
+ 	int k, fd;
+ 
+-	for (k = 0; k < MAXS && made[k].id != id; k++)
++	for (k = 0; k < MAXS && (made[k].id != id || !made[k].out); k++)
+ 		;
+ 	if (k == MAXS)
+ 		return 0;
+@@ -175,7 +211,7 @@ static int same(VADisplay dpy, VASurfaceID id)
+ 	struct stat a, b;
+ 	int k, r;
+ 
+-	for (k = 0; k < MAXS && made[k].id != id; k++)
++	for (k = 0; k < MAXS && (made[k].id != id || !made[k].out); k++)
+ 		;
+ 	if (k == MAXS || vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
+ 					       VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS,
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+index 4ad5b69..7207953 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
++++ b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+@@ -10,7 +10,7 @@
+  * open file at a time, frames taken in the order of the buffers queued for them,
+  * and no word about a picture that cannot be decoded.
+  *
+- * MOCK_ALIGN=<w>,<h> sets the layout of the frames (64,64), MOCK_LOG=1 counts at the end.
++ * MOCK_ALIGN=<w>,<h> sets the layout of the frames (as measured: 16,32 for H.264, else 64,64), MOCK_LOG=1 counts at the end.
+  */
+ #define _GNU_SOURCE
+ #include <dlfcn.h>
+@@ -212,6 +212,10 @@ static uint32_t up(uint32_t v, int which)
+ 	const char *e = getenv("MOCK_ALIGN");
+ 	unsigned int a[2] = { 64, 64 };
+ 
++	if (s.fourcc == V4L2_PIX_FMT_H264) {
++		a[0] = 16;
++		a[1] = 32;
++	}
+ 	if (e)
+ 		sscanf(e, "%u,%u", &a[0], &a[1]);
+ 	return (v + a[which] - 1) / a[which] * a[which];
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index 99c4727..beec4b6 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -88,8 +88,13 @@
+ #define N_CAP_FIRST	4	/* more are made when pictures wait for one */
+ #define MAX_SLICES	8192	/* in a picture */
+ 
+-/* The decoder's frames are laid out in units of this many pixels, across and down */
+-#define FRAME_ALIGN	64
++/*
++ * How the decoder lays out its frames, measured: widths go up to a multiple of
++ * this (H.264: 16, but the GPU takes only 64), heights to one of these.
++ */
++#define FRAME_STRIDE	64
++#define FRAME_LINES	64
++#define FRAME_LINES_H264	32
+ 
+ #define ID_CONFIG	0x01000000u
+ #define ID_CONTEXT	0x02000000u
+@@ -399,9 +404,9 @@ static struct context *surface_context(struct driver *d, struct surface *s)
+ 
+ /* Surfaces that own their memory */
+ 
+-static uint32_t frame_align(uint32_t v)
++static uint32_t up(uint32_t v, uint32_t to)
+ {
+-	return (v + FRAME_ALIGN - 1) / FRAME_ALIGN * FRAME_ALIGN;
++	return (v + to - 1) / to * to;
+ }
+ 
+ /* Memory for @s, laid out as the decoder is expected to write its frames */
+@@ -411,12 +416,17 @@ static int surface_own(VADriverContextP ctx, struct driver *d, struct surface *s
+ 	struct drm_panthor_bo_create bo = { .flags = DRM_PANTHOR_BO_WB_MMAP };
+ 	struct drm_prime_handle prime = { .flags = DRM_CLOEXEC | DRM_RDWR, .fd = -1 };
+ 	struct drm_gem_close gem = { 0 };
+-	int r;
++	uint32_t lines = FRAME_LINES;
++	int r, i;
+ 
+ 	if (!drm || drm->fd < 0)
+ 		return -1;
+-	s->stride = frame_align(s->width);
+-	s->lines = frame_align(s->height);
++	/* Nothing names the codec of a surface, but an application makes the configuration first */
++	for (i = 0; i < N_CONFIG; i++)
++		if (d->configs[i].used && profile_fourcc(d->configs[i].profile) == V4L2_PIX_FMT_H264)
++			lines = FRAME_LINES_H264;
++	s->stride = up(s->width, FRAME_STRIDE);
++	s->lines = up(s->height, lines);
+ 	s->size = s->stride * s->lines * 3 / 2;
+ 	bo.size = s->size;
+ 	if (xioctl(drm->fd, DRM_IOCTL_PANTHOR_BO_CREATE, &bo) < 0) {
+-- 
+2.54.0 (Apple Git-157)
+

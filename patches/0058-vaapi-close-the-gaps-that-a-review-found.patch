@@ -1,0 +1,199 @@
+From b5545a5fbee0f879a2de3c35fb88e3ee1117060b Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:48:46 +1100
+Subject: [PATCH 58/58] vaapi: close the gaps that a review found
+
+Do not give the decoder memory that the GPU still reads: fail the picture
+after 1 s. Refuse imported memory with an odd layout, because reading it
+back could go past its end. Make room for the bytes of a picture before
+its slices name them. Send nothing more after the decoder has failed. End
+the CPU access that began when the other one did not. Prefer a video
+device that is known to be the decoder over one that is only busy.
+
+A stream whose surfaces have two layouts still fails with an error, and
+the application goes on in software.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c | 71 ++++++++++++++++++----------
+ 1 file changed, 45 insertions(+), 26 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index beec4b6..8206ca1 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -106,7 +106,7 @@
+ #define SUBMIT_WAIT_MS	4000
+ #define EXPORT_WAIT_MS	2000
+ #define CLOSE_WAIT_MS	100
+-#define FENCE_WAIT_MS	100
++#define FENCE_WAIT_MS	1000
+ #define HOLD_MS		500	/* no news from the decoder for this long: it holds a frame back */
+ 
+ enum { S_EMPTY, S_PENDING, S_READY, S_FAILED };
+@@ -294,19 +294,19 @@ static struct driver *drv(VADriverContextP ctx)
+ 	return ctx->pDriverData;
+ }
+ 
+-/* Whether a video device that is in use can be the decoder. Its name is not always there to read */
+-static bool can_be_decoder(int i)
++/* Whether a video device that is in use is the decoder: 1, 0, or -1 if its name is not there to read */
++static int is_decoder(int i)
+ {
+-	char path[64], name[32] = DECODER_NAME;
++	char path[64], name[32] = "";
+ 	FILE *f;
+ 
+ 	snprintf(path, sizeof(path), "/sys/class/video4linux/video%d/name", i);
+ 	f = fopen(path, "re");
+-	if (f) {
+-		if (!fgets(name, sizeof(name), f))
+-			name[0] = 0;
+-		fclose(f);
+-	}
++	if (!f)
++		return -1;
++	if (!fgets(name, sizeof(name), f))
++		name[0] = 0;
++	fclose(f);
+ 	return !strncmp(name, DECODER_NAME, strlen(DECODER_NAME));
+ }
+ 
+@@ -314,7 +314,7 @@ static bool can_be_decoder(int i)
+ static int find_node(char *node, size_t len)
+ {
+ 	const char *env = getenv("MT6897_VA_NODE");
+-	int i;
++	int i, maybe = -1;
+ 
+ 	if (env && *env) {
+ 		snprintf(node, len, "%s", env);
+@@ -322,12 +322,16 @@ static int find_node(char *node, size_t len)
+ 	}
+ 	for (i = 0; i < 64; i++) {
+ 		struct v4l2_capability cap;
+-		int fd, r;
++		int fd, r = 0;
+ 
+ 		snprintf(node, len, "/dev/video%d", i);
+ 		fd = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC);
+-		if (fd < 0 && errno == EBUSY && can_be_decoder(i))
+-			return 0;	/* it lets in one at a time: somebody plays a video now */
++		if (fd < 0 && errno == EBUSY)	/* it lets in one at a time: somebody plays a video now */
++			r = is_decoder(i);
++		if (r > 0)
++			return 0;
++		if (r < 0 && maybe < 0)
++			maybe = i;
+ 		if (fd < 0)
+ 			continue;
+ 		r = xioctl(fd, VIDIOC_QUERYCAP, &cap);
+@@ -335,7 +339,9 @@ static int find_node(char *node, size_t len)
+ 		if (!r && !strcmp((const char *)cap.driver, DECODER_NAME))
+ 			return 0;
+ 	}
+-	return -1;
++	if (maybe >= 0)
++		snprintf(node, len, "/dev/video%d", maybe);
++	return maybe < 0 ? -1 : 0;
+ }
+ 
+ static uint32_t profile_fourcc(VAProfile profile)
+@@ -457,7 +463,8 @@ static int surface_import(struct driver *d, struct surface *s, const VASurfaceAt
+ 
+ 	if (e->pixel_format != VA_FOURCC_NV12 || e->num_planes != 2 || e->num_buffers != 1 || !e->buffers ||
+ 	    e->offsets[0] || !stride || e->pitches[1] != stride || e->offsets[1] % stride ||
+-	    stride < (uint32_t)s->width || stride > 2 * MAX_W || lines < (uint32_t)s->height || lines > 2 * MAX_H)
++	    stride < (uint32_t)s->width || stride > 2 * MAX_W || lines < (uint32_t)s->height || lines > 2 * MAX_H ||
++	    stride % 2 || lines % 2)
+ 		return -1;
+ 	fd = fcntl((int)e->buffers[0], F_DUPFD_CLOEXEC, 0);
+ 	if (fd < 0)
+@@ -493,19 +500,21 @@ static int surface_copy(struct context *c, struct surface *s, int cap_fd)
+ 	uint32_t h = s->lines < c->lines ? s->lines : c->lines, y;
+ 	const uint8_t *src = mmap(NULL, c->size, PROT_READ, MAP_SHARED, cap_fd, 0);
+ 	uint8_t *dst = mmap(NULL, s->size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0);
+-	int r = -1;
++	bool from = src != MAP_FAILED && !cpu_access(cap_fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
++	bool to = dst != MAP_FAILED && !cpu_access(s->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
++	int r = from && to ? 0 : -1;
+ 
+-	if (src != MAP_FAILED && dst != MAP_FAILED &&
+-	    !cpu_access(cap_fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ) &&
+-	    !cpu_access(s->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
++	if (!r) {
+ 		for (y = 0; y < h; y++)
+ 			memcpy(dst + (size_t)y * s->stride, src + (size_t)y * c->stride, w);
+ 		for (y = 0; y < h / 2; y++)
+ 			memcpy(dst + (size_t)(s->lines + y) * s->stride,
+ 			       src + (size_t)(c->lines + y) * c->stride, w);
+-		r = cpu_access(s->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+-		cpu_access(cap_fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+ 	}
++	if (to && cpu_access(s->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE) < 0)
++		r = -1;
++	if (from)
++		cpu_access(cap_fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+ 	if (src != MAP_FAILED)
+ 		munmap((void *)src, c->size);
+ 	if (dst != MAP_FAILED)
+@@ -524,7 +533,8 @@ static int queue_own(struct context *c, struct surface *s)
+ 		.length = 1, .m.planes = &pl,
+ 	};
+ 	struct pollfd gpu = { .fd = s->fd, .events = POLLOUT };
+-	int i, slot = -1;
++	uint64_t now = now_ms(), end = now + FENCE_WAIT_MS;
++	int i, r, slot = -1;
+ 
+ 	if (!s->own || s->stride != c->stride || s->lines != c->lines || s->size < c->size) {
+ 		dbg("a surface with another layout in the middle of the stream");
+@@ -544,8 +554,14 @@ static int queue_own(struct context *c, struct surface *s)
+ 	if (slot < 0)
+ 		return -1;
+ 	/* The GPU may still read the last frame in it */
+-	if (poll(&gpu, 1, FENCE_WAIT_MS) == 0)
++	do {
++		r = poll(&gpu, 1, end > now ? (int)(end - now) : 0);
++		now = now_ms();
++	} while (r < 0 && errno == EINTR);
++	if (r <= 0 || !(gpu.revents & POLLOUT)) {
+ 		dbg("the GPU still uses the memory of a surface");
++		return -1;
++	}
+ 	b.index = slot;
+ 	pl.m.fd = s->fd;
+ 	pl.length = s->size;
+@@ -858,11 +874,13 @@ static int submit(struct driver *d, struct context *c, const uint8_t *data, size
+ 	}
+ 	for (;;) {
+ 		take_stream_buffers(d, c, ci);
++		if (c->failed)
++			return -1;
+ 		for (slot = 0; slot < c->nout && c->out_busy[slot]; slot++)
+ 			;
+ 		if (slot < c->nout)
+ 			break;
+-		if (c->failed || now_ms() >= end) {
++		if (now_ms() >= end) {
+ 			dbg("no free stream buffer");
+ 			return -1;
+ 		}
+@@ -1940,11 +1958,12 @@ static VAStatus take_buffer(struct context *c, const struct buffer *b)
+ 	case VASliceParameterBufferType:
+ 		return vp9 ? VA_STATUS_SUCCESS : take_slice_params(c, b);
+ 	case VASliceDataBufferType:
++		/* First the room: the slices must not name bytes that did not come */
++		if (!grow(&c->au, &c->au_cap, c->au_len + len))
++			return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 		st = vp9 ? VA_STATUS_SUCCESS : take_slice_data(c, len);
+ 		if (st != VA_STATUS_SUCCESS)
+ 			return st;
+-		if (!grow(&c->au, &c->au_cap, c->au_len + len))
+-			return VA_STATUS_ERROR_ALLOCATION_FAILED;
+ 		memcpy(c->au + c->au_len, b->data, len);
+ 		c->au_len += len;
+ 		return VA_STATUS_SUCCESS;
+-- 
+2.54.0 (Apple Git-157)
+

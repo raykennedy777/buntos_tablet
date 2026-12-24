@@ -36,6 +36,10 @@ started since the install.
 | Test files only (2026-12-25): `/var/lib/music-power/`, `~/buntos-build/drmtest/`, `~/buntos-build/music-fix/` | Delete them |
 | `/usr/bin/bunt-comp` with `patches/0051-*` (2026-12-25 07:01, `scripts/comp-swap.sh`): the power key keeps Firefox playing, with a dark screen. The other desktop programs stay at r1030 | Copy `/var/lib/comp-old/bunt-comp-r1030` over it, then log out |
 | `/usr/bin/bunt-comp` with `patches/0053-*` (2026-12-25 09:46, `scripts/comp-swap.sh`): the dark screen runs at 30 Hz. `/var/lib/bunt-comp-patch/stock` is still r1030 | Copy `/var/lib/comp-old/bunt-comp-music` over it, then log out |
+| `/usr/bin/bunt-comp` with "chromium" in `DECODES_LATER` (2026-12-25 09:56), on top of the 30 Hz version | Copy `/var/lib/comp-old/bunt-comp-30hz` over it, then log out |
+| VA-API driver with the Chromium support, over `mt6897_vdec_drv_video.so` (2026-12-25 10:10) | Copy `/var/lib/vaapi-old/before-chromium.so` over it, restart the browsers |
+| Debian package `chromium` 156 with 14 dependencies, and `/etc/chromium.d/buntos-video` (2026-12-25 10:10). `apt-guard` made the snapshot `apt-20261225-101025` and deleted `apt-20261224-181207` | `apt remove chromium`, delete the file. Delete only the file for software decode |
+| Test files only (2026-12-25): `~/buntos-build/chromium/` (1.5 GB) | Delete it |
 | Desktop packages `0.1.0+r1030` (2026-12-24 18:12): music with a closed cover, automatic rotation. The line `export GSK_RENDERER=gl` was put back in `greeter-session`. Old `bunt-comp` files in `/var/lib/comp-old/`; `/var/lib/bunt-comp-patch/stock` is the one of r1030 since 2026-12-25 | Install the four `r1007` files from `~/buntos-build/debs/` with `--allow-downgrades`, put the line back, copy `/var/lib/comp-old/bunt-comp-0043` to `/usr/bin/bunt-comp`, restart |
 | `/etc/modprobe.d/tb375fc-accel.conf` (2026-12-24): turns the motion sensor on for the rotation | Delete the file, restart |
 | `/var/lib/sleep-log/restart-test`, `/var/lib/wifi-test/` (2026-12-24): test helper and test logs | Delete them |

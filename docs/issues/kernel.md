@@ -301,10 +301,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Video decode in Chromium and Helium
 
-- **State (2026-12-25):** works on the tablet in a test folder. **Not installed.** The code is on branch `job/chromium-decode` of `source/`
-  (head `47bdbed`, on top of `tablet`).
-- **The tablet tests used the driver before the review.** Commit `47bdbed` then closed six gaps that a second review found, in error paths and in
-  the import of memory. It passes the mock test (55 of 55), but did not run on the tablet yet. Repeat the browser and Firefox test before the install.
+- **State (2026-12-25 10:11):** installed for Chromium 156, and the code is in `tablet` of `source/`. Helium passes with the same driver, but it is not installed.
+  Open: YouTube, and music with a dark screen in Chromium.
+- **Test of the driver with the review fixes, on the tablet, before the install:** all four codecs in hardware up to 2160p, with seeks, at most 1 dropped frame at 2160p.
+  Quality changes 720p to 2160p and back: 20 of 20 seeks good. Stills against software: VP9 69 dB, AV1 71 dB, H.264 differs only in colour. Firefox: all four.
+- **Trap, test in Firefox:** its sandbox cannot read a driver in a home folder. It then says `va_openDriver() returns -1` and decodes in software. Put a test driver into a
+  folder in `/usr/lib/aarch64-linux-gnu/`.
+- **Trap, Chromium over SSH:** without `XDG_SESSION_TYPE=wayland` it looks for X11 and ends. Take the variables from the environment of `bunt-shell`.
 - **Left as it is:** a stream that mixes imported surfaces of different layouts ends in an error, and the browser goes on in software.
 - **Result:** Debian's Chromium 156 and Helium 0.23.4.1 (engine 159) use `VaapiVideoDecoder` for H.264, HEVC, VP9 and AV1, 480p to 2160p. The
   decoder writes into the memory of the browser, without a copy (854×480 H.264 is copied).
@@ -337,8 +340,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Sandbox:** Chromium starts its GPU process without a sandbox when Mesa already has threads. That is so on this tablet, with or without video. So the
   browser can open `/dev/video0`, and needs no rule for it. If a later version turns the sandbox on, hardware decode stops.
 - **YouTube: not tested.** It asks a new profile to sign in ("confirm you're not a bot").
-- **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (commit on the same branch; it
-  builds, 397 of 397 unit tests pass, not installed). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
+- **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (installed; 398 of 398
+  unit tests pass). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
 - **Install and way back:** `docs/tablet-jobs.md`, "Hardware video in Chromium and Helium".
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).

@@ -1,0 +1,1968 @@
+From e525354bd2a4b7c6c6938bcaeadc9166c6b73fb8 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 07:16:35 +1100
+Subject: [PATCH 54/58] vaapi: serve Chromium, which exports a surface before
+ the first picture
+
+Chromium asks for the dma-buf of a surface when it makes it, and shows
+the frame without waiting for it. Give such a surface memory of its own,
+have the decoder write into that memory, and come back from
+vaEndPicture() when the frame is there. If the decoder lays its frames
+out in another way, copy them.
+
+Take AV1 tiles whose parameters come behind their bytes, and take
+exported memory back as a new surface: Chromium does both.
+
+mock/ has a stand-in for the decoder, so that all codecs can be compared
+with a software decoder without the device. browser-test.py says which
+decoder a browser uses for a video.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/Makefile            |  13 +-
+ bsp/lenovo-tb375fc/vaapi/browser-test.py     | 269 +++++++++
+ bsp/lenovo-tb375fc/vaapi/build.sh            |   2 +-
+ bsp/lenovo-tb375fc/vaapi/mock/export-first.c | 203 +++++++
+ bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c    | 554 +++++++++++++++++++
+ bsp/lenovo-tb375fc/vaapi/mock/test.sh        |  83 +++
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c         | 390 +++++++++++--
+ 7 files changed, 1473 insertions(+), 41 deletions(-)
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/browser-test.py
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mock/export-first.c
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+ create mode 100755 bsp/lenovo-tb375fc/vaapi/mock/test.sh
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
+index a879c30..0d33305 100644
+--- a/bsp/lenovo-tb375fc/vaapi/Makefile
++++ b/bsp/lenovo-tb375fc/vaapi/Makefile
+@@ -32,7 +32,16 @@ test: ps-test av1-test
+ 	./ps-test
+ 	./av1-test
+ 
++# A stand-in for the decoder: mock/test.sh compares the frames of all codecs without a tablet. Needs libavcodec-dev
++mock: mock/mock-vdec.so mock/export-first.so
++
++mock/mock-vdec.so: mock/mock-vdec.c
++	$(CC) $(CFLAGS) $(WARN) -Wno-maybe-uninitialized $(shell pkg-config --cflags libdrm) -fPIC -shared -o $@ $< $(shell pkg-config --libs libavcodec libavutil) -ldl
++
++mock/export-first.so: mock/export-first.c
++	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -shared -o $@ $< $(VA_LIBS) -ldl
++
+ clean:
+-	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test
++	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test mock/*.so
+ 
+-.PHONY: all test clean
++.PHONY: all mock test clean
+diff --git a/bsp/lenovo-tb375fc/vaapi/browser-test.py b/bsp/lenovo-tb375fc/vaapi/browser-test.py
+new file mode 100644
+index 0000000..8b9d1dd
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/browser-test.py
+@@ -0,0 +1,269 @@
++#!/usr/bin/env python3
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: MIT
++"""Plays videos in a Chromium-based browser and says which decoder it used, over the DevTools protocol.
++
++browser-test.py [options] <file or folder or URL>... -- <browser> [browser options...]
++  --seconds N    how long each video plays (6)
++  --seek         jump around in the video while it plays
++  --shot DIR     save what the page shows at the end, one PNG for each video
++  --size WxH     size of the video on the page (960x540)
++  --need-panel   stop the browser at once when the built-in screen is off (needed on the tablet)
++
++The browser gets a new profile in a temporary folder. One line for each video: decoder, whether it is hardware, frames
++shown and dropped, CPU time of all browser processes in one second of play, and errors.
++"""
++import base64, glob, http.server, json, os, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
++import urllib.request
++
++TICK = os.sysconf("SC_CLK_TCK")
++
++
++class CDP:
++    """A DevTools connection; events are kept in s.events"""
++
++    def __init__(s, url):
++        host, path = url.split("/", 3)[2:]
++        h, p = host.split(":")
++        s.sock = socket.create_connection((h, int(p)), 10)
++        s.buf, s.n, s.events = b"", 0, []
++        key = base64.b64encode(os.urandom(16)).decode()
++        s.sock.sendall((f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
++                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
++        while b"\r\n\r\n" not in s.buf:
++            s.buf += s.sock.recv(65536)
++        s.buf = s.buf.split(b"\r\n\r\n", 1)[1]
++
++    def _need(s, n):
++        while len(s.buf) < n:
++            d = s.sock.recv(1 << 20)
++            if not d:
++                raise EOFError("the browser closed the connection")
++            s.buf += d
++        r, s.buf = s.buf[:n], s.buf[n:]
++        return r
++
++    def _recv(s):
++        m = b""
++        while True:
++            h = s._need(2)
++            n = h[1] & 127
++            if n == 126:
++                n = struct.unpack(">H", s._need(2))[0]
++            elif n == 127:
++                n = struct.unpack(">Q", s._need(8))[0]
++            p = s._need(n)
++            if h[0] & 15 == 9:
++                continue
++            m += p
++            if h[0] & 128:
++                return json.loads(m)
++
++    def call(s, method, timeout=20, **kw):
++        s.n += 1
++        d = json.dumps({"id": s.n, "method": method, "params": kw}).encode()
++        n = len(d)
++        head = b"\x81" + (bytes([128 | n]) if n < 126 else b"\xfe" + struct.pack(">H", n) if n < 65536 else
++                          b"\xff" + struct.pack(">Q", n))
++        s.sock.sendall(head + bytes(4) + d)
++        s.sock.settimeout(timeout)
++        while True:
++            m = s._recv()
++            if m.get("id") == s.n:
++                if "error" in m:
++                    raise RuntimeError(m["error"])
++                return m["result"]
++            s.events.append(m)
++
++    def js(s, e):
++        r = s.call("Runtime.evaluate", expression=e, awaitPromise=True, returnByValue=True)
++        if "exceptionDetails" in r:
++            raise RuntimeError(r["exceptionDetails"].get("exception", r["exceptionDetails"]))
++        return r["result"].get("value")
++
++
++PAGE = """<!doctype html><title>video test</title><style>body{margin:0;background:#444}video{display:block}</style>
++<video id=v muted autoplay loop width=%s height=%s src="/f/%s"></video>"""
++
++
++class Files(http.server.BaseHTTPRequestHandler):
++    """The page and the videos, with byte ranges, which seeking needs"""
++    files, size, protocol_version = {}, ("960", "540"), "HTTP/1.1"
++
++    def log_message(s, *a):
++        pass
++
++    def do_GET(s):
++        kind, _, name = s.path[1:].partition("/")
++        if kind == "p" and name in s.files:
++            b = (PAGE % (*s.size, name)).encode()
++            s.send_response(200)
++            s.send_header("Content-Type", "text/html")
++            s.send_header("Content-Length", str(len(b)))
++            s.end_headers()
++            s.wfile.write(b)
++            return
++        if kind != "f" or name not in s.files:
++            s.send_response(404)
++            s.send_header("Content-Length", "0")
++            s.end_headers()
++            return
++        with open(s.files[name], "rb") as f:
++            total = os.fstat(f.fileno()).st_size
++            m = re.match(r"bytes=(\d+)-(\d*)", s.headers.get("Range", ""))
++            a, b = (int(m[1]), int(m[2]) if m[2] else total - 1) if m else (0, total - 1)
++            s.send_response(206 if m else 200)
++            s.send_header("Content-Type", "video/webm" if name.endswith("webm") else "video/mp4")
++            s.send_header("Accept-Ranges", "bytes")
++            s.send_header("Content-Length", str(b - a + 1))
++            if m:
++                s.send_header("Content-Range", f"bytes {a}-{b}/{total}")
++            s.end_headers()
++            f.seek(a)
++            left = b - a + 1
++            try:
++                while left > 0 and (d := f.read(min(left, 1 << 20))):
++                    s.wfile.write(d)
++                    left -= len(d)
++            except (BrokenPipeError, ConnectionResetError):
++                pass
++
++
++def tree(pid):
++    """The process and all its children"""
++    kids = {}
++    for p in glob.glob("/proc/[0-9]*/stat"):
++        try:
++            f = open(p).read().rsplit(")", 1)[1].split()
++        except OSError:
++            continue
++        kids.setdefault(int(f[1]), []).append((int(p.split("/")[2]), int(f[11]) + int(f[12])))
++    out, todo = {}, [pid]
++    while todo:
++        for k, t in kids.get(todo.pop(), []):
++            out[k] = t
++            todo.append(k)
++    return out
++
++
++def cpu(pid):
++    return sum(tree(pid).values()) / TICK
++
++
++def panel_on():
++    s = [open(p).read().strip() for p in glob.glob("/sys/class/drm/card*-DSI-1/enabled")]
++    return s == ["enabled"]
++
++
++def main():
++    opt = {"seconds": 6.0, "seek": False, "shot": None, "size": "960x540", "need-panel": False}
++    args = sys.argv[1:]
++    if "--" not in args:
++        sys.exit(__doc__)
++    what, browser = args[:args.index("--")], args[args.index("--") + 1:]
++    names = []
++    while what:
++        a = what.pop(0)
++        if a.startswith("--"):
++            k = a[2:]
++            opt[k] = True if isinstance(opt[k], bool) else type(opt[k] or "")(what.pop(0))
++        elif os.path.isdir(a):
++            names += sorted(f for f in glob.glob(a + "/*") if not f.endswith(".log"))
++        else:
++            names.append(a)
++    if opt["need-panel"] and not panel_on():
++        sys.exit("the built-in screen is off: no test, a decoder that starts now can reset the tablet")
++    Files.files = {os.path.basename(f): f for f in names if "://" not in f}
++    Files.size = opt["size"].split("x")
++    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Files)
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    prof = tempfile.mkdtemp(prefix="browser-test-")
++    log = open(os.environ.get("BROWSER_LOG", os.devnull), "w")
++    b = subprocess.Popen(browser + [f"--user-data-dir={prof}", "--remote-debugging-port=0", "--no-first-run",
++                                    "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
++                                    "--password-store=basic", "about:blank"], stdout=log, stderr=log, start_new_session=True)
++    done = threading.Event()
++
++    def kill():
++        try:
++            os.killpg(b.pid, signal.SIGKILL)
++        except ProcessLookupError:
++            pass
++
++    def guard():
++        while not done.wait(0.1):
++            if not panel_on():
++                print("the built-in screen went off: browser killed", flush=True)
++                kill()
++                return
++
++    if opt["need-panel"]:
++        threading.Thread(target=guard, daemon=True).start()
++    bad = 0
++    try:
++        port = None
++        for _ in range(200):
++            try:
++                port = open(prof + "/DevToolsActivePort").read().split()[0]
++                break
++            except (OSError, IndexError):
++                if b.poll() is not None:
++                    sys.exit(f"the browser ended with {b.returncode}")
++                time.sleep(0.1)
++        if not port:
++            sys.exit("the browser did not start")
++        page = [t for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10)) if t["type"] == "page"][0]
++        c = CDP(page["webSocketDebuggerUrl"])
++        c.call("Page.enable")
++        c.call("Media.enable")
++        if opt["shot"]:
++            os.makedirs(opt["shot"], exist_ok=True)
++        for f in names:
++            c.events.clear()
++            name = os.path.basename(f)
++            c.call("Page.navigate", url=f if "://" in f else f"http://127.0.0.1:{srv.server_port}/p/{name}")
++            time.sleep(1.5)
++            t0, c0 = time.time(), cpu(b.pid)
++            n = 0
++            while time.time() - t0 < opt["seconds"]:
++                time.sleep(0.5)
++                if opt["seek"]:
++                    n += 1
++                    c.js("(v=>{if(v&&v.duration)v.currentTime=v.duration*%f})(document.querySelector('video'))" % (n * 0.37 % 0.9))
++            used = (cpu(b.pid) - c0) / (time.time() - t0)
++            q = c.js("""(()=>{const v=document.querySelector('video');if(!v)return null;const q=v.getVideoPlaybackQuality();
++                return {t:v.currentTime,n:q.totalVideoFrames,d:q.droppedVideoFrames,w:v.videoWidth,h:v.videoHeight,
++                    e:v.error&&v.error.message,p:v.paused}})()""")
++            if opt["shot"]:
++                with open(f"{opt['shot']}/{name}.png", "wb") as o:
++                    o.write(base64.b64decode(c.call("Page.captureScreenshot", format="png")["data"]))
++            prop, err = {}, []
++            for e in c.events:
++                p = e.get("params", {})
++                if e.get("method") == "Media.playerPropertiesChanged":
++                    prop.update({x["name"]: x["value"] for x in p["properties"]})
++                elif e.get("method") == "Media.playerErrorsRaised":
++                    err += [json.dumps(x)[:300] for x in p["errors"]]
++                elif e.get("method") == "Media.playerMessagesLogged":
++                    err += [x["message"][:300] for x in p["messages"] if x["level"] in ("error", "warning")]
++            hw = prop.get("kIsPlatformVideoDecoder") == "true"
++            bad += not hw or not q or bool(q["e"])
++            q = q or {}
++            print(f"{'HW' if hw else 'sw'}  {name}: {prop.get('kVideoDecoderName')}, {q.get('w')}x{q.get('h')}, "
++                  f"{q.get('n')} frames, {q.get('d')} dropped, {used * 1000:.0f} ms CPU/s"
++                  + (f", ERROR {q['e']}" if q.get("e") else ""), flush=True)
++            for e in dict.fromkeys(err):
++                print("      " + e, flush=True)
++    except (EOFError, ConnectionError, TimeoutError) as e:
++        print("lost the browser:", e)
++        bad += 1
++    finally:
++        done.set()
++        kill()
++        b.wait()
++        time.sleep(0.3)
++        shutil.rmtree(prof, ignore_errors=True)
++    sys.exit(1 if bad else 0)
++
++
++main()
+diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
+index 6adcc77..fdcee30 100755
+--- a/bsp/lenovo-tb375fc/vaapi/build.sh
++++ b/bsp/lenovo-tb375fc/vaapi/build.sh
+@@ -13,7 +13,7 @@
+ # 출력: ~/buntos-build/tb375fc/vaapi-deb/buntos-tb375fc-vaapi_<판>_arm64.deb (mkosi.conf의 PackageDirectories)
+ set -euo pipefail
+ 
+-package_version=0.3+buntos1
++package_version=0.4+buntos1
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/export-first.c b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
+new file mode 100644
+index 0000000..f744ae7
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
+@@ -0,0 +1,203 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * Makes any VA-API program do what Chromium does: export each surface as soon as
++ * it is made, and expect the frame there when vaEndPicture() comes back. Loaded
++ * with LD_PRELOAD. Works with the real decoder and with mock-vdec.c.
++ * After each picture the surface must still be the memory exported at the start,
++ * and nothing may be written to it any more. AV1 tiles come behind their bytes.
++ * EXPORT_AGAIN=1 does what follows a change of the stream with the same size: the
++ * memory of a surface that is gone comes back as a new one.
++ */
++#define _GNU_SOURCE
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <stdint.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <sys/stat.h>
++#include <linux/dma-buf.h>
++#include <va/va.h>
++#include <va/va_drmcommon.h>
++
++#define REAL(name) ({ static __typeof__(name) *p_; if (!p_) p_ = dlsym(RTLD_NEXT, #name); p_; })
++#define MAXS 256
++
++static struct { VASurfaceID id; VADRMPRIMESurfaceDescriptor d; } made[MAXS];
++static VASurfaceID target;
++static unsigned char type_of[65536];	/* of a buffer, by the end of its number */
++static int av1;
++static unsigned long pictures, late, moved, errors;
++
++__attribute__((destructor)) static void at_end(void)
++{
++	if (pictures)
++		fprintf(stderr, "export-first: %lu pictures, %lu late, %lu moved, %lu errors\n",
++			pictures, late, moved, errors);
++}
++
++VAStatus vaCreateSurfaces(VADisplay dpy, unsigned int format, unsigned int w, unsigned int h, VASurfaceID *ids,
++			  unsigned int num, VASurfaceAttrib *attribs, unsigned int n)
++{
++	VAStatus st = REAL(vaCreateSurfaces)(dpy, format, w, h, ids, num, attribs, n);
++	unsigned int i, k;
++
++	for (i = 0; st == VA_STATUS_SUCCESS && i < num; i++) {
++		VADRMPRIMESurfaceDescriptor d;
++
++		vaSyncSurface(dpy, ids[i]);
++		st = vaExportSurfaceHandle(dpy, ids[i], VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
++					   VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS, &d);
++		if (st != VA_STATUS_SUCCESS) {
++			fprintf(stderr, "export-first: %s\n", vaErrorStr(st));
++			break;
++		}
++		for (k = 0; k < MAXS && made[k].id; k++)
++			;
++		if (k == MAXS)
++			abort();
++		if (getenv("EXPORT_AGAIN")) {
++			uintptr_t fd = d.objects[0].fd;
++			VASurfaceAttribExternalBuffers e = {
++				.pixel_format = VA_FOURCC_NV12, .width = w, .height = h, .data_size = d.objects[0].size,
++				.num_planes = 2, .num_buffers = 1, .buffers = &fd,
++				.pitches = { d.layers[0].pitch[0], d.layers[1].pitch[0] },
++				.offsets = { d.layers[0].offset[0], d.layers[1].offset[0] },
++			};
++			VASurfaceAttrib a[2] = {
++				{ .type = VASurfaceAttribMemoryType, .flags = VA_SURFACE_ATTRIB_SETTABLE,
++				  .value = { VAGenericValueTypeInteger, { .i = VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME } } },
++				{ .type = VASurfaceAttribExternalBufferDescriptor, .flags = VA_SURFACE_ATTRIB_SETTABLE,
++				  .value = { VAGenericValueTypePointer, { .p = &e } } },
++			};
++
++			REAL(vaDestroySurfaces)(dpy, &ids[i], 1);
++			st = REAL(vaCreateSurfaces)(dpy, format, w, h, &ids[i], 1, a, 2);
++			if (st != VA_STATUS_SUCCESS) {
++				fprintf(stderr, "export-first: import: %s\n", vaErrorStr(st));
++				break;
++			}
++		}
++		made[k].id = ids[i];
++		made[k].d = d;
++	}
++	return st;
++}
++
++VAStatus vaDestroySurfaces(VADisplay dpy, VASurfaceID *ids, int num)
++{
++	int i, k;
++
++	for (i = 0; i < num; i++)
++		for (k = 0; k < MAXS; k++)
++			if (made[k].id == ids[i]) {
++				close(made[k].d.objects[0].fd);
++				made[k].id = 0;
++			}
++	return REAL(vaDestroySurfaces)(dpy, ids, num);
++}
++
++VAStatus vaBeginPicture(VADisplay dpy, VAContextID ctx, VASurfaceID s)
++{
++	target = s;
++	return REAL(vaBeginPicture)(dpy, ctx, s);
++}
++
++VAStatus vaCreateConfig(VADisplay dpy, VAProfile profile, VAEntrypoint entry, VAConfigAttrib *a, int n, VAConfigID *id)
++{
++	av1 = profile == VAProfileAV1Profile0;
++	return REAL(vaCreateConfig)(dpy, profile, entry, a, n, id);
++}
++
++VAStatus vaCreateBuffer(VADisplay dpy, VAContextID ctx, VABufferType type, unsigned int size, unsigned int num,
++			void *data, VABufferID *id)
++{
++	VAStatus st = REAL(vaCreateBuffer)(dpy, ctx, type, size, num, data, id);
++
++	if (st == VA_STATUS_SUCCESS)
++		type_of[*id % 65536] = type;
++	if (av1 && type == VAPictureParameterBufferType && data) {
++		const VADecPictureParameterBufferAV1 *p = data;
++
++		if (p->film_grain_info.film_grain_info_fields.bits.apply_grain)
++			target = p->current_display_picture;
++	}
++	return st;
++}
++
++VAStatus vaRenderPicture(VADisplay dpy, VAContextID ctx, VABufferID *ids, int num)
++{
++	int i;
++
++	for (i = 0; av1 && i + 1 < num; i++)
++		if (type_of[ids[i] % 65536] == VASliceParameterBufferType &&
++		    type_of[ids[i + 1] % 65536] == VASliceDataBufferType) {
++			VABufferID data = ids[i + 1];
++
++			ids[i + 1] = ids[i];
++			ids[i++] = data;
++		}
++	return REAL(vaRenderPicture)(dpy, ctx, ids, num);
++}
++
++/* What the exported memory of a surface holds now */
++static uint64_t sum(VASurfaceID id)
++{
++	struct dma_buf_sync on = { DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ }, off = { DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ };
++	uint64_t h = 1469598103934665603ull, *p;
++	size_t i, n;
++	int k, fd;
++
++	for (k = 0; k < MAXS && made[k].id != id; k++)
++		;
++	if (k == MAXS)
++		return 0;
++	fd = made[k].d.objects[0].fd;
++	n = made[k].d.objects[0].size;
++	p = mmap(NULL, n, PROT_READ, MAP_SHARED, fd, 0);
++	if (p == MAP_FAILED)
++		return 0;
++	ioctl(fd, DMA_BUF_IOCTL_SYNC, &on);
++	for (i = 0; i < n / 8; i++)
++		h = (h ^ p[i]) * 1099511628211ull;
++	ioctl(fd, DMA_BUF_IOCTL_SYNC, &off);
++	munmap(p, n);
++	return h;
++}
++
++/* Whether the surface still is the memory it was exported as */
++static int same(VADisplay dpy, VASurfaceID id)
++{
++	VADRMPRIMESurfaceDescriptor d;
++	struct stat a, b;
++	int k, r;
++
++	for (k = 0; k < MAXS && made[k].id != id; k++)
++		;
++	if (k == MAXS || vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
++					       VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS,
++					       &d) != VA_STATUS_SUCCESS)
++		return 0;
++	r = !fstat(d.objects[0].fd, &a) && !fstat(made[k].d.objects[0].fd, &b) && a.st_ino == b.st_ino &&
++	    d.layers[0].pitch[0] == made[k].d.layers[0].pitch[0] && d.layers[1].offset[0] == made[k].d.layers[1].offset[0];
++	close(d.objects[0].fd);
++	return r;
++}
++
++VAStatus vaEndPicture(VADisplay dpy, VAContextID ctx)
++{
++	VAStatus st = REAL(vaEndPicture)(dpy, ctx);
++	uint64_t now = sum(target);	/* before any other call */
++
++	pictures++;
++	if (st != VA_STATUS_SUCCESS)
++		errors++;
++	else if (vaSyncSurface(dpy, target) != VA_STATUS_SUCCESS || !now || now != sum(target))
++		late++;
++	else if (!same(dpy, target))
++		moved++;
++	return st;
++}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+new file mode 100644
+index 0000000..4ad5b69
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+@@ -0,0 +1,554 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * A stand-in for the decoder mt6897-vdec and the GPU driver panthor, so that the
++ * VA-API driver can be tested on a computer without them. It is loaded with
++ * LD_PRELOAD into the program that decodes. /dev/video0 is then a stateful
++ * decoder made of libavcodec, and /dev/dri/renderD128 can make buffer objects.
++ *
++ * It behaves like the kernel driver where the VA-API driver depends on it: one
++ * open file at a time, frames taken in the order of the buffers queued for them,
++ * and no word about a picture that cannot be decoded.
++ *
++ * MOCK_ALIGN=<w>,<h> sets the layout of the frames (64,64), MOCK_LOG=1 counts at the end.
++ */
++#define _GNU_SOURCE
++#include <dlfcn.h>
++#include <errno.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <pthread.h>
++#include <stdarg.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
++#include <sys/ioctl.h>
++#include <sys/mman.h>
++#include <drm/panthor_drm.h>
++#include <linux/dma-buf.h>
++#include <linux/videodev2.h>
++#include <libavcodec/avcodec.h>
++#include <libavutil/pixdesc.h>
++#include <xf86drm.h>
++
++#define MAXB 32
++#define MAXF 64
++#define MAP_UNIT 0x10000000ull	/* the offset of a buffer in the file says which it is */
++
++struct buf {
++	int fd;			/* its memory: ours, or what the application brought */
++	size_t len, used;
++	struct timeval ts;
++	unsigned int flags;
++};
++
++struct queue {
++	struct buf b[MAXB];
++	int n, todo[MAXB], ntodo, done[MAXB], ndone;
++	uint32_t memory;
++	bool on;
++};
++
++static struct {
++	int fd;
++	uint32_t fourcc;
++	size_t bs_size;
++	struct queue out, cap;
++	AVCodecContext *dec;
++	AVFrame *frames[MAXF];
++	struct timeval fts[MAXF];
++	int nframes;
++	bool header, event, sub;
++	uint32_t w, h;
++	int64_t seq;
++} s = { .fd = -1 };
++
++static int drm_fd = -1, bo[4096], sessions, busy, imported, copied_out, lost;
++static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++
++#define REAL(name) ({ static __typeof__(name) *p_; if (!p_) p_ = dlsym(RTLD_NEXT, #name); p_; })
++
++__attribute__((destructor)) static void at_end(void)
++{
++	if (getenv("MOCK_LOG") && sessions)
++		fprintf(stderr, "mock: sessions %d, refused %d, frames into the application's memory %d, into own %d, lost %d\n",
++			sessions, busy, imported, copied_out, lost);
++}
++
++static int mem(size_t len)
++{
++	int fd = memfd_create("mock", MFD_CLOEXEC);
++
++	if (fd >= 0 && ftruncate(fd, len) < 0)
++		abort();
++	return fd;
++}
++
++static int mock_open(const char *path, int *fd)
++{
++	if (!strcmp(path, "/dev/dri/renderD128")) {
++		*fd = drm_fd = mem(4096);
++		return 1;
++	}
++	if (strcmp(path, "/dev/video0"))
++		return !strncmp(path, "/dev/video", 10) ? (errno = ENOENT, *fd = -1, 1) : 0;
++	pthread_mutex_lock(&lock);
++	if (s.fd >= 0) {
++		busy++;
++		errno = EBUSY;
++		*fd = -1;
++	} else {
++		memset(&s, 0, sizeof(s));
++		*fd = s.fd = mem(4096);
++		s.fourcc = V4L2_PIX_FMT_H264;
++	}
++	pthread_mutex_unlock(&lock);
++	return 1;
++}
++
++int open(const char *path, int flags, ...)
++{
++	va_list ap;
++	int mode, fd;
++
++	va_start(ap, flags);
++	mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(ap, int) : 0;
++	va_end(ap);
++	return mock_open(path, &fd) ? fd : REAL(open)(path, flags, mode);
++}
++
++int open64(const char *path, int flags, ...)
++{
++	va_list ap;
++	int mode, fd;
++
++	va_start(ap, flags);
++	mode = flags & (O_CREAT | O_TMPFILE) ? va_arg(ap, int) : 0;
++	va_end(ap);
++	return mock_open(path, &fd) ? fd : REAL(open64)(path, flags, mode);
++}
++
++int __open_2(const char *path, int flags) { return open(path, flags); }
++int __open64_2(const char *path, int flags) { return open64(path, flags); }
++
++static void queue_clear(struct queue *q)
++{
++	int i;
++
++	for (i = 0; i < q->n; i++)
++		if (q->b[i].fd > 0)
++			REAL(close)(q->b[i].fd);
++	memset(q, 0, sizeof(*q));
++}
++
++int close(int fd)
++{
++	if (fd >= 0 && fd == s.fd) {
++		pthread_mutex_lock(&lock);
++		queue_clear(&s.out);
++		queue_clear(&s.cap);
++		while (s.nframes)
++			av_frame_free(&s.frames[--s.nframes]);
++		avcodec_free_context(&s.dec);
++		s.fd = -1;
++		pthread_mutex_unlock(&lock);
++	}
++	if (fd >= 0 && fd == drm_fd)
++		drm_fd = -1;
++	return REAL(close)(fd);
++}
++
++void *mmap(void *a, size_t len, int prot, int flags, int fd, off_t off)
++{
++	if (fd >= 0 && fd == s.fd) {
++		struct queue *q = off / MAP_UNIT >= MAXB ? &s.cap : &s.out;
++
++		fd = q->b[off / MAP_UNIT % MAXB].fd;
++		off = 0;
++	}
++	return REAL(mmap)(a, len, prot, flags, fd, off);
++}
++
++void *mmap64(void *a, size_t len, int prot, int flags, int fd, off64_t off)
++{
++	return mmap(a, len, prot, flags, fd, off);
++}
++
++/* The parts of libdrm that ask what kind of device it is */
++int drmGetNodeTypeFromFd(int fd)
++{
++	return fd >= 0 && fd == drm_fd ? DRM_NODE_RENDER : -1;
++}
++
++drmVersionPtr drmGetVersion(int fd)
++{
++	drmVersionPtr v;
++
++	if (fd < 0 || fd != drm_fd)
++		return NULL;
++	v = calloc(1, sizeof(*v));
++	v->name = strdup("panthor");
++	v->name_len = 7;
++	v->date = strdup("");
++	v->desc = strdup("mock");
++	return v;
++}
++
++void drmFreeVersion(drmVersionPtr v)
++{
++	if (v) {
++		free(v->name);
++		free(v->date);
++		free(v->desc);
++		free(v);
++	}
++}
++
++static uint32_t up(uint32_t v, int which)
++{
++	const char *e = getenv("MOCK_ALIGN");
++	unsigned int a[2] = { 64, 64 };
++
++	if (e)
++		sscanf(e, "%u,%u", &a[0], &a[1]);
++	return (v + a[which] - 1) / a[which] * a[which];
++}
++
++static size_t frame_size(void)
++{
++	return (size_t)up(s.w, 0) * up(s.h, 1) * 3 / 2;
++}
++
++/* Finished frames into the buffers that wait for one, first to first */
++static void deliver(void)
++{
++	while (s.cap.on && s.nframes && s.cap.ntodo) {
++		int i = s.cap.todo[0], y, x;
++		struct buf *b = &s.cap.b[i];
++		AVFrame *f = s.frames[0];
++		uint32_t stride = up(s.w, 0), lines = up(s.h, 1);
++		uint8_t *p = REAL(mmap)(NULL, frame_size(), PROT_READ | PROT_WRITE, MAP_SHARED, b->fd, 0);
++
++		memmove(s.cap.todo, s.cap.todo + 1, --s.cap.ntodo * sizeof(int));
++		b->flags = 0;
++		if (p == MAP_FAILED) {
++			b->flags = V4L2_BUF_FLAG_ERROR;
++		} else {
++			for (y = 0; y < f->height && y < (int)lines; y++)
++				memcpy(p + (size_t)y * stride, f->data[0] + y * f->linesize[0],
++				       f->width < (int)stride ? f->width : (int)stride);
++			for (y = 0; y < (f->height + 1) / 2 && y < (int)lines / 2; y++)
++				for (x = 0; x < (f->width + 1) / 2 && x < (int)stride / 2; x++) {
++					uint8_t *o = p + (size_t)(lines + y) * stride + 2 * x;
++
++					o[0] = f->data[1][y * f->linesize[1] + x];
++					o[1] = f->data[2][y * f->linesize[2] + x];
++				}
++			munmap(p, frame_size());
++		}
++		if (s.cap.memory == V4L2_MEMORY_DMABUF)
++			imported++;
++		else
++			copied_out++;
++		b->used = frame_size();
++		b->ts = s.fts[0];
++		s.cap.done[s.cap.ndone++] = i;
++		av_frame_free(&s.frames[0]);
++		s.nframes--;
++		memmove(s.frames, s.frames + 1, s.nframes * sizeof(s.frames[0]));
++		memmove(s.fts, s.fts + 1, s.nframes * sizeof(s.fts[0]));
++	}
++}
++
++/*
++ * libavcodec never gives out H.264 pictures in another order than that of display,
++ * and the firmware does when the stream says that nothing is reordered. So take
++ * each picture where it is decoded.
++ */
++static AVFrame *kept;
++
++static int keep_buffer(struct AVCodecContext *c, AVFrame *f, int flags)
++{
++	int r = avcodec_default_get_buffer2(c, f, flags);
++
++	if (r >= 0) {
++		av_frame_free(&kept);
++		kept = av_frame_clone(f);
++	}
++	return r;
++}
++
++static void frame_out(AVFrame *f, struct timeval ts)
++{
++	if (!s.header) {
++		s.w = s.dec->width;
++		s.h = s.dec->height;
++		s.header = s.event = true;
++	}
++	if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P) || s.nframes == MAXF)
++		abort();
++	s.fts[s.nframes] = ts;
++	s.frames[s.nframes++] = f;
++}
++
++static void decode(int i)
++{
++	struct buf *b = &s.out.b[i];
++	AVPacket *pkt = av_packet_alloc();
++	AVFrame *f;
++	uint8_t *p = REAL(mmap)(NULL, b->len, PROT_READ, MAP_SHARED, b->fd, 0);
++	int r;
++
++	if (!s.dec) {
++		const AVCodec *c = s.fourcc == V4L2_PIX_FMT_AV1 ? avcodec_find_decoder_by_name("libdav1d") :
++			avcodec_find_decoder(s.fourcc == V4L2_PIX_FMT_VP9 ? AV_CODEC_ID_VP9 :
++					     s.fourcc == V4L2_PIX_FMT_HEVC ? AV_CODEC_ID_HEVC : AV_CODEC_ID_H264);
++
++		s.dec = avcodec_alloc_context3(c);
++		s.dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
++		if (s.fourcc == V4L2_PIX_FMT_H264)
++			s.dec->get_buffer2 = keep_buffer;
++		s.dec->thread_count = 1;
++		if (avcodec_open2(s.dec, c, NULL) < 0)
++			abort();
++	}
++	if (av_new_packet(pkt, b->used) < 0)
++		abort();
++	memcpy(pkt->data, p, b->used);
++	munmap(p, b->len);
++	r = avcodec_send_packet(s.dec, pkt);
++	av_packet_free(&pkt);
++	if (r < 0)
++		lost++;
++	while (f = av_frame_alloc(), avcodec_receive_frame(s.dec, f) >= 0) {
++		if (s.dec->get_buffer2 == keep_buffer)
++			av_frame_free(&f);
++		else
++			frame_out(f, b->ts);
++	}
++	av_frame_free(&f);
++	if (kept)
++		frame_out(kept, b->ts);
++	kept = NULL;
++	s.out.done[s.out.ndone++] = i;
++}
++
++static int v4l2(unsigned long req, void *arg)
++{
++	struct v4l2_buffer *b = arg;
++	struct queue *q = &s.out;
++	int i;
++
++#define FAIL(e) do { errno = (e); return -1; } while (0)
++	switch (req) {
++	case VIDIOC_QUERYCAP: {
++		struct v4l2_capability *c = arg;
++
++		memset(c, 0, sizeof(*c));
++		strcpy((char *)c->driver, "mt6897-vdec");
++		return 0;
++	}
++	case VIDIOC_S_FMT: {
++		struct v4l2_format *f = arg;
++
++		s.fourcc = f->fmt.pix_mp.pixelformat;
++		s.bs_size = f->fmt.pix_mp.plane_fmt[0].sizeimage;
++		s.bs_size = f->fmt.pix_mp.plane_fmt[0].sizeimage = s.bs_size < 1 << 20 ? 1 << 20 : s.bs_size;
++		return 0;
++	}
++	case VIDIOC_G_FMT: {
++		struct v4l2_format *f = arg;
++
++		if (!s.header)
++			FAIL(EINVAL);
++		f->fmt.pix_mp.pixelformat = V4L2_PIX_FMT_NV12;
++		f->fmt.pix_mp.num_planes = 1;
++		f->fmt.pix_mp.width = up(s.w, 0);
++		f->fmt.pix_mp.height = up(s.h, 1);
++		f->fmt.pix_mp.plane_fmt[0].bytesperline = up(s.w, 0);
++		f->fmt.pix_mp.plane_fmt[0].sizeimage = frame_size();
++		return 0;
++	}
++	case VIDIOC_REQBUFS: {
++		struct v4l2_requestbuffers *r = arg;
++
++		q = r->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE ? &s.cap : q;
++		queue_clear(q);
++		q->memory = r->memory;
++		r->count = q->n = r->count > MAXB ? MAXB : r->count;
++		for (i = 0; i < q->n; i++) {
++			q->b[i].len = q == &s.cap ? frame_size() : s.bs_size;
++			q->b[i].fd = q->memory == V4L2_MEMORY_MMAP ? mem(q->b[i].len) : -1;
++		}
++		return 0;
++	}
++	case VIDIOC_CREATE_BUFS: {
++		struct v4l2_create_buffers *r = arg;
++
++		if (s.cap.n >= MAXB || s.cap.memory != V4L2_MEMORY_MMAP)
++			FAIL(EINVAL);
++		r->index = s.cap.n;
++		r->count = 1;
++		s.cap.b[s.cap.n].len = frame_size();
++		s.cap.b[s.cap.n++].fd = mem(frame_size());
++		return 0;
++	}
++	case VIDIOC_SUBSCRIBE_EVENT:
++		s.sub = true;
++		return 0;
++	case VIDIOC_QUERYBUF:
++		b->m.planes[0].length = s.out.b[b->index].len;
++		b->m.planes[0].m.mem_offset = b->index * MAP_UNIT;
++		return 0;
++	case VIDIOC_EXPBUF: {
++		struct v4l2_exportbuffer *e = arg;
++
++		e->fd = fcntl(s.cap.b[e->index].fd, F_DUPFD_CLOEXEC, 0);
++		return 0;
++	}
++	case VIDIOC_QBUF:
++		q = b->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE ? &s.cap : q;
++		if ((int)b->index >= q->n || b->memory != q->memory)
++			FAIL(EINVAL);
++		for (i = 0; i < q->ntodo; i++)
++			if (q->todo[i] == (int)b->index)
++				FAIL(EINVAL);
++		for (i = 0; i < q->ndone; i++)
++			if (q->done[i] == (int)b->index)
++				FAIL(EINVAL);
++		if (q == &s.cap) {
++			if (q->memory == V4L2_MEMORY_DMABUF) {
++				if (lseek(b->m.planes[0].m.fd, 0, SEEK_END) < (off_t)frame_size())
++					FAIL(EINVAL);
++				if (q->b[b->index].fd > 0)
++					REAL(close)(q->b[b->index].fd);
++				q->b[b->index].fd = fcntl(b->m.planes[0].m.fd, F_DUPFD_CLOEXEC, 0);
++			}
++			q->todo[q->ntodo++] = b->index;
++		} else {
++			q->b[b->index].used = b->m.planes[0].bytesused;
++			q->b[b->index].ts = b->timestamp;
++			decode(b->index);
++		}
++		deliver();
++		return 0;
++	case VIDIOC_DQBUF:
++		q = b->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE ? &s.cap : q;
++		if (b->memory != q->memory && q->n)
++			FAIL(EINVAL);
++		if (!q->ndone)
++			FAIL(EAGAIN);
++		i = q->done[0];
++		memmove(q->done, q->done + 1, --q->ndone * sizeof(int));
++		b->index = i;
++		b->flags = q->b[i].flags;
++		b->timestamp = q->b[i].ts;
++		b->m.planes[0].bytesused = q->b[i].used;
++		return 0;
++	case VIDIOC_STREAMON:
++		if (*(int *)arg == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
++			s.cap.on = true;
++			deliver();
++		} else {
++			s.out.on = true;
++			sessions++;
++		}
++		return 0;
++	case VIDIOC_STREAMOFF:
++	case VIDIOC_DECODER_CMD:
++		return 0;
++	case VIDIOC_DQEVENT: {
++		struct v4l2_event *e = arg;
++
++		if (!s.event)
++			FAIL(ENOENT);
++		s.event = false;
++		memset(e, 0, sizeof(*e));
++		e->type = V4L2_EVENT_SOURCE_CHANGE;
++		return 0;
++	}
++	}
++	fprintf(stderr, "mock: unknown V4L2 request %#lx\n", req);
++	FAIL(ENOTTY);
++}
++
++static int gpu(unsigned long req, void *arg)
++{
++	static int next = 1;
++
++	switch (req) {
++	case DRM_IOCTL_PANTHOR_BO_CREATE: {
++		struct drm_panthor_bo_create *c = arg;
++
++		c->size = (c->size + 4095) & ~4095ull;
++		c->handle = next++ % 4096;
++		bo[c->handle] = mem(c->size);
++		return 0;
++	}
++	case DRM_IOCTL_PRIME_HANDLE_TO_FD: {
++		struct drm_prime_handle *h = arg;
++
++		h->fd = fcntl(bo[h->handle], F_DUPFD_CLOEXEC, 0);
++		return 0;
++	}
++	case DRM_IOCTL_VERSION: {	/* a browser has its own drmGetVersion() */
++		struct drm_version *v = arg;
++
++		if (v->name && v->name_len)
++			memcpy(v->name, "panthor", v->name_len < 7 ? v->name_len : 7);
++		v->version_major = 1;
++		v->version_minor = v->version_patchlevel = 0;
++		v->name_len = 7;
++		v->date_len = v->desc_len = 0;
++		return 0;
++	}
++	case DRM_IOCTL_GEM_CLOSE:
++		return REAL(close)(bo[((struct drm_gem_close *)arg)->handle]);
++	}
++	FAIL(ENOTTY);
++}
++
++int ioctl(int fd, unsigned long req, ...)
++{
++	va_list ap;
++	void *arg;
++	int r;
++
++	va_start(ap, req);
++	arg = va_arg(ap, void *);
++	va_end(ap);
++	if (req == DMA_BUF_IOCTL_SYNC && REAL(ioctl)(fd, req, arg) < 0)
++		return 0;	/* ordinary memory has nothing to do here */
++	if (fd >= 0 && fd == s.fd) {
++		pthread_mutex_lock(&lock);
++		r = v4l2(req, arg);
++		pthread_mutex_unlock(&lock);
++		return r;
++	}
++	if (fd >= 0 && fd == drm_fd)
++		return gpu(req, arg);
++	return REAL(ioctl)(fd, req, arg);
++}
++
++int poll(struct pollfd *p, nfds_t n, int timeout)
++{
++	if (n == 1 && p->fd >= 0 && p->fd == s.fd) {
++		pthread_mutex_lock(&lock);
++		p->revents = p->events & ((s.event ? POLLPRI : 0) | (s.cap.ndone ? POLLIN : 0) |
++					  (s.out.ndone ? POLLOUT : 0));
++		pthread_mutex_unlock(&lock);
++		if (!p->revents && timeout > 0)
++			usleep(timeout * 1000);
++		return !!p->revents;
++	}
++	return REAL(poll)(p, n, timeout);
++}
++
++int __poll_chk(struct pollfd *p, nfds_t n, int timeout, size_t len)
++{
++	(void)len;
++	return poll(p, n, timeout);
++}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+new file mode 100755
+index 0000000..53068b6
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+@@ -0,0 +1,83 @@
++#!/bin/bash
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: MIT
++#
++# Decodes streams of every codec through the VA-API driver with ffmpeg and compares each frame with a software
++# decoder. The decoder behind the driver is mock-vdec.c, so this needs no tablet. The ways for each stream:
++#   plain   the surface gets its memory from the decoder (Firefox, ffmpeg)
++#   own     the memory of the surface is exported before the first picture (Chromium)
++#   again   the same, and the exported memory comes back as another surface (Chromium after a change of the stream)
++#   copy    the same, with a decoder that lays its frames out larger than expected
++#   small   the same, smaller than expected
++# usage: mock/test.sh [folder for streams]	needs ffmpeg with encoders, libavcodec-dev, libdrm-dev, libva-dev
++# With REAL=1 it uses the real decoder: the streams have to be there, and "copy" is forced in the driver.
++set -euo pipefail
++here=$(cd "$(dirname "$0")" && pwd)
++v=${1:-/tmp/mock-streams}
++t=$(mktemp -d)
++trap 'rm -rf "$t"' EXIT
++mkdir -p "$v" "$t/dri"
++make -s -C "$here/.." mt6897_vdec_drv_video.so mock
++cp "$here/../mt6897_vdec_drv_video.so" "$t/dri/panthor_drv_video.so"
++export LIBVA_DRIVERS_PATH=$t/dri LIBVA_MESSAGING_LEVEL=1 MOCK_LOG=1
++
++make_stream() {	# <file> <size> <frames> <encoder options...>
++	local f=$1 size=$2 n=$3
++	shift 3
++	[ -s "$v/$f" ] && return
++	SVT_LOG=1 ffmpeg -v error -nostdin -f lavfi -i "testsrc2=s=$size:r=30,noise=alls=8:allf=t" -frames:v "$n" -pix_fmt yuv420p "$@" \
++		-threads 2 -y "$v/tmp-$f"
++	mv "$v/tmp-$f" "$v/$f"
++}
++if [ -z "${REAL:-}" ]; then
++	make_stream h264-base-720.mp4 1280x720 40 -c:v libx264 -profile:v baseline &
++	make_stream h264-high-1080.mp4 1920x1080 40 -c:v libx264 -preset fast -bf 3 -g 15 &
++	make_stream h264-854.mp4 854x480 60 -c:v libx264 -preset fast -bf 2 -slices 4 &
++	make_stream hevc-1080.mp4 1920x1080 40 -c:v libx265 -preset ultrafast -bf 3 -x265-params log-level=none &
++	make_stream hevc-opengop.mp4 1280x720 40 -c:v libx265 -preset ultrafast -x265-params log-level=none:open-gop=1:keyint=12:slices=2 &
++	make_stream vp9-720.webm 1280x720 60 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 2M &
++	make_stream vp9-hidden.webm 640x360 60 -c:v libvpx-vp9 -deadline good -cpu-used 5 -b:v 500k -auto-alt-ref 1 -lag-in-frames 16 &
++	make_stream av1-svt-720.mp4 1280x720 60 -c:v libsvtav1 -preset 12 -svtav1-params film-grain=0 &
++	make_stream av1-aom-360.mp4 640x360 60 -c:v libaom-av1 -cpu-used 8 -b:v 500k -lag-in-frames 16 &
++	make_stream av1-tiles.mp4 1280x720 40 -c:v libaom-av1 -cpu-used 8 -b:v 2M -tiles 2x2 &
++	make_stream av1-grain.mp4 640x360 40 -c:v libsvtav1 -preset 12 -svtav1-params film-grain=20 &
++	wait
++fi
++
++one() {	# <file> <way>
++	local f=$1 way=$2 pre=() env=() log="$t/$2-${1##*/}"
++	[ -z "${REAL:-}" ] && pre=("$here/mock-vdec.so")
++	[ "$way" = plain ] || pre+=("$here/export-first.so")
++	case $way in
++	copy) [ -n "${REAL:-}" ] && env=(MT6897_VA_COPY=1) || env=(MOCK_ALIGN=192,96);;
++	again) env=(EXPORT_AGAIN=1);;
++	small) env=(MOCK_ALIGN=16,32);;
++	esac
++	local IFS=:
++	if ! env "${env[@]}" LD_PRELOAD="${pre[*]}" timeout 50 ffmpeg -v error -nostdin -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 \
++		-hwaccel_output_format vaapi -i "$f" -vf hwdownload,format=nv12,format=yuv420p -fps_mode passthrough -f framemd5 "$log.hw" 2>"$log.err"; then
++		echo "ffmpeg failed" >>"$log.err"
++	fi
++	if grep -q '^0' "$log.hw" 2>/dev/null && cmp -s <(grep -v '^#' "$log.hw") <(grep -v '^#' "$t/${f##*/}.sw") &&
++		{ [ "$way" = plain ] || grep -qE 'export-first: [1-9][0-9]* pictures, 0 late, 0 moved, 0 errors' "$log.err"; } && ! grep -q "ffmpeg failed" "$log.err"; then
++		echo "ok   $way ${f##*/} $(grep -oE 'memory [0-9]+, into own [0-9]+' "$log.err" || true)"
++	else
++		echo "FAIL $way ${f##*/}: $(grep -c '^0' "$log.hw" 2>/dev/null) of $(grep -c '^0' "$t/${f##*/}.sw") frames"
++		sed 's/^/       /' "$log.err" | head -8
++	fi
++}
++for f in "$v"/*; do
++	case $f in *10bit*|*interlaced*|*.log|*/tmp-*) continue;; esac
++	ffmpeg -v error -nostdin -i "$f" -fps_mode passthrough -pix_fmt yuv420p -f framemd5 "$t/${f##*/}.sw" &
++	files+=("$f")
++done
++wait
++for f in "${files[@]}"; do
++	for way in plain own again copy ${REAL:-small}; do
++		[ "$way" != "${REAL:-}" ] || continue
++		if [ -z "${REAL:-}" ]; then one "$f" $way & else one "$f" $way; fi	# the real decoder takes one at a time
++	done
++done >"$t/result"
++wait
++sort -k3 "$t/result"
++! grep -q FAIL "$t/result"
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index a9476e5..99c4727 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -33,8 +33,15 @@
+  * picture goes to. Where that matters, the picture waits here for the next one,
+  * which shows it, or until somebody asks for its frame.
+  *
+- * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device and
+- * MT6897_VA_REORDER the reorder depth in the parameter sets (0).
++ * Some applications (Chromium) ask for the dma-buf of a surface before anything
++ * is decoded into it, and use the frame without waiting for it. Such a surface
++ * owns its memory, a buffer object of the GPU, from then on. The decoder writes
++ * the frame straight into it, or it is copied if the decoder lays its frames out
++ * in another way. vaEndPicture() then comes back only when the frame is there.
++ *
++ * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device,
++ * MT6897_VA_REORDER the reorder depth in the parameter sets (0), and
++ * MT6897_VA_COPY=1 copies every frame of a surface that owns its memory.
+  *
+  * The structure follows vaapi-mtk-vcp of the MT6895-Mainline project (MIT),
+  * which does the same for the sibling SoC and its own kernel driver.
+@@ -55,6 +62,8 @@
+ #include <sys/ioctl.h>
+ #include <sys/mman.h>
+ #include <drm/drm_fourcc.h>
++#include <drm/panthor_drm.h>
++#include <linux/dma-buf.h>
+ #include <linux/videodev2.h>
+ #include <va/va.h>
+ #include <va/va_backend.h>
+@@ -79,6 +88,9 @@
+ #define N_CAP_FIRST	4	/* more are made when pictures wait for one */
+ #define MAX_SLICES	8192	/* in a picture */
+ 
++/* The decoder's frames are laid out in units of this many pixels, across and down */
++#define FRAME_ALIGN	64
++
+ #define ID_CONFIG	0x01000000u
+ #define ID_CONTEXT	0x02000000u
+ #define ID_SURFACE	0x04000000u
+@@ -89,6 +101,7 @@
+ #define SUBMIT_WAIT_MS	4000
+ #define EXPORT_WAIT_MS	2000
+ #define CLOSE_WAIT_MS	100
++#define FENCE_WAIT_MS	100
+ #define HOLD_MS		500	/* no news from the decoder for this long: it holds a frame back */
+ 
+ enum { S_EMPTY, S_PENDING, S_READY, S_FAILED };
+@@ -122,6 +135,9 @@ struct surface {
+ 	unsigned int ctx_gen;
+ 	int cap;		/* its capture buffer in that context, or -1 */
+ 	int fd;			/* the frame as a dma-buf, or -1 */
++	uint64_t own;		/* the memory behind fd is the surface's: a number of its own, or 0 */
++	bool touched;		/* the application has named it for a picture */
++	bool queued;		/* the decoder has its memory */
+ 	uint32_t stride, lines, size;
+ 	uint64_t cookie;
+ 	uint64_t av1_id;	/* the AV1 picture that names this surface as its reference, or 0 */
+@@ -161,6 +177,11 @@ struct context {
+ 	struct v4l2_format cap_fmt;
+ 	int ncap, queued;
+ 	int cap_fd[N_CAP];
++	int first;		/* the surface of the first picture, before frames flow */
++	bool import;		/* frames go straight into surfaces that own their memory... */
++	uint64_t slot_own[N_CAP];	/* ...each through the same buffer number every time */
++	uint64_t slot_used[N_CAP];
++	bool slot_busy[N_CAP];
+ 	uint32_t stride, lines, size;
+ 	uint64_t seq;
+ 	int target;		/* the surface of the picture being put together, or -1 */
+@@ -183,6 +204,8 @@ struct context {
+ 	bool have_pic, have_iq;
+ 	struct slice *slices;
+ 	int nslices, slices_cap, slices_filled;
++	bool have_loose;	/* bytes that came before the parameters of their slices */
++	size_t loose, loose_len;
+ 	uint8_t *es;
+ 	size_t es_cap;
+ 	uint8_t sps[PS_MAX], pps[PS_MAX];
+@@ -202,6 +225,7 @@ struct driver {
+ 	pthread_mutex_t lock;
+ 	char node[32];
+ 	unsigned int gen;
++	uint64_t owns;
+ 	struct config configs[N_CONFIG];
+ 	struct context contexts[N_CONTEXT];
+ 	struct surface surfaces[N_SURFACE];
+@@ -253,11 +277,34 @@ static int xioctl(int fd, unsigned long req, void *arg)
+ 	return r;
+ }
+ 
++static bool env_on(const char *name)
++{
++	const char *e = getenv(name);
++
++	return e && *e && *e != '0';
++}
++
+ static struct driver *drv(VADriverContextP ctx)
+ {
+ 	return ctx->pDriverData;
+ }
+ 
++/* Whether a video device that is in use can be the decoder. Its name is not always there to read */
++static bool can_be_decoder(int i)
++{
++	char path[64], name[32] = DECODER_NAME;
++	FILE *f;
++
++	snprintf(path, sizeof(path), "/sys/class/video4linux/video%d/name", i);
++	f = fopen(path, "re");
++	if (f) {
++		if (!fgets(name, sizeof(name), f))
++			name[0] = 0;
++		fclose(f);
++	}
++	return !strncmp(name, DECODER_NAME, strlen(DECODER_NAME));
++}
++
+ /* The decoder among the video devices: the number of the node is not fixed */
+ static int find_node(char *node, size_t len)
+ {
+@@ -274,6 +321,8 @@ static int find_node(char *node, size_t len)
+ 
+ 		snprintf(node, len, "/dev/video%d", i);
+ 		fd = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC);
++		if (fd < 0 && errno == EBUSY && can_be_decoder(i))
++			return 0;	/* it lets in one at a time: somebody plays a video now */
+ 		if (fd < 0)
+ 			continue;
+ 		r = xioctl(fd, VIDIOC_QUERYCAP, &cap);
+@@ -348,8 +397,160 @@ static struct context *surface_context(struct driver *d, struct surface *s)
+ 	return c->used && c->gen == s->ctx_gen ? c : NULL;
+ }
+ 
++/* Surfaces that own their memory */
++
++static uint32_t frame_align(uint32_t v)
++{
++	return (v + FRAME_ALIGN - 1) / FRAME_ALIGN * FRAME_ALIGN;
++}
++
++/* Memory for @s, laid out as the decoder is expected to write its frames */
++static int surface_own(VADriverContextP ctx, struct driver *d, struct surface *s)
++{
++	const struct drm_state *drm = ctx->drm_state;
++	struct drm_panthor_bo_create bo = { .flags = DRM_PANTHOR_BO_WB_MMAP };
++	struct drm_prime_handle prime = { .flags = DRM_CLOEXEC | DRM_RDWR, .fd = -1 };
++	struct drm_gem_close gem = { 0 };
++	int r;
++
++	if (!drm || drm->fd < 0)
++		return -1;
++	s->stride = frame_align(s->width);
++	s->lines = frame_align(s->height);
++	s->size = s->stride * s->lines * 3 / 2;
++	bo.size = s->size;
++	if (xioctl(drm->fd, DRM_IOCTL_PANTHOR_BO_CREATE, &bo) < 0) {
++		dbg("memory for a surface: %s", strerror(errno));
++		return -1;
++	}
++	prime.handle = gem.handle = bo.handle;
++	r = xioctl(drm->fd, DRM_IOCTL_PRIME_HANDLE_TO_FD, &prime);
++	if (r < 0)
++		dbg("memory of a surface as a dma-buf: %s", strerror(errno));
++	xioctl(drm->fd, DRM_IOCTL_GEM_CLOSE, &gem);	/* the dma-buf keeps the memory */
++	if (r < 0)
++		return -1;
++	s->fd = prime.fd;
++	s->own = ++d->owns;
++	return 0;
++}
++
++/*
++ * Memory from outside for @s. Only what vaExportSurfaceHandle() gave away comes
++ * back like this: Chromium keeps its frames when it makes new surfaces.
++ */
++static int surface_import(struct driver *d, struct surface *s, const VASurfaceAttribExternalBuffers *e)
++{
++	uint32_t stride = e->pitches[0], lines = stride ? e->offsets[1] / stride : 0;
++	off_t size;
++	int fd;
++
++	if (e->pixel_format != VA_FOURCC_NV12 || e->num_planes != 2 || e->num_buffers != 1 || !e->buffers ||
++	    e->offsets[0] || !stride || e->pitches[1] != stride || e->offsets[1] % stride ||
++	    stride < (uint32_t)s->width || stride > 2 * MAX_W || lines < (uint32_t)s->height || lines > 2 * MAX_H)
++		return -1;
++	fd = fcntl((int)e->buffers[0], F_DUPFD_CLOEXEC, 0);
++	if (fd < 0)
++		return -1;
++	size = lseek(fd, 0, SEEK_END);
++	if (size < (off_t)(stride * lines * 3 / 2) || size > UINT32_MAX) {
++		close(fd);
++		return -1;
++	}
++	s->stride = stride;
++	s->lines = lines;
++	s->size = size;
++	s->fd = fd;
++	s->own = ++d->owns;
++	return 0;
++}
++
++static int cpu_access(int fd, uint64_t flags)
++{
++	struct dma_buf_sync sync = { .flags = flags };
++	int r, n = 0;
++
++	do {
++		r = xioctl(fd, DMA_BUF_IOCTL_SYNC, &sync);
++	} while (r < 0 && errno == EAGAIN && n++ < 10);
++	return r;
++}
++
++/* A frame of @c into the memory of @s, whatever the two layouts are */
++static int surface_copy(struct context *c, struct surface *s, int cap_fd)
++{
++	uint32_t w = s->stride < c->stride ? s->stride : c->stride;
++	uint32_t h = s->lines < c->lines ? s->lines : c->lines, y;
++	const uint8_t *src = mmap(NULL, c->size, PROT_READ, MAP_SHARED, cap_fd, 0);
++	uint8_t *dst = mmap(NULL, s->size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0);
++	int r = -1;
++
++	if (src != MAP_FAILED && dst != MAP_FAILED &&
++	    !cpu_access(cap_fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ) &&
++	    !cpu_access(s->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
++		for (y = 0; y < h; y++)
++			memcpy(dst + (size_t)y * s->stride, src + (size_t)y * c->stride, w);
++		for (y = 0; y < h / 2; y++)
++			memcpy(dst + (size_t)(s->lines + y) * s->stride,
++			       src + (size_t)(c->lines + y) * c->stride, w);
++		r = cpu_access(s->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
++		cpu_access(cap_fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
++	}
++	if (src != MAP_FAILED)
++		munmap((void *)src, c->size);
++	if (dst != MAP_FAILED)
++		munmap(dst, s->size);
++	return r;
++}
++
+ /* The decoder */
+ 
++/* Give the decoder the memory of @s for a frame */
++static int queue_own(struct context *c, struct surface *s)
++{
++	struct v4l2_plane pl = { 0 };
++	struct v4l2_buffer b = {
++		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, .memory = V4L2_MEMORY_DMABUF,
++		.length = 1, .m.planes = &pl,
++	};
++	struct pollfd gpu = { .fd = s->fd, .events = POLLOUT };
++	int i, slot = -1;
++
++	if (!s->own || s->stride != c->stride || s->lines != c->lines || s->size < c->size) {
++		dbg("a surface with another layout in the middle of the stream");
++		return -1;
++	}
++	/* The number it had before, so that the kernel keeps its mapping, or the one not used for longest */
++	for (i = 0; i < c->ncap; i++) {
++		if (c->slot_busy[i])
++			continue;
++		if (c->slot_own[i] == s->own) {
++			slot = i;
++			break;
++		}
++		if (slot < 0 || c->slot_used[i] < c->slot_used[slot])
++			slot = i;
++	}
++	if (slot < 0)
++		return -1;
++	/* The GPU may still read the last frame in it */
++	if (poll(&gpu, 1, FENCE_WAIT_MS) == 0)
++		dbg("the GPU still uses the memory of a surface");
++	b.index = slot;
++	pl.m.fd = s->fd;
++	pl.length = s->size;
++	if (xioctl(c->fd, VIDIOC_QBUF, &b) < 0) {
++		dbg("queue the memory of a surface: %s", strerror(errno));
++		return -1;
++	}
++	c->slot_own[slot] = s->own;
++	c->slot_used[slot] = c->seq;
++	c->slot_busy[slot] = true;
++	c->queued++;
++	s->queued = true;
++	return 0;
++}
++
+ static int queue_cap(struct context *c, int i)
+ {
+ 	struct v4l2_plane pl = { 0 };
+@@ -400,8 +601,9 @@ static int add_cap(struct context *c)
+ }
+ 
+ /* The decoder has read the headers: it now says what its frames look like */
+-static int start_capture(struct context *c)
++static int start_capture(struct driver *d, struct context *c)
+ {
++	struct surface *s = c->first >= 0 ? &d->surfaces[c->first] : NULL;
+ 	struct v4l2_format *f = &c->cap_fmt;
+ 	struct v4l2_requestbuffers rb = {
+ 		.count = N_CAP_FIRST, .type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, .memory = V4L2_MEMORY_MMAP,
+@@ -426,9 +628,17 @@ static int start_capture(struct context *c)
+ 		    c->width, c->height);
+ 		return -1;
+ 	}
++	c->import = s && s->own && s->stride == c->stride && s->lines == c->lines && s->size >= c->size &&
++		    !env_on("MT6897_VA_COPY");
++	if (c->import) {
++		rb.memory = V4L2_MEMORY_DMABUF;
++		rb.count = N_CAP;
++	}
+ 	if (xioctl(c->fd, VIDIOC_REQBUFS, &rb) < 0 || rb.count < 1)
+ 		return -1;
+-	for (i = 0; i < rb.count && i < N_CAP; i++) {
++	if (c->import)
++		c->ncap = rb.count < N_CAP ? rb.count : N_CAP;
++	for (i = 0; !c->import && i < rb.count && i < N_CAP; i++) {
+ 		if (export_cap(c, i) < 0)
+ 			return -1;
+ 		c->ncap = i + 1;
+@@ -441,8 +651,10 @@ static int start_capture(struct context *c)
+ 	}
+ 	c->capturing = true;
+ 	c->news = now_ms();
+-	dbg("frames %ux%u, %u bytes, %d buffers", c->stride, c->lines, c->size, c->ncap);
+-	return 0;
++	dbg("frames %ux%u, %u bytes, %d buffers%s", c->stride, c->lines, c->size, c->ncap,
++	    c->import ? " of the application" : s && s->own ? ", copied" : "");
++	/* A first picture that is not shown has no frame: the memory would go to the next one */
++	return c->import && s->state == S_PENDING ? queue_own(c, s) : 0;
+ }
+ 
+ static uint64_t tv_to_cookie(const struct timeval *tv)
+@@ -465,12 +677,33 @@ static void frame_done(struct driver *d, struct context *c, int ci, int i, uint6
+ 		else if (s->cookie < cookie && in_order(c))
+ 			s->state = S_FAILED;	/* frames come in order: this one was skipped */
+ 	}
++	if (c->import) {
++		/* It has to be the surface whose memory this buffer was: a frame that is missing shifts the rest */
++		c->slot_busy[i] = false;
++		for (k = 0; k < N_SURFACE; k++)
++			if (d->surfaces[k].used && d->surfaces[k].own == c->slot_own[i])
++				d->surfaces[k].queued = false;
++		if (hit && !bad && hit->own == c->slot_own[i]) {
++			hit->state = S_READY;
++			return;
++		}
++		dbg("a frame came in the memory of another surface, or damaged");
++		if (hit)
++			hit->state = S_FAILED;
++		c->failed = true;
++		return;
++	}
+ 	if (!hit || bad) {
+ 		if (hit)
+ 			hit->state = S_FAILED;
+ 		queue_cap(c, i);
+ 		return;
+ 	}
++	if (hit->own) {
++		hit->state = surface_copy(c, hit, c->cap_fd[i]) < 0 ? S_FAILED : S_READY;
++		queue_cap(c, i);
++		return;
++	}
+ 	hit->fd = fcntl(c->cap_fd[i], F_DUPFD_CLOEXEC, 0);
+ 	if (hit->fd < 0) {
+ 		hit->state = S_FAILED;
+@@ -502,7 +735,8 @@ static void take_frames(struct driver *d, struct context *c, int ci)
+ 	while (c->capturing) {
+ 		struct v4l2_plane pl = { 0 };
+ 		struct v4l2_buffer b = {
+-			.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE, .memory = V4L2_MEMORY_MMAP,
++			.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
++			.memory = c->import ? V4L2_MEMORY_DMABUF : V4L2_MEMORY_MMAP,
+ 			.length = 1, .m.planes = &pl,
+ 		};
+ 
+@@ -512,7 +746,7 @@ static void take_frames(struct driver *d, struct context *c, int ci)
+ 		c->news = now_ms();
+ 		if ((int)b.index >= c->ncap)
+ 			continue;
+-		if (!pl.bytesused) {	/* the empty buffer at the end of a stream */
++		if (!pl.bytesused && !c->import) {	/* the empty buffer at the end of a stream */
+ 			queue_cap(c, b.index);
+ 			if (c->drain == D_SENT && b.flags & V4L2_BUF_FLAG_LAST) {
+ 				c->drain = D_DONE;
+@@ -542,7 +776,8 @@ static void take_stream_buffers(struct driver *d, struct context *c, int ci)
+ 			c->out_busy[b.index] = false;
+ 		if (!(b.flags & V4L2_BUF_FLAG_ERROR))
+ 			continue;
+-		/* The decoder could not read it: no frame will come for it */
++		/* The decoder could not read it: no frame will come for it, and the memory for it stays queued */
++		c->failed |= c->import;
+ 		for (k = 0; k < N_SURFACE; k++) {
+ 			struct surface *s = &d->surfaces[k];
+ 
+@@ -553,7 +788,7 @@ static void take_stream_buffers(struct driver *d, struct context *c, int ci)
+ 	}
+ }
+ 
+-static void take_events(struct context *c)
++static void take_events(struct driver *d, struct context *c)
+ {
+ 	struct v4l2_event ev;
+ 
+@@ -564,7 +799,7 @@ static void take_events(struct context *c)
+ 			/* The application makes a new context for a new size */
+ 			dbg("the picture changed in the middle of the stream");
+ 			c->failed = true;
+-		} else if (start_capture(c) < 0) {
++		} else if (start_capture(d, c) < 0) {
+ 			c->failed = true;
+ 		}
+ 	}
+@@ -587,7 +822,7 @@ static int pump(struct driver *d, struct context *c, int timeout_ms, bool want_o
+ 		return errno == EINTR ? 1 : -1;
+ 	if (!r)
+ 		return 0;
+-	take_events(c);
++	take_events(d, c);
+ 	take_frames(d, c, ci);
+ 	take_stream_buffers(d, c, ci);
+ 	if (!(p.revents & (POLLPRI | POLLIN | POLLOUT)))
+@@ -653,8 +888,18 @@ static int count_pending(struct driver *d, struct context *c)
+ /* Every picture that waits for its frame needs a buffer the decoder can fill */
+ static void feed_frames(struct driver *d, struct context *c, int extra)
+ {
+-	int pending = count_pending(d, c) + extra;
++	int pending = count_pending(d, c) + extra, ci = c - d->contexts, k;
++
++	for (k = 0; c->import && c->capturing && k < N_SURFACE; k++) {
++		struct surface *s = &d->surfaces[k];
+ 
++		if (!s->used || s->state != S_PENDING || s->ctx != ci || s->ctx_gen != c->gen || s->queued)
++			continue;
++		if (queue_own(c, s) < 0)
++			c->failed = true;
++	}
++	if (c->import)
++		return;
+ 	while (c->capturing && c->queued < pending && !add_cap(c))
+ 		;
+ }
+@@ -669,6 +914,11 @@ static void drain(struct driver *d, struct context *c)
+ 
+ 	if (in_order(c) || c->drain != D_NO || !c->capturing || c->failed)
+ 		return;
++	if (c->import) {	/* the application has the frame already, in its idea: too late */
++		dbg("the decoder holds a frame back");
++		c->failed = true;
++		return;
++	}
+ 	feed_frames(d, c, 1);	/* one more for the empty buffer at the end */
+ 	if (xioctl(c->fd, VIDIOC_DECODER_CMD, &cmd) < 0) {
+ 		dbg("drain: %s", strerror(errno));
+@@ -782,6 +1032,7 @@ static void context_close(struct driver *d, struct context *c)
+ 			continue;
+ 		if (s->state == S_PENDING)
+ 			s->state = S_FAILED;
++		s->queued = false;
+ 		s->cap = -1;	/* the frame lives on in its dma-buf */
+ 		s->ctx = -1;
+ 	}
+@@ -793,7 +1044,7 @@ static void context_close(struct driver *d, struct context *c)
+ 		for (i = 0; i < c->nout; i++)
+ 			if (c->out_map[i])
+ 				munmap(c->out_map[i], c->out_len);
+-		for (i = 0; i < c->ncap; i++)
++		for (i = 0; i < c->ncap && !c->import; i++)
+ 			close(c->cap_fd[i]);
+ 		close(c->fd);
+ 	}
+@@ -884,7 +1135,10 @@ static int context_restart(struct driver *d, struct context *c)
+ 	c->gen = ++d->gen;
+ 	c->nout = c->ncap = c->queued = 0;
+ 	memset(c->out_busy, 0, sizeof(c->out_busy));
+-	c->capturing = false;
++	c->capturing = c->import = false;
++	memset(c->slot_own, 0, sizeof(c->slot_own));
++	memset(c->slot_used, 0, sizeof(c->slot_used));
++	memset(c->slot_busy, 0, sizeof(c->slot_busy));
+ 	c->drain = D_NO;
+ 	if (context_open(d, c) == VA_STATUS_SUCCESS)
+ 		return 0;
+@@ -895,11 +1149,15 @@ static int context_restart(struct driver *d, struct context *c)
+ 	return -1;
+ }
+ 
+-/* What a surface holds goes away, and its frame buffer goes back to the decoder */
++/* What a surface holds goes away, and its frame buffer goes back to the decoder. Its own memory stays */
+ static void surface_release(struct driver *d, struct surface *s)
+ {
+ 	struct context *c = surface_context(d, s);
+ 
++	if (s->own) {
++		s->state = S_EMPTY;
++		return;
++	}
+ 	if (s->fd >= 0)
+ 		close(s->fd);
+ 	s->fd = -1;
+@@ -917,9 +1175,12 @@ static void surface_release(struct driver *d, struct surface *s)
+  */
+ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeout_ms)
+ {
+-	uint64_t end = now_ms() + timeout_ms;
++	uint64_t end = now_ms() + timeout_ms, cookie = s->cookie;
++	bool waited = s->state == S_PENDING;
++	unsigned int gen = s->ctx_gen;
++	int ctx = s->ctx;
+ 
+-	while (s->used && s->state == S_PENDING) {
++	while (s->used && s->state == S_PENDING && s->cookie == cookie && s->ctx == ctx && s->ctx_gen == gen) {
+ 		struct context *c = surface_context(d, s);
+ 		struct pollfd p = { .events = POLLIN | POLLPRI | POLLOUT };
+ 		uint64_t now;
+@@ -948,9 +1209,9 @@ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeo
+ 			poll(&p, 1, end - now > 10 ? 10 : (int)(end - now));
+ 		pthread_mutex_lock(&d->lock);
+ 	}
+-	if (!s->used)
+-		return VA_STATUS_ERROR_INVALID_SURFACE;
+-	return s->state == S_FAILED ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
++	if (!s->used || (waited && (s->cookie != cookie || s->ctx != ctx || s->ctx_gen != gen)))
++		return VA_STATUS_ERROR_INVALID_SURFACE;	/* it is another one now, or has another picture */
++	return s->state == S_FAILED || (waited && s->state != S_READY) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
+ }
+ 
+ /* The start of a VP9 frame: what the driver has to know about it */
+@@ -1174,8 +1435,10 @@ static VAStatus va_CreateSurfaces2(VADriverContextP ctx, unsigned int format, un
+ 				   unsigned int height, VASurfaceID *ids, unsigned int num,
+ 				   VASurfaceAttrib *attribs, unsigned int num_attribs)
+ {
++	const VASurfaceAttribExternalBuffers *ext = NULL;
+ 	struct driver *d = drv(ctx);
+ 	unsigned int i, k, made = 0;
++	bool prime = false;
+ 
+ 	if (format != VA_RT_FORMAT_YUV420)
+ 		return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+@@ -1187,13 +1450,16 @@ static VAStatus va_CreateSurfaces2(VADriverContextP ctx, unsigned int format, un
+ 		if (attribs[i].type == VASurfaceAttribPixelFormat &&
+ 		    attribs[i].value.value.i != (int)VA_FOURCC_NV12)
+ 			return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
+-		/* Frames are the decoder's own buffers: nothing is brought in from outside */
+-		if (attribs[i].type == VASurfaceAttribMemoryType &&
+-		    attribs[i].value.value.i != VA_SURFACE_ATTRIB_MEM_TYPE_VA)
+-			return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
++		if (attribs[i].type == VASurfaceAttribMemoryType) {
++			prime = attribs[i].value.value.i == VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME;
++			if (!prime && attribs[i].value.value.i != VA_SURFACE_ATTRIB_MEM_TYPE_VA)
++				return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
++		}
+ 		if (attribs[i].type == VASurfaceAttribExternalBufferDescriptor)
+-			return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
++			ext = attribs[i].value.value.p;
+ 	}
++	if (prime != !!ext || (prime && num != 1))
++		return VA_STATUS_ERROR_UNSUPPORTED_MEMORY_TYPE;
+ 	pthread_mutex_lock(&d->lock);
+ 	for (k = 0; k < N_SURFACE && made < num; k++) {
+ 		struct surface *s = &d->surfaces[k];
+@@ -1207,6 +1473,12 @@ static VAStatus va_CreateSurfaces2(VADriverContextP ctx, unsigned int format, un
+ 		s->ctx = -1;
+ 		s->cap = -1;
+ 		s->fd = -1;
++		if (ext && surface_import(d, s, ext) < 0) {
++			dbg("memory that did not come from a surface of this driver");
++			s->used = false;
++			pthread_mutex_unlock(&d->lock);
++			return VA_STATUS_ERROR_INVALID_PARAMETER;
++		}
+ 		ids[made++] = ID_SURFACE + k;
+ 	}
+ 	if (made < num) {
+@@ -1240,6 +1512,9 @@ static VAStatus va_DestroySurfaces(VADriverContextP ctx, VASurfaceID *ids, int n
+ 			continue;
+ 		}
+ 		surface_release(d, s);
++		if (s->own)
++			close(s->fd);
++		s->own = 0;
+ 		s->used = false;
+ 	}
+ 	pthread_mutex_unlock(&d->lock);
+@@ -1298,9 +1573,11 @@ static VAStatus va_ExportSurfaceHandle(VADriverContextP ctx, VASurfaceID id, uin
+ 		pthread_mutex_unlock(&d->lock);
+ 		return VA_STATUS_ERROR_INVALID_SURFACE;
+ 	}
+-	/* The application asks for the frame before it waits for it */
++	/* The application asks for the frame before it waits for it, or for the memory before there is a frame */
+ 	st = surface_wait(d, s, EXPORT_WAIT_MS);
+-	if (st == VA_STATUS_SUCCESS && s->state != S_READY)
++	if (st == VA_STATUS_SUCCESS && !s->touched && !s->own && surface_own(ctx, d, s) < 0)
++		st = VA_STATUS_ERROR_ALLOCATION_FAILED;
++	if (st == VA_STATUS_SUCCESS && !s->own && s->state != S_READY)
+ 		st = VA_STATUS_ERROR_INVALID_SURFACE;	/* nothing was decoded into it */
+ 	if (st != VA_STATUS_SUCCESS) {
+ 		dbg("export of surface %#x: state %d, status %#x", id, s->state, st);
+@@ -1372,7 +1649,7 @@ static VAStatus va_CreateContext(VADriverContextP ctx, VAConfigID config, int wi
+ 		c->fourcc = profile_fourcc(cfg->profile);
+ 		c->width = width;
+ 		c->height = height;
+-		c->target = -1;
++		c->target = c->first = -1;
+ 		st = context_open(d, c);
+ 		if (st != VA_STATUS_SUCCESS)
+ 			break;
+@@ -1537,19 +1814,23 @@ static VAStatus va_BeginPicture(VADriverContextP ctx, VAContextID context, VASur
+ 	} else {
+ 		/* Whatever the surface held is no longer wanted */
+ 		surface_release(d, s);
++		s->touched = true;
+ 		s->ctx = c - d->contexts;
+ 		s->ctx_gen = c->gen;
+ 		s->av1_id = 0;
+ 		c->target = s - d->surfaces;
+ 		c->au_len = 0;
+-		c->have_pic = c->have_iq = false;
++		c->have_pic = c->have_iq = c->have_loose = false;
+ 		c->nslices = c->slices_filled = 0;
+ 	}
+ 	pthread_mutex_unlock(&d->lock);
+ 	return st;
+ }
+ 
+-/* The parameters of the slices of H.264 or HEVC, or of the tiles of AV1, before their bytes */
++/*
++ * The parameters of the slices of H.264 or HEVC, or of the tiles of AV1. They
++ * come before their bytes, or behind them (AV1 in Chromium).
++ */
+ static VAStatus take_slice_params(struct context *c, const struct buffer *b)
+ {
+ 	bool h264 = c->fourcc == V4L2_PIX_FMT_H264, av1 = c->fourcc == V4L2_PIX_FMT_AV1;
+@@ -1587,6 +1868,12 @@ static VAStatus take_slice_params(struct context *c, const struct buffer *b)
+ 			s->row = tile.tile_row;
+ 			s->col = tile.tile_column;
+ 		}
++		if (c->have_loose) {
++			if (s->offset > c->loose_len || s->len > c->loose_len - s->offset)
++				return VA_STATUS_ERROR_INVALID_PARAMETER;
++			s->offset += c->loose;
++			c->slices_filled++;
++		}
+ 		c->nslices++;
+ 	}
+ 	return VA_STATUS_SUCCESS;
+@@ -1598,8 +1885,12 @@ static VAStatus take_slice_data(struct context *c, size_t len)
+ 	size_t start = c->au_len;
+ 	int i;
+ 
+-	if (c->slices_filled == c->nslices)
+-		return VA_STATUS_ERROR_INVALID_PARAMETER;
++	c->have_loose = c->slices_filled == c->nslices;
++	if (c->have_loose) {
++		c->loose = start;
++		c->loose_len = len;
++		return VA_STATUS_SUCCESS;
++	}
+ 	for (i = c->slices_filled; i < c->nslices; i++) {
+ 		struct slice *s = &c->slices[i];
+ 
+@@ -1929,8 +2220,10 @@ static bool av1_picture(struct driver *d, struct context *c, struct picture *p)
+ 	if (!ref || !out)
+ 		goto refuse;
+ 	p->s = out;
+-	if (out != ref)
++	if (out != ref) {
+ 		surface_release(d, out);
++		out->touched = true;
++	}
+ 	ref->av1_id = out->av1_id = 0;
+ 	for (i = 0; i < AV1_SLOTS; i++) {
+ 		struct surface *s = get_surface(d, a->va.ref_frame_map[i]);
+@@ -2016,6 +2309,7 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	struct context *c;
+ 	struct surface *s;
+ 	uint64_t cookie, end;
++	unsigned int gen;
+ 	int ci, k;
+ 	bool vp9, ok;
+ 
+@@ -2064,7 +2358,8 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 		goto out;
+ 	}
+ 	s->ctx = ci;
+-	s->ctx_gen = c->gen;
++	s->ctx_gen = gen = c->gen;
++	c->first = s - d->surfaces;
+ 
+ 	cookie = ++c->seq;
+ 	if (p.hold) {
+@@ -2072,22 +2367,28 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 		s->cookie = c->last_cookie = cookie;
+ 		c->last_state = L_HELD;
+ 		st = VA_STATUS_SUCCESS;
+-		goto out;
++		goto wait;
+ 	}
+ 	if (p.shown) {
+ 		s->state = S_PENDING;
+ 		s->cookie = cookie;
+ 		feed_frames(d, c, 0);
++		if (c->failed) {
++			s->state = S_FAILED;
++			goto out;
++		}
+ 	}
+ 	if (submit(d, c, p.data, p.len, cookie) < 0) {
+-		if (!vp9)
+-			c->failed = true;	/* the pictures after it would refer to it */
++		/* The pictures after it would refer to it, or get into the memory queued for it */
++		if (!vp9 || c->import)
++			c->failed = true;
+ 		s->state = S_FAILED;
+ 		goto out;
+ 	}
+ 	if (p.again) {
+ 		/* Decoded and not shown: have the decoder put it out all the same */
+ 		if (submit(d, c, &p.again, 1, cookie) < 0) {
++			c->failed |= c->import;
+ 			s->state = S_FAILED;
+ 			goto out;
+ 		}
+@@ -2118,6 +2419,15 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	}
+ 	take_frames(d, c, ci);
+ 	st = VA_STATUS_SUCCESS;
++wait:
++	/* Nobody is going to ask whether the frame is there. The lock is not held all the time: look again */
++	if (s->own && s->state == S_PENDING) {
++		st = surface_wait(d, s, SUBMIT_WAIT_MS);
++		if (st != VA_STATUS_SUCCESS && c->used && c->gen == gen)
++			c->failed = true;
++	} else if (s->own && s->state == S_FAILED) {
++		st = VA_STATUS_ERROR_DECODING_ERROR;
++	}
+ out:
+ 	pthread_mutex_unlock(&d->lock);
+ 	return st;
+@@ -2231,6 +2541,8 @@ static VAStatus va_GetImage(VADriverContextP ctx, VASurfaceID surface, int x, in
+ 		pthread_mutex_unlock(&d->lock);
+ 		return VA_STATUS_ERROR_OPERATION_FAILED;
+ 	}
++	if (s->own)
++		cpu_access(s->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+ 	dst = b->data;
+ 	for (row = 0; row < height; row++)
+ 		memcpy(dst + im->va.offsets[0] + (size_t)row * im->va.pitches[0],
+@@ -2239,6 +2551,8 @@ static VAStatus va_GetImage(VADriverContextP ctx, VASurfaceID surface, int x, in
+ 		memcpy(dst + im->va.offsets[1] + (size_t)row * im->va.pitches[1],
+ 		       src + (size_t)s->stride * s->lines + (size_t)(y / 2 + row) * s->stride + x,
+ 		       (width + 1) & ~1u);
++	if (s->own)
++		cpu_access(s->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
+ 	munmap((void *)src, s->size);
+ 	pthread_mutex_unlock(&d->lock);
+ 	return VA_STATUS_SUCCESS;
+-- 
+2.54.0 (Apple Git-157)
+
