@@ -1,0 +1,18 @@
+# Loads the driver of the sensor hub (light, rotation) next to the start, not in front of it. As a line in modules-load.d it held
+# up sysinit.target, and so each service and the login screen, for 1.3 s: the hub starts its own firmware first.
+# iio-sensor-proxy starts by a udev rule when the sensors appear.
+[Unit]
+Description=Load the sensor hub driver
+DefaultDependencies=no
+After=systemd-udevd.service
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionPathExists=/usr/lib/modules-load.d/tb375fc-scp.conf
+
+[Service]
+Type=exec
+RemainAfterExit=yes
+ExecStart=/sbin/modprobe tb375fc_scp
+
+[Install]
+WantedBy=sysinit.target

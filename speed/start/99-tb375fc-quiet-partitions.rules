@@ -1,0 +1,5 @@
+# The storage has 80 partitions of Android. systemd made a unit for each of their names (by-partlabel, by-partuuid, by-path, ...),
+# and each service manager of a user read them all again at each login. Links and nodes in /dev stay. Only systemd ignores them.
+# These keep their unit: the root, two that services wait for (misc, expdb), and those with calibration data.
+ACTION!="remove", SUBSYSTEM=="block", ENV{DEVTYPE}=="partition", DRIVERS=="ufshcd*", ENV{PARTNAME}=="?*", \
+  ENV{PARTNAME}!="buntos|misc|expdb|persist|nvdata|nvcfg", TAG-="systemd"
