@@ -1,7 +1,7 @@
 From e66d0cc9367006803aea969457218d13e11458b2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 20:53:49 +1100
-Subject: [PATCH 29/43] tb375fc: run the speakers at the level of the tuning
+Subject: [PATCH 29/44] tb375fc: run the speakers at the level of the tuning
  file
 
 The UCM file lowers all four amplifiers by 18 dB, so the speakers are quiet

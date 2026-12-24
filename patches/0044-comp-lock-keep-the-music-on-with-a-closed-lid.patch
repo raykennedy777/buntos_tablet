@@ -1,0 +1,1496 @@
+From e7f2603c2b00895182fec096fd32bcc0ff1b9a13 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:27:51 +1100
+Subject: [PATCH 44/44] comp, lock: keep the music on with a closed lid
+
+While a media player plays (MPRIS PlaybackStatus on the session bus), the
+closed lid, the power key and the time without input turn only the screen
+off. The device sleeps after one minute without music, and at once if
+nothing played.
+
+The lock screen shows the title and buttons for previous, play or pause and
+next, so the music can stop without the password. Media keys go to the
+player, also on a locked or dark screen. A lock screen that came on during
+music goes dark again after 15 seconds without input.
+
+On a device with the mt6897-vdec decoder, Firefox does not count, and
+nothing counts while the decoder runs: a decoder that starts while the
+built-in screen is off can reset the tablet.
+
+Tested in a VM only: unit tests, a player on a real bus, and the buttons of
+the lock screen in a virtual display.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/idle.rs              |   3 +
+ comp/src/input.rs             |   7 +
+ comp/src/lid.rs               |   3 +-
+ comp/src/main.rs              |   1 +
+ comp/src/media.rs             | 597 ++++++++++++++++++++++++++++++++++
+ comp/src/session_lock.rs      |   7 +-
+ comp/src/shortcuts.rs         |   2 +
+ comp/src/state.rs             |   3 +
+ comp/src/udev.rs              |  37 ++-
+ greeter/data/style.css        |  44 +++
+ greeter/src/lock/main.rs      |   5 +
+ greeter/src/lock/media.rs     | 445 +++++++++++++++++++++++++
+ greeter/src/lock/screen.rs    |  18 +
+ i18n/en/bunt-greeter.ftl      |   5 +
+ i18n/ko/bunt-greeter.ftl      |   5 +
+ i18n/zh-Hans/bunt-greeter.ftl |   5 +
+ 16 files changed, 1183 insertions(+), 4 deletions(-)
+ create mode 100644 comp/src/media.rs
+ create mode 100644 greeter/src/lock/media.rs
+
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index b22cf6c..6fd666a 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -298,6 +298,8 @@ pub struct Idle {
+     pub sleep_refused_at: Option<Instant>,
+     /// The power key asked for sleep, so the time without input and the charger do not matter
+     pub sleep_by_key: bool,
++    /// The screen came on during music (media.rs). While it stays locked and nobody touches it, it goes off again
++    pub peek: bool,
+     /// 전원 키를 logind에 돌려줄 타이머
+     pub power_key_timer: Option<smithay::reexports::calloop::RegistrationToken>,
+     /// logind의 전원 키 처리를 막는 잠금. 닫으면 풀린다
+@@ -351,6 +353,7 @@ impl Default for Idle {
+             sleep_requested: false,
+             sleep_refused_at: None,
+             sleep_by_key: false,
++            peek: false,
+             power_key_timer: None,
+             power_key: None,
+             stay_awake: false,
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 2cda7ef..582a425 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -31,6 +31,7 @@ use crate::{
+     caps_lock::{self, Step},
+     dbus::Command,
+     keyboard_kind::EVDEV_OFFSET,
++    media::MediaKey,
+     pen::{BTN_TOUCH, Step as PenStep},
+     prefs::KeyRepeat,
+     screenshot::AreaSelection,
+@@ -446,6 +447,11 @@ impl BuntState {
+         if let Some(key) = VolumeKey::of(sym) {
+             return Some(Hit::Run(Builtin::Volume(key)));
+         }
++        if let Some(key) = MediaKey::of(sym)
++            && self.media.has_player()
++        {
++            return Some(Hit::Run(Builtin::Media(key)));
++        }
+         // 배열과 Shift에 상관없이 그 키의 첫 단계 라틴 기호로 맞춘다 (⇧⌘3은 #이 아니라 3)
+         let key = shortcuts::normalize(handle.raw_latin_sym_or_raw_current_sym().unwrap_or(sym));
+         if key.is_modifier_key() {
+@@ -577,6 +583,7 @@ impl BuntState {
+                 .send(Command::ShortcutActivated("session.log-out")),
+             Builtin::LogOut { confirm: false } => self.log_out(),
+             Builtin::Volume(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
++            Builtin::Media(key) => self.media.control(key),
+             Builtin::ForceQuit => self
+                 .dbus
+                 .send(Command::ShortcutActivated("windows.force-quit")),
+diff --git a/comp/src/lid.rs b/comp/src/lid.rs
+index 72248e4..e0ca9db 100644
+--- a/comp/src/lid.rs
++++ b/comp/src/lid.rs
+@@ -13,7 +13,8 @@
+ //! Changed on 2026-12-24 (user's decision, on the TB375FC): a closed lid without an external screen also puts the
+ //! device to sleep ([`Lid::sleep_due`]), and opening it wakes the device. The kernel wakes only for the opening, and
+ //! the keys of the cover stay off as a wake-up source, so a closed cover in a bag does not wake it. With an external
+-//! screen nothing changes: clamshell, or locked. "Stay awake" and a program that blocks sleep keep the device awake.
++//! screen nothing changes: clamshell, or locked. "Stay awake", a program that blocks sleep, and a media player that plays
++//! ([`crate::media`]) keep the device awake.
+ //!
+ //! 덮개 상태는 libinput의 스위치 이벤트로 받는다. 기기의 BSP가 덮개 스위치를 믿을 만하다고 알리면(libinput
+ //! quirks의 `AttrLidSwitchReliability`) libinput이 시작할 때의 닫힌 상태도 알린다. 내장 입력 장치는 BSP가
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 8a4cdc9..40d1272 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -52,6 +52,7 @@ mod udev;
+ mod windows;
+ // 세션: 화면 잠금, 로그아웃, 강제 종료, logind
+ mod logind;
++mod media;
+ mod session;
+ mod session_lock;
+ // ⇧⌘5의 고칠 수 있는 선택 영역과 화면 기록, 창 최소화 효과
+diff --git a/comp/src/media.rs b/comp/src/media.rs
+new file mode 100644
+index 0000000..f19b8ca
+--- /dev/null
++++ b/comp/src/media.rs
+@@ -0,0 +1,597 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Music goes on with a closed lid (user's decision, 2026-12-24). While a media player plays, the closed lid, the
++//! power key and the time without input turn only the screen off. The device sleeps when nothing has played for
++//! [`QUIET`], so a pause between two songs does not end the music. A player that was paused before does not count: the
++//! device then sleeps at once, as without this rule. "Sleep" in the power menu always sleeps.
++//!
++//! A media player is a program that says so: it has a name under [`PREFIX`] on the session bus (MPRIS, the interface
++//! of the media keys), and its `PlaybackStatus` is `Playing`. Music and video players have it, and browsers have it
++//! for a page that plays sound or video. A game, a notification sound or a call has not, so they do not keep the device
++//! awake. Whether sound really comes out is not checked.
++//!
++//! Not counted:
++//! - [`RELAYS`]: they repeat the state of another player, or of a player on a phone
++//! - a player while the hardware video decoder runs, and [`DECODES_LATER`] on a device that has one: on the TB375FC a
++//!   decoder that starts while the built-in screen is off can reset the device
++//!   (docs/tb375fc/video-decode.md 7.4). The device sleeps then, and the video stops
++//!
++//! The media keys of a keyboard or a headset go to the player that plays, or to the last one that did, also while the
++//! screen is locked or off ([`Media::control`]). The lock screen has buttons for the same (greeter/src/lock/media.rs).
++//! So music can be paused without the password, and the device then sleeps.
++//!
++//! A thread listens on the session bus and keeps one flag, so nothing runs while no player changes its state.
++
++use std::{
++    collections::HashMap,
++    path::Path,
++    sync::{
++        Arc,
++        atomic::{AtomicBool, Ordering},
++        mpsc,
++    },
++    thread,
++    time::{Duration, Instant},
++};
++
++use smithay::input::keyboard::Keysym;
++use zbus::{
++    MatchRule, Message, blocking, message::Type as MessageType, zvariant::OwnedValue,
++    zvariant::Value,
++};
++
++/// The bus names of media players start with this
++const PREFIX: &str = "org.mpris.MediaPlayer2.";
++const PATH: &str = "/org/mpris/MediaPlayer2";
++const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
++const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
++const BUS: &str = "org.freedesktop.DBus";
++
++/// Names after [`PREFIX`] that are no players of this device: playerctld repeats the last player, KDE Connect shows
++/// the players of a phone
++const RELAYS: &[&str] = &["playerctld", "kdeconnect"];
++/// Names after [`PREFIX`] of programs that start the hardware decoder by themselves later, for the next video
++const DECODES_LATER: &[&str] = &["firefox"];
++
++/// How long nothing must play before the device sleeps
++pub const QUIET: Duration = Duration::from_secs(60);
++/// A locked screen that was woken during music goes off again after this time without input
++pub const PEEK: Duration = Duration::from_secs(15);
++/// A player that does not answer within this time does not play
++const ANSWER: Duration = Duration::from_secs(2);
++
++/// A key for a media player
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum MediaKey {
++    PlayPause,
++    Pause,
++    Stop,
++    Next,
++    Previous,
++}
++
++impl MediaKey {
++    pub fn of(key: Keysym) -> Option<Self> {
++        match key {
++            Keysym::XF86_AudioPlay => Some(Self::PlayPause),
++            Keysym::XF86_AudioPause => Some(Self::Pause),
++            Keysym::XF86_AudioStop => Some(Self::Stop),
++            Keysym::XF86_AudioNext => Some(Self::Next),
++            Keysym::XF86_AudioPrev => Some(Self::Previous),
++            _ => None,
++        }
++    }
++
++    /// The method of [`PLAYER`]
++    fn method(self) -> &'static str {
++        match self {
++            Self::PlayPause => "PlayPause",
++            Self::Pause => "Pause",
++            Self::Stop => "Stop",
++            Self::Next => "Next",
++            Self::Previous => "Previous",
++        }
++    }
++}
++
++/// Whether this key (evdev code) works on a dark screen during music without turning it on: volume (113 to 115), next
++/// (163), play/pause (164), previous (165), stop (166), play (200, 207) and pause (201, 119)
++pub fn works_in_the_dark(code: u32) -> bool {
++    matches!(code, 113..=115 | 119 | 163..=166 | 200 | 201 | 207)
++}
++
++/// What the thread knows
++#[derive(Debug, Default)]
++struct Known {
++    /// A player that counts plays
++    playing: AtomicBool,
++    /// There is a player for the media keys
++    player: AtomicBool,
++}
++
++/// What the thread is told
++enum Told {
++    /// A player came, went, or changed its state
++    Changed,
++    Key(MediaKey),
++}
++
++/// The media players (BuntState::media)
++#[derive(Debug, Default)]
++pub struct Media {
++    known: Arc<Known>,
++    /// None without a thread
++    keys: Option<mpsc::Sender<Told>>,
++    hold: Hold,
++}
++
++impl Media {
++    /// Listens on the session bus. Without one (the login screen) nothing plays
++    pub fn start() -> Self {
++        let (tell, told) = mpsc::channel();
++        let media = Self {
++            keys: Some(tell.clone()),
++            ..Self::default()
++        };
++        let known = media.known.clone();
++        if let Err(err) = thread::Builder::new()
++            .name("bunt-comp-media".into())
++            .spawn(move || watch(&known, tell, &told))
++        {
++            tracing::warn!("failed to start the media player thread: {err}");
++        }
++        media
++    }
++
++    /// The device is about to sleep by itself or by the power key: whether a player keeps it awake. Ask again until it
++    /// is false
++    pub fn keeps_awake(&mut self, now: Instant) -> bool {
++        // The decoder is read only when it matters
++        let playing = self.known.playing.load(Ordering::Relaxed)
++            && decoder(Path::new("/sys/class/video4linux")) != Decoder::Running;
++        let before = self.hold;
++        let awake = self.hold.step(playing, now);
++        if awake && before == Hold::Idle {
++            tracing::info!("media: a player plays, no sleep until it stops");
++        } else if !awake && before != Hold::Idle {
++            tracing::info!("media: nothing plays any more");
++        }
++        awake
++    }
++
++    /// A player keeps the device awake since the last [`Self::keeps_awake`]
++    pub fn holds(&self) -> bool {
++        self.hold != Hold::Idle
++    }
++
++    /// Whether a media key has a player to go to. Without one it goes to the app as any key
++    pub fn has_player(&self) -> bool {
++        self.known.player.load(Ordering::Relaxed)
++    }
++
++    pub fn control(&self, key: MediaKey) {
++        if let Some(keys) = &self.keys {
++            // Without a session bus the thread has ended
++            let _ = keys.send(Told::Key(key));
++        }
++    }
++
++    /// The user is back, or the device sleeps: the next question starts from the beginning
++    pub fn reset(&mut self) {
++        self.hold = Hold::Idle;
++    }
++}
++
++/// What keeps the device awake
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++enum Hold {
++    /// Nothing did so far
++    #[default]
++    Idle,
++    /// A player plays
++    Playing,
++    /// It stopped then
++    Quiet(Instant),
++}
++
++impl Hold {
++    fn step(&mut self, playing: bool, now: Instant) -> bool {
++        *self = match *self {
++            _ if playing => Self::Playing,
++            Self::Playing => Self::Quiet(now),
++            Self::Quiet(since) if now.saturating_duration_since(since) >= QUIET => Self::Idle,
++            unchanged => unchanged,
++        };
++        *self != Self::Idle
++    }
++}
++
++/// The hardware video decoder of the device
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++enum Decoder {
++    None,
++    Stopped,
++    Running,
++}
++
++/// Looks in `root` (/sys/class/video4linux) for the decoder of the TB375FC (patch 0222). Its driver holds the power
++/// for as long as a program decodes
++fn decoder(root: &Path) -> Decoder {
++    let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
++    std::fs::read_dir(root)
++        .into_iter()
++        .flatten()
++        .flatten()
++        .map(|entry| entry.path())
++        .find(|path| read(&path.join("name")).trim() == "mt6897-vdec")
++        .map_or(Decoder::None, |path| {
++            match read(&path.join("device/power/runtime_status")).trim() {
++                "suspended" => Decoder::Stopped,
++                _ => Decoder::Running,
++            }
++        })
++}
++
++/// Whether the bus name `name` belongs to one of the `programs`: "firefox" and "firefox.instance_1", not "firefoxy"
++fn is_one_of(name: &str, programs: &[&str]) -> bool {
++    name.strip_prefix(PREFIX).is_some_and(|name| {
++        programs.iter().any(|program| {
++            name.strip_prefix(program)
++                .is_some_and(|end| !end.starts_with(char::is_alphanumeric))
++        })
++    })
++}
++
++/// Whether the media keys can go to the program with this bus name
++fn is_player(name: &str) -> bool {
++    name.starts_with(PREFIX) && !is_one_of(name, RELAYS)
++}
++
++/// Whether this player keeps the device awake
++fn counts(name: &str, has_decoder: bool) -> bool {
++    is_player(name) && !(has_decoder && is_one_of(name, DECODES_LATER))
++}
++
++/// The player for the media keys: one that plays, else the one before, else one that is paused
++fn chosen(players: &[(String, String)], before: Option<&str>) -> Option<String> {
++    let with = |wanted: &str| players.iter().find(|(_, status)| status == wanted);
++    with("Playing")
++        .or_else(|| {
++            players
++                .iter()
++                .find(|(name, _)| before.is_some_and(|before| before == name))
++        })
++        .or_else(|| with("Paused"))
++        .map(|(name, _)| name.clone())
++}
++
++fn watch(known: &Known, tell: mpsc::Sender<Told>, told: &mpsc::Receiver<Told>) {
++    let connection = match blocking::connection::Builder::session()
++        .and_then(|builder| builder.method_timeout(ANSWER).build())
++    {
++        Ok(connection) => connection,
++        Err(err) => {
++            tracing::info!("no session bus; media players do not keep the device awake: {err}");
++            return;
++        }
++    };
++    // Listen first, then look: a player that starts in between is not missed
++    let rules = [
++        // A player appears or goes away
++        MatchRule::builder()
++            .msg_type(MessageType::Signal)
++            .sender(BUS)
++            .and_then(|rule| rule.interface(BUS))
++            .and_then(|rule| rule.member("NameOwnerChanged"))
++            .and_then(|rule| rule.arg0ns(PREFIX.trim_end_matches('.')))
++            .map(|rule| (rule.build(), (|_| true) as fn(&Message) -> bool)),
++        MatchRule::builder()
++            .msg_type(MessageType::Signal)
++            .path(PATH)
++            .and_then(|rule| rule.interface(PROPERTIES))
++            .and_then(|rule| rule.member("PropertiesChanged"))
++            .and_then(|rule| rule.add_arg(PLAYER))
++            .map(|rule| (rule.build(), status_changed as fn(&Message) -> bool)),
++    ];
++    for rule in rules {
++        let listening =
++            rule.and_then(|(rule, matters)| listen(&connection, rule, matters, tell.clone()));
++        if let Err(err) = listening {
++            tracing::warn!(
++                "cannot listen to media players; they do not keep the device awake: {err}"
++            );
++            return;
++        }
++    }
++    drop(tell);
++    let mut player = None;
++    let mut keys = Vec::new();
++    loop {
++        let players = players(&connection);
++        let has_decoder = decoder(Path::new("/sys/class/video4linux")) != Decoder::None;
++        let playing = players
++            .iter()
++            .any(|(name, status)| status == "Playing" && counts(name, has_decoder));
++        player = chosen(&players, player.as_deref());
++        known.playing.store(playing, Ordering::Relaxed);
++        known.player.store(player.is_some(), Ordering::Relaxed);
++        for key in keys.drain(..) {
++            if let Some(player) = &player {
++                control(&connection, player, key);
++            }
++        }
++        // Keeps the sender of `Media` alive, so this ends only with the compositor
++        let Ok(first) = told.recv() else {
++            return;
++        };
++        for told in std::iter::once(first).chain(told.try_iter()) {
++            if let Told::Key(key) = told {
++                keys.push(key);
++            }
++        }
++    }
++}
++
++fn control(connection: &blocking::Connection, player: &str, key: MediaKey) {
++    if let Err(err) = connection.call_method(Some(player), PATH, Some(PLAYER), key.method(), &()) {
++        tracing::info!("media: the player does not take {}: {err}", key.method());
++    }
++}
++
++/// Tells the thread about each signal of `rule` that `matters`
++fn listen(
++    connection: &blocking::Connection,
++    rule: MatchRule<'static>,
++    matters: fn(&Message) -> bool,
++    tell: mpsc::Sender<Told>,
++) -> zbus::Result<()> {
++    let messages = blocking::MessageIterator::for_match_rule(rule, connection, None)?;
++    thread::Builder::new()
++        .name("bunt-comp-media-listen".into())
++        .spawn(move || {
++            for message in messages.flatten() {
++                if matters(&message) && tell.send(Told::Changed).is_err() {
++                    return;
++                }
++            }
++        })
++        .map_err(|err| zbus::Error::InputOutput(err.into()))?;
++    Ok(())
++}
++
++/// Whether PropertiesChanged is about the state, not about the title or the volume
++fn status_changed(message: &Message) -> bool {
++    const STATUS: &str = "PlaybackStatus";
++    let body = message.body();
++    let Ok((_, changed, invalidated)) =
++        body.deserialize::<(&str, HashMap<&str, Value<'_>>, Vec<&str>)>()
++    else {
++        return false;
++    };
++    changed.contains_key(STATUS) || invalidated.contains(&STATUS)
++}
++
++/// The players and their states
++fn players(connection: &blocking::Connection) -> Vec<(String, String)> {
++    let names = connection
++        .call_method(
++            Some(BUS),
++            "/org/freedesktop/DBus",
++            Some(BUS),
++            "ListNames",
++            &(),
++        )
++        .and_then(|reply| reply.body().deserialize::<Vec<String>>());
++    let names = match names {
++        Ok(names) => names,
++        Err(err) => {
++            tracing::warn!("cannot look for media players: {err}");
++            return Vec::new();
++        }
++    };
++    names
++        .into_iter()
++        .filter(|name| is_player(name))
++        .filter_map(|name| Some((status(connection, &name)?, name)))
++        .map(|(status, name)| (name, status))
++        .collect()
++}
++
++fn status(connection: &blocking::Connection, name: &str) -> Option<String> {
++    connection
++        .call_method(
++            Some(name),
++            PATH,
++            Some(PROPERTIES),
++            "Get",
++            &(PLAYER, "PlaybackStatus"),
++        )
++        .and_then(|reply| reply.body().deserialize::<OwnedValue>())
++        .ok()
++        .and_then(|value| String::try_from(value).ok())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_player_keeps_the_device_awake_until_it_was_quiet_for_a_minute() {
++        let start = Instant::now();
++        let at = |secs| start + Duration::from_secs(secs);
++        let mut hold = Hold::default();
++        assert!(hold.step(true, at(0)));
++        assert!(hold.step(true, at(3000)));
++        // A pause between two songs
++        assert!(hold.step(false, at(3001)));
++        assert!(hold.step(false, at(3060)));
++        assert!(hold.step(true, at(3061)));
++        // The end
++        assert!(hold.step(false, at(4000)));
++        assert!(hold.step(false, at(4059)));
++        assert!(!hold.step(false, at(4060)));
++        assert!(!hold.step(false, at(4061)));
++    }
++
++    #[test]
++    fn music_that_was_paused_before_does_not_delay_the_sleep() {
++        let mut hold = Hold::default();
++        assert!(!hold.step(false, Instant::now()));
++    }
++
++    #[test]
++    fn a_reset_forgets_the_music() {
++        let now = Instant::now();
++        let mut media = Media::default();
++        media.hold.step(true, now);
++        assert!(media.holds());
++        media.reset();
++        assert!(!media.hold.step(false, now));
++    }
++
++    #[test]
++    fn which_names_are_players() {
++        for name in ["spotify", "vlc", "chromium.instance4711", "firefoxy"] {
++            assert!(counts(&format!("{PREFIX}{name}"), true), "{name}");
++        }
++        for name in ["playerctld", "kdeconnect.mpris_1", "firefox.instance_1_9"] {
++            assert!(!counts(&format!("{PREFIX}{name}"), true), "{name}");
++        }
++        assert!(counts(&format!("{PREFIX}firefox.instance_1_9"), false));
++        assert!(!counts("org.mpris.MediaPlayer2", false));
++        assert!(!counts("com.example.Game", false));
++    }
++
++    #[test]
++    fn the_keys_go_to_the_player_that_plays_or_played() {
++        let players = |list: &[(&str, &str)]| -> Vec<(String, String)> {
++            list.iter()
++                .map(|(name, status)| ((*name).into(), (*status).into()))
++                .collect()
++        };
++        let list = players(&[("a", "Paused"), ("b", "Playing"), ("c", "Stopped")]);
++        assert_eq!(chosen(&list, None).as_deref(), Some("b"));
++        assert_eq!(chosen(&list, Some("a")).as_deref(), Some("b"));
++        let list = players(&[("a", "Paused"), ("b", "Paused"), ("c", "Stopped")]);
++        assert_eq!(chosen(&list, Some("b")).as_deref(), Some("b"));
++        assert_eq!(chosen(&list, Some("gone")).as_deref(), Some("a"));
++        let list = players(&[("c", "Stopped")]);
++        assert_eq!(chosen(&list, None), None);
++        assert_eq!(chosen(&list, Some("c")).as_deref(), Some("c"));
++    }
++
++    #[test]
++    fn the_power_key_and_letters_turn_the_screen_on() {
++        for code in [30, 57, 116, 142, 224, 225] {
++            assert!(!works_in_the_dark(code), "{code}");
++        }
++        for code in [113, 114, 115, 163, 164, 165, 200, 201] {
++            assert!(works_in_the_dark(code), "{code}");
++        }
++    }
++
++    #[test]
++    fn the_decoder_is_found_by_its_name() {
++        let root = std::env::temp_dir().join(format!("bunt-comp-media-{}", std::process::id()));
++        let video = |number: u32, name: &str, status: &str| {
++            let power = root.join(format!("video{number}/device/power"));
++            std::fs::create_dir_all(&power).unwrap();
++            std::fs::write(root.join(format!("video{number}/name")), name).unwrap();
++            std::fs::write(power.join("runtime_status"), status).unwrap();
++        };
++        assert_eq!(decoder(&root), Decoder::None, "no such directory");
++        video(0, "mt6897-camsv\n", "active\n");
++        assert_eq!(decoder(&root), Decoder::None, "only a camera");
++        video(1, "mt6897-vdec\n", "suspended\n");
++        assert_eq!(decoder(&root), Decoder::Stopped);
++        video(1, "mt6897-vdec\n", "active\n");
++        assert_eq!(decoder(&root), Decoder::Running);
++        std::fs::remove_dir_all(&root).unwrap();
++    }
++
++    /// A player on a real bus. Runs only in its own bus: `BUNT_TEST_BUS=1 dbus-run-session -- cargo test -p bunt-comp media::`
++    #[test]
++    fn a_player_on_the_bus() {
++        if std::env::var_os("BUNT_TEST_BUS").is_none() {
++            return;
++        }
++        struct Player(Arc<std::sync::Mutex<&'static str>>);
++        #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
++        impl Player {
++            #[zbus(property)]
++            fn playback_status(&self) -> String {
++                (*self.0.lock().unwrap()).into()
++            }
++            fn play_pause(&self) {
++                let mut state = self.0.lock().unwrap();
++                *state = if *state == "Playing" {
++                    "Paused"
++                } else {
++                    "Playing"
++                };
++            }
++        }
++        let media = Media::start();
++        let wait = |want: bool| {
++            let end = Instant::now() + Duration::from_secs(5);
++            while media.known.playing.load(Ordering::Relaxed) != want {
++                assert!(Instant::now() < end, "still {}", !want);
++                thread::sleep(Duration::from_millis(5));
++            }
++        };
++        let player = |name: &str, status: &'static str| {
++            let state = Arc::new(std::sync::Mutex::new(status));
++            let connection = blocking::connection::Builder::session()
++                .and_then(|builder| builder.serve_at(PATH, Player(state.clone())))
++                .and_then(|builder| builder.name(format!("{PREFIX}{name}")))
++                .and_then(|builder| builder.build())
++                .unwrap();
++            (connection, state)
++        };
++        let set =
++            |(connection, state): &(blocking::Connection, Arc<std::sync::Mutex<&'static str>>),
++             status: &'static str| {
++                *state.lock().unwrap() = status;
++                let player = connection
++                    .object_server()
++                    .interface::<_, Player>(PATH)
++                    .unwrap();
++                zbus::block_on(
++                    player
++                        .get()
++                        .playback_status_changed(player.signal_emitter()),
++                )
++                .unwrap();
++            };
++        thread::sleep(Duration::from_millis(300));
++        wait(false);
++        let relay = player("playerctld", "Playing");
++        let music = player("music", "Paused");
++        thread::sleep(Duration::from_millis(300));
++        wait(false);
++        set(&music, "Playing");
++        wait(true);
++        set(&music, "Paused");
++        wait(false);
++        set(&music, "Playing");
++        wait(true);
++        // A media key
++        assert!(media.has_player());
++        media.control(MediaKey::PlayPause);
++        let end = Instant::now() + Duration::from_secs(5);
++        while *music.1.lock().unwrap() != "Paused" {
++            assert!(Instant::now() < end, "the key did not come");
++            thread::sleep(Duration::from_millis(5));
++        }
++        set(&music, "Playing");
++        wait(true);
++        // A player that ends or crashes sends no state
++        drop(music);
++        wait(false);
++        drop(relay);
++        // One that plays before its name appears
++        let _late = player("late", "Playing");
++        wait(true);
++    }
++}
+diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
+index 7ce8fb8..46d12d1 100644
+--- a/comp/src/session_lock.rs
++++ b/comp/src/session_lock.rs
+@@ -255,12 +255,17 @@ fn lock_size(size: Size<i32, Logical>) -> Size<u32, Logical> {
+ }
+ 
+ /// 잠긴 동안에도 컴포지터가 하는 일: 입력 소스 전환, 가상 터미널 전환, 세션 끝내기(Ctrl+Alt+Backspace).
++/// Volume and media keys work too, as on a phone.
+ /// 세션 끝내기는 잠금을 푸는 것이 아니라 저장하지 않은 앱과 함께 세션을 끝내고 로그인 화면으로 가는 것이다.
+ /// 잠금 화면이 멈추거나 거듭 죽을 때 사람이 빠져나갈 길로 남긴다
+ pub fn runs_while_locked(builtin: Builtin) -> bool {
+     matches!(
+         builtin,
+-        Builtin::SwitchInputSource | Builtin::SwitchVt(_) | Builtin::Quit | Builtin::Volume(_)
++        Builtin::SwitchInputSource
++            | Builtin::SwitchVt(_)
++            | Builtin::Quit
++            | Builtin::Volume(_)
++            | Builtin::Media(_)
+     )
+ }
+ 
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index 4bda82a..a4a3958 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -217,6 +217,8 @@ pub enum Builtin {
+     ForceQuit,
+     /// 음량 키 (표에 없는 고정 키). 셸이 음량을 바꾸고 표시를 띄운다
+     Volume(VolumeKey),
++    /// Media keys of a keyboard or a headset, while there is a media player (media.rs)
++    Media(crate::media::MediaKey),
+     /// AI 제어를 멈추거나 다시 한다 (agent_guard.rs). 에이전트의 키는 단축키를 거치지 않으므로 사람만 누른다
+     ToggleAgentPause,
+ }
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index ee67284..fca38ab 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -194,6 +194,8 @@ pub struct BuntState {
+     pub lid: crate::lid::Lid,
+     /// 쓰지 않을 때 화면 끄기 (idle.rs)
+     pub idle: crate::idle::Idle,
++    /// Media players that keep the device awake (media.rs)
++    pub media: crate::media::Media,
+     /// 수정 키만 누르는 중 (⌃⇧ 같은 조합 단축키)
+     pub modifier_chord: Option<ModifierChord>,
+     /// 키 처리가 끝난 뒤 할 수정 키 조합 단축키
+@@ -422,6 +424,7 @@ impl BuntState {
+             keyboard_kinds: crate::keyboard_kind::KeyboardKinds::default(),
+             lid: crate::lid::Lid::default(),
+             idle: crate::idle::Idle::with_stay_awake(prefs.stay_awake.unwrap_or(false)),
++            media: crate::media::Media::start(),
+             modifier_chord: None,
+             chord_hit: None,
+             keyboard_shortcuts_inhibit_state,
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 38c9594..3c12871 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2286,6 +2286,11 @@ impl BuntState {
+                         if self.idle.stay_awake {
+                             tracing::info!("power key: screen off, staying awake");
+                             self.idle_blank();
++                        } else if self.media.keeps_awake(Instant::now()) {
++                            // The device sleeps when the music has ended (idle check)
++                            tracing::info!("power key: screen off, a media player plays");
++                            self.idle.sleep_by_key = true;
++                            self.idle_blank();
+                         } else {
+                             tracing::info!("power key: sleep");
+                             self.idle.sleep_by_key = true;
+@@ -2300,6 +2305,14 @@ impl BuntState {
+                 }
+             }
+         }
++        // Volume and media keys of a dark tablet or a headset change the music, not the screen
++        if let InputEvent::Keyboard { event } = event
++            && self.idle.blanked
++            && self.media.holds()
++            && crate::media::works_in_the_dark(event.key_code().raw().saturating_sub(8))
++        {
++            return false;
++        }
+         // 활동이면 Some(누름인가). 누름만 버린다: 놓음은 눌린 채 남지 않게 보낸다
+         let press = match event {
+             InputEvent::Keyboard { event } => Some(event.state() == KeyState::Pressed),
+@@ -2591,15 +2604,32 @@ impl BuntState {
+             && self
+                 .lid
+                 .sleep_due(self.idle.last_input, self.idle.resumed_at, now)
++            && !self.media.keeps_awake(now)
+         {
+             tracing::info!("lid: closed, asking logind to sleep");
+             self.ask_for_sleep();
+         }
++        // Somebody looked at the lock screen during music, or paused it there, and went away. Dark again, or asleep
++        if self.idle.peek {
++            if !self.session_lock.is_locked() || self.idle.stay_awake {
++                self.idle.peek = false;
++            } else if !self.idle.blanked
++                && !self.lid.closed
++                && now.saturating_duration_since(self.idle.last_input) >= crate::media::PEEK
++            {
++                tracing::info!("idle: the lock screen is not used any more");
++                self.idle.peek = false;
++                self.idle.sleep_by_key = true;
++                self.idle_blank();
++            }
++        }
+         if self.idle.blanked && !self.idle.sleep_requested {
+             let env = std::env::var(crate::idle::SLEEP_ENV).ok();
+             let limit = crate::idle::sleep_timeout(self.prefs.idle_sleep_secs, env.as_deref());
+             if self.idle.sleep_by_key {
+-                self.ask_for_sleep();
++                if !self.media.keeps_awake(now) {
++                    self.ask_for_sleep();
++                }
+             } else if crate::idle::should_sleep(
+                 self.idle.last_input,
+                 now,
+@@ -2607,7 +2637,8 @@ impl BuntState {
+                 crate::idle::on_battery(),
+                 inhibited,
+                 false,
+-            ) {
++            ) && !self.media.keeps_awake(now)
++            {
+                 tracing::info!("idle: on battery and unused, asking logind to sleep");
+                 self.ask_for_sleep();
+             }
+@@ -2658,6 +2689,8 @@ impl BuntState {
+         self.idle.sleep_requested = false;
+         self.idle.sleep_refused_at = None;
+         self.idle.sleep_by_key = false;
++        self.idle.peek = self.media.holds();
++        self.media.reset();
+         if let Some(token) = self.idle.lock_timer.take() {
+             self.loop_handle.remove(token);
+         }
+diff --git a/greeter/data/style.css b/greeter/data/style.css
+index 4ab2aad..5568bbd 100644
+--- a/greeter/data/style.css
++++ b/greeter/data/style.css
+@@ -495,6 +495,50 @@ button.lock-face-button:hover {
+   margin-bottom: 128px;
+ }
+ 
++/* What plays (greeter/src/lock/media.rs), under the clock */
++.lock-media {
++  min-width: 320px;
++  margin-top: 28px;
++  padding: 14px 24px 16px;
++  border-radius: var(--radius-xl);
++  background: var(--on-wallpaper-hover);
++  box-shadow: inset 0 0 0 1px var(--glass-highlight);
++}
++
++.lock-media-title {
++  font-size: var(--text-title3);
++  font-weight: 600;
++  text-shadow: var(--on-wallpaper-shadow);
++}
++
++.lock-media-artist {
++  font-size: var(--text-callout);
++  opacity: 0.8;
++  text-shadow: var(--on-wallpaper-shadow);
++}
++
++button.lock-media-button {
++  min-width: 48px;
++  min-height: 48px;
++  margin-top: 8px;
++  padding: 0;
++  border: none;
++  border-radius: var(--radius-capsule);
++  background: none;
++  box-shadow: none;
++  color: var(--on-wallpaper);
++  -gtk-icon-size: 24px;
++}
++
++button.lock-media-button:hover,
++button.lock-media-button:active {
++  background: var(--on-wallpaper-hover);
++}
++
++button.lock-media-button:disabled {
++  opacity: 0.35;
++}
++
+ /* 화면 키보드가 나와 있으면(bunt-keyboard의 embed가 창에 keyboard-shown을 단다) 위아래 여백을 줄여 사진·암호 칸·단추가
+  * 키보드 위에 든다. 로그인 화면은 다시 시작·시스템 종료 줄이 있어, 그대로면 1280×800에서 키보드를 21px 밀어냈다 */
+ .keyboard-shown .greeter-clock {
+diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
+index 3052046..d10d92e 100644
+--- a/greeter/src/lock/main.rs
++++ b/greeter/src/lock/main.rs
+@@ -23,6 +23,7 @@ mod clock;
+ mod face;
+ #[path = "../fingerprint.rs"]
+ mod fingerprint;
++mod media;
+ mod pam;
+ mod screen;
+ mod session_lock;
+@@ -226,6 +227,10 @@ mod tests {
+                 "lock-face-no-match",
+                 "fingerprint-no-match",
+                 "fingerprint-blocked",
++                "lock-media-play",
++                "lock-media-pause",
++                "lock-media-next",
++                "lock-media-previous",
+             ] {
+                 assert_ne!(tr.get(id), id, "{language} has no {id}");
+             }
+diff --git a/greeter/src/lock/media.rs b/greeter/src/lock/media.rs
+new file mode 100644
+index 0000000..eb52d84
+--- /dev/null
++++ b/greeter/src/lock/media.rs
+@@ -0,0 +1,445 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! What plays, on the lock screen: title, artist, and buttons for previous, play or pause, and next. The compositor
++//! keeps the device awake while a media player plays (comp/src/media.rs), so the music must stop without the password.
++//!
++//! The players are programs of the user on the session bus (MPRIS). Their texts are shown as plain text in one line
++//! each. Pictures are not loaded: a program could name any file or address. Nothing here waits for a player, and the
++//! only calls are the three buttons, so a player can neither stop nor open the lock.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
++
++use bunt_i18n::Translations;
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++const PREFIX: &str = "org.mpris.MediaPlayer2.";
++const PATH: &str = "/org/mpris/MediaPlayer2";
++const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
++const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
++const BUS: &str = "org.freedesktop.DBus";
++/// These repeat another player, or a player on a phone (as in comp/src/media.rs)
++const RELAYS: &[&str] = &["playerctld", "kdeconnect"];
++/// Milliseconds
++const ANSWER: i32 = 2000;
++/// Longer texts are cut before GTK sees them
++const TEXT: usize = 200;
++
++/// The state of a player
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++struct Playing {
++    name: String,
++    title: String,
++    artist: String,
++    playing: bool,
++    paused: bool,
++    next: bool,
++    previous: bool,
++}
++
++pub struct Media {
++    bus: RefCell<Option<gio::DBusConnection>>,
++    shown: RefCell<Option<Playing>>,
++    /// The screen keyboard needs the room
++    covered: Cell<bool>,
++    /// A look at the players runs, and something changed since it started
++    looking: Cell<bool>,
++    look_again: Cell<bool>,
++    subscriptions: RefCell<Vec<gio::SignalSubscription>>,
++    labels: (String, String),
++    card: gtk::Box,
++    title: gtk::Label,
++    artist: gtk::Label,
++    previous: gtk::Button,
++    toggle: gtk::Button,
++    next: gtk::Button,
++}
++
++impl Media {
++    pub fn new(tr: &Translations) -> Rc<Self> {
++        let label = |class: &str| {
++            gtk::Label::builder()
++                .ellipsize(gtk::pango::EllipsizeMode::End)
++                .single_line_mode(true)
++                .max_width_chars(34)
++                .css_classes([class])
++                .build()
++        };
++        let button = |icon: &str, text: &str| {
++            gtk::Button::builder()
++                .icon_name(icon)
++                .tooltip_text(text)
++                // The password field keeps the keyboard
++                .focus_on_click(false)
++                .can_focus(false)
++                .css_classes(["lock-media-button"])
++                .build()
++        };
++        let (title, artist) = (label("lock-media-title"), label("lock-media-artist"));
++        let labels = (tr.get("lock-media-play"), tr.get("lock-media-pause"));
++        let previous = button(
++            "media-skip-backward-symbolic",
++            &tr.get("lock-media-previous"),
++        );
++        let toggle = button("media-playback-pause-symbolic", &labels.1);
++        let next = button("media-skip-forward-symbolic", &tr.get("lock-media-next"));
++        let buttons = gtk::Box::builder()
++            .spacing(24)
++            .halign(gtk::Align::Center)
++            .build();
++        for button in [&previous, &toggle, &next] {
++            buttons.append(button);
++        }
++        let card = gtk::Box::builder()
++            .orientation(gtk::Orientation::Vertical)
++            .halign(gtk::Align::Center)
++            .visible(false)
++            .css_classes(["lock-media"])
++            .build();
++        card.append(&title);
++        card.append(&artist);
++        card.append(&buttons);
++        let media = Rc::new(Self {
++            bus: RefCell::default(),
++            shown: RefCell::default(),
++            covered: Cell::new(false),
++            looking: Cell::new(false),
++            look_again: Cell::new(false),
++            subscriptions: RefCell::default(),
++            labels,
++            card,
++            title,
++            artist,
++            previous,
++            toggle,
++            next,
++        });
++        for (button, method) in [
++            (&media.previous, "Previous"),
++            (&media.toggle, "PlayPause"),
++            (&media.next, "Next"),
++        ] {
++            let weak = Rc::downgrade(&media);
++            button.connect_clicked(move |_| {
++                if let Some(media) = weak.upgrade() {
++                    media.call(method);
++                }
++            });
++        }
++        media.listen();
++        media
++    }
++
++    /// The card. It is hidden while there is no player
++    pub fn widget(&self) -> &gtk::Box {
++        &self.card
++    }
++
++    fn listen(self: &Rc<Self>) {
++        let weak = Rc::downgrade(self);
++        glib::spawn_future_local(async move {
++            let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
++                return;
++            };
++            let Some(media) = weak.upgrade() else {
++                return;
++            };
++            let on_change = |weak: std::rc::Weak<Self>| {
++                move |_: gio::DBusSignalRef<'_>| {
++                    if let Some(media) = weak.upgrade() {
++                        media.look();
++                    }
++                }
++            };
++            let names = bus.subscribe_to_signal(
++                Some(BUS),
++                Some(BUS),
++                Some("NameOwnerChanged"),
++                Some("/org/freedesktop/DBus"),
++                Some(PREFIX.trim_end_matches('.')),
++                gio::DBusSignalFlags::MATCH_ARG0_NAMESPACE,
++                on_change(weak.clone()),
++            );
++            let states = bus.subscribe_to_signal(
++                None,
++                Some(PROPERTIES),
++                Some("PropertiesChanged"),
++                Some(PATH),
++                Some(PLAYER),
++                gio::DBusSignalFlags::NONE,
++                on_change(weak.clone()),
++            );
++            media.subscriptions.borrow_mut().extend([names, states]);
++            media.bus.replace(Some(bus));
++            media.look();
++        });
++    }
++
++    /// Reads the players again, one time after the last change
++    fn look(self: &Rc<Self>) {
++        self.look_again.set(true);
++        if self.looking.replace(true) {
++            return;
++        }
++        let weak = Rc::downgrade(self);
++        glib::spawn_future_local(async move {
++            loop {
++                let Some(media) = weak.upgrade() else {
++                    return;
++                };
++                if !media.look_again.replace(false) {
++                    media.looking.set(false);
++                    return;
++                }
++                let bus = media.bus.borrow().clone();
++                drop(media);
++                let players = match bus {
++                    Some(bus) => players(&bus).await,
++                    None => Vec::new(),
++                };
++                if let Some(media) = weak.upgrade() {
++                    media.show(players);
++                }
++            }
++        });
++    }
++
++    fn show(&self, players: Vec<Playing>) {
++        let before = self.shown.borrow().as_ref().map(|shown| shown.name.clone());
++        let now = chosen(players, before.as_deref());
++        if *self.shown.borrow() == now {
++            return;
++        }
++        if let Some(now) = &now {
++            self.title.set_text(&now.title);
++            self.artist.set_text(&now.artist);
++            self.artist.set_visible(!now.artist.is_empty());
++            self.previous.set_sensitive(now.previous);
++            self.next.set_sensitive(now.next);
++            let (icon, label) = if now.playing {
++                ("media-playback-pause-symbolic", &self.labels.1)
++            } else {
++                ("media-playback-start-symbolic", &self.labels.0)
++            };
++            self.toggle.set_icon_name(icon);
++            self.toggle.set_tooltip_text(Some(label));
++        }
++        self.shown.replace(now);
++        self.update_visible();
++    }
++
++    /// The screen keyboard came or went
++    pub fn set_covered(&self, covered: bool) {
++        self.covered.set(covered);
++        self.update_visible();
++    }
++
++    fn update_visible(&self) {
++        self.card
++            .set_visible(self.shown.borrow().is_some() && !self.covered.get());
++    }
++
++    fn call(&self, method: &'static str) {
++        let name = self.shown.borrow().as_ref().map(|shown| shown.name.clone());
++        let (Some(bus), Some(name)) = (self.bus.borrow().clone(), name) else {
++            return;
++        };
++        glib::spawn_future_local(async move {
++            let answer = bus.call_future(
++                Some(&name),
++                PATH,
++                PLAYER,
++                method,
++                None,
++                None,
++                gio::DBusCallFlags::NO_AUTO_START,
++                ANSWER,
++            );
++            if let Err(err) = answer.await {
++                eprintln!("bunt-lock: the media player does not take {method}: {err}");
++            }
++        });
++    }
++}
++
++fn is_player(name: &str) -> bool {
++    name.strip_prefix(PREFIX).is_some_and(|name| {
++        !RELAYS.iter().any(|relay| {
++            name.strip_prefix(relay)
++                .is_some_and(|end| !end.starts_with(char::is_alphanumeric))
++        })
++    })
++}
++
++/// The player to show: one that plays, else the one that is shown, else one that is paused
++fn chosen(players: Vec<Playing>, before: Option<&str>) -> Option<Playing> {
++    let active = |player: &&Playing| player.playing || player.paused;
++    players
++        .iter()
++        .find(|player| player.playing)
++        .or_else(|| {
++            players
++                .iter()
++                .filter(active)
++                .find(|player| before == Some(player.name.as_str()))
++        })
++        .or_else(|| players.iter().find(active))
++        .cloned()
++}
++
++async fn players(bus: &gio::DBusConnection) -> Vec<Playing> {
++    let names = bus
++        .call_future(
++            Some(BUS),
++            "/org/freedesktop/DBus",
++            BUS,
++            "ListNames",
++            None,
++            None,
++            gio::DBusCallFlags::NONE,
++            ANSWER,
++        )
++        .await
++        .ok()
++        .and_then(|reply| reply.child_value(0).get::<Vec<String>>())
++        .unwrap_or_default();
++    let mut players = Vec::new();
++    for name in names.into_iter().filter(|name| is_player(name)) {
++        let state = bus
++            .call_future(
++                Some(&name),
++                PATH,
++                PROPERTIES,
++                "GetAll",
++                Some(&(PLAYER,).to_variant()),
++                None,
++                gio::DBusCallFlags::NO_AUTO_START,
++                ANSWER,
++            )
++            .await;
++        if let Ok(state) = state {
++            players.push(read(name, &state.child_value(0)));
++        }
++    }
++    players
++}
++
++/// The properties (a{sv}) of a player. Each value can have a wrong type
++fn read(name: String, properties: &glib::Variant) -> Playing {
++    let properties = glib::VariantDict::new(Some(properties));
++    let value = |key: &str| properties.lookup_value(key, None);
++    let status = value("PlaybackStatus")
++        .and_then(|status| status.get::<String>())
++        .unwrap_or_default();
++    let allowed = |key: &str| value(key).and_then(|value| value.get()).unwrap_or(false);
++    let metadata = value("Metadata")
++        .filter(|metadata| metadata.is_type(glib::VariantTy::VARDICT))
++        .map(|metadata| glib::VariantDict::new(Some(&metadata)));
++    let detail = |key: &str| {
++        metadata
++            .as_ref()
++            .and_then(|metadata| metadata.lookup_value(key, None))
++    };
++    let title = detail("xesam:title").and_then(|title| title.get::<String>());
++    let artist = detail("xesam:artist").and_then(|artist| artist.get::<Vec<String>>());
++    let title = one_line(&title.unwrap_or_default());
++    Playing {
++        title: if title.is_empty() {
++            program(&name)
++        } else {
++            title
++        },
++        artist: one_line(&artist.unwrap_or_default().join(", ")),
++        playing: status == "Playing",
++        paused: status == "Paused",
++        next: allowed("CanGoNext"),
++        previous: allowed("CanGoPrevious"),
++        name,
++    }
++}
++
++/// "org.mpris.MediaPlayer2.vlc.instance7" -> "vlc", for a player without a title
++fn program(name: &str) -> String {
++    let name = name.strip_prefix(PREFIX).unwrap_or(name);
++    one_line(name.split('.').next().unwrap_or(name))
++}
++
++fn one_line(text: &str) -> String {
++    text.chars()
++        .take(TEXT)
++        .map(|c| if c.is_control() { ' ' } else { c })
++        .collect::<String>()
++        .trim()
++        .to_owned()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn player(name: &str, status: &str) -> Playing {
++        Playing {
++            name: format!("{PREFIX}{name}"),
++            playing: status == "Playing",
++            paused: status == "Paused",
++            ..Playing::default()
++        }
++    }
++
++    #[test]
++    fn the_player_that_plays_is_shown_and_a_paused_one_stays() {
++        let shown = |players: &[Playing], before: Option<&str>| {
++            let before = before.map(|name| format!("{PREFIX}{name}"));
++            chosen(players.to_vec(), before.as_deref()).map(|player| player.name)
++        };
++        let (a, b) = (player("a", "Paused"), player("b", "Playing"));
++        assert_eq!(shown(&[a.clone(), b.clone()], Some("a")), Some(b.name));
++        let b = player("b", "Paused");
++        assert_eq!(shown(&[a.clone(), b.clone()], Some("b")), Some(b.name));
++        assert_eq!(shown(std::slice::from_ref(&a), Some("b")), Some(a.name));
++        assert_eq!(shown(&[player("a", "Stopped")], Some("a")), None);
++        assert_eq!(shown(&[], None), None);
++    }
++
++    #[test]
++    fn relays_are_no_players() {
++        assert!(is_player("org.mpris.MediaPlayer2.firefox.instance_1_2"));
++        assert!(!is_player("org.mpris.MediaPlayer2.playerctld"));
++        assert!(!is_player("org.mpris.MediaPlayer2.kdeconnect.mpris_1"));
++        assert!(!is_player("org.example.Player"));
++    }
++
++    #[test]
++    fn the_state_is_read_and_wrong_types_do_no_harm() {
++        let metadata = glib::VariantDict::new(None);
++        metadata.insert("xesam:title", "One\nSong");
++        metadata.insert("xesam:artist", vec!["A".to_owned(), "B".to_owned()]);
++        let properties = glib::VariantDict::new(None);
++        properties.insert("PlaybackStatus", "Playing");
++        properties.insert_value("Metadata", &metadata.end());
++        properties.insert("CanGoNext", true);
++        properties.insert("CanGoPrevious", "yes");
++        let state = read("org.mpris.MediaPlayer2.x".into(), &properties.end());
++        assert_eq!(state.title, "One Song");
++        assert_eq!(state.artist, "A, B");
++        assert!(state.playing && !state.paused && state.next && !state.previous);
++
++        let properties = glib::VariantDict::new(None);
++        properties.insert("PlaybackStatus", 3u32);
++        properties.insert("Metadata", "none");
++        let state = read(
++            "org.mpris.MediaPlayer2.vlc.instance7".into(),
++            &properties.end(),
++        );
++        assert_eq!(state.title, "vlc");
++        assert!(!state.playing && !state.paused);
++    }
++
++    #[test]
++    fn long_texts_are_cut() {
++        assert_eq!(one_line(&"x".repeat(5000)).len(), TEXT);
++    }
++}
+diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
+index 7a43400..fd9c453 100644
+--- a/greeter/src/lock/screen.rs
++++ b/greeter/src/lock/screen.rs
+@@ -28,6 +28,7 @@ use crate::{
+     clock::clock,
+     face::{self, Face},
+     fingerprint::{self, Fingerprint},
++    media::Media,
+     pam::{self, Outcome, Secret},
+     session_lock::SessionLock,
+ };
+@@ -101,6 +102,8 @@ pub struct LockScreen {
+     /// 얼굴 인식 (얼굴 확인 서비스에 묻는다)
+     face: Rc<Face>,
+     fingerprint: RefCell<Option<Rc<Fingerprint>>>,
++    /// What plays, with its buttons (media.rs)
++    media: Rc<Media>,
+ }
+ 
+ /// 화면 하나의 창
+@@ -137,6 +140,7 @@ impl LockScreen {
+         };
+         let preview = lock.is_none();
+         let tr_for_face = tr.clone();
++        let media = Media::new(&tr);
+         let screen = Rc::new(Self {
+             app: app.clone(),
+             tr,
+@@ -153,6 +157,7 @@ impl LockScreen {
+             announced: Cell::new(false),
+             face: Face::new(tr_for_face),
+             fingerprint: RefCell::default(),
++            media,
+         });
+         let weak = Rc::downgrade(&screen);
+         screen.face.on_match(move || {
+@@ -329,6 +334,19 @@ impl LockScreen {
+             .css_classes(["greeter-login"])
+             .build();
+         view.append(&clock(tr));
++        // Under the clock, as on a phone. After a screen went away, the card moves to the new one
++        let media = self.media.widget();
++        if let Some(parent) = media.parent().and_downcast::<gtk::Box>() {
++            parent.remove(media);
++        }
++        view.append(media);
++        // There is no room for it above the screen keyboard
++        let media = Rc::downgrade(&self.media);
++        window.connect_css_classes_notify(move |window| {
++            if let Some(media) = media.upgrade() {
++                media.set_covered(window.has_css_class("keyboard-shown"));
++            }
++        });
+         view.append(&gtk::Box::builder().vexpand(true).build());
+ 
+         let (name, icon) = self.details.borrow().clone();
+diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
+index 431de5b..4aefb6b 100644
+--- a/i18n/en/bunt-greeter.ftl
++++ b/i18n/en/bunt-greeter.ftl
+@@ -94,3 +94,8 @@ lock-face-password-failures = Your password is required after too many face reco
+ # Accessible names of the symbol button and the camera indicator at the top right
+ lock-face-retry = Try Face Recognition Again
+ lock-face-camera = Camera in use
++# Buttons for the music on the lock screen (greeter/src/lock/media.rs)
++lock-media-play = Play
++lock-media-pause = Pause
++lock-media-next = Next
++lock-media-previous = Previous
+diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
+index 1457ccc..41926df 100644
+--- a/i18n/ko/bunt-greeter.ftl
++++ b/i18n/ko/bunt-greeter.ftl
+@@ -88,3 +88,8 @@ lock-face-password-failures = 얼굴 인식에 여러 번 실패해 암호를 
+ # 기호 단추와 오른쪽 위 카메라 표시의 접근성 이름
+ lock-face-retry = 얼굴 인식 다시 시도
+ lock-face-camera = 카메라 사용 중
++# 잠금 화면의 음악 단추 (greeter/src/lock/media.rs)
++lock-media-play = 재생
++lock-media-pause = 일시 정지
++lock-media-next = 다음
++lock-media-previous = 이전
+diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
+index 2b8009b..d3957c2 100644
+--- a/i18n/zh-Hans/bunt-greeter.ftl
++++ b/i18n/zh-Hans/bunt-greeter.ftl
+@@ -88,3 +88,8 @@ lock-face-password-failures = 面部识别失败次数过多，需要输入密
+ # 符号按钮和右上角相机指示的无障碍名称
+ lock-face-retry = 再次尝试面部识别
+ lock-face-camera = 相机正在使用
++# 锁定屏幕上的音乐按钮 (greeter/src/lock/media.rs)
++lock-media-play = 播放
++lock-media-pause = 暂停
++lock-media-next = 下一首
++lock-media-previous = 上一首
+-- 
+2.54.0 (Apple Git-157)
+

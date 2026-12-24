@@ -478,6 +478,21 @@ On `-10`, `keep_power` was `0` before the dock was used, and the sleep after it 
 `978=d00000f0` (`APSRC_SLEEP`, `EMI_SLEEP`), all display domains and `MM_INFRA` off, 0 mAh on the gauge. The cover woke it, no faults.
 The permanent version must set `keep_power` before a monitor can go off, or the kernel must release the hold when it changes.
 
+### Music with a closed cover or a dark screen
+
+- **State:** `patches/0044-*` (user's decision, 2026-12-24). Compiled, not installed. Tests in the VM pass: 390 of `bunt-comp`, 18 of `bunt-lock`, a
+  test player on a real session bus, and the three buttons of the lock screen in a virtual display. Not tested on the tablet.
+- **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
+  60 s after the music stops, the tablet sleeps. If nothing played, it sleeps as before. "Sleep" in the power menu always sleeps.
+- **A media player** is a program with a name `org.mpris.MediaPlayer2.*` on the session bus (MPRIS) and `PlaybackStatus` = `Playing`. Music and
+  video players have it, and browsers have it for a page with sound or video. Games, notification sounds and calls do not.
+- **Not counted:** `playerctld` and `kdeconnect` (they repeat another player); each player while `mt6897-vdec` runs; Firefox. A hardware decoder
+  that starts with the built-in screen off can reset the tablet (`docs/tb375fc/video-decode.md` 7.4 in `source/`). Helium decodes in software.
+- **Lock screen** (`greeter/src/lock/media.rs`): title, artist, previous, play or pause, next. No cover pictures: a program could name any file or
+  address. The card hides while the screen keyboard is open. Media keys, also of a headset, work on a locked or dark screen.
+- **The screen stays off:** a lock screen that came on during music goes dark after 15 s without input. If the music is paused, the tablet then sleeps.
+- **Cost:** the tablet is awake with a dark screen during music, so the radios, sound and the CPU use power. Not measured. Android can do more in the audio DSP.
+
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
 - **Why unplugged + detached over Wi-Fi/Tailscale:** plugging in USB triggers `charge-sleep` (10 s wakes), skips `sleep-log` mA recording (`mt6375-charger/online != 0`), and keeps `mtu3` / `PERISYS` bit 17 / `univpll` active. Instead, leave the tablet unplugged on battery and kick off `sleep/auto-test.sh --detach` over SSH from the Mac or Legion. Because `bunt-comp` (`patches/0033`) handles `PrepareForSleep`, `rtcwake -m no -s <secs>` + `systemctl suspend` blanks the screen, sleeps, and wakes automatically without anyone touching the tablet.

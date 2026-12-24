@@ -1,7 +1,7 @@
 From 879b58a495dd779bf99949b3ee2ad37622bd7ccf Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:23:03 +0000
-Subject: [PATCH 20/43] tools: build Mesa and the desktop for the tablet's CPU
+Subject: [PATCH 20/44] tools: build Mesa and the desktop for the tablet's CPU
  when BUNTOS_CPU is set
 
 Mesa and the Rust programs are built for plain armv8-a. With

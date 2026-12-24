@@ -81,6 +81,12 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [ ] Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
 - [x] (2026-12-24) `univpll` hold: patch 0287 makes 0187 a switch, and `keep_univpll=0` passes.
+- [ ] **Music with a closed cover** (`docs/issues/power.md`, `patches/0044-*`; ask before the installation of `bunt-comp` and `bunt-lock`):
+  1. Play music in Helium, close the cover for 3 min: the music goes on. Repeat with the power key.
+  2. Press the power key: the lock screen shows the title. Pause there, wait 15 s: dark, then asleep.
+  3. Volume and pause keys, also of a Bluetooth headset, with a dark screen: they work and the screen stays dark.
+  4. Pause, then close the cover: asleep after 2 s. Play a video in Firefox and close the cover: asleep, no reset.
+- [ ] **Restart hang:** one normal restart with the module `restartlog` (`docs/research/tb375fc-restart-hang.md`; ask before the module and each restart).
 
 ---
 
