@@ -1,0 +1,15 @@
+#!/bin/sh
+# bt-after-wifi: runs before buntos-bluetooth.service loads the Bluetooth driver. It waits until Wi-Fi has logged in.
+# The two radios share one chip. If Bluetooth powers on while Wi-Fi sets itself up, searches or logs in, Wi-Fi hears all
+# networks, but gets no answer ("authentication ... timed out"), until both drivers load again (docs/issues/kernel.md).
+# Without a login after 15 s there is probably no known network, and Bluetooth starts.
+S=${SYSROOT:-}/sys NMCLI=${NMCLI:-nmcli} STEP=${STEP:-0.25}
+[ -d "$S/module/mt7921soc" ] || exit 0
+i=0
+while [ $i -lt 60 ]; do
+	[ "$(cat "$S/class/net/wlan0/operstate" 2>/dev/null)" != up ] || exit 0
+	# Each second: is Wi-Fi switched off?
+	[ $((i % 4)) != 3 ] || [ "$(LC_ALL=C timeout 2 "$NMCLI" -t radio wifi 2>/dev/null)" != disabled ] || exit 0
+	sleep "$STEP"; i=$((i + 1))
+done
+echo "no Wi-Fi login in 15 s, Bluetooth starts now"

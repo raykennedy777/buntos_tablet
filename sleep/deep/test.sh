@@ -27,7 +27,7 @@ ok "all switches" "$(stage) $(get mt6897_sleep/parameters/mem_sleep) $(get mt689
 ok "mm-infra released last" "$(cat $D/mtk-power-test/always_on)" "mm-infra 0"
 ok "ready, no mark" "$([ -e $SYSROOT/run/deep-sleep/ready ] && echo yes) $(marks)" "yes 0"
 ds pre; ok "battery: stage 3, radios off, mark" "$(stage) $(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(marks)" "3 1 1"
-ds post; ok "wake-up: stage 1, radios on, no mark" "$(stage) $(grep -c '^modprobe mt7921soc' $W/calls) $(grep -c buntos-bluetooth $W/calls) $(marks)" "1 1 1 0"
+ds post; ok "wake-up: stage 1, radios on, no mark" "$(stage) $(grep -c '^modprobe mt7921soc' $W/calls) $(grep -c 'restart.*buntos-bluetooth' $W/calls) $(marks)" "1 1 1 0"
 ds post; ok "a second post does nothing" "$(grep -c '^modprobe mt7921soc' $W/calls)" 1
 regs 0 00000020; ds pre; ok "wake signal of the radios: stage 1" "$(stage)" 1; ds post
 regs 0 ""; ds pre; ok "no reading: stage 1" "$(stage)" 1; ds post
@@ -66,8 +66,8 @@ echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(gre
 printf '#!/bin/sh\necho "modprobe $*" >>%s\nn=$(grep -c "^modprobe mt7921soc" %s)\n[ "$n" -ge "$(cat %s)" ] && echo wlan0:connected >%s\nexit 0\n' $W/calls $W/calls $W/good $W/net >$W/modprobe
 printf '#!/bin/sh\ncat %s; for i in 1 2 3; do echo "wlan0: authentication with x timed out" >>%s; done\n' $W/log $W/log >$W/dmesg
 echo 1 >$W/good; ds wifi; ok "no login: both off and on, one time" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'restart buntos-bluetooth' $W/calls)" "1 1"
-echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 10" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 10
-echo wlan0:disconnected >$W/net; echo 7 >$W/good; : >$W/calls; ds wifi; ok "login after 7 loads: the log says so" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'logs in after 7' $SYSROOT/var/lib/deep-sleep/log)" "7 1"
+echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 5" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 5
+echo wlan0:disconnected >$W/net; echo 4 >$W/good; : >$W/calls; ds wifi; ok "login after 4 loads: the log says so" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'logs in after 4' $SYSROOT/var/lib/deep-sleep/log)" "4 1"
 printf '#!/bin/sh\necho "systemctl $*" >>%s\n[ $1 = is-active ] && [ $(grep -c is-active %s) -lt 5 ] && echo activating\nexit 0\n' $W/calls $W/calls >$W/systemctl
 echo wlan0:disconnected >$W/net; echo 1 >$W/good; : >$W/calls; ds wifi; ok "waits for the boot service, then loads" "$(grep -c is-active $W/calls) $(grep -n 'modprobe -r' $W/calls | cut -d: -f1)" "5 7"
 echo "$n checks, $bad failed"; [ $bad = 0 ]
