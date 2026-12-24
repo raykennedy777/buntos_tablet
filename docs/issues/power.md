@@ -484,7 +484,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 - **State:** `patches/0044-*` (user's decision, 2026-12-24) runs since 2026-12-24 18:12. The user on 2026-12-25: the buttons of the lock screen
   work, but the power key stops YouTube in Firefox. **Fix:** commit `01a2083` on branch `next` of `source/`. All 397 tests of `bunt-comp` pass in
-  the VM. The program is on the tablet in `~/buntos-build/music-fix/`, not installed.
+  the VM. Installed on 2026-12-25 at 07:01, runs from the next login. Test open.
 - **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
   60 s after the music stops, the tablet sleeps. If nothing played, it sleeps as before. "Sleep" in the power menu always sleeps.
 - **A media player** is a program with a name `org.mpris.MediaPlayer2.*` on the session bus (MPRIS) and `PlaybackStatus` = `Playing`. Music and
