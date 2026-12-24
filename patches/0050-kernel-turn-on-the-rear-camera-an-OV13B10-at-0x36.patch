@@ -1,0 +1,44 @@
+From bb150a3b375f0a3de8a6f1744602662be9947a71 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 18:24:32 +1100
+Subject: [PATCH 50/51] kernel: turn on the rear camera, an OV13B10 at 0x36
+
+The chip ID test read 0x560d42 at address 0x36 on the tablet. The focus
+motor stays off. libcamera gets a new package version for its patch 0003.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/libcamera/build.sh      | 2 +-
+ kernel/tb375fc/test-kernel/test-stage.dtsi | 2 +-
+ 2 files changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/libcamera/build.sh b/bsp/lenovo-tb375fc/libcamera/build.sh
+index 9fed74f..39211bc 100755
+--- a/bsp/lenovo-tb375fc/libcamera/build.sh
++++ b/bsp/lenovo-tb375fc/libcamera/build.sh
+@@ -15,7 +15,7 @@
+ set -euo pipefail
+ 
+ debian_version=0.7.2-1
+-package_version=$debian_version+buntos1
++package_version=$debian_version+buntos2
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+diff --git a/kernel/tb375fc/test-kernel/test-stage.dtsi b/kernel/tb375fc/test-kernel/test-stage.dtsi
+index 5d33f53..2aa5b9b 100644
+--- a/kernel/tb375fc/test-kernel/test-stage.dtsi
++++ b/kernel/tb375fc/test-kernel/test-stage.dtsi
+@@ -536,7 +536,7 @@
+  * values are in rear-camera.dtsi. Turn the lens on only after a first picture.
+  */
+ #ifndef TB375FC_REAR_CAMERA
+-#define TB375FC_REAR_CAMERA	0
++#define TB375FC_REAR_CAMERA	2
+ #endif
+ #ifndef TB375FC_REAR_LENS
+ #define TB375FC_REAR_LENS	0
+-- 
+2.54.0 (Apple Git-157)
+

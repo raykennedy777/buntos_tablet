@@ -1,0 +1,145 @@
+From c722d770fa31ec9a8315a34e234510bf0691611b Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:25:33 +1100
+Subject: [PATCH 47/51] kernel: add restart_timeout to mtk_wdt, so a restart
+ that hangs ends by itself
+
+Add kernel patch 0330. Linux stops the watchdog at a normal restart, so a
+hang in a driver or in the firmware lasts until the user presses the power
+button. With /sys/module/mtk_wdt/parameters/restart_timeout = 2..31 the
+watchdog runs through the restart, as in the stock system. Default 0: no
+change.
+
+Compiled with W=1; not tested on hardware yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ep-the-watchdog-on-through-a-restart.patch | 104 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 106 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
+
+diff --git a/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch b/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
+new file mode 100644
+index 0000000..4b933ed
+--- /dev/null
++++ b/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
+@@ -0,0 +1,104 @@
++From: buntOS contributors
++Subject: [PATCH] watchdog: mtk_wdt: add restart_timeout to keep the watchdog on through a restart
++
++The driver asks the watchdog core to stop the watchdog in a reboot
++notifier. After that nothing ends a hang: not in device_shutdown(), and
++not in the firmware. BL31 of the MT6897 sets a watchdog of 7.7 s around
++its own reset call, but it keeps the enable bit as Linux left it, so this
++does not work after a normal restart. The stock system leaves the watchdog
++on: its boot log shows the enable bit after each restart by the kernel.
++
++Add the module parameter restart_timeout (default 0: no change). With
++2..31, a last reboot notifier starts the watchdog again in reset mode for
++a restart. It also clears the state of the core, because its worker would
++keep the watchdog alive while a driver blocks the restart. Halt and power
++off stay without the watchdog.
++
++This is a safety net. It does not remove the cause of a hang.
++
++Compiled with W=1; not tested on hardware yet.
++---
++--- a/drivers/watchdog/mtk_wdt.c	2026-12-24 17:23:43.145347359 +1100
+++++ b/drivers/watchdog/mtk_wdt.c	2026-12-24 17:23:43.149347396 +1100
++@@ -27,6 +27,7 @@
++ #include <linux/moduleparam.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/reboot.h>
++ #include <linux/reset-controller.h>
++ #include <linux/types.h>
++ #include <linux/watchdog.h>
++@@ -69,12 +70,14 @@
++ static bool nowayout = WATCHDOG_NOWAYOUT;
++ static unsigned int timeout;
++ static unsigned int sleep_timeout;
+++static unsigned int restart_timeout;
++ 
++ struct mtk_wdt_dev {
++ 	struct watchdog_device wdt_dev;
++ 	void __iomem *wdt_base;
++ 	spinlock_t lock; /* protects WDT_SWSYSRST reg */
++ 	struct reset_controller_dev rcdev;
+++	struct notifier_block restart_nb;
++ 	bool disable_wdt_extrst;
++ 	bool reset_by_toprgu;
++ 	bool has_swsysrst_en;
++@@ -400,6 +403,34 @@
++ 	.restart	= mtk_wdt_restart,
++ };
++ 
+++/*
+++ * The watchdog core stops the watchdog before a restart. If the restart then
+++ * hangs, in Linux or in the firmware, nothing ends it. Start the watchdog
+++ * again, and stop the worker of the core that would keep it alive.
+++ */
+++static int mtk_wdt_restart_notify(struct notifier_block *nb,
+++				  unsigned long action, void *data)
+++{
+++	struct mtk_wdt_dev *mtk_wdt = container_of(nb, struct mtk_wdt_dev,
+++						   restart_nb);
+++	struct watchdog_device *wdt = &mtk_wdt->wdt_dev;
+++	unsigned int rt = READ_ONCE(restart_timeout);
+++
+++	if (action != SYS_RESTART || !rt)
+++		return NOTIFY_DONE;
+++
+++	clear_bit(WDOG_ACTIVE, &wdt->status);
+++	clear_bit(WDOG_HW_RUNNING, &wdt->status);
+++	wdt->timeout = clamp_t(unsigned int, rt, WDT_MIN_TIMEOUT,
+++			       WDT_MAX_TIMEOUT);
+++	wdt->pretimeout = 0;
+++	mtk_wdt_start(wdt);
+++	dev_info(wdt->parent, "Watchdog runs through the restart (%u sec)\n",
+++		 wdt->timeout);
+++
+++	return NOTIFY_DONE;
+++}
+++
++ static int mtk_wdt_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++@@ -452,6 +483,12 @@
++ 	if (unlikely(err))
++ 		return err;
++ 
+++	mtk_wdt->restart_nb.notifier_call = mtk_wdt_restart_notify;
+++	mtk_wdt->restart_nb.priority = INT_MIN;
+++	err = devm_register_reboot_notifier(dev, &mtk_wdt->restart_nb);
+++	if (err)
+++		return err;
+++
++ 	dev_info(dev, "Watchdog enabled (timeout=%d sec, nowayout=%d)\n",
++ 		 mtk_wdt->wdt_dev.timeout, nowayout);
++ 
++@@ -569,6 +606,10 @@
++ MODULE_PARM_DESC(sleep_timeout,
++ 		 "One-shot reset timeout in seconds for the next system sleep (0 = stop, default; 2..31 = arm)");
++ 
+++module_param(restart_timeout, uint, 0644);
+++MODULE_PARM_DESC(restart_timeout,
+++		 "Reset timeout in seconds for a restart that hangs (0 = stop the watchdog, default; 2..31)");
+++
++ MODULE_LICENSE("GPL");
++ MODULE_AUTHOR("Matthias Brugger <matthias.bgg@gmail.com>");
++ MODULE_DESCRIPTION("Mediatek WatchDog Timer Driver");
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 5dc7bc3..d210411 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -435,3 +435,5 @@
+ # 0326, 0327: focus motor of the rear camera (GT9772). Only used with TB375FC_REAR_LENS
+ 0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
+ 0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
++# 0330: a hang at a normal restart is permanent, because Linux stops the watchdog first. Off by default (mtk_wdt.restart_timeout)
++0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
+-- 
+2.54.0 (Apple Git-157)
+

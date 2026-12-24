@@ -1,7 +1,7 @@
 From c36cf54142302b5eabe96aca49d3ee57c5f98613 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:53:54 +0000
-Subject: [PATCH 16/44] comp: blur only the part that changed behind glass
+Subject: [PATCH 16/51] comp: blur only the part that changed behind glass
 
 The blur behind glass was already kept while nothing below it changed.
 But any change below it, even a text caret under a side panel, blurred

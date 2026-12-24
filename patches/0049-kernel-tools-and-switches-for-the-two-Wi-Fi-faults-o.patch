@@ -1,0 +1,1280 @@
+From f073f7a3c5894c8039be27b0bbc3cdb48185e2bc Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:25:39 +1100
+Subject: [PATCH 49/51] kernel: tools and switches for the two Wi-Fi faults of
+ the TB375FC
+
+Add kernel patches 0350 to 0356. All switches are off by default.
+
+0350 to 0352 log how long Wi-Fi and Bluetooth calibrate after a start and
+if the two overlap. mtk_connsys.serial_cal=1 lets one radio at a time power
+on and calibrate, as the vendor's driver does. An overlap is the most
+likely cause of the starts at which Wi-Fi hears no access point.
+
+0353 corrects the error path of the sleep with sleep_fw_own: it turned the
+interrupt on while the WF registers do not answer.
+
+0354 to 0356 look for the reason that the Wi-Fi firmware wakes the tablet
+from stage 3: tell the firmware of the sleep (sleep_prep), mask its wake-up
+sources (sleep_wake_mask), log them (sleep_report), and do the Wi-Fi part
+of a sleep in an awake system (debugfs sleep_test).
+
+Compiled and linked with W=1; not tested on hardware yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ys-let-one-radio-calibrate-at-a-time.patch | 202 ++++++++++
+ ...k-the-calibration-of-the-SoC-variant.patch | 104 +++++
+ ...tooth-btmtkbeif-mark-the-calibration.patch |  55 +++
+ ...interrupt-off-after-a-failed-wake-up.patch |  31 ++
+ ...-the-SoC-firmware-for-a-system-sleep.patch | 359 ++++++++++++++++++
+ ...e-wake-up-sources-of-the-SoC-variant.patch | 173 +++++++++
+ ...-the-SoC-firmware-in-an-awake-system.patch | 248 ++++++++++++
+ kernel/tb375fc/patches/series                 |  12 +
+ 8 files changed, 1184 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
+ create mode 100644 kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
+ create mode 100644 kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
+ create mode 100644 kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
+ create mode 100644 kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
+ create mode 100644 kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
+ create mode 100644 kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
+
+diff --git a/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch b/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
+new file mode 100644
+index 0000000..f0f8afb
+--- /dev/null
++++ b/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
+@@ -0,0 +1,202 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mtk-connsys: let one radio calibrate at a time
++
++The radios of connsys share the A-die and the SPI bus to it. The
++vendor's driver first calibrates Bluetooth and only then Wi-Fi, before
++anything can use a radio. Here each driver calibrates when it powers its
++radio on, and the two start at almost the same time.
++
++Add mtk_connsys_cal_begin() and mtk_connsys_cal_end() for the radio
++drivers. They log how long a calibration took and if another one ran
++during it. With the new parameter serial_cal, off by default, a radio
++also waits for the other one before it powers on, for 10 s at most.
++
++That an overlap is the cause of the bad starts is not proven yet. The
++log line is there to show it.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/soc/mediatek/mtk-connsys.c b/drivers/soc/mediatek/mtk-connsys.c
++index 1a377f387..972086d7f 100644
++--- a/drivers/soc/mediatek/mtk-connsys.c
+++++ b/drivers/soc/mediatek/mtk-connsys.c
++@@ -21,6 +21,7 @@
++ #include <linux/device.h>
++ #include <linux/io.h>
++ #include <linux/kstrtox.h>
+++#include <linux/ktime.h>
++ #include <linux/module.h>
++ #include <linux/moduleparam.h>
++ #include <linux/mutex.h>
++@@ -33,7 +34,9 @@
++ #include <linux/regulator/consumer.h>
++ #include <linux/soc/mediatek/mtk-connsys.h>
++ #include <linux/soc/mediatek/mtk_sip_svc.h>
+++#include <linux/spinlock.h>
++ #include <linux/spmi.h>
+++#include <linux/wait.h>
++ 
++ #define MTK_SIP_KERNEL_CONNSYS_CONTROL		MTK_SIP_SMC_CMD(0x534)
++ 
++@@ -100,6 +103,12 @@ struct mtk_connsys {
++ 	phys_addr_t emi_addr;
++ 	u32 emi_size;
++ 	unsigned int radios;
+++	/* Protects the three below */
+++	spinlock_t cal_lock;
+++	unsigned int cal_radios;
+++	unsigned int cal_overlap;
+++	ktime_t cal_start[MTK_CONNSYS_RADIO_NUM];
+++	wait_queue_head_t cal_wait;
++ };
++ 
++ /*
++@@ -211,6 +220,99 @@ static const struct kernel_param_ops lp_mode_ops = {
++ module_param_cb(lp_mode, &lp_mode_ops, &lp_mode, 0644);
++ MODULE_PARM_DESC(lp_mode, "Put active connsys radio LDOs into REGULATOR_MODE_IDLE (default: off)");
++ 
+++/*
+++ * The radios share the A-die and the SPI bus to it. The vendor driver calibrates
+++ * them one after the other, before anything can use a radio. Here each driver
+++ * calibrates when it powers its radio, so two calibrations can overlap.
+++ */
+++static bool serial_cal;
+++module_param(serial_cal, bool, 0644);
+++MODULE_PARM_DESC(serial_cal,
+++		 "Let one radio power on and calibrate at a time (default: off)");
+++
+++/* A calibration takes seconds. A radio that never ends one must not block all */
+++#define MTK_CONNSYS_CAL_TIMEOUT		(10 * HZ)
+++
+++static bool mtk_connsys_cal_claim(struct mtk_connsys *cs,
+++				  enum mtk_connsys_radio radio, bool force)
+++{
+++	unsigned int others;
+++
+++	guard(spinlock)(&cs->cal_lock);
+++
+++	others = cs->cal_radios & ~BIT(radio);
+++	if (others && !force)
+++		return false;
+++
+++	if (!(cs->cal_radios & BIT(radio)))
+++		cs->cal_start[radio] = ktime_get();
+++
+++	cs->cal_radios |= BIT(radio);
+++	if (others)
+++		cs->cal_overlap |= cs->cal_radios;
+++
+++	return true;
+++}
+++
+++/**
+++ * mtk_connsys_cal_begin() - Say that a radio powers on or calibrates
+++ * @cs: the connsys
+++ * @radio: which radio
+++ *
+++ * With serial_cal this first waits until no other radio does. A second call for
+++ * the same radio changes nothing. mtk_connsys_cal_end() ends this, and so does
+++ * mtk_connsys_power_off().
+++ */
+++void mtk_connsys_cal_begin(struct mtk_connsys *cs, enum mtk_connsys_radio radio)
+++{
+++	if (READ_ONCE(serial_cal)) {
+++		if (wait_event_timeout(cs->cal_wait,
+++				       mtk_connsys_cal_claim(cs, radio, false),
+++				       MTK_CONNSYS_CAL_TIMEOUT))
+++			return;
+++
+++		dev_warn(cs->dev, "radio %d does not wait for radios %#x any longer\n",
+++			 radio, READ_ONCE(cs->cal_radios));
+++	}
+++
+++	mtk_connsys_cal_claim(cs, radio, true);
+++}
+++EXPORT_SYMBOL_GPL(mtk_connsys_cal_begin);
+++
+++static bool mtk_connsys_cal_drop(struct mtk_connsys *cs,
+++				 enum mtk_connsys_radio radio, bool *overlap,
+++				 s64 *ms)
+++{
+++	scoped_guard(spinlock, &cs->cal_lock) {
+++		if (!(cs->cal_radios & BIT(radio)))
+++			return false;
+++
+++		*overlap = cs->cal_overlap & BIT(radio);
+++		*ms = ktime_ms_delta(ktime_get(), cs->cal_start[radio]);
+++		cs->cal_radios &= ~BIT(radio);
+++		cs->cal_overlap &= ~BIT(radio);
+++	}
+++	wake_up_all(&cs->cal_wait);
+++
+++	return true;
+++}
+++
+++/**
+++ * mtk_connsys_cal_end() - Say that a radio has calibrated, or has failed to
+++ * @cs: the connsys
+++ * @radio: which radio
+++ */
+++void mtk_connsys_cal_end(struct mtk_connsys *cs, enum mtk_connsys_radio radio)
+++{
+++	bool overlap;
+++	s64 ms;
+++
+++	if (mtk_connsys_cal_drop(cs, radio, &overlap, &ms))
+++		dev_info(cs->dev, "radio %d calibrated in %lld ms, %s\n", radio,
+++			 ms, overlap ? "overlap with another radio" : "alone");
+++}
+++EXPORT_SYMBOL_GPL(mtk_connsys_cal_end);
+++
++ static int mtk_connsys_ldo_on(struct mtk_connsys *cs, const char *name,
++ 			      struct regulator *reg, unsigned int sw_op_en)
++ {
++@@ -489,6 +591,8 @@ EXPORT_SYMBOL_GPL(mtk_connsys_power_on);
++ void mtk_connsys_power_off(struct mtk_connsys *cs, enum mtk_connsys_radio radio)
++ {
++ 	unsigned int curr, next;
+++	bool overlap;
+++	s64 ms;
++ 
++ 	mutex_lock(&cs->lock);
++ 
++@@ -524,6 +628,8 @@ void mtk_connsys_power_off(struct mtk_connsys *cs, enum mtk_connsys_radio radio)
++ 	dev_info(cs->dev, "radio %d power off, radios %#x\n", radio, next);
++ out:
++ 	mutex_unlock(&cs->lock);
+++
+++	mtk_connsys_cal_drop(cs, radio, &overlap, &ms);
++ }
++ EXPORT_SYMBOL_GPL(mtk_connsys_power_off);
++ 
++@@ -622,6 +728,9 @@ static int mtk_connsys_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		return ret;
++ 
+++	spin_lock_init(&cs->cal_lock);
+++	init_waitqueue_head(&cs->cal_wait);
+++
++ 	/*
++ 	 * The bootloader writes the address in the tree when it has loaded the
++ 	 * firmware, which it does not do in every boot mode. Nothing can run
++diff --git a/include/linux/soc/mediatek/mtk-connsys.h b/include/linux/soc/mediatek/mtk-connsys.h
++index a302e7a69..c4a4b1dbf 100644
++--- a/include/linux/soc/mediatek/mtk-connsys.h
+++++ b/include/linux/soc/mediatek/mtk-connsys.h
++@@ -17,12 +17,16 @@ enum mtk_connsys_radio {
++ 	MTK_CONNSYS_RADIO_FM = 1,
++ 	MTK_CONNSYS_RADIO_GPS = 2,
++ 	MTK_CONNSYS_RADIO_WIFI = 3,
+++	MTK_CONNSYS_RADIO_NUM
++ };
++ 
++ struct mtk_connsys *devm_mtk_connsys_get(struct device *dev);
++ int mtk_connsys_power_on(struct mtk_connsys *cs, enum mtk_connsys_radio radio);
++ void mtk_connsys_power_off(struct mtk_connsys *cs,
++ 			   enum mtk_connsys_radio radio);
+++void mtk_connsys_cal_begin(struct mtk_connsys *cs,
+++			   enum mtk_connsys_radio radio);
+++void mtk_connsys_cal_end(struct mtk_connsys *cs, enum mtk_connsys_radio radio);
++ void mtk_connsys_get_emi(struct mtk_connsys *cs, phys_addr_t *addr, u32 *size);
++ 
++ #endif /* __SOC_MEDIATEK_MTK_CONNSYS_H */
+diff --git a/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch b/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
+new file mode 100644
+index 0000000..38cc310
+--- /dev/null
++++ b/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
+@@ -0,0 +1,104 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: mark the calibration of the SoC variant
++
++Tell connsys when the WF side powers on and when its calibration ends,
++so that connsys can log an overlap with Bluetooth, or prevent it with
++serial_cal.
++
++Also warn if the firmware answers the calibration command with another
++event or with an error. The driver goes on as before, which is also what
++the vendor's driver does.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index bde4aafd1..dcf009e8c 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -1594,10 +1594,15 @@ static int mt7921_soc_probe(struct platform_device *pdev)
++ 	bus_ops->rmw = mt7921_soc_rmw;
++ 	dev->mt76.bus = bus_ops;
++ 
+++	/* Up to the end of the calibration, in the init work */
+++	mtk_connsys_cal_begin(connsys, MTK_CONNSYS_RADIO_WIFI);
+++
++ 	dev_info(d, "powering connsys\n");
++ 	ret = mtk_connsys_power_on(connsys, MTK_CONNSYS_RADIO_WIFI);
++-	if (ret)
+++	if (ret) {
+++		mtk_connsys_cal_end(connsys, MTK_CONNSYS_RADIO_WIFI);
++ 		goto err_free_dev;
+++	}
++ 
++ 	ret = mt7921_soc_wf_start(dev);
++ 	if (ret)
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
++index 469b47e03..07e41c520 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
++@@ -15,6 +15,7 @@
++ #include <linux/ktime.h>
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
+++#include <linux/soc/mediatek/mtk-connsys.h>
++ 
++ #include "mt7921.h"
++ #include "soc.h"
++@@ -301,6 +302,7 @@ struct mt7921_soc_domain {
++ #define MT7921_SOC_PHY_ACTION_MAGIC	0x556789aa
++ #define MT7921_SOC_PHY_ACTION_VERSION	0x01
++ #define MT7921_SOC_PHY_ACTION_FORCE_CAL	0x01
+++#define MT7921_SOC_PHY_EVENT_FORCE_CAL	0x81
++ 
++ enum {
++ 	MT7921_SOC_PHY_TAG_NVRAM,
++@@ -551,6 +553,8 @@ static int mt7921_soc_phy_action(struct mt792x_dev *dev)
++ 			 "PHY action: event %#x, status %u, temperature %u\n",
++ 			 rsp->event, rsp->status,
++ 			 le32_to_cpu(rsp->temperature));
+++		if (rsp->event != MT7921_SOC_PHY_EVENT_FORCE_CAL || rsp->status)
+++			dev_warn(dev->mt76.dev, "the calibration failed\n");
++ 	}
++ 	dev_kfree_skb(skb);
++ out:
++@@ -608,13 +612,7 @@ static int mt7921_soc_fw_image_start(struct mt792x_dev *dev)
++ 	return ret;
++ }
++ 
++-/**
++- * mt7921_soc_load_firmware() - Start the firmware the bootloader loaded
++- * @dev: the device
++- *
++- * Return: 0 or a negative error code
++- */
++-int mt7921_soc_load_firmware(struct mt792x_dev *dev)
+++static int __mt7921_soc_load_firmware(struct mt792x_dev *dev)
++ {
++ 	char manifest[64];
++ 	int ret;
++@@ -654,6 +652,25 @@ int mt7921_soc_load_firmware(struct mt792x_dev *dev)
++ 	return 0;
++ }
++ 
+++/**
+++ * mt7921_soc_load_firmware() - Start the firmware the bootloader loaded
+++ * @dev: the device
+++ *
+++ * Return: 0 or a negative error code
+++ */
+++int mt7921_soc_load_firmware(struct mt792x_dev *dev)
+++{
+++	struct mtk_connsys *connsys = mt7921_soc_of(dev)->connsys;
+++	int ret;
+++
+++	/* The probe has done this already, a restart has not */
+++	mtk_connsys_cal_begin(connsys, MTK_CONNSYS_RADIO_WIFI);
+++	ret = __mt7921_soc_load_firmware(dev);
+++	mtk_connsys_cal_end(connsys, MTK_CONNSYS_RADIO_WIFI);
+++
+++	return ret;
+++}
+++
++ /**
++  * mt7921_soc_set_nvram() - Give the running firmware the calibration data
++  * @dev: the device
+diff --git a/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch b/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
+new file mode 100644
+index 0000000..25a5439
+--- /dev/null
++++ b/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
+@@ -0,0 +1,55 @@
++From: buntOS contributors
++Subject: [PATCH] Bluetooth: btmtkbeif: mark the calibration
++
++Tell connsys when BGF powers on and when its setup ends, which contains
++the calibration. connsys can then log an overlap with Wi-Fi, or prevent
++it with serial_cal.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/bluetooth/btmtkbeif.c b/drivers/bluetooth/btmtkbeif.c
++index 92a9abe6f..406f52368 100644
++--- a/drivers/bluetooth/btmtkbeif.c
+++++ b/drivers/bluetooth/btmtkbeif.c
++@@ -1055,8 +1055,12 @@ static int btmtkbeif_open(struct hci_dev *hdev)
++ 		return 0;
++ 	}
++ 
+++	/* Up to the end of the setup, which calibrates */
+++	mtk_connsys_cal_begin(bdev->connsys, MTK_CONNSYS_RADIO_BT);
+++
++ 	ret = mtk_connsys_power_on(bdev->connsys, MTK_CONNSYS_RADIO_BT);
++ 	if (ret) {
+++		mtk_connsys_cal_end(bdev->connsys, MTK_CONNSYS_RADIO_BT);
++ 		bt_dev_err(hdev, "can't power connsys: %d", ret);
++ 		return ret;
++ 	}
++@@ -1284,7 +1288,7 @@ static void btmtkbeif_log_calibration(struct hci_dev *hdev)
++ 		    cal.subop, le16_to_cpu(cal.len));
++ }
++ 
++-static int btmtkbeif_setup(struct hci_dev *hdev)
+++static int __btmtkbeif_setup(struct hci_dev *hdev)
++ {
++ 	static const u8 ant_none[] = { 0, 0 };
++ 	struct timespec64 now;
++@@ -1341,6 +1345,19 @@ static int btmtkbeif_setup(struct hci_dev *hdev)
++ 	return 0;
++ }
++ 
+++static int btmtkbeif_setup(struct hci_dev *hdev)
+++{
+++	struct btmtkbeif_dev *bdev = hci_get_drvdata(hdev);
+++	int err;
+++
+++	/* An MCU that stayed up calibrates again, without a power on */
+++	mtk_connsys_cal_begin(bdev->connsys, MTK_CONNSYS_RADIO_BT);
+++	err = __btmtkbeif_setup(hdev);
+++	mtk_connsys_cal_end(bdev->connsys, MTK_CONNSYS_RADIO_BT);
+++
+++	return err;
+++}
+++
++ static int btmtkbeif_shutdown(struct hci_dev *hdev)
++ {
++ 	struct btmtkbeif_dev *bdev = hci_get_drvdata(hdev);
+diff --git a/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch b/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
+new file mode 100644
+index 0000000..8ecb4e7
+--- /dev/null
++++ b/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
+@@ -0,0 +1,31 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: keep the interrupt off after a failed wake-up
++
++If the driver can't get the ownership back after a system sleep, the
++resume of the SoC variant turned its interrupt on before it asked for a
++reset. The handler reads WFDMA registers, which do not answer without
++the ownership.
++
++Leave the interrupt off. The reset turns it on when it has started the
++WF side again.
++
++Only with sleep_fw_own.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index dcf009e8c..3f789277c 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -1838,10 +1838,7 @@ static int mt7921_soc_resume(struct device *d)
++ 		err = __mt792xe_mcu_drv_pmctrl(dev);
++ 	if (err) {
++ 		dev_err(d, "WF: driver own after sleep failed: %d\n", err);
++-		if (soc->irq_off) {
++-			soc->irq_off = false;
++-			enable_irq(soc->irq);
++-		}
+++		/* The reset turns the interrupt on, once the WF side answers */
++ 		mt76_worker_enable(&mdev->tx_worker);
++ 		mt76_for_each_q_rx(mdev, i)
++ 			napi_enable(&mdev->napi[i]);
+diff --git a/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch b/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
+new file mode 100644
+index 0000000..b64ccc3
+--- /dev/null
++++ b/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
+@@ -0,0 +1,359 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: prepare the SoC firmware for a system sleep
++
++With sleep_fw_own the firmware gets the ownership, but nothing tells it
++that the system sleeps. The driver keeps it at full power (KeepFullPwr
++1) and has its log on. The PCIe and SDIO variants of this driver allow
++deep sleep before a suspend, and the vendor's driver for this bus sets a
++suspend flag.
++
++Add the parameter sleep_prep, a bit mask that is 0 by default:
++
++  1   allow deep sleep, as the PCIe and SDIO variants do
++  2   stop the log of the firmware
++  4   set the suspend flag of the vendor's driver, at the place that the
++      firmware gives in its capabilities
++  8   send the suspend mode command of the vendor's driver
++  16  acknowledge the events that are pending
++
++The resume takes each of them back. One bit at a time shows which one
++the firmware needs. The new nic_cap hook gives a variant the
++capabilities that the common code does not know.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/mcu.c b/drivers/net/wireless/mediatek/mt76/mt7921/mcu.c
++index 834133498..ec57024d6 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/mcu.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/mcu.c
++@@ -638,6 +638,10 @@ static int mt7921_mcu_get_nic_capability(struct mt792x_phy *mphy)
++ 				       sizeof(u64));
++ 			break;
++ 		default:
+++			if (mphy->dev->hif_ops->nic_cap)
+++				mphy->dev->hif_ops->nic_cap(mphy->dev,
+++							    le32_to_cpu(tlv->type),
+++							    skb->data, len);
++ 			break;
++ 		}
++ 		skb_pull(skb, len);
++@@ -660,6 +664,7 @@ int mt7921_mcu_fw_log_2_host(struct mt792x_dev *dev, u8 ctrl)
++ 	return mt76_mcu_send_msg(&dev->mt76, MCU_CE_CMD(FWLOG_2_HOST),
++ 				 &data, sizeof(data), false);
++ }
+++EXPORT_SYMBOL_GPL(mt7921_mcu_fw_log_2_host);
++ 
++ int mt7921_run_firmware(struct mt792x_dev *dev)
++ {
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index 3f789277c..059f8a428 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -113,6 +113,12 @@
++ #define MT_SOC_EMI_FW_VER_OFS		0xb00024
++ #define MT_SOC_EMI_ADDR_MASK		GENMASK(23, 0)
++ 
+++/* Capabilities of the firmware, TAG_CAP_* of the vendor driver */
+++#define MT_SOC_CAP_HOST_STATUS_EMI	0x19
+++#define MT_SOC_CAP_HOST_SUSPEND_INFO	0x1f
+++#define MT_SOC_HOST_SUSPENDED		0x11111111
+++#define MT_SOC_HOST_RUNNING		0x22222222
+++
++ /* WFDMA rings: data 0 is band 0, 2 takes events and 3 the TX free events */
++ #define MT_SOC_TXQ_DATA			0
++ #define MT_SOC_TXQ_MCU_WM		15
++@@ -1458,6 +1464,59 @@ static void mt7921_soc_watch(struct mt792x_dev *dev)
++ 	mt7921_soc_scan_watch(dev);
++ }
++ 
+++/* The firmware says itself how it wants to hear of a sleeping host */
+++static void mt7921_soc_nic_cap(struct mt792x_dev *dev, u32 type, const u8 *data,
+++			       u32 len)
+++{
+++	struct mt7921_soc_suspend_info *info = &mt7921_soc_of(dev)->suspend_info;
+++
+++	if (type == MT_SOC_CAP_HOST_STATUS_EMI && len >= sizeof(info->set)) {
+++		memset(info, 0, sizeof(*info));
+++		info->type = cpu_to_le32(MT7921_SOC_SUSPEND_EMI);
+++		memcpy(&info->set, data, sizeof(info->set));
+++		info->clr = info->set;
+++		info->mask = cpu_to_le32(U32_MAX);
+++	} else if (type == MT_SOC_CAP_HOST_SUSPEND_INFO &&
+++		   len >= sizeof(*info)) {
+++		memcpy(info, data, sizeof(*info));
+++	} else {
+++		return;
+++	}
+++
+++	dev_info(dev->mt76.dev, "host sleep flag: type %u, %08x %08x, mask %08x\n",
+++		 le32_to_cpu(info->type), le32_to_cpu(info->set),
+++		 le32_to_cpu(info->clr), le32_to_cpu(info->mask));
+++}
+++
+++/* What the vendor driver does first in a system sleep and last after one */
+++static void mt7921_soc_host_flag(struct mt792x_dev *dev, bool sleeps)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt7921_soc_suspend_info *info = &soc->suspend_info;
+++	u32 set = le32_to_cpu(info->set), mask = le32_to_cpu(info->mask);
+++	u32 ofs = set & MT_SOC_EMI_ADDR_MASK;
+++
+++	switch (le32_to_cpu(info->type)) {
+++	case MT7921_SOC_SUSPEND_EMI:
+++		if (!soc->emi || !IS_ALIGNED(ofs, 4) ||
+++		    ofs + sizeof(u32) > soc->emi_size)
+++			break;
+++		writel(sleeps ? MT_SOC_HOST_SUSPENDED : MT_SOC_HOST_RUNNING,
+++		       soc->emi + ofs);
+++		return;
+++	case MT7921_SOC_SUSPEND_REG_RW:
+++		mt76_rmw(dev, set, mask, sleeps ? mask : 0);
+++		return;
+++	case MT7921_SOC_SUSPEND_REG_SET_CLR:
+++		mt76_wr(dev, sleeps ? set : le32_to_cpu(info->clr), mask);
+++		return;
+++	default:
+++		break;
+++	}
+++
+++	dev_warn_once(dev->mt76.dev, "no flag for a host sleep\n");
+++}
+++
++ static const struct mt792x_hif_ops mt7921_soc_hif_ops = {
++ 	.tx_watch = mt7921_soc_watch,
++ 	.reset = mt7921_soc_mac_reset,
++@@ -1467,6 +1526,7 @@ static const struct mt792x_hif_ops mt7921_soc_hif_ops = {
++ 	.dma_prefetch = mt7921_soc_dma_prefetch,
++ 	.load_firmware = mt7921_soc_load_firmware,
++ 	.set_eeprom = mt7921_soc_set_nvram,
+++	.nic_cap = mt7921_soc_nic_cap,
++ 	.add_dev = mt7921_soc_mcu_add_dev,
++ 	.add_bss = mt7921_soc_mcu_set_bss,
++ 	.sta_update = mt7921_soc_mcu_sta_update,
++@@ -1733,6 +1793,51 @@ static bool sleep_fw_own;
++ module_param(sleep_fw_own, bool, 0644);
++ MODULE_PARM_DESC(sleep_fw_own, "Hand WF MCU ownership to firmware in system sleep (default: off)");
++ 
+++/*
+++ * What to tell the firmware before it gets the ownership in a system sleep. It
+++ * can run the MCU and send events in a sleep without these, and an event wakes
+++ * the system up.
+++ */
+++#define MT_SOC_PREP_DEEP_SLEEP		BIT(0)	/* KeepFullPwr 0 */
+++#define MT_SOC_PREP_LOG_OFF		BIT(1)	/* no log events */
+++#define MT_SOC_PREP_HOST_FLAG		BIT(2)	/* the vendor's suspend flag */
+++#define MT_SOC_PREP_SUSPEND_MODE	BIT(3)	/* CE command 0x58 */
+++#define MT_SOC_PREP_ACK			BIT(4)	/* no event left behind */
+++
+++static unsigned int sleep_prep;
+++module_param(sleep_prep, uint, 0644);
+++MODULE_PARM_DESC(sleep_prep,
+++		 "With sleep_fw_own: 1 deep sleep, 2 log off, 4 host flag, 8 suspend mode, 16 acknowledge events (default: 0)");
+++
+++static void mt7921_soc_sleep_tell(struct mt792x_dev *dev, unsigned int prep,
+++				  bool sleeps)
+++{
+++	int err = 0;
+++
+++	if (prep & MT_SOC_PREP_LOG_OFF)
+++		err = mt7921_mcu_fw_log_2_host(dev, !sleeps);
+++	if (!err && prep & MT_SOC_PREP_SUSPEND_MODE)
+++		err = mt7921_soc_mcu_set_suspend(dev, sleeps);
+++	if (!err && prep & MT_SOC_PREP_DEEP_SLEEP)
+++		err = mt76_connac_mcu_set_deep_sleep(&dev->mt76,
+++						     sleeps || dev->pm.ds_enable);
+++	if (err)
+++		dev_warn(dev->mt76.dev, "WF: can't tell the firmware of a sleep: %d\n",
+++			 err);
+++}
+++
+++/* None of these has an answer: give the firmware time to read them */
+++#define MT_SOC_PREP_SETTLE		20
+++
+++static void mt7921_soc_sleep_ack(struct mt792x_dev *dev)
+++{
+++	mt76_clear(dev, MT_MCU2HOST_SW_INT_ENA, MT_MCU_CMD_WAKE_RX_PCIE);
+++	mt76_wr(dev, MT_MCU_CMD, MT_MCU_CMD_WAKE_RX_PCIE);
+++	mt76_wr(dev, MT_WFDMA0_HOST_INT_STA,
+++		mt76_rr(dev, MT_WFDMA0_HOST_INT_STA));
+++	mt76_wr(dev, MT_SOC_WF2AP_CCIF_ACK, 0xff);
+++}
+++
++ static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
++ {
++ 	mt76_connac_irq_enable(&dev->mt76,
++@@ -1767,6 +1872,12 @@ static int mt7921_soc_suspend(struct device *d)
++ 		return 0;
++ 	}
++ 
+++	soc->slept_with = READ_ONCE(sleep_prep);
+++	if (soc->slept_with) {
+++		mt7921_soc_sleep_tell(dev, soc->slept_with, true);
+++		msleep(MT_SOC_PREP_SETTLE);
+++	}
+++
++ 	napi_disable(&mdev->tx_napi);
++ 	mt76_worker_disable(&mdev->tx_worker);
++ 	mt76_for_each_q_rx(mdev, i)
++@@ -1793,9 +1904,16 @@ static int mt7921_soc_suspend(struct device *d)
++ 	}
++ 	tasklet_kill(&mdev->irq_tasklet);
++ 
+++	if (soc->slept_with & MT_SOC_PREP_ACK)
+++		mt7921_soc_sleep_ack(dev);
+++	if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
+++		mt7921_soc_host_flag(dev, true);
+++
++ 	err = mt792xe_mcu_fw_pmctrl(dev);
++ 	if (err) {
++ 		dev_warn(d, "WF: firmware own for sleep failed: %d\n", err);
+++		if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
+++			mt7921_soc_host_flag(dev, false);
++ 		mt7921_soc_irq_enable_all(dev);
++ 		mt76_set(dev, MT_WFDMA0_GLO_CFG,
++ 			 MT_WFDMA0_GLO_CFG_TX_DMA_EN |
++@@ -1808,6 +1926,7 @@ static int mt7921_soc_suspend(struct device *d)
++ 		mt76_for_each_q_rx(mdev, i)
++ 			napi_enable(&mdev->napi[i]);
++ 		napi_enable(&mdev->tx_napi);
+++		mt7921_soc_sleep_tell(dev, soc->slept_with, false);
++ 		pm->suspended = false;
++ 		return 0;
++ 	}
++@@ -1839,6 +1958,9 @@ static int mt7921_soc_resume(struct device *d)
++ 	if (err) {
++ 		dev_err(d, "WF: driver own after sleep failed: %d\n", err);
++ 		/* The reset turns the interrupt on, once the WF side answers */
+++		if (soc->slept_with & MT_SOC_PREP_HOST_FLAG &&
+++		    le32_to_cpu(soc->suspend_info.type) == MT7921_SOC_SUSPEND_EMI)
+++			mt7921_soc_host_flag(dev, false);
++ 		mt76_worker_enable(&mdev->tx_worker);
++ 		mt76_for_each_q_rx(mdev, i)
++ 			napi_enable(&mdev->napi[i]);
++@@ -1848,6 +1970,9 @@ static int mt7921_soc_resume(struct device *d)
++ 		return 0;
++ 	}
++ 
+++	if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
+++		mt7921_soc_host_flag(dev, false);
+++
++ 	reinit = mt792x_dma_need_reinit(dev);
++ 	if (reinit) {
++ 		err = mt792x_wpdma_reinit_cond(dev);
++@@ -1881,6 +2006,9 @@ static int mt7921_soc_resume(struct device *d)
++ 	napi_schedule(&mdev->tx_napi);
++ 	local_bh_enable();
++ 
+++	if (!err)
+++		mt7921_soc_sleep_tell(dev, soc->slept_with, false);
+++
++ 	pm->suspended = false;
++ 
++ 	if (err) {
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++index 9a5bef153..7dfc6ebec 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -27,6 +27,24 @@ struct mt7921_soc_phy_fem {
++ 	} __packed pin[MT7921_SOC_FEM_MAX_PINS];
++ } __packed;
++ 
+++/* The vendor's ENUM_HOST_SUSPEND_ADDR_TYPE */
+++enum mt7921_soc_suspend_type {
+++	MT7921_SOC_SUSPEND_NONE,
+++	MT7921_SOC_SUSPEND_EMI,
+++	MT7921_SOC_SUSPEND_REG_RW,
+++	MT7921_SOC_SUSPEND_REG_SET_CLR,
+++};
+++
+++/* Where the firmware wants to read that the host sleeps */
+++struct mt7921_soc_suspend_info {
+++	__le32 type;
+++	__le32 set;
+++	__le32 clr;
+++	__le32 mask;
+++	u8 shift;
+++	u8 rsv[3];
+++} __packed;
+++
++ struct mt7921_soc {
++ 	struct mt792x_dev dev; /* must be first */
++ 	struct mtk_connsys *connsys;
++@@ -79,6 +97,9 @@ struct mt7921_soc {
++ 	bool irq_requested;
++ 	bool irq_off;
++ 	bool fw_owned_sleep;
+++	/* The sleep_prep of the current sleep */
+++	unsigned int slept_with;
+++	struct mt7921_soc_suspend_info suspend_info;
++ 	void __iomem *infra;
++ 	void __iomem *emi;
++ 	u32 emi_size;
++@@ -112,6 +133,7 @@ int mt7921_soc_mcu_set_dbdc_off(struct mt792x_dev *dev);
++ 					 MT7921_SOC_RX_ALL_MULTICAST | \
++ 					 MT7921_SOC_RX_BROADCAST)
++ int mt7921_soc_mcu_set_rx_filter(struct mt792x_dev *dev, u32 filter);
+++int mt7921_soc_mcu_set_suspend(struct mt792x_dev *dev, bool suspend);
++ int mt7921_soc_mcu_set_bss(struct mt792x_dev *dev, struct ieee80211_vif *vif,
++ 			   bool connected);
++ int mt7921_soc_mcu_add_dev(struct mt792x_dev *dev, struct ieee80211_vif *vif,
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
++index 07e41c520..2793f02a7 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc_mcu.c
++@@ -34,6 +34,7 @@
++ #define MT7921_SOC_CMD_STA_UPDATE	MT7921_SOC_CE_CMD(0x13)
++ #define MT7921_SOC_CMD_STA_REMOVE	MT7921_SOC_CE_CMD(0x14)
++ #define MT7921_SOC_CMD_DBDC		MT7921_SOC_CE_CMD(0x28)
+++#define MT7921_SOC_CMD_SUSPEND_MODE	MT7921_SOC_CE_CMD(0x58)
++ 
++ /* Values of the vendor driver's enumerations */
++ #define MT7921_SOC_MEDIA_CONNECTED	0
++@@ -766,6 +767,33 @@ int mt7921_soc_mcu_set_dbdc_off(struct mt792x_dev *dev)
++ 				 sizeof(req), false);
++ }
++ 
+++/**
+++ * mt7921_soc_mcu_set_suspend() - Say that the host sleeps, or is back
+++ * @dev: the device
+++ * @suspend: whether it goes to sleep
+++ *
+++ * Android has the vendor driver send this when the screen goes off. The vendor
+++ * driver says that the firmware can ignore it without a connection.
+++ *
+++ * Return: 0 or a negative error code
+++ */
+++int mt7921_soc_mcu_set_suspend(struct mt792x_dev *dev, bool suspend)
+++{
+++	struct {
+++		u8 bss_idx;
+++		u8 enable;
+++		u8 mdtim;
+++		u8 wow_suspend;
+++		u8 rsv[64];
+++	} __packed req = {
+++		.enable = suspend,
+++		.mdtim = 1,
+++	};
+++
+++	return mt76_mcu_send_msg(&dev->mt76, MT7921_SOC_CMD_SUSPEND_MODE, &req,
+++				 sizeof(req), false);
+++}
+++
++ /**
++  * mt7921_soc_mcu_set_rx_filter() - Say what the firmware passes on to the host
++  * @dev: the device
++diff --git a/drivers/net/wireless/mediatek/mt76/mt792x.h b/drivers/net/wireless/mediatek/mt76/mt792x.h
++index 58509bdc6..69752ba46 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt792x.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt792x.h
++@@ -277,6 +277,9 @@ struct mt792x_hif_ops {
++ 	/* For a firmware that can stop sending without saying so */
++ 	void (*tx_watch)(struct mt792x_dev *dev);
++ 	int (*set_eeprom)(struct mt792x_dev *dev);
+++	/* For capabilities that only one variant has */
+++	void (*nic_cap)(struct mt792x_dev *dev, u32 type, const u8 *data,
+++			u32 len);
++ 	/* For a firmware that doesn't take unified commands for these */
++ 	int (*add_dev)(struct mt792x_dev *dev, struct ieee80211_vif *vif,
++ 		       bool enable);
+diff --git a/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch b/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
+new file mode 100644
+index 0000000..7fdda86
+--- /dev/null
++++ b/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
+@@ -0,0 +1,173 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: mask and report the wake-up sources of the SoC variant
++
++connsys has one wake-up signal to the system for all radios, and a mask
++with one bit for each source. mac80211 disconnects before a system
++sleep, and this variant has no WoWLAN, so Wi-Fi has no reason to wake
++the system up.
++
++Add two parameters for a sleep with sleep_fw_own, both off by default:
++
++  sleep_wake_mask  sources to mask during the sleep. 0x2100c is all of
++                   Wi-Fi, without Bluetooth and the shared bit 0
++  sleep_report     log the ownership, power, clock request and sleep
++                   counters before and after the sleep, and the wake-up
++                   lines after it
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index 059f8a428..43caba82c 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -53,8 +53,11 @@
++ #define MT_SOC_WFSYS_ON_TOP_PWR_ON	BIT(7)
++ #define MT_SOC_WFSYS_CPU_SW_RST_B	0x18000120
++ #define MT_SOC_SEMA_M0_SW_RST_B		0x18000158
+++/* One bit for each source of CONN2AP_SPM_WAKEUP_B, 1 masks it */
+++#define MT_SOC_CONN2AP_EINT_MASK	0x18001150
++ #define MT_SOC_INFRA_CFG_PWRCTRL1	0x18001210
++ #define MT_SOC_INFRA_CFG_RDY		BIT(16)
+++#define MT_SOC_INFRA_CFG_RC_STATUS	0x18001344
++ #define MT_SOC_HOST_CSR_IRQ_EN		0x18001600
++ #define MT_SOC_HOST_CSR_IRQ_ALL		0x3ff
++ #define MT_SOC_WF_SLP_CTRL		0x18001440
++@@ -78,8 +81,19 @@
++ #define MT_SOC_COEX_1_SET		0x18012074
++ #define MT_SOC_COEX_1_CLR		0x18012078
++ #define MT_SOC_COEX_1_PTA		0x00000101
+++/* The lines to the application processor, 0 is active by their names */
+++#define MT_SOC_IRQ_FOR_APMCU_STAT	0x18023c00
+++#define MT_SOC_EINT_FOR_APMCU_STAT	0x18023c10
+++#define MT_SOC_CCIF_WF2AP_SWIRQ		0x1803c008
++ #define MT_SOC_WF2AP_CCIF_ACK		0x1803d014
+++#define MT_SOC_WF_B0_IRQ_STAT		0x18060014
++ #define MT_SOC_INFRA_WAKEUP_WF		0x180601a4
+++/* The secure firmware starts these counters at each power on */
+++#define MT_SOC_SLP_CNT_CTL		0x18060380
+++#define MT_SOC_SLP_CNT_SEL		GENMASK(3, 1)
+++#define MT_SOC_SLP_CNT_TRIGGER		BIT(4)
+++#define MT_SOC_SLP_TIMER		0x18060388
+++#define MT_SOC_SLP_COUNTER		0x1806038c
++ #define MT_SOC_PWR_STATES		0x18060a10
++ #define MT_SOC_PWR_STATES_WF_HRST_B	BIT(30)
++ #define MT_SOC_MONFLG_EN		0x18060b00
++@@ -1838,6 +1852,81 @@ static void mt7921_soc_sleep_ack(struct mt792x_dev *dev)
++ 	mt76_wr(dev, MT_SOC_WF2AP_CCIF_ACK, 0xff);
++ }
++ 
+++static unsigned int sleep_wake_mask;
+++module_param(sleep_wake_mask, uint, 0644);
+++MODULE_PARM_DESC(sleep_wake_mask,
+++		 "With sleep_fw_own: connsys wake-up sources to mask in a system sleep, 0x2100c for all of Wi-Fi (default: 0)");
+++
+++static bool sleep_report;
+++module_param(sleep_report, bool, 0644);
+++MODULE_PARM_DESC(sleep_report,
+++		 "With sleep_fw_own: log the wake-up sources and sleep counters (default: off)");
+++
+++/*
+++ * Wi-Fi has no reason to wake the system up: mac80211 disconnects it before
+++ * the sleep, as there is no WoWLAN here. Bluetooth has its own bits.
+++ */
+++static void mt7921_soc_wake_sources(struct mt792x_dev *dev, bool sleeps)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
+++	if (sleeps) {
+++		soc->wake_mask = READ_ONCE(sleep_wake_mask);
+++		if (!soc->wake_mask)
+++			return;
+++		soc->wake_mask_saved = mt76_rr(dev, MT_SOC_CONN2AP_EINT_MASK);
+++		mt76_set(dev, MT_SOC_CONN2AP_EINT_MASK, soc->wake_mask);
+++	} else if (soc->wake_mask) {
+++		mt76_rmw(dev, MT_SOC_CONN2AP_EINT_MASK, soc->wake_mask,
+++			 soc->wake_mask_saved & soc->wake_mask);
+++		soc->wake_mask = 0;
+++	}
+++}
+++
+++/*
+++ * @wake: also read what needs conninfra awake. This wakes it up, so it is only
+++ * for the end of a sleep.
+++ */
+++static void mt7921_soc_report(struct mt792x_dev *dev, const char *when,
+++			      bool wake)
+++{
+++	/* The vendor's driver and its register list differ on 1 and 3 */
+++	static const char * const name[] = { "conninfra", "wf", "bgf", "3" };
+++	struct device *d = dev->mt76.dev;
+++	int i;
+++
+++	if (!READ_ONCE(sleep_report))
+++		return;
+++
+++	dev_info(d, "WF: %s: own %#x irq %#x misc %#x power %08x clocks %08x wake-up mask %#x\n",
+++		 when, mt76_rr(dev, MT_CONN_ON_LPCTL),
+++		 mt76_rr(dev, MT_SOC_WF_B0_IRQ_STAT),
+++		 mt76_rr(dev, MT_CONN_ON_MISC), mt76_rr(dev, MT_SOC_PWR_STATES),
+++		 mt76_rr(dev, MT_SOC_INFRA_CFG_RC_STATUS),
+++		 mt76_rr(dev, MT_SOC_CONN2AP_EINT_MASK));
+++
+++	for (i = 0; i < ARRAY_SIZE(name); i++) {
+++		mt76_rmw_field(dev, MT_SOC_SLP_CNT_CTL, MT_SOC_SLP_CNT_SEL, i);
+++		mt76_set(dev, MT_SOC_SLP_CNT_CTL, MT_SOC_SLP_CNT_TRIGGER);
+++		fsleep(150);
+++		mt76_clear(dev, MT_SOC_SLP_CNT_CTL, MT_SOC_SLP_CNT_TRIGGER);
+++		dev_info(d, "WF: %s: %s slept %u times, %u ticks of 32 kHz\n",
+++			 when, name[i], mt76_rr(dev, MT_SOC_SLP_COUNTER),
+++			 mt76_rr(dev, MT_SOC_SLP_TIMER));
+++		fsleep(60);
+++	}
+++
+++	if (!wake)
+++		return;
+++
+++	if (!mt7921_soc_wake_infra(dev))
+++		dev_info(d, "WF: %s: wake-up lines %08x, interrupt lines %08x, wf2ap %#x\n",
+++			 when, mt76_rr(dev, MT_SOC_EINT_FOR_APMCU_STAT),
+++			 mt76_rr(dev, MT_SOC_IRQ_FOR_APMCU_STAT),
+++			 mt76_rr(dev, MT_SOC_CCIF_WF2AP_SWIRQ));
+++	mt76_clear(dev, MT_SOC_INFRA_WAKEUP_WF, BIT(0));
+++}
+++
++ static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
++ {
++ 	mt76_connac_irq_enable(&dev->mt76,
++@@ -1932,7 +2021,9 @@ static int mt7921_soc_suspend(struct device *d)
++ 	}
++ 
++ 	soc->fw_owned_sleep = true;
+++	mt7921_soc_wake_sources(dev, true);
++ 	dev_info(d, "WF: firmware own for sleep\n");
+++	mt7921_soc_report(dev, "asleep", false);
++ 
++ 	return 0;
++ }
++@@ -1952,9 +2043,12 @@ static int mt7921_soc_resume(struct device *d)
++ 	}
++ 	soc->fw_owned_sleep = false;
++ 
+++	mt7921_soc_report(dev, "back", true);
+++
++ 	err = mt7921_soc_force_host_csr_irq(dev);
++ 	if (!err)
++ 		err = __mt792xe_mcu_drv_pmctrl(dev);
+++	mt7921_soc_wake_sources(dev, false);
++ 	if (err) {
++ 		dev_err(d, "WF: driver own after sleep failed: %d\n", err);
++ 		/* The reset turns the interrupt on, once the WF side answers */
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++index 7dfc6ebec..46dba4e95 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -99,6 +99,9 @@ struct mt7921_soc {
++ 	bool fw_owned_sleep;
++ 	/* The sleep_prep of the current sleep */
++ 	unsigned int slept_with;
+++	/* The mask of the wake-up sources before the sleep, and what it got */
+++	u32 wake_mask_saved;
+++	u32 wake_mask;
++ 	struct mt7921_soc_suspend_info suspend_info;
++ 	void __iomem *infra;
++ 	void __iomem *emi;
+diff --git a/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch b/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
+new file mode 100644
+index 0000000..fb7e16c
+--- /dev/null
++++ b/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
+@@ -0,0 +1,248 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: test the sleep of the SoC firmware in an awake system
++
++A failed system sleep says little about the firmware, and each one needs
++a person at the device. Move the two halves of the suspend path into
++functions of their own, and add a debugfs file that calls them around a
++wait:
++
++  echo 3000 > /sys/kernel/debug/mt7921soc/sleep_test
++
++The number is the time in ms, 30000 at most. The interface has to be
++down. With sleep_report the log shows if the firmware slept in that
++time.
++
++Compiled with W=1; not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index 43caba82c..88d359563 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -10,6 +10,7 @@
++  * of the way up is logged, as a mistake here hangs the bus without a word.
++  */
++ 
+++#include <linux/debugfs.h>
++ #include <linux/delay.h>
++ #include <linux/dma-mapping.h>
++ #include <linux/interrupt.h>
++@@ -1565,6 +1566,8 @@ static const struct mt792x_irq_map mt7921_soc_irq_map = {
++ 	},
++ };
++ 
+++static void mt7921_soc_debugfs_init(struct mt792x_dev *dev);
+++
++ static int mt7921_soc_probe(struct platform_device *pdev)
++ {
++ 	struct device *d = &pdev->dev;
++@@ -1707,6 +1710,8 @@ static int mt7921_soc_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		goto err_cleanup_dma;
++ 
+++	mt7921_soc_debugfs_init(dev);
+++
++ 	return 0;
++ 
++ err_cleanup_dma:
++@@ -1745,6 +1750,7 @@ static void mt7921_soc_remove(struct platform_device *pdev)
++ 	bool powered, owned;
++ 	int i;
++ 
+++	debugfs_remove(soc->debugfs);
++ 	cancel_work_sync(&dev->init_work);
++ 
++ 	/* A reset that starts from here on would meet the NAPI below */
++@@ -1938,19 +1944,15 @@ static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
++ 	mt76_set(dev, MT_MCU2HOST_SW_INT_ENA, MT_MCU_CMD_WAKE_RX_PCIE);
++ }
++ 
++-static int mt7921_soc_suspend(struct device *d)
+++/* The caller has set pm->suspended, so no reset can start */
+++static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ {
++-	struct mt76_dev *mdev = dev_get_drvdata(d);
++-	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	struct mt76_connac_pm *pm = &dev->pm;
+++	struct mt76_dev *mdev = &dev->mt76;
+++	struct device *d = mdev->dev;
++ 	int i, err;
++ 
++-	if (!READ_ONCE(sleep_fw_own))
++-		return 0;
++-
++-	pm->suspended = true;
++-	flush_work(&dev->reset_work);
++ 	cancel_delayed_work_sync(&pm->ps_work);
++ 	cancel_work_sync(&pm->wake_work);
++ 	timer_delete_sync(&soc->rx_retry);
++@@ -1958,7 +1960,7 @@ static int mt7921_soc_suspend(struct device *d)
++ 
++ 	if (!READ_ONCE(soc->wf_on)) {
++ 		soc->fw_owned_sleep = false;
++-		return 0;
+++		return;
++ 	}
++ 
++ 	soc->slept_with = READ_ONCE(sleep_prep);
++@@ -2017,29 +2019,27 @@ static int mt7921_soc_suspend(struct device *d)
++ 		napi_enable(&mdev->tx_napi);
++ 		mt7921_soc_sleep_tell(dev, soc->slept_with, false);
++ 		pm->suspended = false;
++-		return 0;
+++		return;
++ 	}
++ 
++ 	soc->fw_owned_sleep = true;
++ 	mt7921_soc_wake_sources(dev, true);
++ 	dev_info(d, "WF: firmware own for sleep\n");
++ 	mt7921_soc_report(dev, "asleep", false);
++-
++-	return 0;
++ }
++ 
++-static int mt7921_soc_resume(struct device *d)
+++static void mt7921_soc_wake(struct mt792x_dev *dev)
++ {
++-	struct mt76_dev *mdev = dev_get_drvdata(d);
++-	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	struct mt76_connac_pm *pm = &dev->pm;
+++	struct mt76_dev *mdev = &dev->mt76;
+++	struct device *d = mdev->dev;
++ 	bool reinit = false;
++ 	int i, err;
++ 
++ 	if (!soc->fw_owned_sleep) {
++ 		pm->suspended = false;
++-		return 0;
+++		return;
++ 	}
++ 	soc->fw_owned_sleep = false;
++ 
++@@ -2061,7 +2061,7 @@ static int mt7921_soc_resume(struct device *d)
++ 		napi_enable(&mdev->tx_napi);
++ 		pm->suspended = false;
++ 		mt792x_reset(&dev->mt76);
++-		return 0;
+++		return;
++ 	}
++ 
++ 	if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
++@@ -2108,14 +2108,95 @@ static int mt7921_soc_resume(struct device *d)
++ 	if (err) {
++ 		dev_err(d, "WF: WFDMA reinit after sleep failed: %d\n", err);
++ 		mt792x_reset(&dev->mt76);
++-		return 0;
+++		return;
++ 	}
++ 
++ 	dev_info(d, "WF: driver own after sleep (reinit=%d)\n", reinit);
+++}
+++
+++static int mt7921_soc_suspend(struct device *d)
+++{
+++	struct mt76_dev *mdev = dev_get_drvdata(d);
+++	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
+++
+++	if (!READ_ONCE(sleep_fw_own))
+++		return 0;
+++
+++	dev->pm.suspended = true;
+++	flush_work(&dev->reset_work);
+++	mt7921_soc_sleep(dev);
++ 
++ 	return 0;
++ }
++ 
+++static int mt7921_soc_resume(struct device *d)
+++{
+++	struct mt76_dev *mdev = dev_get_drvdata(d);
+++
+++	mt7921_soc_wake(container_of(mdev, struct mt792x_dev, mt76));
+++
+++	return 0;
+++}
+++
+++#define MT_SOC_SLEEP_TEST_MAX		30000
+++
+++/*
+++ * The firmware side of a system sleep, for this many ms, in an awake system.
+++ * The interface has to be down, as mac80211 has it in a system sleep.
+++ */
+++static int mt7921_soc_sleep_test(void *data, u64 ms)
+++{
+++	struct mt792x_dev *dev = data;
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct wiphy *wiphy = mt76_hw(dev)->wiphy;
+++	int ret = 0;
+++
+++	if (!ms || ms > MT_SOC_SLEEP_TEST_MAX)
+++		return -EINVAL;
+++
+++	if (!dev->hw_init_done)
+++		return -EAGAIN;
+++
+++	/*
+++	 * The first holds off a start of the interface, the second every
+++	 * command of a debugfs or hwmon file.
+++	 */
+++	guard(wiphy)(wiphy);
+++	guard(mutex)(&dev->mt76.mutex);
+++
+++	if (test_bit(MT76_STATE_RUNNING, &dev->mphy.state))
+++		return -EBUSY;
+++
+++	dev->pm.suspended = true;
+++	if (work_busy(&dev->reset_work)) {
+++		dev->pm.suspended = false;
+++		return -EBUSY;
+++	}
+++
+++	mt7921_soc_sleep(dev);
+++	if (soc->fw_owned_sleep) {
+++		msleep(ms);
+++		mt7921_soc_report(dev, "end", false);
+++	} else {
+++		ret = -EIO;
+++	}
+++	mt7921_soc_wake(dev);
+++
+++	return ret;
+++}
+++
+++DEFINE_DEBUGFS_ATTRIBUTE(mt7921_soc_sleep_test_fops, NULL,
+++			 mt7921_soc_sleep_test, "%llu\n");
+++
+++static void mt7921_soc_debugfs_init(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
+++	soc->debugfs = debugfs_create_dir(KBUILD_MODNAME, NULL);
+++	debugfs_create_file_unsafe("sleep_test", 0200, soc->debugfs, dev,
+++				   &mt7921_soc_sleep_test_fops);
+++}
+++
++ static DEFINE_SIMPLE_DEV_PM_OPS(mt7921_soc_pm_ops, mt7921_soc_suspend,
++ 				mt7921_soc_resume);
++ 
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++index 46dba4e95..f76a31c94 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -5,6 +5,7 @@
++ 
++ #include "mt7921.h"
++ 
+++struct dentry;
++ struct mtk_connsys;
++ struct platform_device;
++ 
++@@ -97,6 +98,7 @@ struct mt7921_soc {
++ 	bool irq_requested;
++ 	bool irq_off;
++ 	bool fw_owned_sleep;
+++	struct dentry *debugfs;
++ 	/* The sleep_prep of the current sleep */
++ 	unsigned int slept_with;
++ 	/* The mask of the wake-up sources before the sleep, and what it got */
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 149bf69..340a973 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -444,3 +444,15 @@
+ 0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
+ 0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
+ 0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
++# 0350: Wi-Fi hears no access point after about 15 % of starts: its calibration can overlap that of Bluetooth. Logs it. Off by default (serial_cal)
++0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
++0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
++0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
++# 0353: error path of 0291: the interrupt handler reads WF registers that do not answer
++0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
++# 0354: 0354 to 0356 look for what the Wi-Fi firmware wakes the tablet with from stage 3. Off by default (sleep_prep)
++0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
++# 0355: masks the Wi-Fi sources of CONN2AP_SPM_WAKEUP_B (sleep_wake_mask) and logs them (sleep_report). Both off by default
++0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
++# 0356: does the Wi-Fi part of a sleep without a system sleep (/sys/kernel/debug/mt7921soc/sleep_test)
++0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
+-- 
+2.54.0 (Apple Git-157)
+

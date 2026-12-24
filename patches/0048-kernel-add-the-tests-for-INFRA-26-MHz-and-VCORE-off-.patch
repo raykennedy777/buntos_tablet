@@ -1,0 +1,1153 @@
+From 4249a03b5f3e308b5c7fd4a4d410410c879663f3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:24:45 +1100
+Subject: [PATCH 48/51] kernel: add the tests for INFRA, 26 MHz and VCORE off
+ in deep sleep
+
+Add kernel patches 0340 to 0345. All of it is off by default. With INFRA
+released, the TB375FC does not wake up, and nothing shows why. Each patch
+adds one part that can be switched alone.
+
+0340 adds infra_sleep: UART3 may not hold INFRA, and then 26M, PMIC and
+VCORE, on. 0341 sets flags and the timer of the SPM for one sleep. 0342
+sends the boot setup of the stock kernel. 0343 saves and restores the
+DEVAPC registers. 0344 writes the MCUPM time base around a sleep, as the
+vendor kernel does. 0345 leaves marks that survive a watchdog reset.
+
+Compiled with W=1; not tested on hardware yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...eep-add-a-switch-to-let-INFRA-go-off.patch | 128 ++++++++
+ ...-flags-and-a-wake-up-timer-for-tests.patch | 158 +++++++++
+ ...d-the-boot-setup-of-the-stock-kernel.patch | 168 ++++++++++
+ ...ave-and-restore-the-DEVAPC-registers.patch | 157 +++++++++
+ ...-the-time-base-around-a-system-sleep.patch | 143 ++++++++
+ ...eep-leave-marks-that-survive-a-reset.patch | 309 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   7 +
+ 7 files changed, 1070 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
+ create mode 100644 kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
+ create mode 100644 kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
+ create mode 100644 kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
+ create mode 100644 kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
+ create mode 100644 kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
+
+diff --git a/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch b/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
+new file mode 100644
+index 0000000..4feccb3
+--- /dev/null
++++ b/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
+@@ -0,0 +1,128 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: add a switch to let INFRA go off
++
++UART3 also holds INFRA, the 26 MHz clock, PMIC and VCORE on in a sleep.
++Up to now only a test module could take that request away.
++
++infra_sleep=1 also masks the request for INFRA, infra_sleep=2 masks the
++one for 26M, PMIC and VCORE too. It needs mem_sleep, and it does nothing
++when the memory or SYSPLL could not be released.
++
++The tablet does not come back from this yet, 3 of 3 tries with INFRA.
++The switch is for the tests that look for the cause, with the watchdog
++armed. With infra_sleep=0 the calls to the firmware are the same as
++before.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index 519d448..676ce64 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -12,7 +12,9 @@
++  *   stage=3  also enter the stock suspend PSCI state (0x020180ff)
++  *
++  * mem_sleep=1, only with stage 3: UART3 may not hold the memory and SYSPLL
++- * on in the sleep.
+++ * on in the sleep. infra_sleep=1 adds INFRA, infra_sleep=2 adds INFRA, 26 MHz,
+++ * PMIC and VCORE. The tablet did not wake up from that yet: arm the watchdog
+++ * (mtk_wdt.sleep_timeout) before each try.
++  *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++@@ -47,6 +49,8 @@
++ 
++ /* Peripheral mask of a resource: in the high word for SET and CLR, in the low word for GET */
++ #define PERI_RES(res)		((u64)(res) << 32)
+++#define PERI_RES_26M		0	/* also PMIC and VCORE */
+++#define PERI_RES_INFRA		1
++ #define PERI_RES_SYSPLL		2
++ #define PERI_RES_DDREN		4
++ #define PERI_MASK		0x7ffff
++@@ -77,6 +81,9 @@ static unsigned long saved_sodi;
++ static bool mem_sleep;
++ module_param(mem_sleep, bool, 0644);
++ MODULE_PARM_DESC(mem_sleep, "Let the memory and SYSPLL go off at stage 3 (default: off)");
+++static unsigned int infra_sleep;
+++module_param(infra_sleep, uint, 0644);
+++MODULE_PARM_DESC(infra_sleep, "With mem_sleep, let INFRA (1) or INFRA, 26M, PMIC and VCORE (2) go off too (default: 0)");
++ static unsigned int released;	/* resources that UART3 may not hold now */
++ 
++ static __always_inline unsigned long mt6897_lpm_smc(u32 id, u32 act, u64 a, u64 b)
++@@ -153,40 +160,58 @@ static void mt6897_set_sodi(unsigned long v)
++ 	cpuidle_resume_and_unlock();
++ }
++ 
+++/* Returns true if UART3 does not hold the resource on any more */
+++static bool mt6897_release(int res)
+++{
+++	unsigned long now;
+++
+++	now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
+++	if (now & ~PERI_MASK) {
+++		pr_warn("mt6897-sleep: can't read the mask of resource %d: %ld\n",
+++			res, (long)now);
+++		return false;
+++	}
+++	if (!(now & PERI_UART3))
+++		return true;
+++
+++	mt6897_lpm_smc(PERI_REQ_SETTING, ACT_CLR, PERI_RES(res), PERI_UART3);
+++	released |= BIT(res);
+++	now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
+++	if (now & PERI_UART3) {
+++		pr_warn("mt6897-sleep: UART3 still holds resource %d\n", res);
+++		return false;
+++	}
+++	return true;
+++}
+++
++ /*
++  * The clock of UART3 stays on for the keyboard cover, and the SPM takes that as
++  * a request for every resource. Memory and SYSPLL come back after a sleep, so
++- * the request is masked for them. It stays for INFRA (1) and 26M/PMIC (0): the
++- * tablet does not wake up when INFRA has gone off.
+++ * the request is masked for them. It stays for INFRA and 26M/PMIC by default:
+++ * the tablet does not wake up when INFRA has gone off.
++  */
++ static void mt6897_release_mem(void)
++ {
++-	unsigned long now;
+++	unsigned int infra = READ_ONCE(infra_sleep);
+++	bool ok = true;
++ 	int res;
++ 
++-	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++) {
++-		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
++-		if (now & ~PERI_MASK) {
++-			pr_warn("mt6897-sleep: can't read the mask of resource %d: %ld\n",
++-				res, (long)now);
++-			continue;
++-		}
++-		if (!(now & PERI_UART3))
++-			continue;
++-
++-		mt6897_lpm_smc(PERI_REQ_SETTING, ACT_CLR, PERI_RES(res), PERI_UART3);
++-		released |= BIT(res);
++-		now = mt6897_lpm_smc(PERI_REQ_SETTING, ACT_GET, res, 0);
++-		if (now & PERI_UART3)
++-			pr_warn("mt6897-sleep: UART3 still holds resource %d\n", res);
++-	}
+++	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++)
+++		if (!mt6897_release(res))
+++			ok = false;
+++
+++	/* Only in the tested order: 26M never without INFRA, INFRA never without the memory */
+++	if (!infra || !ok)
+++		return;
+++	if (mt6897_release(PERI_RES_INFRA) && infra >= 2)
+++		mt6897_release(PERI_RES_26M);
++ }
++ 
++ static void mt6897_restore_mem(void)
++ {
++ 	int res;
++ 
++-	for (res = PERI_RES_SYSPLL; res <= PERI_RES_DDREN; res++)
+++	for (res = PERI_RES_26M; res <= PERI_RES_DDREN; res++)
++ 		if (released & BIT(res))
++ 			mt6897_lpm_smc(PERI_REQ_SETTING, ACT_SET, PERI_RES(res),
++ 				       PERI_UART3);
+diff --git a/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch b/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
+new file mode 100644
+index 0000000..60a444a
+--- /dev/null
++++ b/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
+@@ -0,0 +1,158 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: add SPM flags and a wake-up timer for tests
++
++When INFRA goes off, the tablet does not wake up, and nothing shows if
++the SPM stops in a step of its own or if no wake-up event reaches it.
++
++pcm_flags_set and pcm_flags1_set add bits to the SPM flags of one sleep.
++The SPM firmware has a bit to leave out each part of the INFRA step:
++power, MCUPM power, bus clock, SRAM. So the part that fails can be found
++without a new kernel.
++
++wake_timer sets the timer of the SPM. It needs no interrupt from the
++PMIC, the GIC or the pin controller. A sleep that ends by the timer and
++not by the real-time clock has lost its wake-up event. One that does not
++end by the timer either has stopped in the SPM, or later on the way
++back.
++
++The fields are those of /proc/mtk_lpm/spm/suspend_ctrl in the stock
++kernel. The old values are written back after the sleep. All are off by
++default.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index 676ce64..cb5aa24 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -16,6 +16,10 @@
++  * PMIC and VCORE. The tablet did not wake up from that yet: arm the watchdog
++  * (mtk_wdt.sleep_timeout) before each try.
++  *
+++ * pcm_flags_set, pcm_flags1_set and wake_timer change how the SPM firmware
+++ * sleeps, for tests at stage 3. They apply to one sleep and are taken back
+++ * after it.
+++ *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++  */
++@@ -38,6 +42,7 @@
++ 
++ #define LPM_CONTROL		0xc2000507
++ #define LPM_ID(user, uid)	(0xda000000 | ((user) << 16) | (uid))
+++#define SUSPEND_PWR_CTRL	LPM_ID(1, 2)
++ #define SODI5_CTRL		LPM_ID(1, 45)
++ #define SET_PENDING_IRQ_INIT	LPM_ID(2, 5)
++ #define PERI_REQ_SETTING	LPM_ID(1, 38)
++@@ -56,6 +61,15 @@
++ #define PERI_MASK		0x7ffff
++ #define PERI_UART3		BIT(4)
++ 
+++/* Fields of SUSPEND_PWR_CTRL, the setup of the SPM for the suspend state */
+++#define PWR_PCM_FLAGS_SET	2	/* set on top of the default flags */
+++#define PWR_PCM_FLAGS1_SET	6
+++#define PWR_TIMER_VAL_CUST	9	/* 32768 Hz, 0: the default */
+++#define PWR_WAKE_SRC		12
+++#define PWR_WAKE_SRC_CUST	13	/* 0: use PWR_WAKE_SRC */
+++#define WAKE_SRC_PCM_TIMER	BIT(0)
+++#define WAKE_TIMER_MAX		600
+++
++ static DEFINE_MUTEX(mt6897_sleep_lock);
++ static unsigned int stage;
++ static unsigned int active_stage;	/* latched at PM_SUSPEND_PREPARE */
++@@ -86,6 +100,22 @@ module_param(infra_sleep, uint, 0644);
++ MODULE_PARM_DESC(infra_sleep, "With mem_sleep, let INFRA (1) or INFRA, 26M, PMIC and VCORE (2) go off too (default: 0)");
++ static unsigned int released;	/* resources that UART3 may not hold now */
++ 
+++static unsigned int pcm_flags_set;
+++module_param(pcm_flags_set, uint, 0644);
+++MODULE_PARM_DESC(pcm_flags_set, "Test: more SPM_SW_FLAG_0 bits at stage 3, for example 0x1 keep INFRA power, 0x4 keep MCUPM power, 0x80 keep the bus clock (default: 0)");
+++static unsigned int pcm_flags1_set;
+++module_param(pcm_flags1_set, uint, 0644);
+++MODULE_PARM_DESC(pcm_flags1_set, "Test: more SPM_SW_FLAG_1 bits at stage 3, for example 0x1 keep AXI off 26M, 0x100000 keep the INFRA SRAM (default: 0)");
+++static unsigned int wake_timer;
+++module_param(wake_timer, uint, 0644);
+++MODULE_PARM_DESC(wake_timer, "Test: at stage 3 the SPM wakes the CPUs after this many seconds, up to 600 (default: 0, off)");
+++
+++/* Fields of SUSPEND_PWR_CTRL that are not at their old value now */
+++static struct {
+++	u32 field, old;
+++} pwr_saved[4];
+++static unsigned int pwr_saved_count;
+++
++ static __always_inline unsigned long mt6897_lpm_smc(u32 id, u32 act, u64 a, u64 b)
++ {
++ 	struct arm_smccc_res r;
++@@ -218,6 +248,57 @@ static void mt6897_restore_mem(void)
++ 	released = 0;
++ }
++ 
+++static void mt6897_set_pwr(u32 field, u32 val)
+++{
+++	u32 old = mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_GET, field, 0);
+++	u32 now;
+++
+++	if (WARN_ON(pwr_saved_count == ARRAY_SIZE(pwr_saved)))
+++		return;
+++
+++	pwr_saved[pwr_saved_count].field = field;
+++	pwr_saved[pwr_saved_count++].old = old;
+++	mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_SET, field, val);
+++	now = mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_GET, field, 0);
+++	pr_info("mt6897-sleep: SPM setup %u: %#x -> %#x%s\n", field, old, now,
+++		now == val ? "" : ", refused");
+++}
+++
+++static void mt6897_set_tests(void)
+++{
+++	unsigned int flags = READ_ONCE(pcm_flags_set);
+++	unsigned int flags1 = READ_ONCE(pcm_flags1_set);
+++	unsigned int secs = min(READ_ONCE(wake_timer), WAKE_TIMER_MAX);
+++	u32 src;
+++
+++	if (flags)
+++		mt6897_set_pwr(PWR_PCM_FLAGS_SET, flags);
+++	if (flags1)
+++		mt6897_set_pwr(PWR_PCM_FLAGS1_SET, flags1);
+++	if (!secs)
+++		return;
+++
+++	mt6897_set_pwr(PWR_TIMER_VAL_CUST, secs * 32768);
+++	src = mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_GET, PWR_WAKE_SRC_CUST, 0);
+++	if (!src)
+++		src = mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_GET, PWR_WAKE_SRC, 0);
+++	/* Without the default sources the timer would be the only way back */
+++	if (!src)
+++		pr_warn("mt6897-sleep: can't read the wake-up sources\n");
+++	else if (!(src & WAKE_SRC_PCM_TIMER))
+++		mt6897_set_pwr(PWR_WAKE_SRC_CUST, src | WAKE_SRC_PCM_TIMER);
+++}
+++
+++static void mt6897_clear_tests(void)
+++{
+++	while (pwr_saved_count) {
+++		pwr_saved_count--;
+++		mt6897_lpm_smc(SUSPEND_PWR_CTRL, ACT_SET,
+++			       pwr_saved[pwr_saved_count].field,
+++			       pwr_saved[pwr_saved_count].old);
+++	}
+++}
+++
++ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			   void *unused)
++ {
++@@ -241,6 +322,8 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			mt6897_set_sodi(0);
++ 		if (active_stage >= 3 && READ_ONCE(mem_sleep))
++ 			mt6897_release_mem();
+++		if (active_stage >= 3)
+++			mt6897_set_tests();
++ 	} else if (event == PM_POST_SUSPEND) {
++ 		if (saved_sodi == 1)
++ 			mt6897_set_sodi(1);
++@@ -258,6 +341,7 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 				active_stage, READ_ONCE(state),
++ 				(long)saved_sodi, released);
++ 		}
+++		mt6897_clear_tests();
++ 		mt6897_restore_mem();
++ 		active_stage = 0;
++ 	}
+diff --git a/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch b/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
+new file mode 100644
+index 0000000..3c947dc
+--- /dev/null
++++ b/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
+@@ -0,0 +1,168 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: send the boot setup of the stock kernel
++
++At boot the stock low power driver gives the firmware at EL3 a list of
++interrupts that stay on in the deep states, the control of eight
++resources and three sleep levels (irq-remain, resource-ctrl and
++constraints in its device tree). This kernel sends none of it.
++
++boot_setup is a mask that sends each of the three parts. The interrupt
++numbers and values are those of the public MT6897 device tree. The
++firmware has no call to take them back, so they stay until a restart.
++Off by default.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index cb5aa24..af590a3 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -20,6 +20,10 @@
++  * sleeps, for tests at stage 3. They apply to one sleep and are taken back
++  * after it.
++  *
+++ * boot_setup sends the firmware the setup that the stock kernel sends at boot:
+++ * 1 the interrupts that stay on, 2 the resource control, 4 the sleep levels.
+++ * It stays until a restart.
+++ *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++  */
++@@ -42,14 +46,26 @@
++ 
++ #define LPM_CONTROL		0xc2000507
++ #define LPM_ID(user, uid)	(0xda000000 | ((user) << 16) | (uid))
+++#define IRQ_REMAIN_LIST_ALLOC	LPM_ID(0, 2)
+++#define IRQ_REMAIN_IRQ_ADD	LPM_ID(0, 3)
+++#define IRQ_REMAIN_IRQ_SUBMIT	LPM_ID(0, 4)
++ #define SUSPEND_PWR_CTRL	LPM_ID(1, 2)
+++#define DOE_RESOURCE_CTRL	LPM_ID(1, 17)
+++#define DOE_RC			LPM_ID(1, 18)
++ #define SODI5_CTRL		LPM_ID(1, 45)
++ #define SET_PENDING_IRQ_INIT	LPM_ID(2, 5)
++ #define PERI_REQ_SETTING	LPM_ID(1, 38)
+++#define IRQS_REMAIN_ALLOC	LPM_ID(3, 1)
+++#define IRQS_REMAIN_CTRL	LPM_ID(3, 2)
+++#define IRQS_REMAIN_IRQ		LPM_ID(3, 3)
+++#define IRQS_REMAIN_WAKEUP_CAT	LPM_ID(3, 4)
+++#define IRQS_REMAIN_WAKEUP_SRC	LPM_ID(3, 5)
++ #define SUSPEND_SRC		LPM_ID(3, 6)
++ #define ACT_SET			1
++ #define ACT_CLR			2
++ #define ACT_GET			4
+++#define ACT_PUSH		8
+++#define ACT_SUBMIT		32
++ #define SPM_SPI			0x140	/* mediatek,sleep in stock DT */
++ 
++ /* Peripheral mask of a resource: in the high word for SET and CLR, in the low word for GET */
++@@ -458,6 +474,103 @@ static int mt6897_stage_set(const char *val, const struct kernel_param *kp)
++ 	return 0;
++ }
++ 
+++#define BOOT_IRQ_REMAIN		BIT(0)
+++#define BOOT_RESOURCE		BIT(1)
+++#define BOOT_RC			BIT(2)
+++#define BOOT_ALL		(BOOT_IRQ_REMAIN | BOOT_RESOURCE | BOOT_RC)
+++#define GIC_SPI_HWIRQ(spi)	((spi) + 32)
+++#define WAKE_SRC_KP		BIT(2)
+++
+++/* irq-remain-list of the stock device tree */
+++static const struct {
+++	u16 spi;
+++	u16 wake_src;
+++} mt6897_irq_remain[] = {
+++	{ 138, WAKE_SRC_KP },				/* keypad */
+++	{ 616 }, { 636 }, { 637 }, { 615 }, { 625 },	/* APU */
+++	{ 242 }, { 243 }, { 244 }, { 245 },		/* SPI 0 to 3 */
+++	{ 246 }, { 247 }, { 248 }, { 249 },		/* SPI 4 to 7 */
+++	{ 368 },					/* DSI 0 */
+++};
+++
+++static void mt6897_send_irq_remain(void)
+++{
+++	int i, count = ARRAY_SIZE(mt6897_irq_remain);
+++	long ret;
+++
+++	/* The older call has its first argument in the place of the action */
+++	ret = mt6897_lpm_smc(IRQ_REMAIN_LIST_ALLOC, count, 0, 0);
+++	pr_info("mt6897-sleep: %d retained interrupts, firmware says %ld\n", count, ret);
+++	ret = mt6897_lpm_smc(IRQS_REMAIN_ALLOC, ACT_SET, count, 0);
+++	pr_info("mt6897-sleep: list for the suspend state, firmware says %ld\n", ret);
+++
+++	for (i = 0; i < count; i++) {
+++		u32 hwirq = GIC_SPI_HWIRQ(mt6897_irq_remain[i].spi);
+++		u32 src = mt6897_irq_remain[i].wake_src;
+++
+++		mt6897_lpm_smc(IRQ_REMAIN_IRQ_ADD, hwirq, 0, src);
+++		mt6897_lpm_smc(IRQS_REMAIN_IRQ, ACT_SET, hwirq, 0);
+++		mt6897_lpm_smc(IRQS_REMAIN_WAKEUP_CAT, ACT_SET, 0, 0);
+++		mt6897_lpm_smc(IRQS_REMAIN_WAKEUP_SRC, ACT_SET, src, 0);
+++		mt6897_lpm_smc(IRQS_REMAIN_CTRL, ACT_PUSH, 0, 0);
+++	}
+++
+++	ret = mt6897_lpm_smc(IRQ_REMAIN_IRQ_SUBMIT, 0, 0, 0);
+++	pr_info("mt6897-sleep: retained interrupts sent, firmware says %ld\n", ret);
+++	ret = mt6897_lpm_smc(IRQS_REMAIN_CTRL, ACT_SUBMIT, 0, 0);
+++	pr_info("mt6897-sleep: list for the suspend state sent, firmware says %ld\n", ret);
+++}
+++
+++static void mt6897_send_boot_setup(unsigned int parts)
+++{
+++	/* resource-ctrl: 26M, INFRA, SYSPLL, DRAM S0 and S1, EMI, PMIC, VCORE */
+++	static const u8 res[] = { 0, 1, 2, 3, 4, 6, 7, 5 };
+++	/* constraints: VCORE, 26M, SYSPLL */
+++	static const u8 rc[] = { 0, 1, 2 };
+++	int i;
+++
+++	/* No CPU may use the lists of the firmware while they change */
+++	cpuidle_pause_and_lock();
+++	if (parts & BOOT_IRQ_REMAIN)
+++		mt6897_send_irq_remain();
+++	if (parts & BOOT_RESOURCE)
+++		for (i = 0; i < ARRAY_SIZE(res); i++)
+++			pr_info("mt6897-sleep: resource control %u: firmware says %ld\n", res[i],
+++				(long)mt6897_lpm_smc(DOE_RESOURCE_CTRL, ACT_SET, res[i], 0));
+++	if (parts & BOOT_RC)
+++		for (i = 0; i < ARRAY_SIZE(rc); i++)
+++			pr_info("mt6897-sleep: sleep level %u: firmware says %ld\n", rc[i],
+++				(long)mt6897_lpm_smc(DOE_RC, ACT_SET, rc[i], 0));
+++	cpuidle_resume_and_unlock();
+++}
+++
+++static unsigned int boot_setup;	/* parts that the firmware has */
+++
+++static int mt6897_boot_setup_set(const char *val, const struct kernel_param *kp)
+++{
+++	unsigned int next;
+++	int ret;
+++
+++	ret = kstrtouint(val, 0, &next);
+++	if (ret || next & ~BOOT_ALL)
+++		return -EINVAL;
+++
+++	mutex_lock(&mt6897_sleep_lock);
+++	if (mt6897_ready)
+++		mt6897_send_boot_setup(next & ~boot_setup);
+++	boot_setup |= next;
+++	mutex_unlock(&mt6897_sleep_lock);
+++
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops mt6897_boot_setup_ops = {
+++	.set = mt6897_boot_setup_set,
+++	.get = param_get_uint,
+++};
+++module_param_cb(boot_setup, &mt6897_boot_setup_ops, &boot_setup, 0644);
+++MODULE_PARM_DESC(boot_setup, "Send the setup of the stock kernel to the firmware, until a restart: 1 retained interrupts, 2 resource control, 4 sleep levels (default: 0)");
+++
++ static const struct kernel_param_ops mt6897_stage_ops = {
++ 	.set = mt6897_stage_set,
++ 	.get = param_get_uint,
++@@ -474,6 +587,8 @@ static int __init mt6897_sleep_init(void)
++ 
++ 	mutex_lock(&mt6897_sleep_lock);
++ 	mt6897_ready = true;
+++	if (boot_setup)
+++		mt6897_send_boot_setup(boot_setup);
++ 	if (stage) {
++ 		ret = mt6897_sleep_activate(stage);
++ 		if (ret)
+diff --git a/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch b/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
+new file mode 100644
+index 0000000..a8f2643
+--- /dev/null
++++ b/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
+@@ -0,0 +1,157 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: save and restore the DEVAPC registers
++
++The stock DEVAPC driver saves the violation masks, the violation status
++and the control registers of four parts (INFRA, INFRA1, PERI_PAR and
++VLP) before a sleep, and writes them back after it, because they go off
++with INFRA. The driver here does not know the MT6897.
++
++devapc_restore=1 does the same with the s2idle operations, before the
++first driver resumes, and prints how many masks were lost. A number
++above 0 also shows that INFRA power was really off. Off by default.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index af590a3..76ec31a 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -24,6 +24,9 @@
++  * 1 the interrupts that stay on, 2 the resource control, 4 the sleep levels.
++  * It stays until a restart.
++  *
+++ * devapc_restore=1 saves the registers of the bus access checks before a sleep
+++ * and writes them back after it, as the stock DEVAPC driver does.
+++ *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++  */
++@@ -34,6 +37,7 @@
++ #include <linux/delay.h>
++ #include <linux/init.h>
++ #include <linux/interrupt.h>
+++#include <linux/io.h>
++ #include <linux/irq.h>
++ #include <linux/irqdomain.h>
++ #include <linux/kstrtox.h>
++@@ -315,6 +319,122 @@ static void mt6897_clear_tests(void)
++ 	}
++ }
++ 
+++/* DEVAPC parts that go off with INFRA. The other ones belong to power domains */
+++#define DEVAPC_MASK(i)		(0x000 + 4 * (i))
+++#define DEVAPC_STA(i)		(0x400 + 4 * (i))
+++#define DEVAPC_MAX_MASKS	14
+++
+++/* VIO_DBG0 to 3, APC_CON, VIO_SHIFT_STA, SEL and CON, in the stock order */
+++static const u16 devapc_regs[] = {
+++	0x900, 0x904, 0x908, 0x90c, 0xf00, 0xf20, 0xf30, 0xf10,
+++};
+++
+++static struct {
+++	phys_addr_t phys;
+++	int masks;
+++	void __iomem *base;
+++	u32 regs[ARRAY_SIZE(devapc_regs)];
+++	u32 mask[DEVAPC_MAX_MASKS], sta[DEVAPC_MAX_MASKS];
+++} devapc[] = {
+++	{ 0x10207000, 14 },	/* INFRA */
+++	{ 0x10274000, 7 },	/* INFRA1 */
+++	{ 0x11020000, 3 },	/* PERI_PAR */
+++	{ 0x1c01c000, 4 },	/* VLP */
+++};
+++
+++static bool devapc_restore;
+++static bool devapc_saved;
+++
+++static int mt6897_devapc_save(void)
+++{
+++	int i, j;
+++
+++	if (!READ_ONCE(devapc_restore) || active_stage < 3)
+++		return 0;
+++
+++	for (i = 0; i < ARRAY_SIZE(devapc); i++) {
+++		void __iomem *base = devapc[i].base;
+++
+++		for (j = 0; j < ARRAY_SIZE(devapc_regs); j++)
+++			devapc[i].regs[j] = readl(base + devapc_regs[j]);
+++		for (j = 0; j < devapc[i].masks; j++) {
+++			devapc[i].mask[j] = readl(base + DEVAPC_MASK(j));
+++			devapc[i].sta[j] = readl(base + DEVAPC_STA(j));
+++		}
+++	}
+++	devapc_saved = true;
+++	return 0;
+++}
+++
+++static void mt6897_devapc_write_back(void)
+++{
+++	int i, j, changed = 0;
+++
+++	if (!devapc_saved)
+++		return;
+++	devapc_saved = false;
+++
+++	for (i = 0; i < ARRAY_SIZE(devapc); i++) {
+++		void __iomem *base = devapc[i].base;
+++
+++		for (j = 0; j < devapc[i].masks; j++)
+++			changed += readl(base + DEVAPC_MASK(j)) != devapc[i].mask[j];
+++		for (j = 0; j < ARRAY_SIZE(devapc_regs); j++)
+++			writel(devapc[i].regs[j], base + devapc_regs[j]);
+++		for (j = 0; j < devapc[i].masks; j++) {
+++			writel(devapc[i].mask[j], base + DEVAPC_MASK(j));
+++			writel(devapc[i].sta[j], base + DEVAPC_STA(j));
+++		}
+++	}
+++	pr_info("mt6897-sleep: DEVAPC written back, %d masks were lost\n", changed);
+++}
+++
+++/* Before the first driver resumes. This platform has no other s2idle operations */
+++static const struct platform_s2idle_ops mt6897_s2idle_ops = {
+++	.prepare_late = mt6897_devapc_save,
+++	.restore_early = mt6897_devapc_write_back,
+++};
+++
+++static int mt6897_devapc_set(const char *val, const struct kernel_param *kp)
+++{
+++	bool next;
+++	int i, ret;
+++
+++	ret = kstrtobool(val, &next);
+++	if (ret)
+++		return ret;
+++
+++	mutex_lock(&mt6897_sleep_lock);
+++	if (!mt6897_ready) {
+++		mutex_unlock(&mt6897_sleep_lock);
+++		return -EAGAIN;
+++	}
+++	for (i = 0; next && i < ARRAY_SIZE(devapc); i++) {
+++		if (devapc[i].base)
+++			continue;
+++		devapc[i].base = ioremap(devapc[i].phys, SZ_4K);
+++		if (!devapc[i].base) {
+++			mutex_unlock(&mt6897_sleep_lock);
+++			return -ENOMEM;
+++		}
+++	}
+++	if (next)
+++		s2idle_set_ops(&mt6897_s2idle_ops);
+++	WRITE_ONCE(devapc_restore, next);
+++	mutex_unlock(&mt6897_sleep_lock);
+++
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops mt6897_devapc_ops = {
+++	.set = mt6897_devapc_set,
+++	.get = param_get_bool,
+++};
+++
+++/* Only at run time: the kernel reads its command line before ioremap() works */
+++module_param_cb(devapc_restore, &mt6897_devapc_ops, &devapc_restore, 0644);
+++MODULE_PARM_DESC(devapc_restore, "At stage 3, save the DEVAPC registers before a sleep and write them back after it (default: off)");
+++
++ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			   void *unused)
++ {
+diff --git a/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch b/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
+new file mode 100644
+index 0000000..6a2fbe4
+--- /dev/null
++++ b/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
+@@ -0,0 +1,143 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mcupm: write the time base around a system sleep
++
++The MCUPM firmware does not finish its start before the kernel has
++written a time base to its mailbox memory. The vendor driver writes it
++again before each system sleep, with a flag that the time stands still,
++and again after it. This driver writes it only once, at probe.
++
++That was enough as long as the MCUPM kept its power. The SPM firmware
++also has a step that switches the MCUPM off and restores it, and it is
++not known if that is part of the sleep with INFRA off.
++
++sleep_sync=1 writes the time base as the vendor kernel does. Off by
++default: then the only write is the one at probe, with the same values
++as before.
++---
++diff --git a/drivers/soc/mediatek/mtk-mcupm.c b/drivers/soc/mediatek/mtk-mcupm.c
++index 1eeb753..100e426 100644
++--- a/drivers/soc/mediatek/mtk-mcupm.c
+++++ b/drivers/soc/mediatek/mtk-mcupm.c
++@@ -3,6 +3,9 @@
++  * The MCUPM firmware of the MT6897 does not finish its init until the kernel has
++  * written a time base to its mailbox memory. Until then its task state stays at
++  * "init", and the firmware at EL3 fails every PSCI CPU_SUSPEND.
+++ *
+++ * sleep_sync=1 writes it again around each system sleep, as the vendor kernel
+++ * does: frozen before the sleep, running after it.
++  */
++ 
++ #include <clocksource/arm_arch_timer.h>
++@@ -10,8 +13,11 @@
++ #include <linux/device.h>
++ #include <linux/io.h>
++ #include <linux/mod_devicetable.h>
+++#include <linux/module.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm.h>
++ #include <linux/sched/clock.h>
+++#include <linux/slab.h>
++ 
++ #define MBOX_SIZE		0xa0
++ #define MBOX_SLOT(mbox, slot)	((mbox) * MBOX_SIZE + (slot) * 4)
++@@ -24,14 +30,41 @@
++ #define MCUPM_TS_TIME_H		MBOX_SLOT(4, 14)
++ #define MCUPM_TS_TIME_L		MBOX_SLOT(4, 15)
++ /* In the high words, so that MCUPM can tell a torn read */
++-#define MCUPM_TS_VERSION(ver)	((ver) << 28)
+++#define MCUPM_TS_VERSION(ver)	(((ver) & 7) << 28)
+++/* The time does not run now */
+++#define MCUPM_TS_FREEZE		BIT(31)
+++
+++struct mtk_mcupm {
+++	void __iomem *base;
+++	u32 version;
+++	bool frozen;
+++};
+++
+++static bool sleep_sync;
+++module_param(sleep_sync, bool, 0644);
+++MODULE_PARM_DESC(sleep_sync, "Write the time base again before and after each system sleep (default: off)");
+++
+++static void mtk_mcupm_write_time(struct mtk_mcupm *mcupm, u32 flags)
+++{
+++	void __iomem *base = mcupm->base;
+++	u32 header = MCUPM_TS_VERSION(++mcupm->version) | flags;
+++	u64 tick, time;
+++
+++	tick = arch_timer_read_counter();
+++	time = sched_clock();
+++
+++	/* The same order as the vendor kernel, the tick first and high to low */
+++	writel(upper_32_bits(tick) | header, base + MCUPM_TS_TICK_H);
+++	writel(lower_32_bits(tick), base + MCUPM_TS_TICK_L);
+++	writel(lower_32_bits(time), base + MCUPM_TS_TIME_L);
+++	writel(upper_32_bits(time) | header, base + MCUPM_TS_TIME_H);
+++}
++ 
++ static int mtk_mcupm_probe(struct platform_device *pdev)
++ {
++ 	struct device *dev = &pdev->dev;
++-	u32 version = MCUPM_TS_VERSION(1);
+++	struct mtk_mcupm *mcupm;
++ 	void __iomem *base;
++-	u64 tick, time;
++ 
++ 	base = devm_platform_ioremap_resource(pdev, 0);
++ 	if (IS_ERR(base))
++@@ -42,18 +75,40 @@ static int mtk_mcupm_probe(struct platform_device *pdev)
++ 		return dev_err_probe(dev, -EPROBE_DEFER,
++ 				     "waiting for the first CPU_SUSPEND\n");
++ 
++-	tick = arch_timer_read_counter();
++-	time = sched_clock();
+++	mcupm = devm_kzalloc(dev, sizeof(*mcupm), GFP_KERNEL);
+++	if (!mcupm)
+++		return -ENOMEM;
+++	mcupm->base = base;
+++	mtk_mcupm_write_time(mcupm, 0);
+++	platform_set_drvdata(pdev, mcupm);
++ 
++-	/* The same order as the vendor kernel too, the tick first and high to low */
++-	writel(upper_32_bits(tick) | version, base + MCUPM_TS_TICK_H);
++-	writel(lower_32_bits(tick), base + MCUPM_TS_TICK_L);
++-	writel(lower_32_bits(time), base + MCUPM_TS_TIME_L);
++-	writel(upper_32_bits(time) | version, base + MCUPM_TS_TIME_H);
+++	return 0;
+++}
+++
+++static int mtk_mcupm_suspend(struct device *dev)
+++{
+++	struct mtk_mcupm *mcupm = dev_get_drvdata(dev);
++ 
+++	if (READ_ONCE(sleep_sync)) {
+++		mtk_mcupm_write_time(mcupm, MCUPM_TS_FREEZE);
+++		mcupm->frozen = true;
+++	}
++ 	return 0;
++ }
++ 
+++static int mtk_mcupm_resume(struct device *dev)
+++{
+++	struct mtk_mcupm *mcupm = dev_get_drvdata(dev);
+++
+++	if (mcupm->frozen) {
+++		mtk_mcupm_write_time(mcupm, 0);
+++		mcupm->frozen = false;
+++	}
+++	return 0;
+++}
+++
+++static DEFINE_SIMPLE_DEV_PM_OPS(mtk_mcupm_pm_ops, mtk_mcupm_suspend, mtk_mcupm_resume);
+++
++ static const struct of_device_id mtk_mcupm_of_match[] = {
++ 	{ .compatible = "mediatek,mt6897-mcupm" },
++ 	{ }
++@@ -64,6 +119,7 @@ static struct platform_driver mtk_mcupm_driver = {
++ 	.driver = {
++ 		.name = "mtk-mcupm",
++ 		.of_match_table = mtk_mcupm_of_match,
+++		.pm = pm_sleep_ptr(&mtk_mcupm_pm_ops),
++ 		.suppress_bind_attrs = true,
++ 	},
++ };
+diff --git a/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch b/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
+new file mode 100644
+index 0000000..b2485dd
+--- /dev/null
++++ b/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
+@@ -0,0 +1,309 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mt6897-sleep: leave marks that survive a reset
++
++After a sleep that does not end, the last line of the kernel log is from
++before the CPUs go to EL3. It does not show if a CPU came back.
++
++crumbs=1 writes marks to the last page of the pstore memory: the start
++of the sleep, and for each CPU the way to EL3, the way back and the end
++of cpu_pm_exit(). After the way back it also stores the wake-up event
++and the footprints of the SPM. The pstore memory survives a watchdog
++reset, and the page belongs to the area for user space messages, which
++is not in use.
++
++The next write of crumbs=1, after the restart, prints the marks, the
++reset reason and the SPM registers as they were at the start of the
++kernel. crumbs=2 also prints the PCM_WDT_LATCH registers, where the SPM
++keeps its state at a watchdog reset.
++
++At boot the kernel now reads eight SPM registers and one of the
++watchdog. It writes nothing by default.
++---
++diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
++index 76ec31a..05c5ecb 100644
++--- a/drivers/soc/mediatek/mt6897-sleep.c
+++++ b/drivers/soc/mediatek/mt6897-sleep.c
++@@ -27,6 +27,10 @@
++  * devapc_restore=1 saves the registers of the bus access checks before a sleep
++  * and writes them back after it, as the stock DEVAPC driver does.
++  *
+++ * crumbs=1 leaves a mark in memory at each step of a sleep. The marks survive a
+++ * watchdog reset, and the next write of crumbs=1 prints them. crumbs=2 also
+++ * prints the registers that the SPM keeps from its own reset.
+++ *
++  * Set via /sys/module/mt6897_sleep/parameters/stage or kernel cmdline
++  * mt6897_sleep.stage=<0..3>.
++  */
++@@ -41,11 +45,13 @@
++ #include <linux/irq.h>
++ #include <linux/irqdomain.h>
++ #include <linux/kstrtox.h>
+++#include <linux/mm.h>
++ #include <linux/module.h>
++ #include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/psci.h>
++ #include <linux/suspend.h>
+++#include <linux/vmalloc.h>
++ #include <asm/arch_timer.h>
++ 
++ #define LPM_CONTROL		0xc2000507
++@@ -144,12 +150,60 @@ static __always_inline unsigned long mt6897_lpm_smc(u32 id, u32 act, u64 a, u64
++ 	return r.a0;
++ }
++ 
+++/*
+++ * The last page of the memory that the bootloader keeps for pstore: the end of
+++ * the area for user space messages (ramoops.pmsg_size), which nothing here fills.
+++ */
+++#define CRUMB_PHYS	0x4816f000
+++#define CRUMB_MAGIC	0x32345243
+++#define CRUMB_CPUS	8
+++
+++#define SPM_PHYS	0x1c001000
+++#define SPM_WAKE_EVENT	0x634	/* copy of R12: who woke the SPM */
+++#define SPM_PCM_TIMER	0x640
+++#define SPM_FOOTPRINT0	0x978	/* PCM_WDT_LATCH_SPARE_0 */
+++#define SPM_FOOTPRINT1	0x97c
+++#define WDT_PHYS	0x1c00a000
+++#define WDT_STA		0x0c
+++
+++enum mt6897_crumb_step {
+++	CRUMB_NONE,
+++	CRUMB_PREPARED,		/* the sleep has started */
+++	CRUMB_FINISHED,		/* the sleep has ended */
+++};
+++
+++struct mt6897_crumbs {
+++	u32 magic;
+++	u32 step;
+++	u32 sleeps;
+++	u32 released;
+++	struct {
+++		u32 in;		/* went to EL3 */
+++		u32 out;	/* came back from EL3 */
+++		u32 done;	/* also after cpu_pm_exit() */
+++		u32 wake_event, footprint0, footprint1;	/* at the last "out" */
+++		u64 in_time, out_time;
+++	} cpu[CRUMB_CPUS];
+++};
+++
+++static unsigned int crumbs;
+++static struct mt6897_crumbs *crumb;	/* write-combined memory */
+++static void __iomem *spm_base;
+++
+++/* dsb: the mark must be in the memory before the CPU goes off or hangs */
+++#define crumb_write(field, val)			\
+++	do {					\
+++		WRITE_ONCE(field, val);		\
+++		dsb(sy);			\
+++	} while (0)
+++
++ static __cpuidle int mt6897_s2idle_enter(struct cpuidle_device *dev,
++ 					 struct cpuidle_driver *drv, int idx)
++ {
++ 	struct mt6897_cpu_stat *s = this_cpu_ptr(&mt6897_stats);
++ 	unsigned int stg = READ_ONCE(active_stage);
++ 	int cpu = smp_processor_id();
+++	struct mt6897_crumbs *c = READ_ONCE(crumbs) && cpu < CRUMB_CPUS ? crumb : NULL;
++ 	int ret = -1;
++ 	u64 t = read_sysreg(cntvct_el0);
++ 
++@@ -159,8 +213,25 @@ static __cpuidle int mt6897_s2idle_enter(struct cpuidle_device *dev,
++ 	if (stg >= 3) {
++ 		ret = cpu_pm_enter();
++ 		if (!ret) {
+++			if (c) {
+++				WRITE_ONCE(c->cpu[cpu].in_time, read_sysreg(cntvct_el0));
+++				crumb_write(c->cpu[cpu].in, c->cpu[cpu].in + 1);
+++			}
++ 			ret = psci_cpu_suspend_enter(READ_ONCE(state));
+++			if (c) {
+++				/* First the mark, then the registers: a read can hang */
+++				WRITE_ONCE(c->cpu[cpu].out_time, read_sysreg(cntvct_el0));
+++				crumb_write(c->cpu[cpu].out, c->cpu[cpu].out + 1);
+++				WRITE_ONCE(c->cpu[cpu].wake_event,
+++					   readl_relaxed(spm_base + SPM_WAKE_EVENT));
+++				WRITE_ONCE(c->cpu[cpu].footprint0,
+++					   readl_relaxed(spm_base + SPM_FOOTPRINT0));
+++				crumb_write(c->cpu[cpu].footprint1,
+++					    readl_relaxed(spm_base + SPM_FOOTPRINT1));
+++			}
++ 			cpu_pm_exit();
+++			if (c)
+++				crumb_write(c->cpu[cpu].done, c->cpu[cpu].done + 1);
++ 		}
++ 		if (ret) {
++ 			s->refused++;
++@@ -319,6 +390,139 @@ static void mt6897_clear_tests(void)
++ 	}
++ }
++ 
+++/* Registers of the SPM and the reset reason at the start of this kernel */
+++static const u16 boot_regs[] = {
+++	0x62c, 0x630, SPM_WAKE_EVENT, 0x63c, SPM_PCM_TIMER, 0x800,
+++	SPM_FOOTPRINT0, SPM_FOOTPRINT1,
+++};
+++
+++static u32 boot_vals[ARRAY_SIZE(boot_regs)], boot_wdt_sta;
+++
+++static void mt6897_read_boot_regs(void)
+++{
+++	void __iomem *wdt = ioremap(WDT_PHYS, 0x100);
+++	int i;
+++
+++	spm_base = ioremap(SPM_PHYS, SZ_4K);
+++	for (i = 0; spm_base && i < ARRAY_SIZE(boot_regs); i++)
+++		boot_vals[i] = readl(spm_base + boot_regs[i]);
+++	if (wdt) {
+++		boot_wdt_sta = readl(wdt + WDT_STA);
+++		iounmap(wdt);
+++	}
+++}
+++
+++static void mt6897_print_latches(void)
+++{
+++	/* PCM_WDT_LATCH_0 to SPARE_9, then the four SPM_ACK_CHK */
+++	static const struct { u16 from, to; } range[] = {
+++		{ 0x8d4, 0x99c }, { 0x9c0, 0x9fc },
+++	};
+++	int i;
+++	u32 r;
+++
+++	for (i = 0; i < ARRAY_SIZE(range); i++)
+++		for (r = range[i].from; r <= range[i].to; r += 4)
+++			pr_info("mt6897-sleep: SPM %03x %08x\n", r, readl(spm_base + r));
+++}
+++
+++static void mt6897_print_crumbs(void)
+++{
+++	u32 hz = arch_timer_get_cntfrq();
+++	int i;
+++
+++	pr_info("mt6897-sleep: at boot: reset reason %#x\n", boot_wdt_sta);
+++	for (i = 0; i < ARRAY_SIZE(boot_regs); i++)
+++		pr_info("mt6897-sleep: at boot: SPM %03x %08x\n", boot_regs[i],
+++			boot_vals[i]);
+++
+++	if (crumb->magic != CRUMB_MAGIC) {
+++		pr_info("mt6897-sleep: no marks of an earlier sleep\n");
+++		return;
+++	}
+++	pr_info("mt6897-sleep: marks: sleep %u %s, released %#x\n", crumb->sleeps,
+++		crumb->step == CRUMB_PREPARED ? "DID NOT END" : "ended", crumb->released);
+++	for (i = 0; i < CRUMB_CPUS; i++)
+++		pr_info("mt6897-sleep: marks: cpu%d in %u at %llu ms, out %u at %llu ms, done %u, wake %#x, footprints %08x %08x\n",
+++			i, crumb->cpu[i].in, crumb->cpu[i].in_time * 1000 / hz,
+++			crumb->cpu[i].out, crumb->cpu[i].out_time * 1000 / hz,
+++			crumb->cpu[i].done, crumb->cpu[i].wake_event,
+++			crumb->cpu[i].footprint0, crumb->cpu[i].footprint1);
+++}
+++
+++/* As ramoops maps the same area, so that the memory has one type */
+++static void *mt6897_map_crumbs(void)
+++{
+++	struct page *page;
+++
+++	if (PAGE_SIZE != SZ_4K)
+++		return NULL;
+++	if (!pfn_valid(PHYS_PFN(CRUMB_PHYS)))
+++		return (void __force *)ioremap_wc(CRUMB_PHYS, PAGE_SIZE);
+++
+++	/* Not the reserved memory that it must be */
+++	page = pfn_to_page(PHYS_PFN(CRUMB_PHYS));
+++	if (!PageReserved(page))
+++		return NULL;
+++	return vmap(&page, 1, VM_MAP | VM_IOREMAP, pgprot_writecombine(PAGE_KERNEL));
+++}
+++
+++static void mt6897_start_crumbs(void)
+++{
+++	u32 sleeps = crumb->sleeps + 1;
+++	int i;
+++
+++	for (i = 0; i < sizeof(*crumb) / 4; i++)
+++		WRITE_ONCE(((u32 *)crumb)[i], 0);
+++	WRITE_ONCE(crumb->sleeps, sleeps);
+++	WRITE_ONCE(crumb->released, released);
+++	WRITE_ONCE(crumb->step, CRUMB_PREPARED);
+++	crumb_write(crumb->magic, CRUMB_MAGIC);
+++}
+++
+++static int mt6897_crumbs_set(const char *val, const struct kernel_param *kp)
+++{
+++	unsigned int next;
+++	int ret;
+++
+++	ret = kstrtouint(val, 0, &next);
+++	if (ret || next > 2)
+++		return -EINVAL;
+++
+++	mutex_lock(&mt6897_sleep_lock);
+++	ret = -EAGAIN;
+++	if (!mt6897_ready)
+++		goto out;
+++	if (next && !crumb) {
+++		ret = -ENOMEM;
+++		if (!spm_base)
+++			goto out;
+++		crumb = mt6897_map_crumbs();
+++		if (!crumb)
+++			goto out;
+++	}
+++	ret = 0;
+++	if (next)
+++		mt6897_print_crumbs();
+++	if (next == 2)
+++		mt6897_print_latches();
+++	if (next && crumb->magic != CRUMB_MAGIC)
+++		WRITE_ONCE(crumb->sleeps, 0);
+++	WRITE_ONCE(crumbs, next);
+++out:
+++	mutex_unlock(&mt6897_sleep_lock);
+++	return ret;
+++}
+++
+++static const struct kernel_param_ops mt6897_crumbs_ops = {
+++	.set = mt6897_crumbs_set,
+++	.get = param_get_uint,
+++};
+++
+++/* Only at run time: the kernel reads its command line before ioremap() works */
+++module_param_cb(crumbs, &mt6897_crumbs_ops, &crumbs, 0644);
+++MODULE_PARM_DESC(crumbs, "Mark the steps of a sleep at stage 3 in memory that survives a reset. Prints the old marks (1), and the SPM latches too (2) (default: 0)");
+++
++ /* DEVAPC parts that go off with INFRA. The other ones belong to power domains */
++ #define DEVAPC_MASK(i)		(0x000 + 4 * (i))
++ #define DEVAPC_STA(i)		(0x400 + 4 * (i))
++@@ -460,6 +664,8 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 			mt6897_release_mem();
++ 		if (active_stage >= 3)
++ 			mt6897_set_tests();
+++		if (active_stage >= 3 && READ_ONCE(crumbs))
+++			mt6897_start_crumbs();
++ 	} else if (event == PM_POST_SUSPEND) {
++ 		if (saved_sodi == 1)
++ 			mt6897_set_sodi(1);
++@@ -477,6 +683,14 @@ static int mt6897_pm_event(struct notifier_block *nb, unsigned long event,
++ 				active_stage, READ_ONCE(state),
++ 				(long)saved_sodi, released);
++ 		}
+++		if (active_stage >= 3 && READ_ONCE(crumbs)) {
+++			crumb_write(crumb->step, CRUMB_FINISHED);
+++			pr_info("mt6897-sleep: wake %#x, timer %u, footprints %08x %08x\n",
+++				readl(spm_base + SPM_WAKE_EVENT),
+++				readl(spm_base + SPM_PCM_TIMER),
+++				readl(spm_base + SPM_FOOTPRINT0),
+++				readl(spm_base + SPM_FOOTPRINT1));
+++		}
++ 		mt6897_clear_tests();
++ 		mt6897_restore_mem();
++ 		active_stage = 0;
++@@ -707,6 +921,7 @@ static int __init mt6897_sleep_init(void)
++ 
++ 	mutex_lock(&mt6897_sleep_lock);
++ 	mt6897_ready = true;
+++	mt6897_read_boot_regs();
++ 	if (boot_setup)
++ 		mt6897_send_boot_setup(boot_setup);
++ 	if (stage) {
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index d210411..149bf69 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -437,3 +437,10 @@
+ 0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
+ # 0330: a hang at a normal restart is permanent, because Linux stops the watchdog first. Off by default (mtk_wdt.restart_timeout)
+ 0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
++# 0340 to 0345: INFRA, 26 MHz and VCORE off in a sleep, and the tests for it. All off by default. The tablet does not wake up from it yet
++0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
++0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
++0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
++0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
++0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
++0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
+-- 
+2.54.0 (Apple Git-157)
+

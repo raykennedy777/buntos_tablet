@@ -483,7 +483,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 ### Music with a closed cover or a dark screen
 
 - **State:** `patches/0044-*` (user's decision, 2026-12-24) runs since 2026-12-24 18:12. The user on 2026-12-25: the buttons of the lock screen
-  work, but the power key stops YouTube in Firefox. **Fix:** commit `01a2083` on branch `next` of `source/`. All 397 tests of `bunt-comp` pass in
+  work, but the power key stops YouTube in Firefox. **Fix:** `patches/0051-*`. All 397 tests of `bunt-comp` pass in
   the VM. Installed on 2026-12-25 at 07:01.
 - **Tested on the tablet (2026-12-25, YouTube in Firefox, on battery):** three tracks changed by themselves, one with the screen on, one on the lit
   lock screen, one with the dark screen. In the dark one the decoder stopped at 07:10:43 and ran again at 07:10:50 with the backlight at 0: no
@@ -500,7 +500,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 - **Not counted:** `playerctld` and `kdeconnect` (they repeat another player). `patches/0044-*` also leaves out Firefox, and each player while
   `mt6897-vdec` runs: a hardware decoder that starts with the built-in screen off can reset the tablet (`docs/tb375fc/video-decode.md` 7.4 in
   `source/`).
-- **Dark screen instead of off** (`01a2083`): Firefox counts. While `mt6897-vdec` runs, or a program of the list `DECODES_LATER` in `media.rs` has
+- **Dark screen instead of off** (`patches/0051-*`): Firefox counts. While `mt6897-vdec` runs, or a program of the list `DECODES_LATER` in `media.rs` has
   a player, only the backlight goes off. The display hardware runs on and shows the lock screen, so the decoder can start. Touch and pen do not wake
   the dark screen. **Before Chromium or Helium decode in hardware for daily use, add their names to `DECODES_LATER`.** Helium decodes in software now.
 - **Lock screen** (`greeter/src/lock/media.rs`): title, artist, previous, play or pause, next. No cover pictures: a program could name any file or

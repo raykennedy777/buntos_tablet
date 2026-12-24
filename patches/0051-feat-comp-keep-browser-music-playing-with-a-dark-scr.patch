@@ -1,0 +1,379 @@
+From 19ff8c62a56779e5aa4f876ad1f2d7d1c199d90d Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 06:55:11 +1100
+Subject: [PATCH 51/51] feat(comp): keep browser music playing with a dark
+ screen
+
+The power key stopped the music of Firefox. Firefox did not count as a
+player, because it can start the hardware video decoder at any time, and
+on the TB375FC a decoder that starts while the built-in screen is off can
+reset the device.
+
+Count it now. While the decoder runs, or a program is there that can
+start it, a screen that would go off only gets dark: the backlight is
+off, the display hardware runs on and shows the lock screen. Touch and
+pen do not wake a dark screen.
+
+A compositor that starts with the backlight at 0 turns it on, because a
+crash in the dark leaves it there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/idle.rs    |  5 +++
+ comp/src/logind.rs  | 15 ++++++++
+ comp/src/media.rs   | 86 ++++++++++++++++++++++++++++++++-------------
+ comp/src/session.rs |  5 +++
+ comp/src/udev.rs    | 72 ++++++++++++++++++++++++++++++++-----
+ 5 files changed, 150 insertions(+), 33 deletions(-)
+
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index 6fd666a..80461c1 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -8,6 +8,8 @@
+ //! [`Prefs::lock_after_blank_secs`](crate::prefs::Prefs)초(기본 바로)가 지나도록 꺼져 있으면 잠근다. 「잠그지
+ //! 않음」이면 잠들 때도 잠그지 않는다([`lock_delay`]).
+ //!
++//! - While the hardware video decoder needs the display hardware (media.rs), the built-in screen only gets dark. It still
++//!   shows the lock screen, and touch and pen do not wake it, as if it were off
+ //! - 화면을 깨운 입력은 앱에 보내지 않는다. 꺼진 화면을 아무 데나 눌러 깨울 때 그 밑의 단추가 눌리면 안 된다.
+ //!   깨운 손가락의 나머지 이벤트(움직임, 뗌)도 끝까지 버린다. 키와 단추는 누름만 버리고 놓음은 보낸다. 버린 입력도
+ //!   사람이 한 일이므로 agent_guard에는 알린다 (udev.rs의 `idle_swallowed_human`)
+@@ -288,6 +290,8 @@ pub struct Idle {
+     pub last_input: Instant,
+     /// 화면을 유휴로 꺼 두었다
+     pub blanked: bool,
++    /// The built-in screen is dark, but not off: only its backlight is off (media.rs)
++    pub dark: bool,
+     /// 화면을 깨운 손가락. 이 손가락의 이벤트는 앱에 보내지 않는다
+     pub swallowed: HashSet<TouchSlot>,
+     /// idle-inhibit으로 끄지 말라는 창
+@@ -348,6 +352,7 @@ impl Default for Idle {
+         Self {
+             last_input: Instant::now(),
+             blanked: false,
++            dark: false,
+             swallowed: HashSet::new(),
+             inhibitors: Vec::new(),
+             sleep_requested: false,
+diff --git a/comp/src/logind.rs b/comp/src/logind.rs
+index 2294f3c..dce58c6 100644
+--- a/comp/src/logind.rs
++++ b/comp/src/logind.rs
+@@ -92,6 +92,14 @@ fn run(events: LoopSender<Event>, requests: mpsc::Receiver<Request>) {
+             tracing::warn!("logind does not know this session; its lock signal is off: {err}")
+         })
+         .ok();
++    // A compositor that ended while the screen was dark leaves it at 0, and nobody else knows the brightness before
++    if let Some(session) = &session
++        && let Some((name, 0)) = backlight()
++        && let Some(level) = level_after_a_dark_end(&name)
++    {
++        tracing::warn!("the backlight is at 0 at the start; turning it on");
++        set_brightness(&connection, session, &name, level);
++    }
+     listen(
+         &connection,
+         MANAGER_PATH,
+@@ -173,6 +181,13 @@ fn backlight() -> Option<(String, u32)> {
+     ))
+ }
+ 
++/// A quarter of the full brightness
++fn level_after_a_dark_end(name: &str) -> Option<u32> {
++    let max =
++        std::fs::read_to_string(format!("/sys/class/backlight/{name}/max_brightness")).ok()?;
++    Some((max.trim().parse::<u32>().ok()? / 4).max(1))
++}
++
+ fn set_brightness(
+     connection: &blocking::Connection,
+     session: &OwnedObjectPath,
+diff --git a/comp/src/media.rs b/comp/src/media.rs
+index f19b8ca..3ebc3bd 100644
+--- a/comp/src/media.rs
++++ b/comp/src/media.rs
+@@ -11,11 +11,12 @@
+ //! for a page that plays sound or video. A game, a notification sound or a call has not, so they do not keep the device
+ //! awake. Whether sound really comes out is not checked.
+ //!
+-//! Not counted:
+-//! - [`RELAYS`]: they repeat the state of another player, or of a player on a phone
+-//! - a player while the hardware video decoder runs, and [`DECODES_LATER`] on a device that has one: on the TB375FC a
+-//!   decoder that starts while the built-in screen is off can reset the device
+-//!   (docs/tb375fc/video-decode.md 7.4). The device sleeps then, and the video stops
++//! [`RELAYS`] do not count: they repeat the state of another player, or of a player on a phone.
++//!
++//! On the TB375FC a hardware video decoder that starts while the built-in screen is off can reset the device
++//! (docs/tb375fc/video-decode.md 7.4). While it runs, and while there is a program of [`DECODES_LATER`], a screen that
++//! would go off only gets dark: the backlight is off, the display hardware runs on ([`Media::needs_display`], `set_dark`
++//! in udev.rs). That costs power, so all other players let the screen go off.
+ //!
+ //! The media keys of a keyboard or a headset go to the player that plays, or to the last one that did, also while the
+ //! screen is locked or off ([`Media::control`]). The lock screen has buttons for the same (greeter/src/lock/media.rs).
+@@ -108,6 +109,8 @@ struct Known {
+     playing: AtomicBool,
+     /// There is a player for the media keys
+     player: AtomicBool,
++    /// There is a program of [`DECODES_LATER`], playing or not
++    decodes_later: AtomicBool,
+ }
+ 
+ /// What the thread is told
+@@ -147,9 +150,7 @@ impl Media {
+     /// The device is about to sleep by itself or by the power key: whether a player keeps it awake. Ask again until it
+     /// is false
+     pub fn keeps_awake(&mut self, now: Instant) -> bool {
+-        // The decoder is read only when it matters
+-        let playing = self.known.playing.load(Ordering::Relaxed)
+-            && decoder(Path::new("/sys/class/video4linux")) != Decoder::Running;
++        let playing = self.known.playing.load(Ordering::Relaxed);
+         let before = self.hold;
+         let awake = self.hold.step(playing, now);
+         if awake && before == Hold::Idle {
+@@ -165,6 +166,14 @@ impl Media {
+         self.hold != Hold::Idle
+     }
+ 
++    /// Whether the built-in screen must only get dark and not go off, because the hardware decoder runs or can start
++    pub fn needs_display(&self) -> bool {
++        needs_display(
++            decoder(Path::new("/sys/class/video4linux")),
++            self.known.decodes_later.load(Ordering::Relaxed),
++        )
++    }
++
+     /// Whether a media key has a player to go to. Without one it goes to the app as any key
+     pub fn has_player(&self) -> bool {
+         self.known.player.load(Ordering::Relaxed)
+@@ -233,6 +242,14 @@ fn decoder(root: &Path) -> Decoder {
+         })
+ }
+ 
++fn needs_display(decoder: Decoder, decodes_later: bool) -> bool {
++    match decoder {
++        Decoder::None => false,
++        Decoder::Stopped => decodes_later,
++        Decoder::Running => true,
++    }
++}
++
+ /// Whether the bus name `name` belongs to one of the `programs`: "firefox" and "firefox.instance_1", not "firefoxy"
+ fn is_one_of(name: &str, programs: &[&str]) -> bool {
+     name.strip_prefix(PREFIX).is_some_and(|name| {
+@@ -243,16 +260,11 @@ fn is_one_of(name: &str, programs: &[&str]) -> bool {
+     })
+ }
+ 
+-/// Whether the media keys can go to the program with this bus name
++/// Whether the program with this bus name is a player: it keeps the device awake, and the media keys can go to it
+ fn is_player(name: &str) -> bool {
+     name.starts_with(PREFIX) && !is_one_of(name, RELAYS)
+ }
+ 
+-/// Whether this player keeps the device awake
+-fn counts(name: &str, has_decoder: bool) -> bool {
+-    is_player(name) && !(has_decoder && is_one_of(name, DECODES_LATER))
+-}
+-
+ /// The player for the media keys: one that plays, else the one before, else one that is paused
+ fn chosen(players: &[(String, String)], before: Option<&str>) -> Option<String> {
+     let with = |wanted: &str| players.iter().find(|(_, status)| status == wanted);
+@@ -309,11 +321,13 @@ fn watch(known: &Known, tell: mpsc::Sender<Told>, told: &mpsc::Receiver<Told>) {
+     let mut keys = Vec::new();
+     loop {
+         let players = players(&connection);
+-        let has_decoder = decoder(Path::new("/sys/class/video4linux")) != Decoder::None;
+-        let playing = players
++        let playing = players.iter().any(|(_, status)| status == "Playing");
++        let decodes_later = players
+             .iter()
+-            .any(|(name, status)| status == "Playing" && counts(name, has_decoder));
++            .any(|(name, _)| is_one_of(name, DECODES_LATER));
+         player = chosen(&players, player.as_deref());
++        // First this: who sees the player must also see that it decodes
++        known.decodes_later.store(decodes_later, Ordering::Relaxed);
+         known.playing.store(playing, Ordering::Relaxed);
+         known.player.store(player.is_some(), Ordering::Relaxed);
+         for key in keys.drain(..) {
+@@ -452,15 +466,39 @@ mod tests {
+ 
+     #[test]
+     fn which_names_are_players() {
+-        for name in ["spotify", "vlc", "chromium.instance4711", "firefoxy"] {
+-            assert!(counts(&format!("{PREFIX}{name}"), true), "{name}");
++        for name in [
++            "spotify",
++            "vlc",
++            "chromium.instance4711",
++            "firefox.instance_1_9",
++        ] {
++            assert!(is_player(&format!("{PREFIX}{name}")), "{name}");
+         }
+-        for name in ["playerctld", "kdeconnect.mpris_1", "firefox.instance_1_9"] {
+-            assert!(!counts(&format!("{PREFIX}{name}"), true), "{name}");
++        for name in ["playerctld", "kdeconnect.mpris_1"] {
++            assert!(!is_player(&format!("{PREFIX}{name}")), "{name}");
++        }
++        assert!(!is_player("org.mpris.MediaPlayer2"));
++        assert!(!is_player("com.example.Game"));
++    }
++
++    #[test]
++    fn the_display_runs_on_for_the_decoder() {
++        for (name, later) in [
++            ("firefox.instance_1_9", true),
++            ("firefox", true),
++            ("firefoxy", false),
++            ("spotify", false),
++        ] {
++            assert_eq!(
++                is_one_of(&format!("{PREFIX}{name}"), DECODES_LATER),
++                later,
++                "{name}"
++            );
+         }
+-        assert!(counts(&format!("{PREFIX}firefox.instance_1_9"), false));
+-        assert!(!counts("org.mpris.MediaPlayer2", false));
+-        assert!(!counts("com.example.Game", false));
++        assert!(!needs_display(Decoder::None, true));
++        assert!(!needs_display(Decoder::Stopped, false));
++        assert!(needs_display(Decoder::Stopped, true));
++        assert!(needs_display(Decoder::Running, false));
+     }
+ 
+     #[test]
+diff --git a/comp/src/session.rs b/comp/src/session.rs
+index 452b182..c66da7c 100644
+--- a/comp/src/session.rs
++++ b/comp/src/session.rs
+@@ -128,6 +128,11 @@ impl Session {
+         self.logind.set_locked_hint(locked);
+     }
+ 
++    /// Turns the backlight off, or back to the brightness before (logind.rs)
++    pub fn darken_screen(&self, dark: bool) {
++        self.logind.darken_screen(dark);
++    }
++
+     /// 잠긴 장면을 낸 뒤 잠자기를 놓는다 (session_lock.rs)
+     pub fn release_sleep_inhibitor(&self) {
+         self.logind.release_sleep_inhibitor();
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index e65b276..734414b 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2015,7 +2015,12 @@ impl BuntState {
+                 .iter()
+                 .find(|(_, surface)| surface.builtin)
+                 .map(|(crtc, _)| *crtc);
+-            if let Some(crtc) = builtin {
++            if change.builtin_on {
++                self.set_dark(false);
++            }
++            if !change.builtin_on && outcome.sleep && self.media.needs_display() {
++                self.set_dark(true);
++            } else if let Some(crtc) = builtin {
+                 self.set_output_power(crtc, change.builtin_on);
+             }
+             // 덮개를 닫는 순간 화면에 닿아 있던 손가락은 앱에서 거둔다
+@@ -2070,6 +2075,20 @@ impl BuntState {
+         }
+     }
+ 
++    /// Turns only the backlight of the built-in screen off or on. The screen goes on showing its scene, so after the
++    /// lock nothing private can appear when the light comes back
++    fn set_dark(&mut self, dark: bool) {
++        if self.idle.dark == dark {
++            return;
++        }
++        tracing::info!(
++            "the built-in screen gets {} (the video decoder needs the display)",
++            if dark { "dark" } else { "light" }
++        );
++        self.idle.dark = dark;
++        self.session.darken_screen(dark);
++    }
++
+     /// 덮개로 끈 화면이 Space에 있어야 하는지 다시 맞춘다. 클램쉘로 쓰는 중이면 화면을 뺀 것처럼 Space에서 빼
+     /// (메뉴 막대, Dock, 창이 바깥 화면으로 간다), 아니면 어두운 채로 Space에 둔다. 켠 화면은 wl_output을 다시 알린다.
+     /// 바뀐 것이 있으면 true
+@@ -2392,6 +2411,26 @@ impl BuntState {
+                 }
+             }
+         }
++        // The touch controller runs on with a screen that is only dark. A hand on it must not wake the device
++        if self.idle.blanked && self.idle.dark {
++            match event {
++                InputEvent::TouchDown { event } => {
++                    self.idle.swallowed.insert(event.slot());
++                    return true;
++                }
++                InputEvent::TouchMotion { .. } | InputEvent::TouchFrame { .. } => return true,
++                InputEvent::TabletToolProximity { .. }
++                | InputEvent::TabletToolAxis { .. }
++                | InputEvent::TabletToolTip { .. }
++                | InputEvent::TabletToolButton { .. } => {
++                    if !pen_leaves {
++                        self.swallow_pen();
++                    }
++                    return true;
++                }
++                _ => {}
++            }
++        }
+         // Volume and media keys of a dark tablet or a headset change the music, not the screen
+         if let InputEvent::Keyboard { event } = event
+             && self.idle.blanked
+@@ -2742,17 +2781,26 @@ impl BuntState {
+ 
+     /// 켜진 화면을 모두 끄고, 정한 시간이 지나면 잠근다(lock_when_blanked). 덮개가 끈 화면과 같은 길(set_output_power)이다
+     pub(crate) fn idle_blank(&mut self) {
+-        let crtcs: Vec<CrtcId> = self
+-            .backend
+-            .outputs
+-            .iter()
+-            .filter(|(_, surface)| !surface.off)
+-            .map(|(crtc, _)| *crtc)
+-            .collect();
+-        if crtcs.is_empty() {
++        let needs_display = self.media.needs_display();
++        let mut crtcs = Vec::new();
++        let mut dark = false;
++        for (crtc, surface) in &self.backend.outputs {
++            if surface.off {
++                continue;
++            }
++            if needs_display && surface.builtin {
++                dark = true;
++            } else {
++                crtcs.push(*crtc);
++            }
++        }
++        if crtcs.is_empty() && !dark {
+             return;
+         }
+         tracing::info!("idle: turning {} screen(s) off", crtcs.len());
++        if dark {
++            self.set_dark(true);
++        }
+         // 꺼진 동안의 전원 키는 화면만 깨운다: logind가 그 누름으로 재우지 않게 막는다 (logind.rs)
+         if let Some(token) = self.idle.power_key_timer.take() {
+             self.loop_handle.remove(token);
+@@ -2781,6 +2829,12 @@ impl BuntState {
+         if let Some(token) = self.idle.lock_timer.take() {
+             self.loop_handle.remove(token);
+         }
++        if !self.lid.closed {
++            self.set_dark(false);
++        } else if self.idle.dark {
++            // The end of a sleep turned the backlight on (session.rs)
++            self.session.darken_screen(true);
++        }
+         if !std::mem::take(&mut self.idle.blanked) {
+             return;
+         }
+-- 
+2.54.0 (Apple Git-157)
+

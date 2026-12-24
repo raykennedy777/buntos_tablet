@@ -1,0 +1,2192 @@
+From 9cd3081a1789a4818b4cf1c2ef37f8a6174b1b8b Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:29:25 +1100
+Subject: [PATCH 45/51] comp: turn the built-in screen with the device
+
+The compositor follows iio-sensor-proxy and turns the built-in screen.
+Touch and pen use the rotation of the output, so they turn too. With the
+keyboard cover in use the picture has the standard orientation. External
+screens, a mirror and a screen that is off do not turn. The sensor is
+claimed only while the picture can turn.
+
+Settings > Displays and the control center have a switch. Off keeps the
+orientation of that moment. Without an accelerometer nothing changes, and
+the switch is hidden. The shell reads it with the code of Stay Awake,
+which moves to compositor_switch.rs.
+
+Also: kernel: add the accelerometer of the sensor hub in 0310
+
+tb375fc_scp.accel=1 offers it as an IIO device for iio-sensor-proxy. The
+sensor runs only while somebody reads it, and it stops before a system
+sleep. Off by default: it did not run on the tablet yet, and the mount
+matrix is not measured.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/auto_rotate.rs                       | 680 ++++++++++++++++++
+ comp/src/dbus.rs                              |  58 ++
+ comp/src/main.rs                              |   2 +
+ comp/src/prefs.rs                             |  12 +
+ comp/src/state.rs                             |   4 +
+ comp/src/udev.rs                              |  97 ++-
+ docs/design/DESIGN-SPEC.md                    |   1 +
+ i18n/en/bunt-settings.ftl                     |   2 +
+ i18n/en/bunt-shell.ftl                        |   1 +
+ i18n/ko/bunt-settings.ftl                     |   2 +
+ i18n/ko/bunt-shell.ftl                        |   1 +
+ i18n/zh-Hans/bunt-settings.ftl                |   2 +
+ i18n/zh-Hans/bunt-shell.ftl                   |   1 +
+ ...ht-tb375fc-scp-add-the-accelerometer.patch | 414 +++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ settings/src/pages/display.rs                 |  49 ++
+ shell/src/compositor_switch.rs                | 177 +++++
+ shell/src/control_center.rs                   |   6 +-
+ shell/src/controls.rs                         |  18 +-
+ shell/src/main.rs                             |  11 +-
+ shell/src/stay_awake.rs                       | 149 +---
+ 21 files changed, 1532 insertions(+), 157 deletions(-)
+ create mode 100644 comp/src/auto_rotate.rs
+ create mode 100644 kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
+ create mode 100644 shell/src/compositor_switch.rs
+
+diff --git a/comp/src/auto_rotate.rs b/comp/src/auto_rotate.rs
+new file mode 100644
+index 0000000..a8794b1
+--- /dev/null
++++ b/comp/src/auto_rotate.rs
+@@ -0,0 +1,680 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The picture of the built-in screen turns with the device. iio-sensor-proxy (net.hadess.SensorProxy on the system
++//! bus) reads the accelerometer and tells which edge is up.
++//!
++//! - The picture follows the device while "Rotate Automatically" is on in System Settings and the built-in screen
++//!   shows its own picture: not off, not behind a closed lid, and not a mirror of another screen.
++//! - With a keyboard cover in use the device stands on it, so the picture goes back to the standard orientation and
++//!   stays there. A cover that is folded behind the screen (SW_TABLET_MODE) does not count.
++//! - External screens never turn: they do not move with the device.
++//! - An automatic turn is not saved. Turning the switch off keeps the orientation of that moment, also for the next
++//!   login. A rotation that somebody picks for the built-in screen turns the switch off.
++//!
++//! The sensor costs power, so this program holds its claim on it only while the picture can turn. Without an
++//! accelerometer nothing here has an effect, and the settings do not show the switch.
++//!
++//! This file has the rules ([`AutoRotate`]) and the bus thread ([`Sensor`]). udev.rs turns the screen. Touch and pen
++//! use the rotation of the output, so they need no work here (touch.rs, pen.rs).
++
++use std::{
++    collections::HashMap,
++    sync::mpsc,
++    thread,
++    time::{Duration, Instant},
++};
++
++use smithay::reexports::calloop::channel::Sender as LoopSender;
++use zbus::{
++    MatchRule, Message as BusMessage, blocking,
++    message::Type as MessageType,
++    zvariant::{OwnedValue, Value},
++};
++
++const NAME: &str = "net.hadess.SensorProxy";
++const PATH: &str = "/net/hadess/SensorProxy";
++const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
++const DBUS: &str = "org.freedesktop.DBus";
++const DBUS_PATH: &str = "/org/freedesktop/DBus";
++
++/// A claim returns after the first reading of the sensor. The proxy reads every 0.7 s
++const CALL_TIMEOUT: Duration = Duration::from_secs(10);
++/// The wait after a refused claim. It doubles with each refusal, up to the second value
++const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs(64));
++
++/// The edge of the device that is up
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Orientation {
++    Normal,
++    LeftUp,
++    BottomUp,
++    RightUp,
++}
++
++impl Orientation {
++    /// AccelerometerOrientation. None for "undefined": the device lies flat, or the sensor has no value yet
++    fn parse(name: &str) -> Option<Self> {
++        match name {
++            "normal" => Some(Self::Normal),
++            "left-up" => Some(Self::LeftUp),
++            "bottom-up" => Some(Self::BottomUp),
++            "right-up" => Some(Self::RightUp),
++            _ => None,
++        }
++    }
++
++    /// How far the device is turned clockwise (udev.rs, ROTATIONS). A quarter turn clockwise puts the left edge up
++    fn degrees(self) -> u32 {
++        match self {
++            Self::Normal => 0,
++            Self::LeftUp => 90,
++            Self::BottomUp => 180,
++            Self::RightUp => 270,
++        }
++    }
++}
++
++/// What the bus thread tells the event loop
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Event {
++    /// There is an accelerometer
++    Accelerometer(bool),
++    Orientation(Orientation),
++}
++
++/// The rules, and what they look at (BuntState::auto_rotate)
++pub struct AutoRotate {
++    sensor: Option<Sensor>,
++    accelerometer: bool,
++    /// None until the sensor answers after each claim: an old value can be wrong
++    orientation: Option<Orientation>,
++    /// The last word to the sensor
++    wanted: bool,
++    /// False on another virtual terminal. The proxy gives the sensor only to the active session
++    pub session_active: bool,
++    /// Attached keyboards that are a part of the device (lid::INTERNAL_PROPERTY)
++    pub keyboards: Vec<String>,
++    /// The keyboard cover is folded behind the screen (SW_TABLET_MODE)
++    pub tablet_mode: bool,
++}
++
++impl Default for AutoRotate {
++    fn default() -> Self {
++        Self {
++            sensor: None,
++            accelerometer: false,
++            orientation: None,
++            wanted: false,
++            session_active: true,
++            keyboards: Vec::new(),
++            tablet_mode: false,
++        }
++    }
++}
++
++impl AutoRotate {
++    pub fn start(&mut self, events: LoopSender<Event>) {
++        self.sensor = Some(Sensor::start(events, blocking::connection::Builder::system));
++    }
++
++    pub fn accelerometer(&self) -> bool {
++        self.accelerometer
++    }
++
++    pub fn event(&mut self, event: Event) {
++        match event {
++            Event::Accelerometer(present) => {
++                self.accelerometer = present;
++                self.orientation = None;
++            }
++            // A value that was on its way when the picture stopped to follow
++            Event::Orientation(_) if !self.wanted => {}
++            Event::Orientation(orientation) => self.orientation = Some(orientation),
++        }
++    }
++
++    /// The rotation that the built-in screen must have, or None to leave it. Also starts and stops the sensor.
++    /// `enabled` is the switch, `shown` tells that the built-in screen shows its own picture
++    pub fn update(&mut self, enabled: bool, shown: bool) -> Option<u32> {
++        let follows = enabled && shown && self.session_active;
++        let keyboard = !self.keyboards.is_empty() && !self.tablet_mode;
++        let wanted = follows && !keyboard;
++        if self.wanted != wanted {
++            self.wanted = wanted;
++            self.orientation = None;
++            if let Some(sensor) = &self.sensor {
++                sensor.want(wanted);
++            }
++        }
++        if !follows || !self.accelerometer {
++            None
++        } else if keyboard {
++            Some(Orientation::Normal.degrees())
++        } else {
++            self.orientation.map(Orientation::degrees)
++        }
++    }
++}
++
++enum Message {
++    Want(bool),
++    /// The unique bus name of the proxy, or None when it went away. It ends when no sensor is left
++    Owner(Option<String>),
++    Changed(HashMap<String, OwnedValue>),
++}
++
++/// The thread that talks to iio-sensor-proxy
++struct Sensor {
++    messages: mpsc::Sender<Message>,
++}
++
++impl Sensor {
++    fn start(
++        events: LoopSender<Event>,
++        bus: fn() -> zbus::Result<blocking::connection::Builder<'static>>,
++    ) -> Self {
++        let (messages, receiver) = mpsc::channel();
++        let sender = messages.clone();
++        if let Err(err) = thread::Builder::new()
++            .name("bunt-comp-sensor".into())
++            .spawn(move || {
++                if let Err(err) = run(bus, &events, sender, receiver) {
++                    tracing::warn!("the screen does not follow the accelerometer: {err}");
++                }
++            })
++        {
++            tracing::warn!("failed to start the sensor thread: {err}");
++        }
++        Self { messages }
++    }
++
++    fn want(&self, wanted: bool) {
++        let _ = self.messages.send(Message::Want(wanted));
++    }
++}
++
++/// What the thread knows about the proxy
++#[derive(Debug, Default)]
++struct Link {
++    owner: Option<String>,
++    accelerometer: bool,
++    wanted: bool,
++    claimed: bool,
++    refused: u32,
++    retry_at: Option<Instant>,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++enum Step {
++    Claim,
++    Release,
++}
++
++impl Link {
++    /// The proxy tells only a client with a claim that an accelerometer appeared. A claim without an accelerometer
++    /// costs nothing, so hold one until there is one
++    fn next(&self, now: Instant) -> Option<Step> {
++        let hold = self.owner.is_some() && (self.wanted || !self.accelerometer);
++        match (hold, self.claimed) {
++            (true, false) if self.retry_at.is_none_or(|at| now >= at) => Some(Step::Claim),
++            (false, true) => Some(Step::Release),
++            _ => None,
++        }
++    }
++
++    fn claimed(&mut self) {
++        self.claimed = true;
++        self.refused = 0;
++        self.retry_at = None;
++    }
++
++    fn refused(&mut self, now: Instant) {
++        let wait = RETRY.0 * 2u32.saturating_pow(self.refused.min(16));
++        self.refused += 1;
++        self.retry_at = Some(now + wait.min(RETRY.1));
++    }
++
++    fn try_now(&mut self) {
++        self.refused = 0;
++        self.retry_at = None;
++    }
++
++    /// Take the properties over, and tell what is new
++    fn changed(&mut self, properties: &HashMap<String, OwnedValue>) -> Vec<Event> {
++        let mut events = Vec::new();
++        if let Some(Value::Bool(present)) = properties.get("HasAccelerometer").map(|value| &**value)
++            && self.accelerometer != *present
++        {
++            self.accelerometer = *present;
++            events.push(Event::Accelerometer(*present));
++        }
++        if self.claimed
++            && self.wanted
++            && self.accelerometer
++            && let Some(Value::Str(name)) = properties
++                .get("AccelerometerOrientation")
++                .map(|value| &**value)
++            && let Some(orientation) = Orientation::parse(name)
++        {
++            events.push(Event::Orientation(orientation));
++        }
++        events
++    }
++}
++
++fn run(
++    bus: fn() -> zbus::Result<blocking::connection::Builder<'static>>,
++    events: &LoopSender<Event>,
++    sender: mpsc::Sender<Message>,
++    messages: mpsc::Receiver<Message>,
++) -> zbus::Result<()> {
++    let connection = bus()?.method_timeout(CALL_TIMEOUT).build()?;
++    // Listen first and ask then, so that nothing falls between
++    let owner = MatchRule::builder()
++        .msg_type(MessageType::Signal)
++        .sender(DBUS)?
++        .path(DBUS_PATH)?
++        .interface(DBUS)?
++        .member("NameOwnerChanged")?
++        .arg(0, NAME)?
++        .build();
++    listen(&connection, owner, sender.clone(), |message| {
++        let (_, _, new): (String, String, String) = message.body().deserialize().ok()?;
++        Some(Message::Owner((!new.is_empty()).then_some(new)))
++    })?;
++    let changed = MatchRule::builder()
++        .msg_type(MessageType::Signal)
++        .sender(NAME)?
++        .path(PATH)?
++        .interface(PROPERTIES)?
++        .member("PropertiesChanged")?
++        .build();
++    listen(&connection, changed, sender, |message| {
++        let (interface, properties, _): (String, HashMap<String, OwnedValue>, Vec<String>) =
++            message.body().deserialize().ok()?;
++        (interface == NAME).then_some(Message::Changed(properties))
++    })?;
++    // An error means that nobody has the name
++    let owner: Option<String> = connection
++        .call_method(Some(DBUS), DBUS_PATH, Some(DBUS), "GetNameOwner", &(NAME,))
++        .and_then(|reply| reply.body().deserialize())
++        .ok();
++
++    let mut link = Link::default();
++    let mut next = Some(Message::Owner(owner));
++    loop {
++        let mut news = Vec::new();
++        match next.take() {
++            Some(Message::Want(wanted)) => {
++                link.wanted = wanted;
++                link.try_now();
++            }
++            // The signal and the answer above can tell the same
++            Some(Message::Owner(owner)) if owner == link.owner => {}
++            Some(Message::Owner(owner)) => {
++                // The claim ends with the proxy that gave it
++                if std::mem::take(&mut link.accelerometer) {
++                    news.push(Event::Accelerometer(false));
++                }
++                link.owner = owner;
++                link.claimed = false;
++                link.try_now();
++                if link.owner.is_some() {
++                    news.extend(link.changed(&read(&connection)));
++                }
++            }
++            Some(Message::Changed(properties)) => news.extend(link.changed(&properties)),
++            None => {}
++        }
++        while let Some(step) = link.next(Instant::now()) {
++            match step {
++                Step::Claim => match call(&connection, "ClaimAccelerometer") {
++                    Ok(()) => {
++                        link.claimed();
++                        news.extend(link.changed(&read(&connection)));
++                    }
++                    Err(err) => {
++                        if link.refused == 0 {
++                            tracing::warn!("iio-sensor-proxy refused the accelerometer: {err}");
++                        }
++                        // After a timeout the proxy can hold the claim all the same
++                        let _ = call(&connection, "ReleaseAccelerometer");
++                        link.refused(Instant::now());
++                    }
++                },
++                Step::Release => {
++                    if let Err(err) = call(&connection, "ReleaseAccelerometer") {
++                        tracing::warn!("failed to release the accelerometer: {err}");
++                    }
++                    link.claimed = false;
++                }
++            }
++        }
++        for event in news {
++            if events.send(event).is_err() {
++                return Ok(());
++            }
++        }
++        next = match link.retry_at {
++            Some(at) => match messages.recv_timeout(at.saturating_duration_since(Instant::now())) {
++                Ok(message) => Some(message),
++                Err(mpsc::RecvTimeoutError::Timeout) => None,
++                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
++            },
++            None => match messages.recv() {
++                Ok(message) => Some(message),
++                Err(_) => return Ok(()),
++            },
++        };
++    }
++}
++
++fn call(connection: &blocking::Connection, method: &str) -> zbus::Result<()> {
++    connection
++        .call_method(Some(NAME), PATH, Some(NAME), method, &())
++        .map(|_| ())
++}
++
++/// All properties. Empty if the proxy does not answer
++fn read(connection: &blocking::Connection) -> HashMap<String, OwnedValue> {
++    connection
++        .call_method(Some(NAME), PATH, Some(PROPERTIES), "GetAll", &(NAME,))
++        .and_then(|reply| reply.body().deserialize())
++        .inspect_err(|err| tracing::warn!("failed to read iio-sensor-proxy: {err}"))
++        .unwrap_or_default()
++}
++
++/// Pass each signal of `rule` on to the thread
++fn listen(
++    connection: &blocking::Connection,
++    rule: MatchRule<'static>,
++    sender: mpsc::Sender<Message>,
++    message: fn(&BusMessage) -> Option<Message>,
++) -> zbus::Result<()> {
++    let signals = blocking::MessageIterator::for_match_rule(rule, connection, None)?;
++    thread::Builder::new()
++        .name("bunt-comp-sensor-signal".into())
++        .spawn(move || {
++            for signal in signals.flatten() {
++                if let Some(message) = message(&signal)
++                    && sender.send(message).is_err()
++                {
++                    return;
++                }
++            }
++        })?;
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn with_sensor() -> AutoRotate {
++        let mut rotate = AutoRotate::default();
++        rotate.event(Event::Accelerometer(true));
++        assert_eq!(rotate.update(true, true), None);
++        rotate
++    }
++
++    #[test]
++    fn the_picture_follows_the_edge_that_is_up() {
++        let mut rotate = with_sensor();
++        for (name, degrees) in [
++            ("left-up", 90),
++            ("bottom-up", 180),
++            ("right-up", 270),
++            ("normal", 0),
++        ] {
++            rotate.event(Event::Orientation(Orientation::parse(name).unwrap()));
++            assert_eq!(rotate.update(true, true), Some(degrees), "{name}");
++        }
++        // Flat on a table: the picture stays
++        assert_eq!(Orientation::parse("undefined"), None);
++        assert_eq!(rotate.update(true, true), Some(0));
++    }
++
++    #[test]
++    fn the_switch_and_a_dark_screen_stop_the_sensor() {
++        for (enabled, shown, active) in [
++            (false, true, true),
++            // Off, behind the closed lid with only an external screen, or a mirror
++            (true, false, true),
++            // Another virtual terminal
++            (true, true, false),
++        ] {
++            let mut rotate = with_sensor();
++            rotate.event(Event::Orientation(Orientation::LeftUp));
++            assert!(rotate.wanted);
++            rotate.session_active = active;
++            assert_eq!(rotate.update(enabled, shown), None);
++            assert!(!rotate.wanted);
++            // A late value changes nothing, and the old one does not come back
++            rotate.event(Event::Orientation(Orientation::RightUp));
++            rotate.session_active = true;
++            assert_eq!(rotate.update(true, true), None);
++            assert!(rotate.wanted);
++            rotate.event(Event::Orientation(Orientation::BottomUp));
++            assert_eq!(rotate.update(true, true), Some(180));
++        }
++    }
++
++    #[test]
++    fn the_keyboard_cover_holds_the_standard_orientation() {
++        let mut rotate = with_sensor();
++        rotate.event(Event::Orientation(Orientation::LeftUp));
++        assert_eq!(rotate.update(true, true), Some(90));
++        rotate.keyboards.push("event9".into());
++        assert_eq!(rotate.update(true, true), Some(0));
++        assert!(!rotate.wanted);
++        // With the switch off the picture stays as the person left it
++        assert_eq!(rotate.update(false, true), None);
++        // Folded behind the screen it is a tablet again
++        rotate.tablet_mode = true;
++        assert_eq!(rotate.update(true, true), None);
++        assert!(rotate.wanted);
++        rotate.tablet_mode = false;
++        rotate.keyboards.clear();
++        rotate.event(Event::Orientation(Orientation::RightUp));
++        assert_eq!(rotate.update(true, true), Some(270));
++    }
++
++    #[test]
++    fn without_an_accelerometer_nothing_turns() {
++        let mut rotate = AutoRotate::default();
++        rotate.keyboards.push("event9".into());
++        assert_eq!(rotate.update(true, true), None);
++        let mut rotate = with_sensor();
++        rotate.event(Event::Orientation(Orientation::LeftUp));
++        rotate.event(Event::Accelerometer(false));
++        assert_eq!(rotate.update(true, true), None);
++    }
++
++    #[test]
++    fn a_claim_is_held_only_while_it_is_useful() {
++        let now = Instant::now();
++        let mut link = Link::default();
++        assert_eq!(link.next(now), None);
++        // No accelerometer yet: a claim is the only way to hear about one
++        link.owner = Some(":1.7".into());
++        assert_eq!(link.next(now), Some(Step::Claim));
++        link.claimed();
++        assert_eq!(link.next(now), None);
++        link.accelerometer = true;
++        assert_eq!(link.next(now), Some(Step::Release));
++        link.claimed = false;
++        assert_eq!(link.next(now), None);
++        link.wanted = true;
++        assert_eq!(link.next(now), Some(Step::Claim));
++        // Refused: wait longer each time, up to the limit
++        link.refused(now);
++        assert_eq!(link.next(now), None);
++        assert_eq!(link.next(now + RETRY.0), Some(Step::Claim));
++        for _ in 0..40 {
++            link.refused(now);
++        }
++        assert_eq!(link.retry_at, Some(now + RETRY.1));
++        link.try_now();
++        assert_eq!(link.next(now), Some(Step::Claim));
++    }
++
++    /// The thread with a proxy on a real bus: it claims and releases, follows the signals that the proxy sends only
++    /// to it, and comes back when the proxy starts again. dbus-run-session starts the bus and runs this test again in
++    /// it, as in dbus.rs
++    #[test]
++    fn the_thread_follows_a_proxy_on_a_bus() {
++        use std::sync::{
++            Arc, Mutex,
++            atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
++        };
++
++        use smithay::reexports::calloop::channel;
++
++        const DBUS_RUN_SESSION: &str = "/usr/bin/dbus-run-session";
++        const INSIDE: &str = "BUNT_COMP_TEST_SESSION_BUS";
++        const TEST: &str = "auto_rotate::tests::the_thread_follows_a_proxy_on_a_bus";
++        const WAIT: Duration = Duration::from_secs(10);
++
++        if std::env::var_os(INSIDE).is_none() {
++            if !std::path::Path::new(DBUS_RUN_SESSION).exists() {
++                eprintln!("no {DBUS_RUN_SESSION}; skipping");
++                return;
++            }
++            let output = std::process::Command::new(DBUS_RUN_SESSION)
++                .arg("--")
++                .arg(std::env::current_exe().unwrap())
++                .args(["--exact", TEST, "--nocapture"])
++                .env(INSIDE, "1")
++                .output()
++                .unwrap();
++            assert!(
++                output.status.success(),
++                "{}\n{}",
++                String::from_utf8_lossy(&output.stdout),
++                String::from_utf8_lossy(&output.stderr)
++            );
++            return;
++        }
++
++        #[derive(Default)]
++        struct Shared {
++            accelerometer: AtomicBool,
++            orientation: Mutex<String>,
++            client: Mutex<Option<String>>,
++            refuse: AtomicU32,
++            claims: AtomicU32,
++        }
++        struct Proxy(Arc<Shared>);
++        #[zbus::interface(name = "net.hadess.SensorProxy")]
++        impl Proxy {
++            fn claim_accelerometer(
++                &self,
++                #[zbus(header)] header: zbus::message::Header<'_>,
++            ) -> zbus::fdo::Result<()> {
++                if self.0.refuse.load(SeqCst) > 0 {
++                    self.0.refuse.fetch_sub(1, SeqCst);
++                    return Err(zbus::fdo::Error::AccessDenied("Not Authorized".into()));
++                }
++                self.0.claims.fetch_add(1, SeqCst);
++                *self.0.client.lock().unwrap() = Some(header.sender().unwrap().to_string());
++                Ok(())
++            }
++            fn release_accelerometer(&self) {
++                *self.0.client.lock().unwrap() = None;
++            }
++            #[zbus(property)]
++            fn has_accelerometer(&self) -> bool {
++                self.0.accelerometer.load(SeqCst)
++            }
++            #[zbus(property)]
++            fn accelerometer_orientation(&self) -> String {
++                self.0.orientation.lock().unwrap().clone()
++            }
++        }
++
++        let serve = |shared: &Arc<Shared>| {
++            blocking::connection::Builder::session()
++                .unwrap()
++                .serve_at(PATH, Proxy(shared.clone()))
++                .unwrap()
++                .name(NAME)
++                .unwrap()
++                .build()
++                .unwrap()
++        };
++        let signal = |connection: &blocking::Connection, shared: &Shared, name: &str, value| {
++            let client = shared.client.lock().unwrap().clone().expect("a claim");
++            let properties = HashMap::from([(name, value)]);
++            connection
++                .emit_signal(
++                    Some(client.as_str()),
++                    PATH,
++                    PROPERTIES,
++                    "PropertiesChanged",
++                    &(NAME, properties, Vec::<String>::new()),
++                )
++                .unwrap();
++        };
++        let until = |what: &str, done: &dyn Fn() -> bool| {
++            let deadline = Instant::now() + WAIT;
++            while !done() {
++                assert!(Instant::now() < deadline, "{what}");
++                thread::sleep(Duration::from_millis(10));
++            }
++        };
++
++        let (events, receiver) = channel::channel();
++        let next = || {
++            let deadline = Instant::now() + WAIT;
++            loop {
++                match receiver.try_recv() {
++                    Ok(event) => break event,
++                    Err(_) if Instant::now() < deadline => {
++                        thread::sleep(Duration::from_millis(10));
++                    }
++                    Err(err) => panic!("no event: {err}"),
++                }
++            }
++        };
++        let sensor = Sensor::start(events, blocking::connection::Builder::session);
++        sensor.want(true);
++
++        // The proxy starts with only a light sensor, and the accelerometer comes later
++        let shared = Arc::new(Shared::default());
++        *shared.orientation.lock().unwrap() = "undefined".into();
++        let proxy = serve(&shared);
++        until("no claim", &|| shared.client.lock().unwrap().is_some());
++        shared.accelerometer.store(true, SeqCst);
++        signal(&proxy, &shared, "HasAccelerometer", Value::from(true));
++        assert_eq!(next(), Event::Accelerometer(true));
++        signal(
++            &proxy,
++            &shared,
++            "AccelerometerOrientation",
++            Value::from("left-up"),
++        );
++        assert_eq!(next(), Event::Orientation(Orientation::LeftUp));
++
++        // Nobody needs it: the claim ends. The next claim reads the orientation of that moment
++        sensor.want(false);
++        until("still a claim", &|| shared.client.lock().unwrap().is_none());
++        *shared.orientation.lock().unwrap() = "right-up".into();
++        // logind can be late with the active session: the proxy refuses the first claim
++        shared.refuse.store(1, SeqCst);
++        sensor.want(true);
++        assert_eq!(next(), Event::Orientation(Orientation::RightUp));
++        assert_eq!(shared.claims.load(SeqCst), 2);
++
++        // The proxy starts again
++        drop(proxy);
++        assert_eq!(next(), Event::Accelerometer(false));
++        let shared = Arc::new(Shared::default());
++        shared.accelerometer.store(true, SeqCst);
++        *shared.orientation.lock().unwrap() = "bottom-up".into();
++        let _proxy = serve(&shared);
++        assert_eq!(next(), Event::Accelerometer(true));
++        assert_eq!(next(), Event::Orientation(Orientation::BottomUp));
++        assert!(receiver.try_recv().is_err());
++    }
++}
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 6b688dd..2727066 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -122,6 +122,15 @@ pub struct Clamshell {
+     pub active: bool,
+ }
+ 
++/// The automatic rotation (auto_rotate.rs, GetAutoRotate)
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct AutoRotate {
++    /// The switch in System Settings
++    pub enabled: bool,
++    /// There is an accelerometer. Without one, System Settings hides the switch
++    pub available: bool,
++}
++
+ /// 연결된 포인터 장치 하나 (마우스, 터치패드 등). 입력 노드가 아니라 물리 장치 하나다 (pointer_list.rs)
+ #[derive(Clone, Debug, Default, PartialEq)]
+ pub struct PointerDevice {
+@@ -194,6 +203,8 @@ pub struct Snapshot {
+     pub agent: AgentStatus,
+     /// 클램쉘 모드 (lid.rs)
+     pub clamshell: Clamshell,
++    /// The automatic rotation (auto_rotate.rs)
++    pub auto_rotate: AutoRotate,
+     /// 화면을 끄기까지와 배터리일 때 잠들기까지의 초. 0이면 하지 않는다 (idle.rs)
+     pub idle: (u32, u32),
+     /// 깨어 있기 (idle.rs)
+@@ -639,6 +650,8 @@ pub enum Request {
+     AgentPaused(bool),
+     /// 시스템 설정의 클램쉘 모드 스위치 (lid.rs)
+     Clamshell(bool),
++    /// The switch for the automatic rotation in System Settings and the control center (auto_rotate.rs)
++    AutoRotate(bool),
+     /// 시스템 설정의 화면 끄기와 자동 잠자기 시간 (idle.rs). 초, 0이면 하지 않는다
+     Idle {
+         blank: u32,
+@@ -657,6 +670,8 @@ pub enum Command {
+     OutputsChanged,
+     /// ClamshellChanged 신호를 보낸다
+     ClamshellChanged,
++    /// Send the signal AutoRotateChanged
++    AutoRotateChanged(AutoRotate),
+     /// StayAwakeChanged 신호를 보낸다
+     StayAwakeChanged(bool),
+     /// PointerDevicesChanged 신호를 보낸다
+@@ -751,6 +766,11 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+         match command {
+             Command::OutputsChanged => emit(&connection, "OutputsChanged", &()),
+             Command::ClamshellChanged => emit(&connection, "ClamshellChanged", &()),
++            Command::AutoRotateChanged(state) => emit(
++                &connection,
++                "AutoRotateChanged",
++                &(state.enabled, state.available),
++            ),
+             Command::StayAwakeChanged(on) => emit(&connection, "StayAwakeChanged", &(on,)),
+             Command::PointerDevicesChanged => emit(&connection, "PointerDevicesChanged", &()),
+             Command::ToggleInputMethod => toggle_input_method(&connection),
+@@ -1190,6 +1210,17 @@ impl Api {
+         self.request(Request::Clamshell(enabled))
+     }
+ 
++    /// The automatic rotation of the built-in screen: (on, there is an accelerometer). AutoRotateChanged tells a change
++    fn get_auto_rotate(&self) -> (bool, bool) {
++        let state = self.snapshot.lock().unwrap().auto_rotate;
++        (state.enabled, state.available)
++    }
++
++    /// Turn the automatic rotation on, or off. Off keeps the orientation of this moment. Also for the next login
++    fn set_auto_rotate(&self, enabled: bool) -> fdo::Result<()> {
++        self.request(Request::AutoRotate(enabled))
++    }
++
+     /// 쓰지 않을 때 (화면을 끄기까지의 초, 배터리일 때 잠들기까지의 초). 0이면 하지 않는다 (idle.rs)
+     fn get_idle(&self) -> (u32, u32) {
+         self.snapshot.lock().unwrap().idle
+@@ -2330,6 +2361,14 @@ impl Api {
+     #[zbus(signal)]
+     async fn clamshell_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+ 
++    /// The switch for the automatic rotation changed, or an accelerometer came or went (GetAutoRotate)
++    #[zbus(signal)]
++    async fn auto_rotate_changed(
++        emitter: &SignalEmitter<'_>,
++        enabled: bool,
++        available: bool,
++    ) -> zbus::Result<()>;
++
+     /// 포인터 장치를 연결하거나 뺀 뒤 보낸다
+     #[zbus(signal)]
+     async fn pointer_devices_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+@@ -2950,5 +2989,24 @@ mod tests {
+         assert!(
+             matches!(next(), Request::OutputRotation { name, degrees } if name == "DP-2" && degrees == 0)
+         );
++
++        // The automatic rotation: the copy, the signal, and the switch
++        let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
++        assert_eq!(auto_rotate().unwrap(), (false, false));
++        let mut signals = proxy.receive_signal("AutoRotateChanged").unwrap();
++        let state = AutoRotate {
++            enabled: true,
++            available: true,
++        };
++        service.update(|snapshot| snapshot.auto_rotate = state);
++        service.send(Command::AutoRotateChanged(state));
++        let message = signals.next().unwrap();
++        assert_eq!(
++            message.body().deserialize::<(bool, bool)>().unwrap(),
++            (true, true)
++        );
++        assert_eq!(auto_rotate().unwrap(), (true, true));
++        proxy.call::<_, _, ()>("SetAutoRotate", &(false,)).unwrap();
++        assert!(matches!(next(), Request::AutoRotate(false)));
+     }
+ }
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 40d1272..811c334 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -8,6 +8,8 @@ mod agent;
+ mod agent_guard;
+ // AI 대상 강조 테두리
+ mod agent_target;
++// The built-in screen turns with the device (iio-sensor-proxy)
++mod auto_rotate;
+ mod background_effect;
+ mod blur;
+ mod caps_lock;
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 7e638d3..2d4c299 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -20,6 +20,9 @@ pub struct Prefs {
+     /// 클램쉘 모드 (lid.rs): 덮개를 닫아도 바깥 화면으로 계속 쓴다. 없으면 켬. 표보다 앞에 와야 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub clamshell: Option<bool>,
++    /// The built-in screen turns with the device (auto_rotate.rs). On if missing. Must stand before the tables
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub auto_rotate: Option<bool>,
+     /// 사람의 입력이 이만큼(초) 없으면 화면을 끈다 (idle.rs). 없으면 기본값, 0이면 끄지 않는다. 표보다 앞에 와야
+     /// 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -308,6 +311,15 @@ mod tests {
+             "{text}"
+         );
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
++        // The same for the switch for the automatic rotation
++        assert_eq!(prefs.auto_rotate, None);
++        prefs.auto_rotate = Some(false);
++        let text = toml::to_string(&prefs).unwrap();
++        assert!(
++            text.find("auto_rotate").unwrap() < text.find("[[output]]").unwrap(),
++            "{text}"
++        );
++        assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
+         // 미러 칸이 없어도 다른 칸(배율, 자리)은 그대로 남는다
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
+     }
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index fca38ab..b0aba76 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -192,6 +192,8 @@ pub struct BuntState {
+     pub keyboard_kinds: crate::keyboard_kind::KeyboardKinds,
+     /// 덮개와 클램쉘 모드 (lid.rs)
+     pub lid: crate::lid::Lid,
++    /// The built-in screen turns with the device (auto_rotate.rs)
++    pub auto_rotate: crate::auto_rotate::AutoRotate,
+     /// 쓰지 않을 때 화면 끄기 (idle.rs)
+     pub idle: crate::idle::Idle,
+     /// Media players that keep the device awake (media.rs)
+@@ -423,6 +425,7 @@ impl BuntState {
+             caps_timer: None,
+             keyboard_kinds: crate::keyboard_kind::KeyboardKinds::default(),
+             lid: crate::lid::Lid::default(),
++            auto_rotate: crate::auto_rotate::AutoRotate::default(),
+             idle: crate::idle::Idle::with_stay_awake(prefs.stay_awake.unwrap_or(false)),
+             media: crate::media::Media::start(),
+             modifier_chord: None,
+@@ -2620,6 +2623,7 @@ impl BuntState {
+             Request::PrimaryOutput { name } => self.set_primary_output(&name),
+             Request::OutputMirror { name, source } => self.set_output_mirror(&name, &source),
+             Request::Clamshell(enabled) => self.set_clamshell(enabled),
++            Request::AutoRotate(enabled) => self.set_auto_rotate(enabled),
+             Request::Idle { blank, sleep } => self.set_idle_times(blank, sleep),
+             Request::StayAwake(on) => self.set_stay_awake(on),
+             Request::LockAfter(secs) => self.set_lock_after(secs),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 3c12871..e65b276 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -65,7 +65,7 @@ use smithay::{
+     output::{Mode as WlMode, Output, PhysicalProperties, Scale as OutputScale},
+     reexports::{
+         calloop::{
+-            EventLoop, RegistrationToken,
++            EventLoop, RegistrationToken, channel,
+             timer::{TimeoutAction, Timer},
+         },
+         drm::{
+@@ -695,6 +695,18 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+         })
+         .map_err(|err| err.error)?;
+ 
++    // The accelerometer (auto_rotate.rs). The loop below turns the screen
++    let (orientations, sensor_events) = channel::channel();
++    event_loop
++        .handle()
++        .insert_source(sensor_events, |event, _, state| {
++            if let channel::Event::Msg(event) = event {
++                state.auto_rotate.event(event);
++            }
++        })
++        .map_err(|err| err.error)?;
++    state.auto_rotate.start(orientations);
++
+     let mut libinput = Libinput::new_with_udev::<LibinputSessionInterface<LibSeatSession>>(
+         state.backend.session.clone().into(),
+     );
+@@ -759,6 +771,9 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+                 // 다른 가상 터미널로 가면 누르고 있던 키와 단추를 떼는 이벤트가 오지 않는다 (agent_guard.rs)
+                 state.agent_guard.human.release_all();
+                 state.caps_key.forget();
++                state.auto_rotate.session_active = false;
++                // libinput tells the state of the switch again when the session comes back, but only if it is on
++                state.auto_rotate.tablet_mode = false;
+                 if let Some(floor) = &mut state.backend.frame_floor {
+                     floor.release(Instant::now());
+                 }
+@@ -768,6 +783,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+                     tracing::warn!("failed to resume libinput");
+                 }
+                 wake_input.ping();
++                state.auto_rotate.session_active = true;
+                 for card in state.backend.cards.values_mut() {
+                     if let Err(err) = card.drm.activate(false) {
+                         tracing::warn!("failed to activate DRM device {}: {err}", card.name);
+@@ -801,6 +817,8 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+         state.popups.cleanup();
+         // 글 입력이 켜지거나 꺼졌으면 셸의 화면 키보드에 알린다 (osk.rs). 앱의 요청, 포커스 바꾸기, 잠금이 모두 바꾼다
+         state.publish_text_input();
++        // The switch, the screens, the lid, the keyboard cover and the sensor all change it (auto_rotate.rs)
++        state.sync_auto_rotate();
+         if let Err(err) = state.display_handle.flush_clients() {
+             tracing::warn!("failed to flush clients: {err}");
+         }
+@@ -1438,16 +1456,78 @@ impl BuntState {
+             tracing::warn!("no output named {name}");
+             return;
+         };
+-        let output = self.backend.outputs[&crtc].output.clone();
+-        output.change_current_state(None, Some(rotation_transform(degrees)), None, None);
+-        tracing::info!("output {name}: rotated {degrees} degrees");
+         self.prefs.output_mut(name).rotation = (degrees != 0).then_some(degrees);
++        // The sensor would turn it back at once
++        if self.backend.outputs[&crtc].builtin && self.auto_rotate.accelerometer() {
++            self.prefs.auto_rotate = Some(false);
++        }
+         self.prefs.save();
+-        // 가로세로가 바뀌므로 배치, 레이어, 창, 앱에 알리는 회전을 다시 맞춘다
++        self.rotate_output(crtc, degrees);
++    }
++
++    /// 화면을 돌리고, 저장하지 않는다. 가로세로가 바뀌므로 배치, 레이어, 창, 앱에 알리는 회전을 다시 맞춘다
++    fn rotate_output(&mut self, crtc: CrtcId, degrees: u32) {
++        let output = self.backend.outputs[&crtc].output.clone();
++        output.change_current_state(None, Some(rotation_transform(degrees)), None, None);
++        tracing::info!("output {}: rotated {degrees} degrees", output.name());
+         self.output_resized(crtc);
+         self.publish_outputs();
+     }
+ 
++    /// The built-in screen: its CRTC, whether it shows its own picture, and its rotation
++    fn builtin_screen(&self) -> Option<(CrtcId, bool, u32)> {
++        let (crtc, surface) = self
++            .backend
++            .outputs
++            .iter()
++            .find(|(_, surface)| surface.builtin)?;
++        Some((
++            *crtc,
++            !surface.off && surface.mirror_of.is_none(),
++            transform_degrees(surface.output.current_transform()),
++        ))
++    }
++
++    /// Turn the built-in screen if the device was turned (auto_rotate.rs), and tell the settings what changed. Runs
++    /// after each round of the event loop
++    fn sync_auto_rotate(&mut self) {
++        let enabled = self.prefs.auto_rotate.unwrap_or(true);
++        let builtin = self.builtin_screen();
++        let shown = builtin.is_some_and(|(_, shown, _)| shown);
++        let target = self.auto_rotate.update(enabled, shown);
++        if let (Some((crtc, _, current)), Some(degrees)) = (builtin, target)
++            && current != degrees
++        {
++            // A finger or a pen that is down would jump to another place
++            self.cancel_touches();
++            self.end_pen();
++            self.rotate_output(crtc, degrees);
++            self.keep_pointer_on_screens();
++            self.queue_redraw_all();
++        }
++        let state = crate::dbus::AutoRotate {
++            enabled,
++            available: builtin.is_some() && self.auto_rotate.accelerometer(),
++        };
++        if self.dbus.snapshot(|snapshot| snapshot.auto_rotate) != state {
++            self.dbus.update(|snapshot| snapshot.auto_rotate = state);
++            self.dbus.send(Command::AutoRotateChanged(state));
++        }
++    }
++
++    /// The switch in System Settings. Off keeps the orientation of this moment, also for the next login
++    pub fn set_auto_rotate(&mut self, enabled: bool) {
++        self.prefs.auto_rotate = (!enabled).then_some(false);
++        if let Some((crtc, _, degrees)) = self.builtin_screen()
++            && self.auto_rotate.accelerometer()
++        {
++            let name = self.backend.outputs[&crtc].output.name();
++            self.prefs.output_mut(&name).rotation = (!enabled && degrees != 0).then_some(degrees);
++        }
++        self.prefs.save();
++        tracing::info!("automatic rotation {}", if enabled { "on" } else { "off" });
++    }
++
+     /// 주 디스플레이: 고른 화면이 꽂혀 있으면 그것, 아니면 기기에 붙은 화면, 그것도 없으면 이름순 첫 화면.
+     /// 미러 복제본은 주 디스플레이가 되지 않는다(고른 화면이 복제본이면 미러를 끝낼 때 돌아온다)
+     fn primary_output_name(&self) -> Option<String> {
+@@ -2118,6 +2198,9 @@ impl BuntState {
+         };
+         if property(lid::INTERNAL_PROPERTY) {
+             tracing::info!("internal input device: {} ({name})", device.name());
++            if property("ID_INPUT_KEYBOARD") {
++                self.auto_rotate.keyboards.push(name.clone());
++            }
+             self.lid.internal_devices.push(name);
+             return;
+         }
+@@ -2136,6 +2219,7 @@ impl BuntState {
+     fn lid_device_removed(&mut self, device: &InputDevice) {
+         let name = device.sysname();
+         self.lid.internal_devices.retain(|known| known != name);
++        self.auto_rotate.keyboards.retain(|known| known != name);
+         let before = self.lid.external_devices.len();
+         self.lid.external_devices.retain(|known| known != name);
+         if self.lid.external_devices.len() != before {
+@@ -2164,6 +2248,9 @@ impl BuntState {
+                 // 덮개를 여닫는 것도 사람이 한 일이다: 쓰지 않을 때 끈 화면을 깨운다
+                 self.idle_wake();
+             }
++            if event.switch() == Some(Switch::TabletMode) {
++                self.auto_rotate.tablet_mode = event.switch_state() == SwitchState::On;
++            }
+             return true;
+         }
+         if !self.lid.blocks_internal_input() || self.lid.internal_devices.is_empty() {
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 4fa74bf..51af1c6 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -382,6 +382,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ | Bluetooth | 연결 | 소·중·대 | 켜고 끈다 |
+ | 다크 모드 | 디스플레이 | 소·중·대 | `org.gnome.desktop.interface color-scheme` |
+ | 자동 밝기 | 디스플레이 | 소·중·대 | 조도 센서와 내장 화면이 있을 때. 시스템 설정 > 디스플레이와 같은 설정 |
++| 자동 회전 | 디스플레이 | 소·중·대 | 컴포지터의 `SetAutoRotate`. 가속도 센서와 내장 화면이 있을 때만 보인다. 끄면 지금 방향에 머문다. 시스템 설정 > 디스플레이의 스위치와 같다 |
+ | 디스플레이 | 디스플레이 | 막대 | 밝기 막대 (`/sys/class/backlight`, logind `SetBrightness`). 열려 있는 동안 0.1초마다 밝기를 다시 읽어 자동 밝기나 다른 곳에서 바꾼 값을 따라간다(움직인 뒤 0.5초는 손가락을 따른다). 시스템 설정 > 디스플레이의 막대도 같다 |
+ | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
+ | 방해 금지 | 방해 금지 | 소·중·대 | 켜면 알림 배너를 띄우지 않는다. 알림은 알림 센터에 쌓인다 (`org.gnome.desktop.notifications show-banners`) |
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 87a3952..40665cc 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -414,6 +414,8 @@ display-mirror-size = While mirroring, the display size follows { $name }.
+ display-mirror-description = Shows the screen of { $name } centered in its own proportions, with black bars in the space left over.
+ display-clamshell = Clamshell Mode
+ display-clamshell-description = Keep using the external display with the lid closed. Needs an external keyboard or mouse.
++display-auto-rotate = Rotate Automatically
++display-auto-rotate-description = The picture turns when you turn the device. Off keeps the orientation of this moment. With the keyboard cover in use, the picture has the standard orientation.
+ display-size = Display Size
+ 
+ keyboard-description = Change key repeat and input sources (Korean, English, and more).
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index ddd4a84..600d087 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -156,6 +156,7 @@ cc-unavailable = Unavailable
+ cc-focus = Do Not Disturb
+ cc-dark-mode = Dark Mode
+ cc-auto-brightness = Automatic Brightness
++cc-auto-rotate = Rotate Automatically
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
+ cc-display = Display
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index abc8a62..efeb3bc 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -428,6 +428,8 @@ display-mirror-size =
+ display-mirror-description = { $name }의 화면을 비율을 지켜 가운데에 보이고, 남는 곳은 검게 둡니다.
+ display-clamshell = 클램쉘 모드
+ display-clamshell-description = 덮개를 닫아도 바깥 디스플레이로 계속 씁니다. 바깥 키보드나 마우스가 있어야 합니다.
++display-auto-rotate = 자동 회전
++display-auto-rotate-description = 기기를 돌리면 화면도 돌아갑니다. 끄면 지금 방향을 유지합니다. 키보드 커버를 쓰는 동안에는 표준 방향입니다.
+ display-size = 화면 크기
+ 
+ keyboard-description = 키 반복과 입력 소스(한글, 영문 등)를 바꿉니다.
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 619a66f..878c399 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -156,6 +156,7 @@ cc-unavailable = 사용할 수 없음
+ cc-focus = 방해 금지
+ cc-dark-mode = 다크 모드
+ cc-auto-brightness = 자동 밝기
++cc-auto-rotate = 자동 회전
+ cc-low-power = 저전력 모드
+ cc-stay-awake = 깨어 있기
+ cc-display = 디스플레이
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 24fe8a1..5028921 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -404,6 +404,8 @@ display-mirror-size = 镜像时，显示大小跟随 { $name }。
+ display-mirror-description = 按原比例居中显示 { $name } 的画面，空余部分显示为黑边。
+ display-clamshell = 合盖模式
+ display-clamshell-description = 合上机盖后继续使用外接显示器。需要外接键盘或鼠标。
++display-auto-rotate = 自动旋转
++display-auto-rotate-description = 转动设备时，画面随之旋转。关闭后保持当前方向。使用键盘保护套时为标准方向。
+ display-size = 显示大小
+ 
+ keyboard-description = 更改按键重复和输入法（韩语、英语等）。
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 9446c81..b3a8e8a 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -156,6 +156,7 @@ cc-unavailable = 不可用
+ cc-focus = 勿扰模式
+ cc-dark-mode = 深色模式
+ cc-auto-brightness = 自动调节亮度
++cc-auto-rotate = 自动旋转
+ cc-low-power = 低电量模式
+ cc-stay-awake = 保持唤醒
+ cc-display = 显示器
+diff --git a/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch b/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
+new file mode 100644
+index 0000000..c08fde9
+--- /dev/null
++++ b/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
+@@ -0,0 +1,414 @@
++From: buntOS contributors
++Subject: [PATCH] iio: light: tb375fc-scp: add the accelerometer
++
++The sensor hub of the TB375FC also has the accelerometer (sensor type 1).
++Without it the desktop cannot know how the user holds the tablet.
++
++accel=1 adds the IIO device tb375fc-accel: raw x, y and z, a scale from
++the gain in the sensor list of the hub, a sampling frequency and a mount
++matrix. iio-sensor-proxy reads it in its polled mode and gives the
++orientation.
++
++The sensor costs power, so it runs only while somebody reads it. The
++first read starts it, and it stops accel_idle_ms (3 s) after the last
++read. It also stops before a system sleep. If the hub gives no data,
++reads fail for 10 s before the next try, and the light sensor continues.
++
++The mount matrix comes from the mounting of the panel and of the touch
++screen, not from a measurement. The udev property ACCEL_MOUNT_MATRIX
++overrides it. Off by default: only a model of the hub tested this driver.
++---
++diff --git a/drivers/iio/light/Kconfig b/drivers/iio/light/Kconfig
++--- a/drivers/iio/light/Kconfig
+++++ b/drivers/iio/light/Kconfig
++@@ -619,6 +619,9 @@ config TB375FC_SCP
++ 	  core, does the sensor-hub handshake over a mailbox and exposes
++ 	  the light sensor as the IIO device tb375fc-als.
++ 
+++	  With the module parameter accel=1 it also exposes the
+++	  accelerometer as the IIO device tb375fc-accel.
+++
++ 	  To compile this driver as a module, choose M here: the module
++ 	  will be called tb375fc_scp.
++ 
++diff --git a/drivers/iio/light/tb375fc_scp.c b/drivers/iio/light/tb375fc_scp.c
++--- a/drivers/iio/light/tb375fc_scp.c
+++++ b/drivers/iio/light/tb375fc_scp.c
++@@ -1,6 +1,6 @@
++ // SPDX-License-Identifier: GPL-2.0-only
++ /*
++- * TB375FC (MT6897) SCP sensor hub: ambient light as an IIO device.
+++ * TB375FC (MT6897) SCP sensor hub: ambient light and accelerometer as IIO devices.
++  *
++  * Out-of-tree, insmod only. LK loads the SCP firmware; this module starts the core when it
++  * is still held in reset, does the sensor-hub handshake over mailbox 1 (polled, there is no
++@@ -11,11 +11,16 @@
++  * stage=1  + start the core if needed, wait for platform READY, logger handoff, clock sync
++  * stage=2  + sensor-hub READY, ring registration, sensor list
++  * stage=3  + enable light, IIO device tb375fc-als, poll every poll_ms
+++ *
+++ * accel=1, only with stage 3: also the IIO device tb375fc-accel. The accelerometer runs
+++ * only while somebody reads it: the first read of in_accel_*_raw starts it, and it stops
+++ * accel_idle_ms after the last read and before a system sleep.
++  */
++ #include <linux/arm-smccc.h>
++ #include <linux/delay.h>
++ #include <linux/iio/iio.h>
++ #include <linux/io.h>
+++#include <linux/jiffies.h>
++ #include <linux/module.h>
++ #include <linux/mutex.h>
++ #include <linux/platform_device.h>
++@@ -31,6 +36,12 @@ MODULE_PARM_DESC(period_ms, "light sample period on th
++ static unsigned int period_ms = 1000;
++ module_param(period_ms, uint, 0444);
++ MODULE_PARM_DESC(period_ms, "light sample period on the sensor hub");
+++static bool accel;
+++module_param(accel, bool, 0444);
+++MODULE_PARM_DESC(accel, "also offer the accelerometer as the IIO device tb375fc-accel");
+++static unsigned int accel_idle_ms = 3000;
+++module_param(accel_idle_ms, uint, 0644);
+++MODULE_PARM_DESC(accel_idle_ms, "stop the accelerometer this long after the last read");
++ 
++ #define SIP_SCP_DVFS	0xc2000232
++ #define SIP_SCP_CTRL	0xc2000528
++@@ -77,6 +88,7 @@ MODULE_PARM_DESC(period_ms, "light sample period on th
++ #define CMD_HUB_READY	4
++ #define CMD_LIST	5
++ #define CMD_SHARE	11
+++#define TYPE_ACCEL	1
++ #define TYPE_LIGHT	5
++ 
++ #define LOG_MAGIC	0x4c4f4701
++@@ -91,6 +103,10 @@ MODULE_PARM_DESC(period_ms, "light sample period on th
++ #define SHARE_HI	0x8f84c000	/* covers super, list, debug, cw, cr */
++ #define SHARE_HI_LEN	0x18000
++ 
+++#define ACCEL_FIRST_MS	1000	/* the longest wait for the first sample after a start */
+++#define ACCEL_SAME_MS	20	/* reads of x, y and z within this time get one sample */
+++#define ACCEL_RETRY_MS	10000	/* after a failure the hub is left alone this long */
+++
++ static const struct { u8 type; u32 phys, bytes, item; } rings[6] = {
++ 	{ 0, 0x8f592700, 0x100000, REC_BYTES },	/* data */
++ 	{ 1, 0x8f84f700, 0x10000, 76 },		/* super */
++@@ -109,6 +125,12 @@ struct scp {
++ 	u32 light_gain;
++ 	s32 light_raw;
++ 	bool light_on, resume_light, have_sample;
+++	u32 accel_gain;
+++	unsigned int accel_hz;
+++	s32 accel_raw[3];
+++	bool accel_on, have_accel, asleep;
+++	unsigned long accel_read_at, accel_drain_at, accel_retry_at;	/* jiffies */
+++	struct delayed_work accel_idle;
++ 	struct mutex lock;
++ 	struct delayed_work poll;
++ 	struct platform_device *pdev;
++@@ -516,6 +538,8 @@ static void read_list(struct scp *s, u32 head)
++ 			e[0] & 0xff, e[1], name, vendor);
++ 		if ((e[0] & 0xff) == TYPE_LIGHT)
++ 			s->light_gain = e[1];
+++		else if ((e[0] & 0xff) == TYPE_ACCEL)
+++			s->accel_gain = e[1];
++ 		tail = (tail + 40) % cap;
++ 		n++;
++ 	}
++@@ -574,6 +598,18 @@ static int light_enable(struct scp *s, bool on)
++ 	return ret;
++ }
++ 
+++static int accel_enable(struct scp *s, bool on)
+++{
+++	u64 p[2] = { NSEC_PER_SEC / s->accel_hz, 0 };
+++	int ret;
+++
+++	ret = on ? command(s, TYPE_ACCEL, CMD_ENABLE, p, sizeof(p))
+++		 : command(s, TYPE_ACCEL, CMD_DISABLE, NULL, 0);
+++	if (!ret)
+++		s->accel_on = on;
+++	return ret;
+++}
+++
++ static void drain_data(struct scp *s)
++ {
++ 	void __iomem *r = ring_at(s, rings[0].phys);
++@@ -588,6 +624,12 @@ static void drain_data(struct scp *s)
++ 		if ((h & 0xff) == TYPE_LIGHT && ((h >> 8) & 0xff) == 0) {
++ 			s->light_raw = (s32)readl(r + RING_HDR + rd + 12);
++ 			s->have_sample = true;
+++		} else if ((h & 0xff) == TYPE_ACCEL && ((h >> 8) & 0xff) == 0) {
+++			int i;
+++
+++			for (i = 0; i < 3; i++)
+++				s->accel_raw[i] = (s32)readl(r + RING_HDR + rd + 12 + i * 4);
+++			s->have_accel = true;
++ 		}
++ 		rd = (rd + REC_BYTES) % cap;
++ 	}
++@@ -629,6 +671,213 @@ static const struct iio_chan_spec als_chan[] = { {
++ 	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW) | BIT(IIO_CHAN_INFO_SCALE),
++ } };
++ 
+++static void drain_all(struct scp *s)
+++{
+++	while (take_notify(s, NULL) >= 0)
+++		;
+++	drain_data(s);
+++	s->accel_drain_at = jiffies;
+++}
+++
+++/* Starts the accelerometer and waits for its first sample. Called with the lock held. */
+++static int accel_start(struct scp *s)
+++{
+++	unsigned long end;
+++	int ret;
+++
+++	if (s->accel_retry_at && time_before(jiffies, s->accel_retry_at))
+++		return -EIO;
+++	s->accel_retry_at = 0;
+++	drain_all(s);	/* samples from before the last stop are too old */
+++	s->have_accel = false;
+++	ret = accel_enable(s, true);
+++	end = jiffies + msecs_to_jiffies(ACCEL_FIRST_MS);
+++	while (!ret && !s->have_accel) {
+++		if (time_after(jiffies, end)) {
+++			accel_enable(s, false);
+++			ret = -ETIMEDOUT;
+++			break;
+++		}
+++		usleep_range(10000, 15000);
+++		drain_all(s);
+++	}
+++	if (ret) {
+++		pr_warn("tb375fc-scp: the accelerometer gives no data: %d\n", ret);
+++		/* the reader comes back every 700 ms: do not keep it and the light waiting */
+++		s->accel_retry_at = (jiffies + msecs_to_jiffies(ACCEL_RETRY_MS)) | 1;
+++	}
+++	return ret;
+++}
+++
+++static int accel_sample(struct scp *s, int axis, int *val)
+++{
+++	int ret = 0;
+++
+++	mutex_lock(&s->lock);
+++	if (s->asleep) {
+++		ret = -EBUSY;
+++		goto out;
+++	}
+++	if (!s->accel_on) {
+++		ret = accel_start(s);
+++		if (ret)
+++			goto out;
+++		schedule_delayed_work(&s->accel_idle, msecs_to_jiffies(accel_idle_ms));
+++	} else if (time_after(jiffies, s->accel_drain_at + msecs_to_jiffies(ACCEL_SAME_MS))) {
+++		drain_all(s);
+++	}
+++	s->accel_read_at = jiffies;
+++	*val = s->accel_raw[axis];
+++out:
+++	mutex_unlock(&s->lock);
+++	return ret;
+++}
+++
+++static void accel_idle_fn(struct work_struct *w)
+++{
+++	struct scp *s = container_of(to_delayed_work(w), struct scp, accel_idle);
+++	unsigned long now, end, wait = 0;
+++
+++	mutex_lock(&s->lock);
+++	now = jiffies;
+++	end = s->accel_read_at + msecs_to_jiffies(accel_idle_ms);
+++	if (s->accel_on && time_before(now, end))
+++		wait = end - now;
+++	else if (s->accel_on && accel_enable(s, false))
+++		wait = msecs_to_jiffies(ACCEL_RETRY_MS);
+++	if (wait)
+++		schedule_delayed_work(&s->accel_idle, wait);
+++	mutex_unlock(&s->lock);
+++}
+++
+++static const int accel_rates[] = { 5, 10, 25, 50 };
+++
+++static int accel_read_raw(struct iio_dev *indio, struct iio_chan_spec const *ch,
+++			  int *val, int *val2, long mask)
+++{
+++	int ret;
+++
+++	switch (mask) {
+++	case IIO_CHAN_INFO_RAW:
+++		ret = accel_sample(scp, ch->address, val);
+++		return ret ? ret : IIO_VAL_INT;
+++	case IIO_CHAN_INFO_SCALE:	/* the hub gives m/s^2 times the gain */
+++		*val = 1;
+++		*val2 = scp->accel_gain;
+++		return IIO_VAL_FRACTIONAL;
+++	case IIO_CHAN_INFO_SAMP_FREQ:
+++		*val = scp->accel_hz;
+++		return IIO_VAL_INT;
+++	}
+++	return -EINVAL;
+++}
+++
+++static int accel_read_avail(struct iio_dev *indio, struct iio_chan_spec const *ch,
+++			    const int **vals, int *type, int *length, long mask)
+++{
+++	if (mask != IIO_CHAN_INFO_SAMP_FREQ)
+++		return -EINVAL;
+++	*vals = accel_rates;
+++	*type = IIO_VAL_INT;
+++	*length = ARRAY_SIZE(accel_rates);
+++	return IIO_AVAIL_LIST;
+++}
+++
+++static int accel_write_raw(struct iio_dev *indio, struct iio_chan_spec const *ch,
+++			   int val, int val2, long mask)
+++{
+++	int i, ret = 0;
+++
+++	if (mask != IIO_CHAN_INFO_SAMP_FREQ || val2)
+++		return -EINVAL;
+++	for (i = 0; i < ARRAY_SIZE(accel_rates); i++)
+++		if (accel_rates[i] == val)
+++			break;
+++	if (i == ARRAY_SIZE(accel_rates))
+++		return -EINVAL;
+++	mutex_lock(&scp->lock);
+++	scp->accel_hz = val;
+++	if (scp->accel_on)
+++		ret = accel_enable(scp, true);
+++	mutex_unlock(&scp->lock);
+++	return ret;
+++}
+++
+++/*
+++ * The hub uses the axes of Android: x right, y up and z out of the screen in portrait, whose
+++ * top is the left edge of the landscape panel. A turn by 90 degrees gives the axes of the
+++ * panel. User space (iio-sensor-proxy) takes the upper edge as the one with a negative value,
+++ * so x and y are also negated: upright in landscape reads 0, -9.8, 0.
+++ */
+++static const struct iio_mount_matrix accel_mount = {
+++	.rotation = {
+++		"0", "1", "0",
+++		"-1", "0", "0",
+++		"0", "0", "1"
+++	},
+++};
+++
+++static const struct iio_mount_matrix *accel_get_mount(const struct iio_dev *indio,
+++						      const struct iio_chan_spec *ch)
+++{
+++	return &accel_mount;
+++}
+++
+++static const struct iio_chan_spec_ext_info accel_ext[] = {
+++	IIO_MOUNT_MATRIX(IIO_SHARED_BY_TYPE, accel_get_mount),
+++	{ }
+++};
+++
+++#define ACCEL_CHAN(_axis, _index) {						\
+++	.type = IIO_ACCEL,							\
+++	.modified = 1,								\
+++	.channel2 = IIO_MOD_##_axis,						\
+++	.address = _index,							\
+++	.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),				\
+++	.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE) |			\
+++				    BIT(IIO_CHAN_INFO_SAMP_FREQ),		\
+++	.info_mask_shared_by_type_available = BIT(IIO_CHAN_INFO_SAMP_FREQ),	\
+++	.ext_info = accel_ext,							\
+++}
+++
+++static const struct iio_chan_spec accel_chan[] = {
+++	ACCEL_CHAN(X, 0),
+++	ACCEL_CHAN(Y, 1),
+++	ACCEL_CHAN(Z, 2),
+++};
+++
+++static const struct iio_info accel_info = {
+++	.read_raw = accel_read_raw,
+++	.read_avail = accel_read_avail,
+++	.write_raw = accel_write_raw,
+++};
+++
+++/* A failure here leaves the light sensor as it is */
+++static void accel_register(struct scp *s)
+++{
+++	struct iio_dev *indio;
+++	int ret;
+++
+++	if (!s->accel_gain) {
+++		pr_warn("tb375fc-scp: the list has no accelerometer\n");
+++		return;
+++	}
+++	indio = devm_iio_device_alloc(&s->pdev->dev, 0);
+++	if (!indio)
+++		return;
+++	indio->name = "tb375fc-accel";
+++	indio->label = "accel-display";
+++	indio->info = &accel_info;
+++	indio->channels = accel_chan;
+++	indio->num_channels = ARRAY_SIZE(accel_chan);
+++	indio->modes = INDIO_DIRECT_MODE;
+++	ret = devm_iio_device_register(&s->pdev->dev, indio);
+++	if (ret)
+++		pr_warn("tb375fc-scp: no accelerometer device: %d\n", ret);
+++	else
+++		pr_info("tb375fc-scp: accelerometer up (gain %u)\n", s->accel_gain);
+++}
+++
++ static int pm_event(struct notifier_block *nb, unsigned long ev, void *unused)
++ {
++ 	struct scp *s = container_of(nb, struct scp, pm);
++@@ -639,9 +888,16 @@ static int pm_event(struct notifier_block *nb, unsigne
++ 		s->resume_light = s->light_on;
++ 		if (s->light_on)
++ 			light_enable(s, false);
+++		s->asleep = true;
+++		if (s->accel_on) {
+++			if (accel_enable(s, false))
+++				pr_warn("tb375fc-scp: the accelerometer stays on in the sleep\n");
+++			drain_all(s);
+++		}
++ 		mutex_unlock(&s->lock);
++ 	} else if (ev == PM_POST_SUSPEND) {
++ 		mutex_lock(&s->lock);
+++		s->asleep = false;	/* the next read starts the accelerometer again */
++ 		if (s->resume_light)
++ 			light_enable(s, true);
++ 		mutex_unlock(&s->lock);
++@@ -787,6 +1043,8 @@ static int __init scp_init(void)
++ 		return -ENOMEM;
++ 	mutex_init(&scp->lock);
++ 	INIT_DELAYED_WORK(&scp->poll, poll_fn);
+++	INIT_DELAYED_WORK(&scp->accel_idle, accel_idle_fn);
+++	scp->accel_hz = 10;
++ 	ret = bring_up(scp);
++ 	if (ret || stage < 3) {
++ 		unmap_all(scp);
++@@ -814,6 +1072,8 @@ static int __init scp_init(void)
++ 	ret = devm_iio_device_register(&scp->pdev->dev, indio);
++ 	if (ret)
++ 		goto fail_dev;
+++	if (accel)
+++		accel_register(scp);
++ 	scp->pm.notifier_call = pm_event;
++ 	register_pm_notifier(&scp->pm);
++ 	schedule_delayed_work(&scp->poll, msecs_to_jiffies(200));
++@@ -839,7 +1099,10 @@ static void __exit scp_exit(void)
++ 	unregister_pm_notifier(&scp->pm);
++ 	cancel_delayed_work_sync(&scp->poll);
++ 	platform_device_unregister(scp->pdev);
+++	cancel_delayed_work_sync(&scp->accel_idle);
++ 	mutex_lock(&scp->lock);
+++	if (scp->accel_on)
+++		accel_enable(scp, false);
++ 	if (scp->light_on)
++ 		light_enable(scp, false);
++ 	mutex_unlock(&scp->lock);
++@@ -850,5 +1113,5 @@ module_exit(scp_exit);
++ 
++ module_init(scp_init);
++ module_exit(scp_exit);
++-MODULE_DESCRIPTION("TB375FC SCP sensor hub ambient light");
+++MODULE_DESCRIPTION("TB375FC SCP sensor hub ambient light and accelerometer");
++ MODULE_LICENSE("GPL");
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 19b7f7c..2263086 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -421,3 +421,5 @@
+ # 0297, 0298: Bluetooth gets no clock after firmware own, because PCIe holds the shared request. Only with sleep_fw_own
+ 0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
+ 0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
++# 0310: the accelerometer of the sensor hub, for a picture that turns with the tablet. Off by default (tb375fc_scp.accel)
++0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
+diff --git a/settings/src/pages/display.rs b/settings/src/pages/display.rs
+index b478dda..974bb64 100644
+--- a/settings/src/pages/display.rs
++++ b/settings/src/pages/display.rs
+@@ -463,6 +463,9 @@ struct DisplayPage {
+     /// 클램쉘 모드 (GetClamshell). 예전 컴포지터는 없다
+     clamshell: RefCell<Option<Clamshell>>,
+     clamshell_subscription: RefCell<Option<gio::SignalSubscription>>,
++    /// The switch for the automatic rotation (GetAutoRotate). None without an accelerometer or with an old compositor
++    auto_rotate: Cell<Option<bool>>,
++    auto_rotate_subscription: RefCell<Option<gio::SignalSubscription>>,
+ }
+ 
+ /// 컴포지터의 클램쉘 모드 (GetClamshell: 켬, 덮개 스위치 있음, 덮개 닫힘, 클램쉘 중)
+@@ -491,6 +494,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         sheet: RefCell::new(None),
+         clamshell: RefCell::new(None),
+         clamshell_subscription: RefCell::new(None),
++        auto_rotate: Cell::new(None),
++        auto_rotate_subscription: RefCell::new(None),
+     });
+     // 컴포지터가 나중에 API를 열 수도 있으니 보일 때마다 다시 읽는다
+     let weak = Rc::downgrade(&page);
+@@ -543,6 +548,21 @@ impl DisplayPage {
+             },
+         );
+         self.clamshell_subscription.replace(Some(clamshell));
++        // The control center has the same switch
++        let weak = Rc::downgrade(&self);
++        let auto_rotate = dbus::subscribe(
++            &bus,
++            Some(COMPOSITOR),
++            Some(COMPOSITOR_INTERFACE),
++            Some("AutoRotateChanged"),
++            None,
++            move |_| {
++                if let Some(page) = weak.upgrade() {
++                    page.schedule_refresh();
++                }
++            },
++        );
++        self.auto_rotate_subscription.replace(Some(auto_rotate));
+         self.compositor
+             .replace(Some(Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH)));
+         self.refresh().await;
+@@ -578,14 +598,22 @@ impl DisplayPage {
+                     .ok()
+                     .and_then(|reply| reply.get::<(bool, bool, bool, bool)>())
+                     .map(|(enabled, available, _, _)| Clamshell { enabled, available });
++                let auto_rotate = compositor
++                    .call(COMPOSITOR_INTERFACE, "GetAutoRotate", None)
++                    .await
++                    .ok()
++                    .and_then(|reply| reply.get::<(bool, bool)>())
++                    .and_then(|(enabled, available)| available.then_some(enabled));
+                 if *self.outputs.borrow() == outputs
+                     && *self.clamshell.borrow() == clamshell
++                    && self.auto_rotate.get() == auto_rotate
+                     && self.content.first_child().is_some()
+                 {
+                     return;
+                 }
+                 self.outputs.replace(outputs);
+                 self.clamshell.replace(clamshell);
++                self.auto_rotate.set(auto_rotate);
+                 self.update_sheet();
+                 self.render();
+             }
+@@ -637,6 +665,7 @@ impl DisplayPage {
+         self.output_group(tr, output, &outputs);
+         if output.builtin {
+             self.brightness_group();
++            self.auto_rotate_group(tr);
+             self.clamshell_group(tr);
+         }
+         self.advanced_group(tr, output, &outputs);
+@@ -770,6 +799,24 @@ impl DisplayPage {
+         }
+     }
+ 
++    /// The built-in screen turns with the device (auto_rotate.rs of the compositor). Hidden without an accelerometer
++    fn auto_rotate_group(self: &Rc<Self>, tr: &Translations) {
++        let Some(enabled) = self.auto_rotate.get() else {
++            return;
++        };
++        let list = widgets::group(&self.content, None, None);
++        let (row, switch) = widgets::switch_row(
++            &tr.get("display-auto-rotate"),
++            Some(&tr.get("display-auto-rotate-description")),
++        );
++        switch.set_active(enabled);
++        let page = self.clone();
++        switch.connect_active_notify(move |switch| {
++            page.call_compositor("SetAutoRotate", (switch.is_active(),).to_variant());
++        });
++        list.append(&row);
++    }
++
+     /// 클램쉘 모드: 덮개를 닫아도 바깥 화면과 바깥 키보드·마우스로 계속 쓴다(컴포지터의 lid.rs). 덮개 스위치가 없는
+     /// 기기와 예전 컴포지터에서는 보이지 않는다. 바꾸면 곧바로 쓰이고 다음 로그인에도 남는다
+     fn clamshell_group(self: &Rc<Self>, tr: &Translations) {
+@@ -968,6 +1015,8 @@ impl DisplayPage {
+         if let Some(index) = ROTATIONS.iter().position(|degrees| *degrees == rotation) {
+             dropdown.set_selected(index as u32);
+         }
++        // The device decides while the automatic rotation is on
++        dropdown.set_sensitive(!(output.builtin && self.auto_rotate.get() == Some(true)));
+         let page = self.clone();
+         let (name, label) = (output.name.clone(), output.label(tr));
+         dropdown.connect_selected_notify(move |dropdown| {
+diff --git a/shell/src/compositor_switch.rs b/shell/src/compositor_switch.rs
+new file mode 100644
+index 0000000..0988d6a
+--- /dev/null
++++ b/shell/src/compositor_switch.rs
+@@ -0,0 +1,177 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! A switch that the compositor holds: Stay Awake (stay_awake.rs) and the automatic rotation. The control center,
++//! the menu bar and System Settings show the same state. For a switch with the name X the compositor has the methods
++//! GetX and SetX and the signal XChanged.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
++
++use gtk4::{gio, glib, prelude::*};
++
++use crate::extras::Listeners;
++
++const NAME: &str = "org.buntos.Compositor";
++const PATH: &str = "/org/buntos/Compositor";
++const INTERFACE: &str = "org.buntos.Compositor1";
++
++/// 스위치의 상태. 복제해도 같은 상태를 가리킨다
++#[derive(Clone)]
++pub struct CompositorSwitch(Rc<Inner>);
++
++struct Inner {
++    name: &'static str,
++    /// 컴포지터가 이 스위치를 모르거나(예전 컴포지터) 아직 답하지 않았거나, 이 기기에 쓸 곳이 없으면 None
++    on: Cell<Option<bool>>,
++    proxy: RefCell<Option<gio::DBusProxy>>,
++    /// XChanged 구독. 셸이 끝날 때까지 둔다
++    subscription: RefCell<Option<gio::SignalSubscription>>,
++    listeners: Listeners<CompositorSwitch>,
++}
++
++impl CompositorSwitch {
++    pub fn start(name: &'static str) -> Self {
++        let state = Self(Rc::new(Inner {
++            name,
++            on: Cell::new(None),
++            proxy: RefCell::default(),
++            subscription: RefCell::default(),
++            listeners: Listeners::default(),
++        }));
++        let this = state.clone();
++        gio::DBusProxy::for_bus(
++            gio::BusType::Session,
++            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
++                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
++            None,
++            NAME,
++            PATH,
++            INTERFACE,
++            gio::Cancellable::NONE,
++            move |result| match result {
++                Ok(proxy) => this.follow(proxy),
++                Err(err) => eprintln!("bunt-shell: {NAME}: {err}"),
++            },
++        );
++        state
++    }
++
++    /// 켜져 있는지. 없으면 None
++    pub fn current(&self) -> Option<bool> {
++        self.0.on.get()
++    }
++
++    /// 켜고 끈다. 바뀐 상태는 컴포지터가 알린다(XChanged)
++    pub fn set(&self, on: bool) {
++        let Some(proxy) = self.0.proxy.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let args = (on,).to_variant();
++            let method = format!("Set{}", this.0.name);
++            let reply = proxy
++                .call_future(
++                    &method,
++                    Some(&args),
++                    gio::DBusCallFlags::NO_AUTO_START,
++                    2000,
++                )
++                .await;
++            if let Err(err) = reply {
++                eprintln!("bunt-shell: {method}: {err}");
++                // 눌러 바뀐 단추를 실제 상태로 되돌린다
++                this.notify();
++            }
++        });
++    }
++
++    pub fn subscribe(&self, listener: impl Fn(&CompositorSwitch) + 'static) {
++        listener(self);
++        self.0.listeners.borrow_mut().push(Box::new(listener));
++    }
++
++    fn follow(&self, proxy: gio::DBusProxy) {
++        let weak = Rc::downgrade(&self.0);
++        // 프록시의 g-signal로는 컴포지터의 신호가 오지 않아(menubar.rs) 연결에 직접 구독한다
++        let subscription = proxy.connection().subscribe_to_signal(
++            Some(NAME),
++            Some(INTERFACE),
++            Some(&format!("{}Changed", self.0.name)),
++            Some(PATH),
++            None,
++            gio::DBusSignalFlags::NONE,
++            move |signal| {
++                if let Some(inner) = weak.upgrade() {
++                    CompositorSwitch(inner).update(state(signal.parameters));
++                }
++            },
++        );
++        self.0.subscription.replace(Some(subscription));
++        // 컴포지터가 (다시) 뜨면 다시 읽는다
++        let weak = Rc::downgrade(&self.0);
++        proxy.connect_notify_local(Some("g-name-owner"), move |_, _| {
++            if let Some(inner) = weak.upgrade() {
++                CompositorSwitch(inner).read();
++            }
++        });
++        self.0.proxy.replace(Some(proxy));
++        self.read();
++    }
++
++    fn read(&self) {
++        let Some(proxy) = self.0.proxy.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let reply = proxy
++                .call_future(
++                    &format!("Get{}", this.0.name),
++                    None,
++                    gio::DBusCallFlags::NO_AUTO_START,
++                    2000,
++                )
++                .await;
++            this.update(reply.ok().and_then(|reply| state(&reply)));
++        });
++    }
++
++    fn update(&self, on: Option<bool>) {
++        if self.0.on.replace(on) != on {
++            self.notify();
++        }
++    }
++
++    fn notify(&self) {
++        for listener in self.0.listeners.borrow().iter() {
++            listener(self);
++        }
++    }
++}
++
++/// The answer of GetX and the content of XChanged: "on", or "on" and "there is a use for it on this device"
++fn state(reply: &glib::Variant) -> Option<bool> {
++    match reply.get::<(bool, bool)>() {
++        Some((on, available)) => available.then_some(on),
++        None => reply.get::<(bool,)>().map(|(on,)| on),
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_switch_without_a_use_has_no_state() {
++        assert_eq!(state(&(true,).to_variant()), Some(true));
++        assert_eq!(state(&(false,).to_variant()), Some(false));
++        assert_eq!(state(&(true, true).to_variant()), Some(true));
++        assert_eq!(state(&(false, true).to_variant()), Some(false));
++        assert_eq!(state(&(true, false).to_variant()), None);
++        assert_eq!(state(&("on",).to_variant()), None);
++    }
++}
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index ffc92e8..e7afeb4 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -13,6 +13,7 @@ use gtk4::{self as gtk, gio, prelude::*};
+ 
+ use crate::{
+     bluetooth::Bluetooth,
++    compositor_switch::CompositorSwitch,
+     control_editor::{self, Place},
+     control_layout::{self, Layout, Size},
+     control_tile::{self, Requests, Tile},
+@@ -22,7 +23,6 @@ use crate::{
+     network::Network,
+     power::Power,
+     sound::Sound,
+-    stay_awake::StayAwake,
+ };
+ 
+ const ICON: &str = "org.buntos.ControlCenter-symbolic";
+@@ -37,7 +37,9 @@ pub struct Services {
+     pub bluetooth: Bluetooth,
+     pub power: Power,
+     pub sound: Sound,
+-    pub stay_awake: StayAwake,
++    pub stay_awake: CompositorSwitch,
++    /// The built-in screen turns with the device. No state without an accelerometer
++    pub auto_rotate: CompositorSwitch,
+ }
+ 
+ pub fn notification_settings() -> Option<gio::Settings> {
+diff --git a/shell/src/controls.rs b/shell/src/controls.rs
+index 8317910..14eec77 100644
+--- a/shell/src/controls.rs
++++ b/shell/src/controls.rs
+@@ -241,7 +241,7 @@ const CALCULATOR: &str = "org.gnome.Calculator.desktop";
+ const SLEEP_ICON: &str = "org.buntos.Sleep-symbolic";
+ 
+ /// 모든 제어 항목. 분류 안에서 이 차례로 보인다
+-pub static CONTROLS: [Control; 15] = [
++pub static CONTROLS: [Control; 16] = [
+     Control {
+         present: |services| services.network.has_wifi() || services.network.available(),
+         ..switch(
+@@ -280,6 +280,18 @@ pub static CONTROLS: [Control; 15] = [
+             |_, on| backlight::set_auto(on),
+         )
+     },
++    Control {
++        on_icon: Some("rotation-allowed-symbolic"),
++        present: |services| services.auto_rotate.current().is_some(),
++        ..switch(
++            "auto-rotate",
++            "cc-auto-rotate",
++            "rotation-locked-symbolic",
++            Group::Display,
++            |services, tr| State::switch(tr, services.auto_rotate.current() == Some(true)),
++            |services, on| services.auto_rotate.set(on),
++        )
++    },
+     slider(
+         "display",
+         "cc-display",
+@@ -474,7 +486,9 @@ pub fn subscribe(services: &Services, changed: impl Fn() + Clone + 'static) {
+     services.bluetooth.subscribe(move |_| listener());
+     let listener = changed.clone();
+     services.power.subscribe(move |_| listener());
+-    services.stay_awake.subscribe(move |_| changed());
++    let listener = changed.clone();
++    services.stay_awake.subscribe(move |_| listener());
++    services.auto_rotate.subscribe(move |_| changed());
+ }
+ 
+ #[cfg(test)]
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 1ad8caf..031c784 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -20,6 +20,8 @@ mod config;
+ mod context_menu;
+ // 내장 화면의 밝기와 자동 밝기
+ mod backlight;
++// The switches that the compositor holds: Stay Awake, the automatic rotation
++mod compositor_switch;
+ // 제어 센터: 항목의 목록(controls), 놓은 자리(control_layout), 모양(control_tile), 편집 화면(control_editor)
+ mod control_center;
+ mod control_editor;
+@@ -81,9 +83,9 @@ use gtk4::{self as gtk, gio, glib, prelude::*};
+ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+ 
+ use crate::{
+-    bluetooth::Bluetooth, config::Config, control_center::Services, input_source::InputSources,
+-    launcher::Launcher, network::Network, notifications::Notifications, power::Power, sound::Sound,
+-    stay_awake::StayAwake, toplevels::Toplevels,
++    bluetooth::Bluetooth, compositor_switch::CompositorSwitch, config::Config,
++    control_center::Services, input_source::InputSources, launcher::Launcher, network::Network,
++    notifications::Notifications, power::Power, sound::Sound, toplevels::Toplevels,
+ };
+ 
+ const APP_ID: &str = "org.buntos.Shell";
+@@ -140,7 +142,8 @@ fn main() -> glib::ExitCode {
+             bluetooth: Bluetooth::start(),
+             power: Power::start(),
+             sound: Sound::start(),
+-            stay_awake: StayAwake::start(),
++            stay_awake: CompositorSwitch::start("StayAwake"),
++            auto_rotate: CompositorSwitch::start("AutoRotate"),
+         };
+         // 배터리가 20, 10, 5 %로 내려가면 알린다
+         crate::power::watch_low_battery(&services.power, &tr);
+diff --git a/shell/src/stay_awake.rs b/shell/src/stay_awake.rs
+index 9b34121..3e83ba1 100644
+--- a/shell/src/stay_awake.rs
++++ b/shell/src/stay_awake.rs
+@@ -5,162 +5,23 @@
+ //! 있고(GetStayAwake, SetStayAwake) 제어 센터의 단추, 메뉴 막대의 잔, 시스템 설정의 배터리가 같은 스위치다.
+ //! 켜 둔 채 잊으면 배터리가 닳으므로 켜진 동안 메뉴 막대에 잔 아이콘이 보인다.
+ 
+-use std::{
+-    cell::{Cell, RefCell},
+-    rc::Rc,
+-};
++use std::rc::Rc;
+ 
+ use bunt_i18n::Translations;
+-use gtk4::{self as gtk, gio, glib, prelude::*};
++use gtk4::{self as gtk, prelude::*};
+ 
+ use crate::{
+-    extras::{self, Listeners, Menu},
++    compositor_switch::CompositorSwitch,
++    extras::{self, Menu},
+     menubar::open_settings,
+ };
+ 
+-const NAME: &str = "org.buntos.Compositor";
+-const PATH: &str = "/org/buntos/Compositor";
+-const INTERFACE: &str = "org.buntos.Compositor1";
+ /// 켬: 김이 나는 잔. 끔: 빈 잔
+ pub const ON_ICON: &str = "org.buntos.StayAwake-symbolic";
+ pub const OFF_ICON: &str = "org.buntos.StayAwakeOff-symbolic";
+ 
+-/// 깨어 있기의 상태. 복제해도 같은 상태를 가리킨다
+-#[derive(Clone)]
+-pub struct StayAwake(Rc<Inner>);
+-
+-struct Inner {
+-    /// 컴포지터가 GetStayAwake를 모르거나(예전 컴포지터) 아직 답하지 않았으면 None
+-    on: Cell<Option<bool>>,
+-    proxy: RefCell<Option<gio::DBusProxy>>,
+-    /// StayAwakeChanged 구독. 셸이 끝날 때까지 둔다
+-    subscription: RefCell<Option<gio::SignalSubscription>>,
+-    listeners: Listeners<StayAwake>,
+-}
+-
+-impl StayAwake {
+-    pub fn start() -> Self {
+-        let state = Self(Rc::new(Inner {
+-            on: Cell::new(None),
+-            proxy: RefCell::default(),
+-            subscription: RefCell::default(),
+-            listeners: Listeners::default(),
+-        }));
+-        let this = state.clone();
+-        gio::DBusProxy::for_bus(
+-            gio::BusType::Session,
+-            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
+-                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
+-            None,
+-            NAME,
+-            PATH,
+-            INTERFACE,
+-            gio::Cancellable::NONE,
+-            move |result| match result {
+-                Ok(proxy) => this.follow(proxy),
+-                Err(err) => eprintln!("bunt-shell: {NAME}: {err}"),
+-            },
+-        );
+-        state
+-    }
+-
+-    /// 켜져 있는지. 컴포지터가 깨어 있기를 모르면 None
+-    pub fn current(&self) -> Option<bool> {
+-        self.0.on.get()
+-    }
+-
+-    /// 켜고 끈다. 바뀐 상태는 컴포지터가 알린다(StayAwakeChanged)
+-    pub fn set(&self, on: bool) {
+-        let Some(proxy) = self.0.proxy.borrow().clone() else {
+-            return;
+-        };
+-        let this = self.clone();
+-        glib::spawn_future_local(async move {
+-            let args = (on,).to_variant();
+-            let reply = proxy
+-                .call_future(
+-                    "SetStayAwake",
+-                    Some(&args),
+-                    gio::DBusCallFlags::NO_AUTO_START,
+-                    2000,
+-                )
+-                .await;
+-            if let Err(err) = reply {
+-                eprintln!("bunt-shell: SetStayAwake: {err}");
+-                // 눌러 바뀐 단추를 실제 상태로 되돌린다
+-                this.notify();
+-            }
+-        });
+-    }
+-
+-    pub fn subscribe(&self, listener: impl Fn(&StayAwake) + 'static) {
+-        listener(self);
+-        self.0.listeners.borrow_mut().push(Box::new(listener));
+-    }
+-
+-    fn follow(&self, proxy: gio::DBusProxy) {
+-        let weak = Rc::downgrade(&self.0);
+-        // 프록시의 g-signal로는 컴포지터의 신호가 오지 않아(menubar.rs) 연결에 직접 구독한다
+-        let subscription = proxy.connection().subscribe_to_signal(
+-            Some(NAME),
+-            Some(INTERFACE),
+-            Some("StayAwakeChanged"),
+-            Some(PATH),
+-            None,
+-            gio::DBusSignalFlags::NONE,
+-            move |signal| {
+-                if let (Some((on,)), Some(inner)) =
+-                    (signal.parameters.get::<(bool,)>(), weak.upgrade())
+-                {
+-                    StayAwake(inner).update(Some(on));
+-                }
+-            },
+-        );
+-        self.0.subscription.replace(Some(subscription));
+-        // 컴포지터가 (다시) 뜨면 다시 읽는다
+-        let weak = Rc::downgrade(&self.0);
+-        proxy.connect_notify_local(Some("g-name-owner"), move |_, _| {
+-            if let Some(inner) = weak.upgrade() {
+-                StayAwake(inner).read();
+-            }
+-        });
+-        self.0.proxy.replace(Some(proxy));
+-        self.read();
+-    }
+-
+-    fn read(&self) {
+-        let Some(proxy) = self.0.proxy.borrow().clone() else {
+-            return;
+-        };
+-        let this = self.clone();
+-        glib::spawn_future_local(async move {
+-            let reply = proxy
+-                .call_future(
+-                    "GetStayAwake",
+-                    None,
+-                    gio::DBusCallFlags::NO_AUTO_START,
+-                    2000,
+-                )
+-                .await;
+-            this.update(reply.ok().and_then(|reply| Some(reply.get::<(bool,)>()?.0)));
+-        });
+-    }
+-
+-    fn update(&self, on: Option<bool>) {
+-        if self.0.on.replace(on) != on {
+-            self.notify();
+-        }
+-    }
+-
+-    fn notify(&self) {
+-        for listener in self.0.listeners.borrow().iter() {
+-            listener(self);
+-        }
+-    }
+-}
+-
+ /// 깨어 있기를 켜 둔 동안만 보이는 잔 아이콘. 누르면 끌 수 있다
+-pub fn extra(tr: &Rc<Translations>, stay_awake: &StayAwake) -> gtk::MenuButton {
++pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuButton {
+     let image = gtk::Image::from_icon_name(ON_ICON);
+     let menu = Menu::new();
+     let button = extras::button(&image, &menu, &tr.get("cc-stay-awake"));
+-- 
+2.54.0 (Apple Git-157)
+

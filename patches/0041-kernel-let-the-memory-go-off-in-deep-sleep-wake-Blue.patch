@@ -1,7 +1,7 @@
 From 4bea8811f8093c37f4292dcb179f48d974a77f03 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 15:54:48 +1100
-Subject: [PATCH 41/44] kernel: let the memory go off in deep sleep, wake
+Subject: [PATCH 41/51] kernel: let the memory go off in deep sleep, wake
  Bluetooth after fw_own
 
 Add kernel patches 0296 to 0298. All of it is off by default.

@@ -1,0 +1,3683 @@
+From ba8127685c4ac9d4db62aad4f67787ff5fc8afa3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 24 Dec 2026 17:29:58 +1100
+Subject: [PATCH 46/51] libcamera: add the two probable sensors of the rear
+ camera
+
+Sensor helpers and properties for the GC13A0 and the OV13B10. Without a
+helper the software ISP has no gain model and no black level. The pipeline
+handler and face unlock need no change: the handler switches the media
+links, and face unlock takes the camera marked "front".
+
+Compile-tested only.
+
+Also: kernel: prepare the rear camera: two sensors, CSI port 1, focus motor
+
+The rear camera has no driver. Its sensor is not identified yet: the GC13A0 and
+the OV13B10 are probable.
+
+- 0320-0323: a driver for the GC13A0, and device tree and 24 MHz support for the
+  OV13B10 driver of mainline.
+- 0324, 0325: CSI port 1 in seninf. It is added only if the drivers of the rear
+  sensor and lens have probed, so the front camera works without them.
+- 0326, 0327: a driver for the GT9772 focus motor.
+- test-kernel/rear-camera.dtsi: the nodes. TB375FC_REAR_CAMERA selects the
+  sensor and is 0 (off) until the chip ID test has run.
+
+Compile-tested only.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...re-GC13A0-and-the-OmniVision-OV13B10.patch |   92 +
+ kernel/tb375fc/config/tb375fc.config          |    4 +
+ .../dts/mediatek/mt6897-lenovo-tb375fc.dts    |    3 +-
+ kernel/tb375fc/dts/mediatek/mt6897.dtsi       |   25 +-
+ ...ings-media-i2c-add-GalaxyCore-GC13A0.patch |  129 ++
+ ...d-a-driver-for-the-GalaxyCore-GC13A0.patch | 1543 +++++++++++++++++
+ ...ngs-media-i2c-add-OmniVision-OV13B10.patch |  134 ++
+ ...t-the-device-tree-and-a-24-MHz-clock.patch |  181 ++
+ ...s-media-mt6897-seninf-add-CSI-port-1.patch |   79 +
+ ...ediatek-mt6897-seninf-add-CSI-port-1.patch |  787 +++++++++
+ ...indings-media-i2c-add-Giantec-GT9772.patch |   60 +
+ ...er-for-the-Giantec-GT9772-lens-motor.patch |  286 +++
+ kernel/tb375fc/patches/series                 |   12 +
+ kernel/tb375fc/test-kernel/rear-camera.dtsi   |  139 ++
+ kernel/tb375fc/test-kernel/test-stage.dtsi    |   12 +
+ 15 files changed, 3479 insertions(+), 7 deletions(-)
+ create mode 100644 bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch
+ create mode 100644 kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
+ create mode 100644 kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
+ create mode 100644 kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
+ create mode 100644 kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
+ create mode 100644 kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
+ create mode 100644 kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
+ create mode 100644 kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
+ create mode 100644 kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
+ create mode 100644 kernel/tb375fc/test-kernel/rear-camera.dtsi
+
+diff --git a/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch b/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch
+new file mode 100644
+index 0000000..185cd26
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch
+@@ -0,0 +1,92 @@
++From: buntOS contributors
++Subject: [PATCH] libcamera: Add the GalaxyCore GC13A0 and the OmniVision OV13B10
++
++The rear camera of the Lenovo TB375FC is probably one of these two. Add the
++sensor helpers for the exposure algorithm, and the sensor properties.
++
++The GC13A0 driver takes the analogue gain as the gain times 1024, from 1x to
++16x. The OV13B10 driver takes it times 128. Lenovo's kernel drivers give a
++black level of 0x40 at 10 bits and a delay of 2 frames for both. None of this,
++nor the pixel size of 1.12 um, is checked on the hardware.
++---
++--- a/src/ipa/libipa/camera_sensor_helper.cpp
+++++ b/src/ipa/libipa/camera_sensor_helper.cpp
++@@ -520,6 +520,18 @@ public:
++ };
++ REGISTER_CAMERA_SENSOR_HELPER("gc08a3", CameraSensorHelperGc08a3)
++ 
+++class CameraSensorHelperGc13a0 : public CameraSensorHelper
+++{
+++public:
+++	CameraSensorHelperGc13a0()
+++	{
+++		/* From the vendor's kernel driver: 0x40 at 10 bits. */
+++		blackLevel_ = 4096;
+++		gain_ = AnalogueGainLinear{ 1, 0, 0, 1024 };
+++	}
+++};
+++REGISTER_CAMERA_SENSOR_HELPER("gc13a0", CameraSensorHelperGc13a0)
+++
++ class CameraSensorHelperHm1246 : public CameraSensorHelper
++ {
++ public:
++@@ -827,6 +839,18 @@ public:
++ };
++ REGISTER_CAMERA_SENSOR_HELPER("ov13858", CameraSensorHelperOv13858)
++ 
+++class CameraSensorHelperOv13b10 : public CameraSensorHelper
+++{
+++public:
+++	CameraSensorHelperOv13b10()
+++	{
+++		/* From the vendor's kernel driver: 0x40 at 10 bits. */
+++		blackLevel_ = 4096;
+++		gain_ = AnalogueGainLinear{ 1, 0, 0, 128 };
+++	}
+++};
+++REGISTER_CAMERA_SENSOR_HELPER("ov13b10", CameraSensorHelperOv13b10)
+++
++ class CameraSensorHelperSc820cs : public CameraSensorHelper
++ {
++ public:
++--- a/src/libcamera/sensor/camera_sensor_properties.cpp
+++++ b/src/libcamera/sensor/camera_sensor_properties.cpp
++@@ -132,6 +132,18 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
++ 				.hblankDelay = 2
++ 			},
++ 		} },
+++		{ "gc13a0", {
+++			.unitCellSize = { 1120, 1120 },
+++			.testPatternModes = {
+++				{ controls::draft::TestPatternModeOff, 0 },
+++			},
+++			.sensorDelays = {
+++				.exposureDelay = 2,
+++				.gainDelay = 2,
+++				.vblankDelay = 2,
+++				.hblankDelay = 2
+++			},
+++		} },
++ 		{ "hi846", {
++ 			.unitCellSize = { 1120, 1120 },
++ 			.testPatternModes = {
++@@ -503,6 +515,19 @@ const CameraSensorProperties *CameraSensorProperties::get(const std::string &sen
++ 			},
++ 			.sensorDelays = { },
++ 		} },
+++		{ "ov13b10", {
+++			.unitCellSize = { 1120, 1120 },
+++			.testPatternModes = {
+++				{ controls::draft::TestPatternModeOff, 0 },
+++				{ controls::draft::TestPatternModeColorBars, 1 },
+++			},
+++			.sensorDelays = {
+++				.exposureDelay = 2,
+++				.gainDelay = 2,
+++				.vblankDelay = 2,
+++				.hblankDelay = 2
+++			},
+++		} },
++ 		{ "vd55g1", {
++ 			.unitCellSize = { 2160, 2160 },
++ 			.testPatternModes = {
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index 7a6266f..a26dac1 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -113,6 +113,10 @@ CONFIG_VIDEO_SC820CS=m
+ CONFIG_VIDEO_MEDIATEK_MT6897_SENINF=m
+ # 앞 카메라 camsv(패치 0253). seninf의 cam-mux 0을 메모리에 쓰는 V4L2 캡처 장치. 미디어 장치도 이것이 갖는다
+ CONFIG_VIDEO_MEDIATEK_MT6897_CAMSV=m
++# Rear camera (patches 0320-0327): the two probable sensors and the focus motor. They load only if the device tree has the node
++CONFIG_VIDEO_GC13A0=m
++CONFIG_VIDEO_OV13B10=m
++CONFIG_VIDEO_GT9772=m
+ # 카메라 클럭 게이트(패치 0246). 카메라 전원 도메인이 이 게이트로 올라오므로 커널에 넣는다
+ CONFIG_COMMON_CLK_MT6897_CAMSYS=y
+ # USB 호스트의 VBUS(패치 0045~0049). UFS 루트와 USB 가젯이 된 뒤 장치 트리에서 켠다. 처음에는 손으로 올려 보려고 모듈로 둔다.
+diff --git a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+index d79d67f..23ad4d2 100644
+--- a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
++++ b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
+@@ -991,6 +991,7 @@
+ 	/*
+ 	 * The rear camera shares AVDD and DOVDD with the front one. Hold its
+ 	 * reset low, as the stock tree does, while it has no driver.
++	 * rear-camera.dtsi takes this node away when it adds the sensor.
+ 	 */
+ 	rear-camera-reset-hog {
+ 		gpio-hog;
+@@ -1325,7 +1326,7 @@
+ 			status = "disabled";
+ 		};
+ 
+-		regulators@30 {
++		mt6368_regulators: regulators@30 {
+ 			compatible = "mediatek,mt6368-regulator";
+ 			reg = <0x30>;
+ 
+diff --git a/kernel/tb375fc/dts/mediatek/mt6897.dtsi b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
+index 2cee643..023837d 100644
+--- a/kernel/tb375fc/dts/mediatek/mt6897.dtsi
++++ b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
+@@ -293,6 +293,11 @@
+ 				reg = <0x1d4 0x4>;
+ 			};
+ 
++			/* The same for CSI port 1 */
++			csi_trim1: csi-trim@1d8 {
++				reg = <0x1d8 0x4>;
++			};
++
+ 			lvts_calib2: calib@2d4 {
+ 				reg = <0x2d4 0x28>;
+ 			};
+@@ -2219,15 +2224,18 @@
+ 				 <&camsys_main CLK_CAM_MAIN_CAM>,
+ 				 <&camsys_main CLK_CAM_MAIN_CAMTG>,
+ 				 <&topckgen CLK_TOP_CAMTM>,
+-				 <&topckgen CLK_TOP_SENINF>;
+-			clock-names = "seninf", "cam", "camtg", "camtm", "csi";
+-			assigned-clocks = <&topckgen CLK_TOP_SENINF>;
+-			assigned-clock-rates = <312000000>;
++				 <&topckgen CLK_TOP_SENINF>,
++				 <&topckgen CLK_TOP_SENINF1>;
++			clock-names = "seninf", "cam", "camtg", "camtm", "csi",
++				      "csi1";
++			assigned-clocks = <&topckgen CLK_TOP_SENINF>,
++					  <&topckgen CLK_TOP_SENINF1>;
++			assigned-clock-rates = <312000000>, <312000000>;
+ 			power-domains = <&scpsys MT6897_POWER_DOMAIN_CAM_MAIN>,
+ 					<&scpsys MT6897_POWER_DOMAIN_CSI_RX>;
+ 			power-domain-names = "cam-main", "csi-rx";
+-			nvmem-cells = <&csi_trim0>;
+-			nvmem-cell-names = "csi0";
++			nvmem-cells = <&csi_trim0>, <&csi_trim1>;
++			nvmem-cell-names = "csi0", "csi1";
+ 			mediatek,vcp = <&vcp>;
+ 			status = "disabled";
+ 
+@@ -2242,6 +2250,11 @@
+ 				seninf_port1: port@1 {
+ 					reg = <1>;
+ 				};
++
++				/* CSI port 1 */
++				seninf_port2: port@2 {
++					reg = <2>;
++				};
+ 			};
+ 		};
+ 
+diff --git a/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch b/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
+new file mode 100644
+index 0000000..9fda88a
+--- /dev/null
++++ b/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
+@@ -0,0 +1,129 @@
++From: buntOS contributors
++Subject: [PATCH] dt-bindings: media: i2c: add GalaxyCore GC13A0
++
++The GC13A0 is a 13 megapixel raw image sensor with four MIPI CSI-2 data
++lanes. It is one of the two probable rear cameras of the Lenovo TB375FC.
++
++The GPIO numbers and supplies in the example are those of that tablet. The
++binding wasn't checked with dt_binding_check.
++---
++diff --git a/Documentation/devicetree/bindings/media/i2c/galaxycore,gc13a0.yaml b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc13a0.yaml
++new file mode 100644
++index 0000000..a002a4b
++--- /dev/null
+++++ b/Documentation/devicetree/bindings/media/i2c/galaxycore,gc13a0.yaml
++@@ -0,0 +1,114 @@
+++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+++%YAML 1.2
+++---
+++$id: http://devicetree.org/schemas/media/i2c/galaxycore,gc13a0.yaml#
+++$schema: http://devicetree.org/meta-schemas/core.yaml#
+++
+++title: GalaxyCore GC13A0 13 megapixel MIPI CSI-2 sensor
+++
+++maintainers:
+++  - buntOS contributors <buntos@localhost>
+++
+++description:
+++  The GC13A0 is a raw Bayer image sensor with a MIPI CSI-2 D-PHY data
+++  interface and a CCI (I2C compatible) control bus. Its pixel array is
+++  4208x3120.
+++
+++allOf:
+++  - $ref: /schemas/media/video-interface-devices.yaml#
+++
+++properties:
+++  compatible:
+++    const: galaxycore,gc13a0
+++
+++  reg:
+++    maxItems: 1
+++
+++  clocks:
+++    description: Reference to the 24 MHz MCLK.
+++    maxItems: 1
+++
+++  dovdd-supply:
+++    description: I/O supply, 1.8 V.
+++
+++  avdd-supply:
+++    description: Analog supply.
+++
+++  dvdd-supply:
+++    description: Digital core supply.
+++
+++  reset-gpios:
+++    description: Reference to the GPIO connected to the reset pin.
+++    maxItems: 1
+++
+++  port:
+++    $ref: /schemas/graph.yaml#/$defs/port-base
+++    additionalProperties: false
+++    description:
+++      Output port node, single endpoint describing the CSI-2 transmitter.
+++
+++    properties:
+++      endpoint:
+++        $ref: /schemas/media/video-interfaces.yaml#
+++        unevaluatedProperties: false
+++
+++        properties:
+++          data-lanes:
+++            items:
+++              - const: 1
+++              - const: 2
+++              - const: 3
+++              - const: 4
+++
+++          link-frequencies: true
+++
+++        required:
+++          - data-lanes
+++          - link-frequencies
+++
+++    required:
+++      - endpoint
+++
+++required:
+++  - compatible
+++  - reg
+++  - clocks
+++  - dovdd-supply
+++  - avdd-supply
+++  - dvdd-supply
+++  - reset-gpios
+++  - port
+++
+++unevaluatedProperties: false
+++
+++examples:
+++  - |
+++    #include <dt-bindings/gpio/gpio.h>
+++
+++    i2c {
+++        #address-cells = <1>;
+++        #size-cells = <0>;
+++
+++        camera@11 {
+++            compatible = "galaxycore,gc13a0";
+++            reg = <0x11>;
+++
+++            clocks = <&camera_mclk>;
+++            reset-gpios = <&pio 116 GPIO_ACTIVE_LOW>;
+++
+++            avdd-supply = <&camera_avdd>;
+++            dovdd-supply = <&camera_dovdd>;
+++            dvdd-supply = <&camera_dvdd>;
+++
+++            orientation = <1>;
+++
+++            port {
+++                endpoint {
+++                    data-lanes = <1 2 3 4>;
+++                    link-frequencies = /bits/ 64 <600000000>;
+++                };
+++            };
+++        };
+++    };
+++
+++...
+diff --git a/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch b/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
+new file mode 100644
+index 0000000..14cab65
+--- /dev/null
++++ b/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
+@@ -0,0 +1,1543 @@
++From: buntOS contributors
++Subject: [PATCH] media: i2c: add a driver for the GalaxyCore GC13A0
++
++Add a V4L2 subdevice driver for this 13 megapixel raw sensor: 4208x3120,
++4208x2368 and 2104x1560 at 30 fps in 10-bit SGRBG over four lanes at 1.2
++Gbit/s, with exposure, gain, blanking, flip and test pattern controls.
++
++The register tables come from the GPL driver in Lenovo's kernel source
++(gc13a0_mipi_raw), with the pixels for phase detection off as in its own
++settings without them. That driver has the table of the binned mode, but
++does not use it. The control registers are the same as in the GC08A3 of
++mainline.
++
++Compile-tested only: it is not known yet whether the tablet has this
++sensor.
++---
++diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
++index 0007419..872d3c8 100644
++--- a/drivers/media/i2c/Kconfig
+++++ b/drivers/media/i2c/Kconfig
++@@ -100,6 +100,16 @@ config VIDEO_GC08A3
++ 	  To compile this driver as a module, choose M here: the
++ 	  module will be called gc08a3.
++ 
+++config VIDEO_GC13A0
+++	tristate "GalaxyCore gc13a0 sensor support"
+++	select V4L2_CCI_I2C
+++	help
+++	  This is a Video4Linux2 sensor driver for the GalaxyCore gc13a0
+++	  13 MP raw camera sensor.
+++
+++	  To compile this driver as a module, choose M here: the
+++	  module will be called gc13a0.
+++
++ config VIDEO_GC2145
++ 	select V4L2_CCI_I2C
++ 	tristate "GalaxyCore GC2145 sensor support"
++diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
++index 5749361..497e915 100644
++--- a/drivers/media/i2c/Makefile
+++++ b/drivers/media/i2c/Makefile
++@@ -41,6 +41,7 @@ obj-$(CONFIG_VIDEO_GC0308) += gc0308.o
++ obj-$(CONFIG_VIDEO_GC0310) += gc0310.o
++ obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
++ obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
+++obj-$(CONFIG_VIDEO_GC13A0) += gc13a0.o
++ obj-$(CONFIG_VIDEO_GC2145) += gc2145.o
++ obj-$(CONFIG_VIDEO_HI556) += hi556.o
++ obj-$(CONFIG_VIDEO_HI846) += hi846.o
++diff --git a/drivers/media/i2c/gc13a0.c b/drivers/media/i2c/gc13a0.c
++new file mode 100644
++index 0000000..5c443b4
++--- /dev/null
+++++ b/drivers/media/i2c/gc13a0.c
++@@ -0,0 +1,1488 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Driver for the GalaxyCore GC13A0 image sensor
+++ *
+++ * Copyright (c) 2019 MediaTek Inc.
+++ * Copyright (c) 2026 buntOS contributors
+++ *
+++ * The register settings, the power on sequence and the way gain and
+++ * exposure are written come from the gc13a0_mipi_raw driver of the MediaTek
+++ * camera framework in the Lenovo TB375FC kernel source. The registers for
+++ * the chip ID, stream, exposure, gain, frame length and test pattern are
+++ * those of the GC08A3 (gc08a3.c).
+++ */
+++
+++#include <linux/array_size.h>
+++#include <linux/bits.h>
+++#include <linux/clk.h>
+++#include <linux/container_of.h>
+++#include <linux/delay.h>
+++#include <linux/device.h>
+++#include <linux/err.h>
+++#include <linux/gpio/consumer.h>
+++#include <linux/i2c.h>
+++#include <linux/module.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regulator/consumer.h>
+++#include <linux/types.h>
+++#include <linux/units.h>
+++
+++#include <media/v4l2-cci.h>
+++#include <media/v4l2-ctrls.h>
+++#include <media/v4l2-fwnode.h>
+++#include <media/v4l2-subdev.h>
+++
+++#define GC13A0_REG_CHIP_ID		CCI_REG16(0x03f0)
+++#define GC13A0_CHIP_ID			0x13a0
+++
+++#define GC13A0_REG_STREAM		CCI_REG8(0x0100)
+++
+++/* Frame length in lines, always even */
+++#define GC13A0_REG_VTS			CCI_REG16(0x0340)
+++#define GC13A0_VTS_MAX			0xfffe
+++#define GC13A0_VTS_STEP			2
+++
+++/* Exposure in lines */
+++#define GC13A0_REG_EXPOSURE		CCI_REG16(0x0202)
+++#define GC13A0_EXPOSURE_MIN		4
+++#define GC13A0_EXPOSURE_STEP		2
+++#define GC13A0_EXPOSURE_MARGIN		16
+++
+++/* Analogue gain in 1/1024 steps */
+++#define GC13A0_REG_GAIN			CCI_REG16(0x0204)
+++#define GC13A0_GAIN_UNIT		1024
+++#define GC13A0_GAIN_MIN			GC13A0_GAIN_UNIT
+++#define GC13A0_GAIN_MAX			(GC13A0_GAIN_UNIT * 16)
+++#define GC13A0_GAIN_STEP		1
+++
+++#define GC13A0_REG_TEST_PATTERN_EN	CCI_REG8(0x008c)
+++#define GC13A0_REG_TEST_PATTERN		CCI_REG8(0x008d)
+++
+++#define GC13A0_NATIVE_WIDTH		4208
+++#define GC13A0_NATIVE_HEIGHT		3120
+++
+++#define GC13A0_MCLK_FREQ		(24 * HZ_PER_MHZ)
+++#define GC13A0_MBUS_CODE		MEDIA_BUS_FMT_SGRBG10_1X10
+++#define GC13A0_DATA_LANES		4
+++
+++/* Every mode has the same pixel clock, line length and frame length */
+++#define GC13A0_PIXEL_RATE		568800000
+++#define GC13A0_HTS			5850
+++#define GC13A0_VTS_DEF			3232
+++
+++/* 1200 Mbit/s per lane */
+++static const s64 gc13a0_link_freqs[] = {
+++	600 * HZ_PER_MHZ,
+++};
+++
+++static const char *const gc13a0_test_pattern_menu[] = {
+++	"Disabled",
+++	"Vendor Test Pattern",
+++};
+++
+++/*
+++ * The vendor driver takes the phase detection pixels out raw in the two large
+++ * modes. 0x0080, 0x00a0 and 0x00c3 have the values here that it uses for a
+++ * picture without them.
+++ */
+++static const struct cci_reg_sequence gc13a0_init_regs[] = {
+++	{ CCI_REG8(0x031c), 0x20 },
+++	{ CCI_REG8(0x0337), 0x05 },
+++	{ CCI_REG8(0x0335), 0x01 },
+++	{ CCI_REG8(0x0253), 0x04 },
+++	{ CCI_REG8(0x0254), 0x84 },
+++	{ CCI_REG8(0x0336), 0x7d },
+++	{ CCI_REG8(0x0321), 0x10 },
+++	{ CCI_REG8(0x031a), 0x00 },
+++	{ CCI_REG8(0x0315), 0xd7 },
+++	{ CCI_REG8(0x0c0d), 0x34 },
+++	{ CCI_REG8(0x0c0c), 0x4f },
+++	{ CCI_REG8(0x0c0e), 0x20 },
+++	{ CCI_REG8(0x0314), 0x11 },
+++	{ CCI_REG8(0x03a2), 0x0f },
+++	{ CCI_REG8(0x0334), 0x40 },
+++	{ CCI_REG8(0x0c0d), 0xb4 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x0c08), 0x18 },
+++	{ CCI_REG8(0x0059), 0x11 },
+++	{ CCI_REG8(0x0057), 0x08 },
+++	{ CCI_REG8(0x0084), 0x30 },
+++	{ CCI_REG8(0x0087), 0x51 },
+++	{ CCI_REG8(0x05a0), 0x02 },
+++	{ CCI_REG8(0x0074), 0x0b },
+++	{ CCI_REG8(0x0218), 0x00 },
+++	{ CCI_REG8(0x0241), 0x88 },
+++	{ CCI_REG8(0x0101), 0x00 },
+++	{ CCI_REG8(0x00a1), 0x0d },
+++	{ CCI_REG8(0x0c17), 0x12 },
+++	{ CCI_REG8(0x0c16), 0x24 },
+++	{ CCI_REG8(0x0c15), 0x04 },
+++	{ CCI_REG8(0x0c57), 0x12 },
+++	{ CCI_REG8(0x0c56), 0x24 },
+++	{ CCI_REG8(0x0c55), 0x04 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x04 },
+++	{ CCI_REG8(0x0348), 0x10 },
+++	{ CCI_REG8(0x0349), 0x80 },
+++	{ CCI_REG8(0x034a), 0x0c },
+++	{ CCI_REG8(0x034b), 0x40 },
+++	{ CCI_REG8(0x0244), 0x17 },
+++	{ CCI_REG8(0x0245), 0x17 },
+++	{ CCI_REG8(0x0202), 0x0b },
+++	{ CCI_REG8(0x0203), 0x64 },
+++	{ CCI_REG8(0x0342), 0x07 },
+++	{ CCI_REG8(0x0343), 0x9e },
+++	{ CCI_REG8(0x0340), 0x0c },
+++	{ CCI_REG8(0x0341), 0xa0 },
+++	{ CCI_REG8(0x0210), 0x53 },
+++	{ CCI_REG8(0x0225), 0x04 },
+++	{ CCI_REG8(0x0226), 0x00 },
+++	{ CCI_REG8(0x0227), 0x30 },
+++	{ CCI_REG8(0x0219), 0x05 },
+++	{ CCI_REG8(0x0e0a), 0x01 },
+++	{ CCI_REG8(0x0e0b), 0x01 },
+++	{ CCI_REG8(0x0220), 0x08 },
+++	{ CCI_REG8(0x0e22), 0x04 },
+++	{ CCI_REG8(0x0e23), 0x08 },
+++	{ CCI_REG8(0x0e01), 0x64 },
+++	{ CCI_REG8(0x0e15), 0x58 },
+++	{ CCI_REG8(0x0e16), 0x84 },
+++	{ CCI_REG8(0x0e0c), 0x38 },
+++	{ CCI_REG8(0x0e28), 0x38 },
+++	{ CCI_REG8(0x0e49), 0x6a },
+++	{ CCI_REG8(0x0e18), 0x68 },
+++	{ CCI_REG8(0x0e17), 0x66 },
+++	{ CCI_REG8(0x0e1a), 0x48 },
+++	{ CCI_REG8(0x0e19), 0x46 },
+++	{ CCI_REG8(0x0e2b), 0x64 },
+++	{ CCI_REG8(0x0e35), 0x80 },
+++	{ CCI_REG8(0x0e36), 0x06 },
+++	{ CCI_REG8(0x0e33), 0x4c },
+++	{ CCI_REG8(0x025c), 0x40 },
+++	{ CCI_REG8(0x0e37), 0x30 },
+++	{ CCI_REG8(0x0e38), 0x30 },
+++	{ CCI_REG8(0x0c47), 0x3e },
+++	{ CCI_REG8(0x02b8), 0x04 },
+++	{ CCI_REG8(0x02b5), 0x74 },
+++	{ CCI_REG8(0x02b6), 0x87 },
+++	{ CCI_REG8(0x0e4f), 0x00 },
+++	{ CCI_REG8(0x0e44), 0x00 },
+++	{ CCI_REG8(0x0e42), 0x0f },
+++	{ CCI_REG8(0x0e43), 0x80 },
+++	{ CCI_REG8(0x0c41), 0x0b },
+++	{ CCI_REG8(0x0c45), 0x9f },
+++	{ CCI_REG8(0x0c46), 0xfd },
+++	{ CCI_REG8(0x0c09), 0x24 },
+++	{ CCI_REG8(0x0c07), 0x14 },
+++	{ CCI_REG8(0x0c05), 0xff },
+++	{ CCI_REG8(0x02b7), 0x09 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x0360), 0x01 },
+++	{ CCI_REG8(0x0360), 0x00 },
+++	{ CCI_REG8(0x0316), 0x01 },
+++	{ CCI_REG8(0x0a67), 0x80 },
+++	{ CCI_REG8(0x0313), 0x00 },
+++	{ CCI_REG8(0x0a53), 0x04 },
+++	{ CCI_REG8(0x0a65), 0x05 },
+++	{ CCI_REG8(0x0a68), 0x11 },
+++	{ CCI_REG8(0x0a58), 0x00 },
+++	{ CCI_REG8(0x0a4f), 0x00 },
+++	{ CCI_REG8(0x00a4), 0x00 },
+++	{ CCI_REG8(0x00a5), 0x01 },
+++	{ CCI_REG8(0x00a2), 0x00 },
+++	{ CCI_REG8(0x00a3), 0x00 },
+++	{ CCI_REG8(0x00ab), 0x00 },
+++	{ CCI_REG8(0x00ac), 0x00 },
+++	{ CCI_REG8(0x00a7), 0x0c },
+++	{ CCI_REG8(0x00a8), 0x40 },
+++	{ CCI_REG8(0x00a9), 0x10 },
+++	{ CCI_REG8(0x00aa), 0x80 },
+++	{ CCI_REG8(0x0a8a), 0x00 },
+++	{ CCI_REG8(0x0a8b), 0xe0 },
+++	{ CCI_REG8(0x0a8c), 0x1b },
+++	{ CCI_REG8(0x0a8d), 0xf0 },
+++	{ CCI_REG8(0x0a90), 0x0a },
+++	{ CCI_REG8(0x0a91), 0x19 },
+++	{ CCI_REG8(0x0a92), 0xf8 },
+++	{ CCI_REG8(0x0a71), 0x52 },
+++	{ CCI_REG8(0x0a72), 0x22 },
+++	{ CCI_REG8(0x0a73), 0x64 },
+++	{ CCI_REG8(0x0a75), 0x41 },
+++	{ CCI_REG8(0x0a70), 0x07 },
+++	{ CCI_REG8(0x0313), 0x80 },
+++	{ CCI_REG8(0x0311), 0xb0 },
+++	{ CCI_REG8(0x02db), 0x01 },
+++	{ CCI_REG8(0x0b00), 0x0f },
+++	{ CCI_REG8(0x0b01), 0xa2 },
+++	{ CCI_REG8(0x0b02), 0x03 },
+++	{ CCI_REG8(0x0b03), 0x07 },
+++	{ CCI_REG8(0x0b04), 0x11 },
+++	{ CCI_REG8(0x0b05), 0x14 },
+++	{ CCI_REG8(0x0b06), 0x03 },
+++	{ CCI_REG8(0x0b07), 0x07 },
+++	{ CCI_REG8(0x0b08), 0xb4 },
+++	{ CCI_REG8(0x0b09), 0x0d },
+++	{ CCI_REG8(0x0b0a), 0x0c },
+++	{ CCI_REG8(0x0b0b), 0x07 },
+++	{ CCI_REG8(0x0b0c), 0x40 },
+++	{ CCI_REG8(0x0b0d), 0x34 },
+++	{ CCI_REG8(0x0b0e), 0x03 },
+++	{ CCI_REG8(0x0b0f), 0x07 },
+++	{ CCI_REG8(0x0b10), 0x80 },
+++	{ CCI_REG8(0x0b11), 0x1c },
+++	{ CCI_REG8(0x0b12), 0x03 },
+++	{ CCI_REG8(0x0b13), 0x07 },
+++	{ CCI_REG8(0x0b14), 0x10 },
+++	{ CCI_REG8(0x0b15), 0xfe },
+++	{ CCI_REG8(0x0b16), 0x03 },
+++	{ CCI_REG8(0x0b17), 0x07 },
+++	{ CCI_REG8(0x0b18), 0x00 },
+++	{ CCI_REG8(0x0b19), 0xfe },
+++	{ CCI_REG8(0x0b1a), 0x03 },
+++	{ CCI_REG8(0x0b1b), 0x07 },
+++	{ CCI_REG8(0x0b1c), 0x9f },
+++	{ CCI_REG8(0x0b1d), 0x1c },
+++	{ CCI_REG8(0x0b1e), 0x03 },
+++	{ CCI_REG8(0x0b1f), 0x07 },
+++	{ CCI_REG8(0x0b20), 0x00 },
+++	{ CCI_REG8(0x0b21), 0xfe },
+++	{ CCI_REG8(0x0b22), 0x03 },
+++	{ CCI_REG8(0x0b23), 0x07 },
+++	{ CCI_REG8(0x0b24), 0x00 },
+++	{ CCI_REG8(0x0b25), 0xfe },
+++	{ CCI_REG8(0x0b26), 0x03 },
+++	{ CCI_REG8(0x0b27), 0x07 },
+++	{ CCI_REG8(0x0b28), 0x80 },
+++	{ CCI_REG8(0x0b29), 0x1c },
+++	{ CCI_REG8(0x0b2a), 0x03 },
+++	{ CCI_REG8(0x0b2b), 0x07 },
+++	{ CCI_REG8(0x0b2c), 0x10 },
+++	{ CCI_REG8(0x0b2d), 0xfe },
+++	{ CCI_REG8(0x0b2e), 0x03 },
+++	{ CCI_REG8(0x0b2f), 0x07 },
+++	{ CCI_REG8(0x0b30), 0x00 },
+++	{ CCI_REG8(0x0b31), 0xfe },
+++	{ CCI_REG8(0x0b32), 0x03 },
+++	{ CCI_REG8(0x0b33), 0x07 },
+++	{ CCI_REG8(0x0b34), 0x9f },
+++	{ CCI_REG8(0x0b35), 0x1c },
+++	{ CCI_REG8(0x0b36), 0x03 },
+++	{ CCI_REG8(0x0b37), 0x07 },
+++	{ CCI_REG8(0x0b38), 0x44 },
+++	{ CCI_REG8(0x0b39), 0x80 },
+++	{ CCI_REG8(0x0b3a), 0x01 },
+++	{ CCI_REG8(0x0b3b), 0x07 },
+++	{ CCI_REG8(0x0b3c), 0x99 },
+++	{ CCI_REG8(0x0b3d), 0x02 },
+++	{ CCI_REG8(0x0b3e), 0x01 },
+++	{ CCI_REG8(0x0b3f), 0x07 },
+++	{ CCI_REG8(0x0b40), 0xd9 },
+++	{ CCI_REG8(0x0b41), 0x02 },
+++	{ CCI_REG8(0x0b42), 0x01 },
+++	{ CCI_REG8(0x0b43), 0x07 },
+++	{ CCI_REG8(0x0b44), 0x00 },
+++	{ CCI_REG8(0x0b45), 0xfe },
+++	{ CCI_REG8(0x0b46), 0x03 },
+++	{ CCI_REG8(0x0b47), 0x07 },
+++	{ CCI_REG8(0x0b48), 0x06 },
+++	{ CCI_REG8(0x0b49), 0x14 },
+++	{ CCI_REG8(0x0b4a), 0x03 },
+++	{ CCI_REG8(0x0b4b), 0x07 },
+++	{ CCI_REG8(0x0b4c), 0x34 },
+++	{ CCI_REG8(0x0b4d), 0x0d },
+++	{ CCI_REG8(0x0b4e), 0x0c },
+++	{ CCI_REG8(0x0b4f), 0x07 },
+++	{ CCI_REG8(0x0b50), 0x00 },
+++	{ CCI_REG8(0x0b51), 0x34 },
+++	{ CCI_REG8(0x0b52), 0x03 },
+++	{ CCI_REG8(0x0b53), 0x07 },
+++	{ CCI_REG8(0x0b54), 0xe0 },
+++	{ CCI_REG8(0x0b55), 0x1c },
+++	{ CCI_REG8(0x0b56), 0x03 },
+++	{ CCI_REG8(0x0b57), 0x07 },
+++	{ CCI_REG8(0x0b58), 0x04 },
+++	{ CCI_REG8(0x0b59), 0x80 },
+++	{ CCI_REG8(0x0b5a), 0x01 },
+++	{ CCI_REG8(0x0b5b), 0x07 },
+++	{ CCI_REG8(0x0b5c), 0x07 },
+++	{ CCI_REG8(0x0b5d), 0xa2 },
+++	{ CCI_REG8(0x0b5e), 0x03 },
+++	{ CCI_REG8(0x0b5f), 0x07 },
+++	{ CCI_REG8(0x0aab), 0x09 },
+++	{ CCI_REG8(0x0aa8), 0xb0 },
+++	{ CCI_REG8(0x0264), 0x00 },
+++	{ CCI_REG8(0x0265), 0x04 },
+++	{ CCI_REG8(0x0266), 0x1c },
+++	{ CCI_REG8(0x0267), 0x80 },
+++	{ CCI_REG8(0x0aa9), 0x10 },
+++	{ CCI_REG8(0x0aaa), 0x18 },
+++	{ CCI_REG8(0x05a0), 0x82 },
+++	{ CCI_REG8(0x05ac), 0x00 },
+++	{ CCI_REG8(0x05ad), 0x01 },
+++	{ CCI_REG8(0x05ae), 0x00 },
+++	{ CCI_REG8(0x059a), 0x00 },
+++	{ CCI_REG8(0x059b), 0x00 },
+++	{ CCI_REG8(0x059c), 0x01 },
+++	{ CCI_REG8(0x0597), 0x0d },
+++	{ CCI_REG8(0x0598), 0x00 },
+++	{ CCI_REG8(0x05ab), 0x09 },
+++	{ CCI_REG8(0x05a4), 0x01 },
+++	{ CCI_REG8(0x05a3), 0x05 },
+++	{ CCI_REG8(0x0800), 0x0b },
+++	{ CCI_REG8(0x0801), 0x16 },
+++	{ CCI_REG8(0x0802), 0x2c },
+++	{ CCI_REG8(0x0803), 0x3e },
+++	{ CCI_REG8(0x0804), 0x0e },
+++	{ CCI_REG8(0x0805), 0x33 },
+++	{ CCI_REG8(0x0806), 0x31 },
+++	{ CCI_REG8(0x0807), 0x25 },
+++	{ CCI_REG8(0x0808), 0x1b },
+++	{ CCI_REG8(0x0809), 0x14 },
+++	{ CCI_REG8(0x080a), 0x10 },
+++	{ CCI_REG8(0x080b), 0x00 },
+++	{ CCI_REG8(0x080c), 0x00 },
+++	{ CCI_REG8(0x080d), 0x01 },
+++	{ CCI_REG8(0x080e), 0x00 },
+++	{ CCI_REG8(0x080f), 0x01 },
+++	{ CCI_REG8(0x0810), 0x00 },
+++	{ CCI_REG8(0x0811), 0x00 },
+++	{ CCI_REG8(0x0812), 0x02 },
+++	{ CCI_REG8(0x0813), 0x01 },
+++	{ CCI_REG8(0x0814), 0x6b },
+++	{ CCI_REG8(0x0815), 0x00 },
+++	{ CCI_REG8(0x0816), 0x03 },
+++	{ CCI_REG8(0x0817), 0x01 },
+++	{ CCI_REG8(0x0818), 0xfa },
+++	{ CCI_REG8(0x0819), 0x00 },
+++	{ CCI_REG8(0x081a), 0x04 },
+++	{ CCI_REG8(0x081b), 0x02 },
+++	{ CCI_REG8(0x081c), 0xd2 },
+++	{ CCI_REG8(0x081d), 0x00 },
+++	{ CCI_REG8(0x081e), 0x05 },
+++	{ CCI_REG8(0x081f), 0x03 },
+++	{ CCI_REG8(0x0820), 0xf1 },
+++	{ CCI_REG8(0x0821), 0x00 },
+++	{ CCI_REG8(0x0822), 0x06 },
+++	{ CCI_REG8(0x0823), 0x05 },
+++	{ CCI_REG8(0x0824), 0x8a },
+++	{ CCI_REG8(0x0825), 0x09 },
+++	{ CCI_REG8(0x0826), 0x36 },
+++	{ CCI_REG8(0x0827), 0x07 },
+++	{ CCI_REG8(0x0828), 0xe4 },
+++	{ CCI_REG8(0x0829), 0x10 },
+++	{ CCI_REG8(0x082a), 0x06 },
+++	{ CCI_REG8(0x082b), 0x0b },
+++	{ CCI_REG8(0x082c), 0x10 },
+++	{ CCI_REG8(0x082d), 0x14 },
+++	{ CCI_REG8(0x082e), 0xa6 },
+++	{ CCI_REG8(0x082f), 0x0f },
+++	{ CCI_REG8(0x0830), 0x80 },
+++	{ CCI_REG8(0x0831), 0x17 },
+++	{ CCI_REG8(0x0832), 0xf6 },
+++	{ CCI_REG8(0x05ac), 0x01 },
+++	{ CCI_REG8(0x05a0), 0xc2 },
+++	{ CCI_REG8(0x0207), 0xc4 },
+++	{ CCI_REG8(0x0089), 0x03 },
+++	{ CCI_REG8(0x0080), 0xd0 },
+++	{ CCI_REG8(0x009a), 0x00 },
+++	{ CCI_REG8(0x0040), 0x22 },
+++	{ CCI_REG8(0x0047), 0xf0 },
+++	{ CCI_REG8(0x0048), 0x0f },
+++	{ CCI_REG8(0x004b), 0x0f },
+++	{ CCI_REG8(0x004c), 0x00 },
+++	{ CCI_REG8(0x0046), 0x0a },
+++	{ CCI_REG8(0x0041), 0x20 },
+++	{ CCI_REG8(0x0043), 0x50 },
+++	{ CCI_REG8(0x0044), 0x00 },
+++	{ CCI_REG8(0x005b), 0x02 },
+++	{ CCI_REG8(0x0082), 0x00 },
+++	{ CCI_REG8(0x009b), 0x40 },
+++	{ CCI_REG8(0x0208), 0x01 },
+++	{ CCI_REG8(0x0209), 0x5a },
+++	{ CCI_REG8(0x0204), 0x04 },
+++	{ CCI_REG8(0x0205), 0x00 },
+++	{ CCI_REG8(0x0096), 0x81 },
+++	{ CCI_REG8(0x0097), 0x08 },
+++	{ CCI_REG8(0x0098), 0x87 },
+++	{ CCI_REG8(0x00c0), 0x00 },
+++	{ CCI_REG8(0x00c1), 0x80 },
+++	{ CCI_REG8(0x00c2), 0x11 },
+++	{ CCI_REG8(0x0460), 0x04 },
+++	{ CCI_REG8(0x0462), 0x08 },
+++	{ CCI_REG8(0x0464), 0x0a },
+++	{ CCI_REG8(0x0466), 0x0a },
+++	{ CCI_REG8(0x0468), 0x12 },
+++	{ CCI_REG8(0x046a), 0x12 },
+++	{ CCI_REG8(0x046c), 0x10 },
+++	{ CCI_REG8(0x046e), 0x0c },
+++	{ CCI_REG8(0x0461), 0x03 },
+++	{ CCI_REG8(0x0463), 0x03 },
+++	{ CCI_REG8(0x0465), 0x03 },
+++	{ CCI_REG8(0x0467), 0x03 },
+++	{ CCI_REG8(0x0469), 0x04 },
+++	{ CCI_REG8(0x046b), 0x04 },
+++	{ CCI_REG8(0x046d), 0x04 },
+++	{ CCI_REG8(0x046f), 0x04 },
+++	{ CCI_REG8(0x0470), 0x04 },
+++	{ CCI_REG8(0x0472), 0x10 },
+++	{ CCI_REG8(0x0474), 0x38 },
+++	{ CCI_REG8(0x0476), 0x38 },
+++	{ CCI_REG8(0x0478), 0x20 },
+++	{ CCI_REG8(0x047a), 0x30 },
+++	{ CCI_REG8(0x047c), 0x38 },
+++	{ CCI_REG8(0x047e), 0x60 },
+++	{ CCI_REG8(0x0471), 0x05 },
+++	{ CCI_REG8(0x0473), 0x05 },
+++	{ CCI_REG8(0x0475), 0x05 },
+++	{ CCI_REG8(0x0477), 0x05 },
+++	{ CCI_REG8(0x0479), 0x04 },
+++	{ CCI_REG8(0x047b), 0x04 },
+++	{ CCI_REG8(0x047d), 0x04 },
+++	{ CCI_REG8(0x047f), 0x04 },
+++	{ CCI_REG8(0x0351), 0x00 },
+++	{ CCI_REG8(0x0352), 0x08 },
+++	{ CCI_REG8(0x0353), 0x00 },
+++	{ CCI_REG8(0x0354), 0x08 },
+++	{ CCI_REG8(0x034c), 0x10 },
+++	{ CCI_REG8(0x034d), 0x70 },
+++	{ CCI_REG8(0x034e), 0x0c },
+++	{ CCI_REG8(0x034f), 0x30 },
+++	{ CCI_REG8(0x00e6), 0x11 },
+++	{ CCI_REG8(0x00e0), 0x20 },
+++	{ CCI_REG8(0x00e1), 0x10 },
+++	{ CCI_REG8(0x00e2), 0x20 },
+++	{ CCI_REG8(0x00e3), 0x0c },
+++	{ CCI_REG8(0x00e4), 0x30 },
+++	{ CCI_REG8(0x00e5), 0x08 },
+++	{ CCI_REG8(0x00a0), 0x31 },
+++	{ CCI_REG8(0x00c3), 0x10 },
+++	{ CCI_REG8(0x0114), 0x03 },
+++	{ CCI_REG8(0x0115), 0x30 },
+++	{ CCI_REG8(0x0180), 0x44 },
+++	{ CCI_REG8(0x0181), 0xf0 },
+++	{ CCI_REG8(0x0184), 0x5d },
+++	{ CCI_REG8(0x0185), 0x40 },
+++	{ CCI_REG8(0x00a4), 0x80 },
+++	{ CCI_REG8(0x0a70), 0x00 },
+++	{ CCI_REG8(0x0316), 0x00 },
+++	{ CCI_REG8(0x0a67), 0x00 },
+++	{ CCI_REG8(0x0084), 0x10 },
+++	{ CCI_REG8(0x0102), 0x09 },
+++	{ CCI_REG8(0x0103), 0x04 },
+++	{ CCI_REG8(0x011b), 0x12 },
+++	{ CCI_REG8(0x011c), 0x12 },
+++};
+++
+++static const struct cci_reg_sequence gc13a0_2104x1560_regs[] = {
+++	{ CCI_REG8(0x031c), 0x20 },
+++	{ CCI_REG8(0x0337), 0x05 },
+++	{ CCI_REG8(0x0335), 0x05 },
+++	{ CCI_REG8(0x0253), 0x04 },
+++	{ CCI_REG8(0x0254), 0x84 },
+++	{ CCI_REG8(0x0336), 0x7d },
+++	{ CCI_REG8(0x0321), 0x10 },
+++	{ CCI_REG8(0x031a), 0x00 },
+++	{ CCI_REG8(0x0315), 0xd7 },
+++	{ CCI_REG8(0x0c0d), 0x34 },
+++	{ CCI_REG8(0x0c0c), 0x4f },
+++	{ CCI_REG8(0x0c0e), 0x20 },
+++	{ CCI_REG8(0x0314), 0x11 },
+++	{ CCI_REG8(0x03a2), 0x0f },
+++	{ CCI_REG8(0x0334), 0x40 },
+++	{ CCI_REG8(0x0c0d), 0xb4 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x0218), 0x80 },
+++	{ CCI_REG8(0x0241), 0xdc },
+++	{ CCI_REG8(0x0c17), 0x12 },
+++	{ CCI_REG8(0x0c16), 0x24 },
+++	{ CCI_REG8(0x0c15), 0x04 },
+++	{ CCI_REG8(0x0c57), 0x12 },
+++	{ CCI_REG8(0x0c56), 0x24 },
+++	{ CCI_REG8(0x0c55), 0x04 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x04 },
+++	{ CCI_REG8(0x0348), 0x10 },
+++	{ CCI_REG8(0x0349), 0x80 },
+++	{ CCI_REG8(0x034a), 0x0c },
+++	{ CCI_REG8(0x034b), 0x40 },
+++	{ CCI_REG8(0x0202), 0x0b },
+++	{ CCI_REG8(0x0203), 0x64 },
+++	{ CCI_REG8(0x0342), 0x07 },
+++	{ CCI_REG8(0x0343), 0x9e },
+++	{ CCI_REG8(0x0340), 0x0c },
+++	{ CCI_REG8(0x0341), 0xa0 },
+++	{ CCI_REG8(0x0210), 0x53 },
+++	{ CCI_REG8(0x0225), 0x04 },
+++	{ CCI_REG8(0x0226), 0x06 },
+++	{ CCI_REG8(0x0227), 0x58 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x00a2), 0x00 },
+++	{ CCI_REG8(0x00a3), 0x00 },
+++	{ CCI_REG8(0x00ab), 0x00 },
+++	{ CCI_REG8(0x00ac), 0x00 },
+++	{ CCI_REG8(0x0089), 0x03 },
+++	{ CCI_REG8(0x0080), 0xd0 },
+++	{ CCI_REG8(0x004f), 0x0a },
+++	{ CCI_REG8(0x0050), 0x40 },
+++	{ CCI_REG8(0x0051), 0x20 },
+++	{ CCI_REG8(0x0052), 0x18 },
+++	{ CCI_REG8(0x0204), 0x04 },
+++	{ CCI_REG8(0x0205), 0x00 },
+++	{ CCI_REG8(0x00c0), 0x02 },
+++	{ CCI_REG8(0x0351), 0x00 },
+++	{ CCI_REG8(0x0352), 0x04 },
+++	{ CCI_REG8(0x0353), 0x00 },
+++	{ CCI_REG8(0x0354), 0x04 },
+++	{ CCI_REG8(0x034c), 0x08 },
+++	{ CCI_REG8(0x034d), 0x38 },
+++	{ CCI_REG8(0x034e), 0x06 },
+++	{ CCI_REG8(0x034f), 0x18 },
+++	{ CCI_REG8(0x0316), 0x01 },
+++	{ CCI_REG8(0x0a67), 0x80 },
+++	{ CCI_REG8(0x0a70), 0x11 },
+++	{ CCI_REG8(0x0313), 0x80 },
+++	{ CCI_REG8(0x00e6), 0x11 },
+++	{ CCI_REG8(0x00e0), 0x20 },
+++	{ CCI_REG8(0x00e1), 0x10 },
+++	{ CCI_REG8(0x00e2), 0x20 },
+++	{ CCI_REG8(0x00e3), 0x0c },
+++	{ CCI_REG8(0x00e4), 0x30 },
+++	{ CCI_REG8(0x00e5), 0x08 },
+++	{ CCI_REG8(0x00a0), 0x31 },
+++	{ CCI_REG8(0x00c3), 0x10 },
+++	{ CCI_REG8(0x0121), 0x06 },
+++	{ CCI_REG8(0x0122), 0x05 },
+++	{ CCI_REG8(0x0123), 0x18 },
+++	{ CCI_REG8(0x0124), 0x02 },
+++	{ CCI_REG8(0x0125), 0x14 },
+++	{ CCI_REG8(0x0126), 0x08 },
+++	{ CCI_REG8(0x0129), 0x06 },
+++	{ CCI_REG8(0x012a), 0x06 },
+++	{ CCI_REG8(0x012b), 0x07 },
+++	{ CCI_REG8(0x0a70), 0x00 },
+++	{ CCI_REG8(0x0316), 0x00 },
+++	{ CCI_REG8(0x0a67), 0x00 },
+++	{ CCI_REG8(0x0084), 0x10 },
+++	{ CCI_REG8(0x0102), 0x09 },
+++};
+++
+++static const struct cci_reg_sequence gc13a0_4208x3120_regs[] = {
+++	{ CCI_REG8(0x031c), 0x20 },
+++	{ CCI_REG8(0x0337), 0x05 },
+++	{ CCI_REG8(0x0335), 0x01 },
+++	{ CCI_REG8(0x0253), 0x04 },
+++	{ CCI_REG8(0x0254), 0x84 },
+++	{ CCI_REG8(0x0336), 0x7d },
+++	{ CCI_REG8(0x0321), 0x10 },
+++	{ CCI_REG8(0x031a), 0x00 },
+++	{ CCI_REG8(0x0315), 0xd7 },
+++	{ CCI_REG8(0x0c0d), 0x34 },
+++	{ CCI_REG8(0x0c0c), 0x4f },
+++	{ CCI_REG8(0x0c0e), 0x20 },
+++	{ CCI_REG8(0x0314), 0x11 },
+++	{ CCI_REG8(0x03a2), 0x0f },
+++	{ CCI_REG8(0x0334), 0x40 },
+++	{ CCI_REG8(0x0c0d), 0xb4 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x0218), 0x00 },
+++	{ CCI_REG8(0x0241), 0x88 },
+++	{ CCI_REG8(0x0c17), 0x12 },
+++	{ CCI_REG8(0x0c16), 0x24 },
+++	{ CCI_REG8(0x0c15), 0x04 },
+++	{ CCI_REG8(0x0c57), 0x12 },
+++	{ CCI_REG8(0x0c56), 0x24 },
+++	{ CCI_REG8(0x0c55), 0x04 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x04 },
+++	{ CCI_REG8(0x0348), 0x10 },
+++	{ CCI_REG8(0x0349), 0x80 },
+++	{ CCI_REG8(0x034a), 0x0c },
+++	{ CCI_REG8(0x034b), 0x40 },
+++	{ CCI_REG8(0x0202), 0x0b },
+++	{ CCI_REG8(0x0203), 0x64 },
+++	{ CCI_REG8(0x0342), 0x07 },
+++	{ CCI_REG8(0x0343), 0x9e },
+++	{ CCI_REG8(0x0340), 0x0c },
+++	{ CCI_REG8(0x0341), 0xa0 },
+++	{ CCI_REG8(0x0210), 0x53 },
+++	{ CCI_REG8(0x0225), 0x04 },
+++	{ CCI_REG8(0x0226), 0x00 },
+++	{ CCI_REG8(0x0227), 0x30 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x00a2), 0x00 },
+++	{ CCI_REG8(0x00a3), 0x00 },
+++	{ CCI_REG8(0x00ab), 0x00 },
+++	{ CCI_REG8(0x00ac), 0x00 },
+++	{ CCI_REG8(0x0089), 0x03 },
+++	{ CCI_REG8(0x0080), 0xd0 },
+++	{ CCI_REG8(0x004f), 0x0a },
+++	{ CCI_REG8(0x0050), 0x40 },
+++	{ CCI_REG8(0x0051), 0x20 },
+++	{ CCI_REG8(0x0052), 0x18 },
+++	{ CCI_REG8(0x0204), 0x04 },
+++	{ CCI_REG8(0x0205), 0x00 },
+++	{ CCI_REG8(0x00c0), 0x00 },
+++	{ CCI_REG8(0x0351), 0x00 },
+++	{ CCI_REG8(0x0352), 0x08 },
+++	{ CCI_REG8(0x0353), 0x00 },
+++	{ CCI_REG8(0x0354), 0x08 },
+++	{ CCI_REG8(0x034c), 0x10 },
+++	{ CCI_REG8(0x034d), 0x70 },
+++	{ CCI_REG8(0x034e), 0x0c },
+++	{ CCI_REG8(0x034f), 0x30 },
+++	{ CCI_REG8(0x0316), 0x01 },
+++	{ CCI_REG8(0x0a67), 0x80 },
+++	{ CCI_REG8(0x0a70), 0x11 },
+++	{ CCI_REG8(0x0313), 0x80 },
+++	{ CCI_REG8(0x00e6), 0x11 },
+++	{ CCI_REG8(0x00e0), 0x20 },
+++	{ CCI_REG8(0x00e1), 0x10 },
+++	{ CCI_REG8(0x00e2), 0x20 },
+++	{ CCI_REG8(0x00e3), 0x0c },
+++	{ CCI_REG8(0x00e4), 0x30 },
+++	{ CCI_REG8(0x00e5), 0x08 },
+++	{ CCI_REG8(0x00a0), 0x31 },
+++	{ CCI_REG8(0x00c3), 0x10 },
+++	{ CCI_REG8(0x0121), 0x0e },
+++	{ CCI_REG8(0x0122), 0x0c },
+++	{ CCI_REG8(0x0123), 0x28 },
+++	{ CCI_REG8(0x0124), 0x02 },
+++	{ CCI_REG8(0x0125), 0x10 },
+++	{ CCI_REG8(0x0126), 0x0d },
+++	{ CCI_REG8(0x0129), 0x0c },
+++	{ CCI_REG8(0x012a), 0x12 },
+++	{ CCI_REG8(0x012b), 0x0e },
+++	{ CCI_REG8(0x0a70), 0x00 },
+++	{ CCI_REG8(0x0316), 0x00 },
+++	{ CCI_REG8(0x0a67), 0x00 },
+++	{ CCI_REG8(0x0084), 0x10 },
+++	{ CCI_REG8(0x0102), 0x09 },
+++};
+++
+++static const struct cci_reg_sequence gc13a0_4208x2368_regs[] = {
+++	{ CCI_REG8(0x031c), 0x20 },
+++	{ CCI_REG8(0x0337), 0x05 },
+++	{ CCI_REG8(0x0335), 0x01 },
+++	{ CCI_REG8(0x0253), 0x04 },
+++	{ CCI_REG8(0x0254), 0x84 },
+++	{ CCI_REG8(0x0336), 0x7d },
+++	{ CCI_REG8(0x0321), 0x10 },
+++	{ CCI_REG8(0x031a), 0x00 },
+++	{ CCI_REG8(0x0315), 0xd7 },
+++	{ CCI_REG8(0x0c0d), 0x34 },
+++	{ CCI_REG8(0x0c0c), 0x4f },
+++	{ CCI_REG8(0x0c0e), 0x20 },
+++	{ CCI_REG8(0x0314), 0x11 },
+++	{ CCI_REG8(0x03a2), 0x0f },
+++	{ CCI_REG8(0x0334), 0x40 },
+++	{ CCI_REG8(0x0c0d), 0xb4 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x0218), 0x00 },
+++	{ CCI_REG8(0x0241), 0x88 },
+++	{ CCI_REG8(0x0c17), 0x12 },
+++	{ CCI_REG8(0x0c16), 0x24 },
+++	{ CCI_REG8(0x0c15), 0x04 },
+++	{ CCI_REG8(0x0c57), 0x12 },
+++	{ CCI_REG8(0x0c56), 0x24 },
+++	{ CCI_REG8(0x0c55), 0x04 },
+++	{ CCI_REG8(0x0346), 0x00 },
+++	{ CCI_REG8(0x0347), 0x04 },
+++	{ CCI_REG8(0x0348), 0x10 },
+++	{ CCI_REG8(0x0349), 0x80 },
+++	{ CCI_REG8(0x034a), 0x0c },
+++	{ CCI_REG8(0x034b), 0x40 },
+++	{ CCI_REG8(0x0202), 0x0b },
+++	{ CCI_REG8(0x0203), 0x64 },
+++	{ CCI_REG8(0x0342), 0x07 },
+++	{ CCI_REG8(0x0343), 0x9e },
+++	{ CCI_REG8(0x0340), 0x0c },
+++	{ CCI_REG8(0x0341), 0xa0 },
+++	{ CCI_REG8(0x0210), 0x53 },
+++	{ CCI_REG8(0x0225), 0x04 },
+++	{ CCI_REG8(0x0226), 0x00 },
+++	{ CCI_REG8(0x0227), 0x30 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x80 },
+++	{ CCI_REG8(0x03fe), 0x10 },
+++	{ CCI_REG8(0x03fe), 0x00 },
+++	{ CCI_REG8(0x031c), 0x9f },
+++	{ CCI_REG8(0x00a2), 0x00 },
+++	{ CCI_REG8(0x00a3), 0x00 },
+++	{ CCI_REG8(0x00ab), 0x00 },
+++	{ CCI_REG8(0x00ac), 0x00 },
+++	{ CCI_REG8(0x0089), 0x03 },
+++	{ CCI_REG8(0x0080), 0xd0 },
+++	{ CCI_REG8(0x004f), 0x0a },
+++	{ CCI_REG8(0x0050), 0x40 },
+++	{ CCI_REG8(0x0051), 0x20 },
+++	{ CCI_REG8(0x0052), 0x18 },
+++	{ CCI_REG8(0x0204), 0x04 },
+++	{ CCI_REG8(0x0205), 0x00 },
+++	{ CCI_REG8(0x00c0), 0x00 },
+++	{ CCI_REG8(0x0351), 0x01 },
+++	{ CCI_REG8(0x0352), 0x80 },
+++	{ CCI_REG8(0x0353), 0x00 },
+++	{ CCI_REG8(0x0354), 0x08 },
+++	{ CCI_REG8(0x034c), 0x10 },
+++	{ CCI_REG8(0x034d), 0x70 },
+++	{ CCI_REG8(0x034e), 0x09 },
+++	{ CCI_REG8(0x034f), 0x40 },
+++	{ CCI_REG8(0x0316), 0x01 },
+++	{ CCI_REG8(0x0a67), 0x80 },
+++	{ CCI_REG8(0x0a70), 0x11 },
+++	{ CCI_REG8(0x0313), 0x80 },
+++	{ CCI_REG8(0x00e6), 0x11 },
+++	{ CCI_REG8(0x00e0), 0x20 },
+++	{ CCI_REG8(0x00e1), 0x10 },
+++	{ CCI_REG8(0x00e2), 0x20 },
+++	{ CCI_REG8(0x00e3), 0x0c },
+++	{ CCI_REG8(0x00e4), 0x30 },
+++	{ CCI_REG8(0x00e5), 0x08 },
+++	{ CCI_REG8(0x00a0), 0x31 },
+++	{ CCI_REG8(0x00c3), 0x10 },
+++	{ CCI_REG8(0x0121), 0x0e },
+++	{ CCI_REG8(0x0122), 0x0c },
+++	{ CCI_REG8(0x0123), 0x28 },
+++	{ CCI_REG8(0x0124), 0x02 },
+++	{ CCI_REG8(0x0125), 0x10 },
+++	{ CCI_REG8(0x0126), 0x0d },
+++	{ CCI_REG8(0x0129), 0x0c },
+++	{ CCI_REG8(0x012a), 0x12 },
+++	{ CCI_REG8(0x012b), 0x0e },
+++	{ CCI_REG8(0x0a70), 0x00 },
+++	{ CCI_REG8(0x0316), 0x00 },
+++	{ CCI_REG8(0x0a67), 0x00 },
+++	{ CCI_REG8(0x0084), 0x10 },
+++	{ CCI_REG8(0x0102), 0x09 },
+++};
+++
+++struct gc13a0_mode {
+++	u32 width;
+++	u32 height;
+++	struct v4l2_rect crop;
+++	u32 vts_def;
+++	const struct cci_reg_sequence *regs;
+++	unsigned int num_regs;
+++};
+++
+++/* All modes run at 30 fps */
+++static const struct gc13a0_mode gc13a0_modes[] = {
+++	{
+++		.width = 4208,
+++		.height = 3120,
+++		.crop = { .left = 0, .top = 0, .width = 4208, .height = 3120 },
+++		.vts_def = GC13A0_VTS_DEF,
+++		.regs = gc13a0_4208x3120_regs,
+++		.num_regs = ARRAY_SIZE(gc13a0_4208x3120_regs),
+++	},
+++	{
+++		.width = 4208,
+++		.height = 2368,
+++		.crop = { .left = 0, .top = 376, .width = 4208, .height = 2368 },
+++		.vts_def = GC13A0_VTS_DEF,
+++		.regs = gc13a0_4208x2368_regs,
+++		.num_regs = ARRAY_SIZE(gc13a0_4208x2368_regs),
+++	},
+++	{
+++		/* 2x2 binning. The vendor has the settings, but no use for them */
+++		.width = 2104,
+++		.height = 1560,
+++		.crop = { .left = 0, .top = 0, .width = 4208, .height = 3120 },
+++		.vts_def = GC13A0_VTS_DEF,
+++		.regs = gc13a0_2104x1560_regs,
+++		.num_regs = ARRAY_SIZE(gc13a0_2104x1560_regs),
+++	},
+++};
+++
+++#define GC13A0_DEFAULT_MODE		(&gc13a0_modes[2])
+++
+++struct gc13a0 {
+++	struct device *dev;
+++	struct v4l2_subdev sd;
+++	struct media_pad pad;
+++
+++	struct regmap *regmap;
+++	struct clk *mclk;
+++	struct regulator *dovdd;
+++	struct regulator *dvdd;
+++	struct regulator *avdd;
+++	struct gpio_desc *reset_gpio;
+++
+++	struct v4l2_ctrl_handler ctrls;
+++	struct v4l2_ctrl *link_freq;
+++	struct v4l2_ctrl *pixel_rate;
+++	struct v4l2_ctrl *exposure;
+++	struct v4l2_ctrl *vblank;
+++	struct v4l2_ctrl *hblank;
+++
+++	unsigned long link_freq_bitmap;
+++	const struct gc13a0_mode *mode;
+++};
+++
+++static inline struct gc13a0 *to_gc13a0(struct v4l2_subdev *sd)
+++{
+++	return container_of(sd, struct gc13a0, sd);
+++}
+++
+++/* The order and the delays are those of the vendor driver */
+++static int gc13a0_power_on(struct device *dev)
+++{
+++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++	int ret;
+++
+++	gpiod_set_value_cansleep(sensor->reset_gpio, 1);
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	ret = clk_prepare_enable(sensor->mclk);
+++	if (ret) {
+++		dev_err(dev, "failed to enable MCLK: %d\n", ret);
+++		return ret;
+++	}
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	ret = regulator_enable(sensor->dovdd);
+++	if (ret) {
+++		dev_err(dev, "failed to enable DOVDD: %d\n", ret);
+++		goto err_mclk;
+++	}
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	ret = regulator_enable(sensor->dvdd);
+++	if (ret) {
+++		dev_err(dev, "failed to enable DVDD: %d\n", ret);
+++		goto err_dovdd;
+++	}
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	ret = regulator_enable(sensor->avdd);
+++	if (ret) {
+++		dev_err(dev, "failed to enable AVDD: %d\n", ret);
+++		goto err_dvdd;
+++	}
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	gpiod_set_value_cansleep(sensor->reset_gpio, 0);
+++	fsleep(5 * USEC_PER_MSEC);
+++
+++	return 0;
+++
+++err_dvdd:
+++	regulator_disable(sensor->dvdd);
+++err_dovdd:
+++	regulator_disable(sensor->dovdd);
+++err_mclk:
+++	clk_disable_unprepare(sensor->mclk);
+++	return ret;
+++}
+++
+++static int gc13a0_power_off(struct device *dev)
+++{
+++	struct v4l2_subdev *sd = dev_get_drvdata(dev);
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++
+++	gpiod_set_value_cansleep(sensor->reset_gpio, 1);
+++	regulator_disable(sensor->avdd);
+++	regulator_disable(sensor->dvdd);
+++	regulator_disable(sensor->dovdd);
+++	clk_disable_unprepare(sensor->mclk);
+++
+++	return 0;
+++}
+++
+++static int gc13a0_set_ctrl(struct v4l2_ctrl *ctrl)
+++{
+++	struct gc13a0 *sensor = container_of(ctrl->handler, struct gc13a0,
+++					      ctrls);
+++	const struct v4l2_mbus_framefmt *format;
+++	struct v4l2_subdev_state *state;
+++	int ret = 0;
+++
+++	state = v4l2_subdev_get_locked_active_state(&sensor->sd);
+++	format = v4l2_subdev_state_get_format(state, 0);
+++
+++	if (ctrl->id == V4L2_CID_VBLANK) {
+++		s64 exposure_max = format->height + ctrl->val -
+++				   GC13A0_EXPOSURE_MARGIN;
+++
+++		ret = __v4l2_ctrl_modify_range(sensor->exposure,
+++					       sensor->exposure->minimum,
+++					       exposure_max,
+++					       sensor->exposure->step,
+++					       min_t(s64, sensor->exposure->val,
+++						     exposure_max));
+++		if (ret)
+++			return ret;
+++	}
+++
+++	/* Only write the registers while the sensor is powered */
+++	if (!pm_runtime_get_if_active(sensor->dev))
+++		return 0;
+++
+++	switch (ctrl->id) {
+++	case V4L2_CID_EXPOSURE:
+++		cci_write(sensor->regmap, GC13A0_REG_EXPOSURE, ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_ANALOGUE_GAIN:
+++		cci_write(sensor->regmap, GC13A0_REG_GAIN, ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_VBLANK:
+++		cci_write(sensor->regmap, GC13A0_REG_VTS,
+++			  format->height + ctrl->val, &ret);
+++		break;
+++	case V4L2_CID_TEST_PATTERN:
+++		cci_write(sensor->regmap, GC13A0_REG_TEST_PATTERN_EN,
+++			  ctrl->val ? 1 : 0, &ret);
+++		cci_write(sensor->regmap, GC13A0_REG_TEST_PATTERN, 0, &ret);
+++		break;
+++	default:
+++		break;
+++	}
+++
+++	pm_runtime_put_autosuspend(sensor->dev);
+++
+++	return ret;
+++}
+++
+++static const struct v4l2_ctrl_ops gc13a0_ctrl_ops = {
+++	.s_ctrl = gc13a0_set_ctrl,
+++};
+++
+++static int gc13a0_update_mode_controls(struct gc13a0 *sensor,
+++				       const struct gc13a0_mode *mode)
+++{
+++	s64 hblank = GC13A0_HTS - mode->width;
+++	s64 exposure_max = mode->vts_def - GC13A0_EXPOSURE_MARGIN;
+++	int ret;
+++
+++	ret = __v4l2_ctrl_modify_range(sensor->vblank,
+++				       mode->vts_def - mode->height,
+++				       GC13A0_VTS_MAX - mode->height,
+++				       GC13A0_VTS_STEP,
+++				       mode->vts_def - mode->height);
+++	if (ret)
+++		return ret;
+++
+++	ret = __v4l2_ctrl_s_ctrl(sensor->vblank, mode->vts_def - mode->height);
+++	if (ret)
+++		return ret;
+++
+++	ret = __v4l2_ctrl_modify_range(sensor->hblank, hblank, hblank, 1,
+++				       hblank);
+++	if (ret)
+++		return ret;
+++
+++	return __v4l2_ctrl_modify_range(sensor->exposure, GC13A0_EXPOSURE_MIN,
+++					exposure_max, GC13A0_EXPOSURE_STEP,
+++					exposure_max);
+++}
+++
+++static int gc13a0_enable_streams(struct v4l2_subdev *sd,
+++				 struct v4l2_subdev_state *state, u32 pad,
+++				  u64 streams_mask)
+++{
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++	int ret;
+++
+++	ret = pm_runtime_resume_and_get(sensor->dev);
+++	if (ret < 0)
+++		return ret;
+++
+++	ret = cci_multi_reg_write(sensor->regmap, gc13a0_init_regs,
+++				  ARRAY_SIZE(gc13a0_init_regs), NULL);
+++	if (ret)
+++		goto err_rpm_put;
+++
+++	ret = cci_multi_reg_write(sensor->regmap, sensor->mode->regs,
+++				  sensor->mode->num_regs, NULL);
+++	if (ret)
+++		goto err_rpm_put;
+++
+++	ret = __v4l2_ctrl_handler_setup(&sensor->ctrls);
+++	if (ret)
+++		goto err_rpm_put;
+++
+++	ret = cci_write(sensor->regmap, GC13A0_REG_STREAM, 1, NULL);
+++	if (ret)
+++		goto err_rpm_put;
+++
+++	return 0;
+++
+++err_rpm_put:
+++	pm_runtime_put_autosuspend(sensor->dev);
+++	return ret;
+++}
+++
+++static int gc13a0_disable_streams(struct v4l2_subdev *sd,
+++				  struct v4l2_subdev_state *state, u32 pad,
+++				   u64 streams_mask)
+++{
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++	int ret;
+++
+++	ret = cci_write(sensor->regmap, GC13A0_REG_STREAM, 0, NULL);
+++	if (ret)
+++		dev_err(sensor->dev, "failed to stop streaming: %d\n", ret);
+++
+++	pm_runtime_put_autosuspend(sensor->dev);
+++
+++	return ret;
+++}
+++
+++static void gc13a0_update_format(const struct gc13a0_mode *mode,
+++				 struct v4l2_mbus_framefmt *fmt)
+++{
+++	fmt->width = mode->width;
+++	fmt->height = mode->height;
+++	fmt->code = GC13A0_MBUS_CODE;
+++	fmt->field = V4L2_FIELD_NONE;
+++	fmt->colorspace = V4L2_COLORSPACE_RAW;
+++	fmt->ycbcr_enc = V4L2_YCBCR_ENC_601;
+++	fmt->quantization = V4L2_QUANTIZATION_FULL_RANGE;
+++	fmt->xfer_func = V4L2_XFER_FUNC_NONE;
+++}
+++
+++static int gc13a0_set_format(struct v4l2_subdev *sd,
+++			     struct v4l2_subdev_state *state,
+++			      struct v4l2_subdev_format *fmt)
+++{
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++	const struct gc13a0_mode *mode;
+++	int ret;
+++
+++	mode = v4l2_find_nearest_size(gc13a0_modes, ARRAY_SIZE(gc13a0_modes),
+++				      width, height, fmt->format.width,
+++				      fmt->format.height);
+++
+++	gc13a0_update_format(mode, &fmt->format);
+++	*v4l2_subdev_state_get_format(state, 0) = fmt->format;
+++	*v4l2_subdev_state_get_crop(state, 0) = mode->crop;
+++
+++	if (fmt->which == V4L2_SUBDEV_FORMAT_TRY)
+++		return 0;
+++
+++	ret = gc13a0_update_mode_controls(sensor, mode);
+++	if (ret)
+++		return ret;
+++
+++	sensor->mode = mode;
+++
+++	return 0;
+++}
+++
+++static int gc13a0_enum_mbus_code(struct v4l2_subdev *sd,
+++				 struct v4l2_subdev_state *state,
+++				  struct v4l2_subdev_mbus_code_enum *code)
+++{
+++	if (code->index > 0)
+++		return -EINVAL;
+++
+++	code->code = GC13A0_MBUS_CODE;
+++
+++	return 0;
+++}
+++
+++static int gc13a0_enum_frame_size(struct v4l2_subdev *sd,
+++				  struct v4l2_subdev_state *state,
+++				   struct v4l2_subdev_frame_size_enum *fse)
+++{
+++	if (fse->code != GC13A0_MBUS_CODE)
+++		return -EINVAL;
+++
+++	if (fse->index >= ARRAY_SIZE(gc13a0_modes))
+++		return -EINVAL;
+++
+++	fse->min_width = gc13a0_modes[fse->index].width;
+++	fse->max_width = fse->min_width;
+++	fse->min_height = gc13a0_modes[fse->index].height;
+++	fse->max_height = fse->min_height;
+++
+++	return 0;
+++}
+++
+++static int gc13a0_get_selection(struct v4l2_subdev *sd,
+++				struct v4l2_subdev_state *state,
+++				 struct v4l2_subdev_selection *sel)
+++{
+++	switch (sel->target) {
+++	case V4L2_SEL_TGT_CROP:
+++		sel->r = *v4l2_subdev_state_get_crop(state, 0);
+++		return 0;
+++	case V4L2_SEL_TGT_NATIVE_SIZE:
+++	case V4L2_SEL_TGT_CROP_BOUNDS:
+++	case V4L2_SEL_TGT_CROP_DEFAULT:
+++		sel->r.left = 0;
+++		sel->r.top = 0;
+++		sel->r.width = GC13A0_NATIVE_WIDTH;
+++		sel->r.height = GC13A0_NATIVE_HEIGHT;
+++		return 0;
+++	default:
+++		return -EINVAL;
+++	}
+++}
+++
+++static int gc13a0_init_state(struct v4l2_subdev *sd,
+++			     struct v4l2_subdev_state *state)
+++{
+++	struct v4l2_subdev_format fmt = {
+++		.which = V4L2_SUBDEV_FORMAT_TRY,
+++		.pad = 0,
+++		.format = {
+++			.code = GC13A0_MBUS_CODE,
+++			.width = GC13A0_DEFAULT_MODE->width,
+++			.height = GC13A0_DEFAULT_MODE->height,
+++		},
+++	};
+++
+++	return gc13a0_set_format(sd, state, &fmt);
+++}
+++
+++static const struct v4l2_subdev_video_ops gc13a0_video_ops = {
+++	.s_stream = v4l2_subdev_s_stream_helper,
+++};
+++
+++static const struct v4l2_subdev_pad_ops gc13a0_pad_ops = {
+++	.enum_mbus_code = gc13a0_enum_mbus_code,
+++	.enum_frame_size = gc13a0_enum_frame_size,
+++	.get_fmt = v4l2_subdev_get_fmt,
+++	.set_fmt = gc13a0_set_format,
+++	.get_selection = gc13a0_get_selection,
+++	.enable_streams = gc13a0_enable_streams,
+++	.disable_streams = gc13a0_disable_streams,
+++};
+++
+++static const struct v4l2_subdev_ops gc13a0_subdev_ops = {
+++	.video = &gc13a0_video_ops,
+++	.pad = &gc13a0_pad_ops,
+++};
+++
+++static const struct v4l2_subdev_internal_ops gc13a0_internal_ops = {
+++	.init_state = gc13a0_init_state,
+++};
+++
+++static int gc13a0_init_controls(struct gc13a0 *sensor)
+++{
+++	const struct gc13a0_mode *mode = GC13A0_DEFAULT_MODE;
+++	struct v4l2_ctrl_handler *hdl = &sensor->ctrls;
+++	struct v4l2_fwnode_device_properties props;
+++	s64 hblank, exposure_max;
+++	int ret;
+++
+++	ret = v4l2_ctrl_handler_init(hdl, 10);
+++	if (ret)
+++		return ret;
+++
+++	sensor->link_freq = v4l2_ctrl_new_int_menu(hdl, &gc13a0_ctrl_ops,
+++						   V4L2_CID_LINK_FREQ,
+++						   ARRAY_SIZE(gc13a0_link_freqs) - 1,
+++						   0, gc13a0_link_freqs);
+++	if (sensor->link_freq)
+++		sensor->link_freq->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+++
+++	sensor->pixel_rate = v4l2_ctrl_new_std(hdl, &gc13a0_ctrl_ops,
+++					       V4L2_CID_PIXEL_RATE,
+++					       GC13A0_PIXEL_RATE,
+++					       GC13A0_PIXEL_RATE, 1,
+++					       GC13A0_PIXEL_RATE);
+++
+++	hblank = GC13A0_HTS - mode->width;
+++	sensor->hblank = v4l2_ctrl_new_std(hdl, &gc13a0_ctrl_ops,
+++					   V4L2_CID_HBLANK, hblank, hblank, 1,
+++					   hblank);
+++	if (sensor->hblank)
+++		sensor->hblank->flags |= V4L2_CTRL_FLAG_READ_ONLY;
+++
+++	sensor->vblank = v4l2_ctrl_new_std(hdl, &gc13a0_ctrl_ops,
+++					   V4L2_CID_VBLANK,
+++					   mode->vts_def - mode->height,
+++					   GC13A0_VTS_MAX - mode->height,
+++					   GC13A0_VTS_STEP,
+++					   mode->vts_def - mode->height);
+++
+++	exposure_max = mode->vts_def - GC13A0_EXPOSURE_MARGIN;
+++	sensor->exposure = v4l2_ctrl_new_std(hdl, &gc13a0_ctrl_ops,
+++					     V4L2_CID_EXPOSURE,
+++					     GC13A0_EXPOSURE_MIN, exposure_max,
+++					     GC13A0_EXPOSURE_STEP,
+++					     exposure_max);
+++
+++	v4l2_ctrl_new_std(hdl, &gc13a0_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
+++			  GC13A0_GAIN_MIN, GC13A0_GAIN_MAX, GC13A0_GAIN_STEP,
+++			  GC13A0_GAIN_MIN);
+++
+++	v4l2_ctrl_new_std_menu_items(hdl, &gc13a0_ctrl_ops,
+++				     V4L2_CID_TEST_PATTERN,
+++				     ARRAY_SIZE(gc13a0_test_pattern_menu) - 1,
+++				     0, 0, gc13a0_test_pattern_menu);
+++
+++	ret = v4l2_fwnode_device_parse(sensor->dev, &props);
+++	if (ret)
+++		goto err_free;
+++
+++	ret = v4l2_ctrl_new_fwnode_properties(hdl, &gc13a0_ctrl_ops, &props);
+++	if (ret)
+++		goto err_free;
+++
+++	if (hdl->error) {
+++		ret = hdl->error;
+++		goto err_free;
+++	}
+++
+++	sensor->sd.ctrl_handler = hdl;
+++
+++	return 0;
+++
+++err_free:
+++	v4l2_ctrl_handler_free(hdl);
+++	return ret;
+++}
+++
+++static int gc13a0_parse_fwnode(struct gc13a0 *sensor)
+++{
+++	struct v4l2_fwnode_endpoint bus_cfg = {
+++		.bus_type = V4L2_MBUS_CSI2_DPHY,
+++	};
+++	struct fwnode_handle *endpoint;
+++	int ret;
+++
+++	/* The receiver may not be described yet, so take the endpoint as it is */
+++	endpoint = fwnode_graph_get_next_endpoint(dev_fwnode(sensor->dev), NULL);
+++	if (!endpoint)
+++		return dev_err_probe(sensor->dev, -EINVAL,
+++				     "endpoint node not found\n");
+++
+++	ret = v4l2_fwnode_endpoint_alloc_parse(endpoint, &bus_cfg);
+++	fwnode_handle_put(endpoint);
+++	if (ret)
+++		return dev_err_probe(sensor->dev, ret,
+++				     "failed to parse the endpoint\n");
+++
+++	if (bus_cfg.bus.mipi_csi2.num_data_lanes != GC13A0_DATA_LANES) {
+++		ret = dev_err_probe(sensor->dev, -EINVAL,
+++				    "only %u data lanes are supported\n",
+++				    GC13A0_DATA_LANES);
+++		goto out;
+++	}
+++
+++	ret = v4l2_link_freq_to_bitmap(sensor->dev, bus_cfg.link_frequencies,
+++				       bus_cfg.nr_of_link_frequencies,
+++				       gc13a0_link_freqs,
+++				       ARRAY_SIZE(gc13a0_link_freqs),
+++				       &sensor->link_freq_bitmap);
+++
+++out:
+++	v4l2_fwnode_endpoint_free(&bus_cfg);
+++	return ret;
+++}
+++
+++static int gc13a0_identify(struct gc13a0 *sensor)
+++{
+++	u64 id;
+++	int ret;
+++
+++	ret = cci_read(sensor->regmap, GC13A0_REG_CHIP_ID, &id, NULL);
+++	if (ret)
+++		return dev_err_probe(sensor->dev, ret,
+++				     "failed to read the chip ID\n");
+++
+++	if (id != GC13A0_CHIP_ID)
+++		return dev_err_probe(sensor->dev, -ENXIO,
+++				     "chip ID 0x%04llx is not 0x%04x\n", id,
+++				     GC13A0_CHIP_ID);
+++
+++	dev_info(sensor->dev, "GC13A0, chip ID 0x%04llx\n", id);
+++
+++	return 0;
+++}
+++
+++static int gc13a0_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct gc13a0 *sensor;
+++	unsigned long rate;
+++	int ret;
+++
+++	sensor = devm_kzalloc(dev, sizeof(*sensor), GFP_KERNEL);
+++	if (!sensor)
+++		return -ENOMEM;
+++
+++	sensor->dev = dev;
+++	sensor->mode = GC13A0_DEFAULT_MODE;
+++
+++	ret = gc13a0_parse_fwnode(sensor);
+++	if (ret)
+++		return ret;
+++
+++	sensor->regmap = devm_cci_regmap_init_i2c(client, 16);
+++	if (IS_ERR(sensor->regmap))
+++		return dev_err_probe(dev, PTR_ERR(sensor->regmap),
+++				     "failed to initialize CCI\n");
+++
+++	sensor->mclk = devm_v4l2_sensor_clk_get(dev, NULL);
+++	if (IS_ERR(sensor->mclk))
+++		return dev_err_probe(dev, PTR_ERR(sensor->mclk),
+++				     "failed to get MCLK\n");
+++
+++	rate = clk_get_rate(sensor->mclk);
+++	if (rate != GC13A0_MCLK_FREQ)
+++		return dev_err_probe(dev, -EINVAL,
+++				     "MCLK is %lu Hz, not %lu Hz\n", rate,
+++				     (unsigned long)GC13A0_MCLK_FREQ);
+++
+++	sensor->dovdd = devm_regulator_get(dev, "dovdd");
+++	if (IS_ERR(sensor->dovdd))
+++		return dev_err_probe(dev, PTR_ERR(sensor->dovdd),
+++				     "failed to get DOVDD\n");
+++
+++	sensor->dvdd = devm_regulator_get(dev, "dvdd");
+++	if (IS_ERR(sensor->dvdd))
+++		return dev_err_probe(dev, PTR_ERR(sensor->dvdd),
+++				     "failed to get DVDD\n");
+++
+++	sensor->avdd = devm_regulator_get(dev, "avdd");
+++	if (IS_ERR(sensor->avdd))
+++		return dev_err_probe(dev, PTR_ERR(sensor->avdd),
+++				     "failed to get AVDD\n");
+++
+++	sensor->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_HIGH);
+++	if (IS_ERR(sensor->reset_gpio))
+++		return dev_err_probe(dev, PTR_ERR(sensor->reset_gpio),
+++				     "failed to get the reset GPIO\n");
+++
+++	v4l2_i2c_subdev_init(&sensor->sd, client, &gc13a0_subdev_ops);
+++	sensor->sd.internal_ops = &gc13a0_internal_ops;
+++
+++	ret = gc13a0_power_on(dev);
+++	if (ret)
+++		return ret;
+++
+++	ret = gc13a0_identify(sensor);
+++	if (ret)
+++		goto err_power_off;
+++
+++	ret = gc13a0_init_controls(sensor);
+++	if (ret)
+++		goto err_power_off;
+++
+++	sensor->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+++	sensor->sd.entity.function = MEDIA_ENT_F_CAM_SENSOR;
+++	sensor->pad.flags = MEDIA_PAD_FL_SOURCE;
+++
+++	ret = media_entity_pads_init(&sensor->sd.entity, 1, &sensor->pad);
+++	if (ret)
+++		goto err_ctrls;
+++
+++	sensor->sd.state_lock = sensor->ctrls.lock;
+++	ret = v4l2_subdev_init_finalize(&sensor->sd);
+++	if (ret)
+++		goto err_entity;
+++
+++	pm_runtime_set_active(dev);
+++	pm_runtime_enable(dev);
+++	pm_runtime_set_autosuspend_delay(dev, 1000);
+++	pm_runtime_use_autosuspend(dev);
+++	pm_runtime_idle(dev);
+++
+++	ret = v4l2_async_register_subdev_sensor(&sensor->sd);
+++	if (ret)
+++		goto err_rpm;
+++
+++	return 0;
+++
+++err_rpm:
+++	pm_runtime_disable(dev);
+++	v4l2_subdev_cleanup(&sensor->sd);
+++	media_entity_cleanup(&sensor->sd.entity);
+++	v4l2_ctrl_handler_free(&sensor->ctrls);
+++	if (!pm_runtime_status_suspended(dev))
+++		gc13a0_power_off(dev);
+++	pm_runtime_set_suspended(dev);
+++	return ret;
+++
+++err_entity:
+++	media_entity_cleanup(&sensor->sd.entity);
+++err_ctrls:
+++	v4l2_ctrl_handler_free(&sensor->ctrls);
+++err_power_off:
+++	gc13a0_power_off(dev);
+++	return ret;
+++}
+++
+++static void gc13a0_remove(struct i2c_client *client)
+++{
+++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+++	struct gc13a0 *sensor = to_gc13a0(sd);
+++
+++	v4l2_async_unregister_subdev(sd);
+++	v4l2_subdev_cleanup(sd);
+++	media_entity_cleanup(&sd->entity);
+++	v4l2_ctrl_handler_free(&sensor->ctrls);
+++
+++	pm_runtime_disable(&client->dev);
+++	if (!pm_runtime_status_suspended(&client->dev))
+++		gc13a0_power_off(&client->dev);
+++	pm_runtime_set_suspended(&client->dev);
+++}
+++
+++static DEFINE_RUNTIME_DEV_PM_OPS(gc13a0_pm_ops, gc13a0_power_off,
+++				 gc13a0_power_on, NULL);
+++
+++static const struct of_device_id gc13a0_of_match[] = {
+++	{ .compatible = "galaxycore,gc13a0" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gc13a0_of_match);
+++
+++static struct i2c_driver gc13a0_driver = {
+++	.driver = {
+++		.name = "gc13a0",
+++		.of_match_table = gc13a0_of_match,
+++		.pm = pm_ptr(&gc13a0_pm_ops),
+++	},
+++	.probe = gc13a0_probe,
+++	.remove = gc13a0_remove,
+++};
+++module_i2c_driver(gc13a0_driver);
+++
+++MODULE_DESCRIPTION("GalaxyCore GC13A0 image sensor driver");
+++MODULE_LICENSE("GPL");
+diff --git a/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch b/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
+new file mode 100644
+index 0000000..92900ef
+--- /dev/null
++++ b/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
+@@ -0,0 +1,134 @@
++From: buntOS contributors
++Subject: [PATCH] dt-bindings: media: i2c: add OmniVision OV13B10
++
++The driver for this 13 megapixel raw image sensor matches ACPI devices
++only. Describe the sensor for the device tree: its three supplies, the
++reset pin and an external clock of 19.2 MHz or 24 MHz.
++
++It is one of the two probable rear cameras of the Lenovo TB375FC. The
++binding wasn't checked with dt_binding_check.
++---
++diff --git a/Documentation/devicetree/bindings/media/i2c/ovti,ov13b10.yaml b/Documentation/devicetree/bindings/media/i2c/ovti,ov13b10.yaml
++new file mode 100644
++index 0000000..9738f52
++--- /dev/null
+++++ b/Documentation/devicetree/bindings/media/i2c/ovti,ov13b10.yaml
++@@ -0,0 +1,118 @@
+++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+++%YAML 1.2
+++---
+++$id: http://devicetree.org/schemas/media/i2c/ovti,ov13b10.yaml#
+++$schema: http://devicetree.org/meta-schemas/core.yaml#
+++
+++title: OmniVision OV13B10 13 megapixel MIPI CSI-2 sensor
+++
+++maintainers:
+++  - buntOS contributors <buntos@localhost>
+++
+++description:
+++  The OV13B10 is a raw Bayer image sensor with a MIPI CSI-2 D-PHY data
+++  interface and a CCI (I2C compatible) control bus. Its pixel array is
+++  4208x3120.
+++
+++allOf:
+++  - $ref: /schemas/media/video-interface-devices.yaml#
+++
+++properties:
+++  compatible:
+++    const: ovti,ov13b10
+++
+++  reg:
+++    maxItems: 1
+++
+++  clocks:
+++    description: Reference to the external clock, 19.2 MHz or 24 MHz.
+++    maxItems: 1
+++
+++  dovdd-supply:
+++    description: I/O supply, 1.8 V.
+++
+++  avdd-supply:
+++    description: Analog supply.
+++
+++  dvdd-supply:
+++    description: Digital core supply.
+++
+++  reset-gpios:
+++    description: Reference to the GPIO connected to the reset pin.
+++    maxItems: 1
+++
+++  port:
+++    $ref: /schemas/graph.yaml#/$defs/port-base
+++    additionalProperties: false
+++    description:
+++      Output port node, single endpoint describing the CSI-2 transmitter.
+++
+++    properties:
+++      endpoint:
+++        $ref: /schemas/media/video-interfaces.yaml#
+++        unevaluatedProperties: false
+++
+++        properties:
+++          data-lanes:
+++            oneOf:
+++              - items:
+++                  - const: 1
+++                  - const: 2
+++              - items:
+++                  - const: 1
+++                  - const: 2
+++                  - const: 3
+++                  - const: 4
+++
+++          link-frequencies: true
+++
+++        required:
+++          - data-lanes
+++          - link-frequencies
+++
+++    required:
+++      - endpoint
+++
+++required:
+++  - compatible
+++  - reg
+++  - clocks
+++  - dovdd-supply
+++  - avdd-supply
+++  - dvdd-supply
+++  - reset-gpios
+++  - port
+++
+++unevaluatedProperties: false
+++
+++examples:
+++  - |
+++    #include <dt-bindings/gpio/gpio.h>
+++
+++    i2c {
+++        #address-cells = <1>;
+++        #size-cells = <0>;
+++
+++        camera@36 {
+++            compatible = "ovti,ov13b10";
+++            reg = <0x36>;
+++
+++            clocks = <&camera_mclk>;
+++            reset-gpios = <&pio 116 GPIO_ACTIVE_LOW>;
+++
+++            avdd-supply = <&camera_avdd>;
+++            dovdd-supply = <&camera_dovdd>;
+++            dvdd-supply = <&camera_dvdd>;
+++
+++            orientation = <1>;
+++
+++            port {
+++                endpoint {
+++                    data-lanes = <1 2 3 4>;
+++                    link-frequencies = /bits/ 64 <560000000>;
+++                };
+++            };
+++        };
+++    };
+++
+++...
+diff --git a/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch b/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
+new file mode 100644
+index 0000000..23e379f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
+@@ -0,0 +1,181 @@
++From: buntOS contributors
++Subject: [PATCH] media: i2c: ov13b10: support the device tree and a 24 MHz clock
++
++Match "ovti,ov13b10" in the device tree. Keep the reset active there until
++the supplies and the clock are on; with ACPI the reset stays as it was.
++
++The register tables are for a clock of 19.2 MHz. For 24 MHz write three
++PLL registers after them, which gives the same rates. The driver in
++Lenovo's kernel source has the same three values for its 24 MHz clock.
++
++Add get_selection, which libcamera needs to know the pixel array.
++
++Compile-tested only.
++---
++diff --git a/drivers/media/i2c/ov13b10.c b/drivers/media/i2c/ov13b10.c
++index b0d3414..98d9f33 100644
++--- a/drivers/media/i2c/ov13b10.c
+++++ b/drivers/media/i2c/ov13b10.c
++@@ -6,6 +6,7 @@
++ #include <linux/delay.h>
++ #include <linux/gpio/consumer.h>
++ #include <linux/i2c.h>
+++#include <linux/mod_devicetable.h>
++ #include <linux/module.h>
++ #include <linux/pm_runtime.h>
++ #include <linux/regulator/consumer.h>
++@@ -81,6 +82,9 @@
++ /* Vertical Window Offset */
++ #define OV13B10_REG_V_WIN_OFFSET	0x3813
++ 
+++#define OV13B10_NATIVE_WIDTH		4208
+++#define OV13B10_NATIVE_HEIGHT		3120
+++
++ struct ov13b10_reg {
++ 	u16 address;
++ 	u8 val;
++@@ -574,6 +578,7 @@ static const char * const ov13b10_test_pattern_menu[] = {
++ #define OV13B10_LINK_FREQ_INDEX_0	0
++ 
++ #define OV13B10_EXT_CLK			19200000
+++#define OV13B10_EXT_CLK_24MHZ		24000000
++ #define OV13B10_4_DATA_LANES		4
++ #define OV13B10_2_DATA_LANES		2
++ 
++@@ -700,6 +705,17 @@ static const struct ov13b10_mode supported_2_lanes_modes[] = {
++ 	},
++ };
++ 
+++/*
+++ * The tables above are for a clock of 19.2 MHz. With these values the PLLs give
+++ * the same rates from 24 MHz: 24 / 1.5 * 70 = 19.2 / 3 * 175 and
+++ * 24 / 3 * 336 = 19.2 / 3 * 420.
+++ */
+++static const struct ov13b10_reg pll_24mhz_regs[] = {
+++	{0x0303, 0x01},
+++	{0x0305, 0x46},
+++	{0x0325, 0x50},
+++};
+++
++ static const char * const ov13b10_supply_names[] = {
++ 	"dovdd",        /* Digital I/O power */
++ 	"avdd",         /* Analog power */
++@@ -741,6 +757,9 @@ struct ov13b10 {
++ 
++ 	/* True if the device has been identified */
++ 	bool identified;
+++
+++	/* True if the external clock runs at 24 MHz */
+++	bool clk_24mhz;
++ };
++ 
++ #define to_ov13b10(_sd)	container_of(_sd, struct ov13b10, sd)
++@@ -1170,6 +1189,43 @@ ov13b10_set_pad_format(struct v4l2_subdev *sd,
++ 	return 0;
++ }
++ 
+++static int ov13b10_get_selection(struct v4l2_subdev *sd,
+++				 struct v4l2_subdev_state *sd_state,
+++				 struct v4l2_subdev_selection *sel)
+++{
+++	struct v4l2_subdev_format fmt = {
+++		.which = sel->which,
+++		.pad = sel->pad,
+++	};
+++	unsigned int binning;
+++	int ret;
+++
+++	switch (sel->target) {
+++	case V4L2_SEL_TGT_CROP:
+++		ret = ov13b10_get_pad_format(sd, sd_state, &fmt);
+++		if (ret)
+++			return ret;
+++
+++		/* Each mode takes the middle of the pixel array */
+++		binning = fmt.format.width > OV13B10_NATIVE_WIDTH / 2 ? 1 : 2;
+++		sel->r.width = fmt.format.width * binning;
+++		sel->r.height = fmt.format.height * binning;
+++		sel->r.left = (OV13B10_NATIVE_WIDTH - sel->r.width) / 2;
+++		sel->r.top = (OV13B10_NATIVE_HEIGHT - sel->r.height) / 2;
+++		return 0;
+++	case V4L2_SEL_TGT_NATIVE_SIZE:
+++	case V4L2_SEL_TGT_CROP_BOUNDS:
+++	case V4L2_SEL_TGT_CROP_DEFAULT:
+++		sel->r.left = 0;
+++		sel->r.top = 0;
+++		sel->r.width = OV13B10_NATIVE_WIDTH;
+++		sel->r.height = OV13B10_NATIVE_HEIGHT;
+++		return 0;
+++	default:
+++		return -EINVAL;
+++	}
+++}
+++
++ /* Verify chip ID */
++ static int ov13b10_identify_module(struct ov13b10 *ov13b)
++ {
++@@ -1269,6 +1325,15 @@ static int ov13b10_start_streaming(struct ov13b10 *ov13b)
++ 		return ret;
++ 	}
++ 
+++	if (ov13b->clk_24mhz) {
+++		ret = ov13b10_write_regs(ov13b, pll_24mhz_regs,
+++					 ARRAY_SIZE(pll_24mhz_regs));
+++		if (ret) {
+++			dev_err(ov13b->dev, "%s failed to set plls\n", __func__);
+++			return ret;
+++		}
+++	}
+++
++ 	/* Apply customized values from user */
++ 	ret =  __v4l2_ctrl_handler_setup(ov13b->sd.ctrl_handler);
++ 	if (ret)
++@@ -1343,6 +1408,7 @@ static const struct v4l2_subdev_pad_ops ov13b10_pad_ops = {
++ 	.get_fmt = ov13b10_get_pad_format,
++ 	.set_fmt = ov13b10_set_pad_format,
++ 	.enum_frame_size = ov13b10_enum_frame_size,
+++	.get_selection = ov13b10_get_selection,
++ };
++ 
++ static const struct v4l2_subdev_ops ov13b10_subdev_ops = {
++@@ -1479,8 +1545,10 @@ static int ov13b10_get_pm_resources(struct ov13b10 *ov13b)
++ 	unsigned long freq;
++ 	int ret;
++ 
+++	/* With ACPI the sensor may have its power already */
++ 	ov13b->reset = devm_gpiod_get_optional(ov13b->dev, "reset",
++-					       GPIOD_OUT_LOW);
+++					       has_acpi_companion(ov13b->dev) ?
+++					       GPIOD_OUT_LOW : GPIOD_OUT_HIGH);
++ 	if (IS_ERR(ov13b->reset))
++ 		return dev_err_probe(ov13b->dev, PTR_ERR(ov13b->reset),
++ 				     "failed to get reset gpio\n");
++@@ -1491,7 +1559,8 @@ static int ov13b10_get_pm_resources(struct ov13b10 *ov13b)
++ 				     "failed to get imaging clock\n");
++ 
++ 	freq = clk_get_rate(ov13b->img_clk);
++-	if (freq != OV13B10_EXT_CLK)
+++	ov13b->clk_24mhz = freq == OV13B10_EXT_CLK_24MHZ;
+++	if (freq != OV13B10_EXT_CLK && !ov13b->clk_24mhz)
++ 		return dev_err_probe(ov13b->dev, -EINVAL,
++ 				     "external clock %lu is not supported\n",
++ 				     freq);
++@@ -1705,11 +1774,18 @@ static const struct acpi_device_id ov13b10_acpi_ids[] = {
++ MODULE_DEVICE_TABLE(acpi, ov13b10_acpi_ids);
++ #endif
++ 
+++static const struct of_device_id ov13b10_of_match[] = {
+++	{ .compatible = "ovti,ov13b10" },
+++	{ /* sentinel */ }
+++};
+++MODULE_DEVICE_TABLE(of, ov13b10_of_match);
+++
++ static struct i2c_driver ov13b10_i2c_driver = {
++ 	.driver = {
++ 		.name = "ov13b10",
++ 		.pm = pm_ptr(&ov13b10_pm_ops),
++ 		.acpi_match_table = ACPI_PTR(ov13b10_acpi_ids),
+++		.of_match_table = ov13b10_of_match,
++ 	},
++ 	.probe = ov13b10_probe,
++ 	.remove = ov13b10_remove,
+diff --git a/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch b/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
+new file mode 100644
+index 0000000..222e1fd
+--- /dev/null
++++ b/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
+@@ -0,0 +1,79 @@
++From: buntOS contributors
++Subject: [PATCH] dt-bindings: media: mt6897-seninf: add CSI port 1
++
++A second sensor can be on CSI port 1. It has its own clock and its own
++termination trims. Both sensors share the output, so one runs at a time.
++
++All three additions are optional: a device tree with CSI port 0 only stays
++valid. The binding wasn't checked with dt_binding_check.
++---
++diff --git a/Documentation/devicetree/bindings/media/mediatek,mt6897-seninf.yaml b/Documentation/devicetree/bindings/media/mediatek,mt6897-seninf.yaml
++index 4deaf71..52e0658 100644
++--- a/Documentation/devicetree/bindings/media/mediatek,mt6897-seninf.yaml
+++++ b/Documentation/devicetree/bindings/media/mediatek,mt6897-seninf.yaml
++@@ -38,15 +38,19 @@ properties:
++       - description: camera block clock gate
++       - description: camera timing generator clock gate
++       - description: test model and timestamp clock
++-      - description: CSI receive clock
+++      - description: CSI receive clock of port 0
+++      - description: CSI receive clock of port 1
+++    minItems: 5
++ 
++   clock-names:
+++    minItems: 5
++     items:
++       - const: seninf
++       - const: cam
++       - const: camtg
++       - const: camtm
++       - const: csi
+++      - const: csi1
++ 
++   power-domains:
++     items:
++@@ -61,10 +65,14 @@ properties:
++   nvmem-cells:
++     items:
++       - description: termination trims of CSI port 0
+++      - description: termination trims of CSI port 1
+++    minItems: 1
++ 
++   nvmem-cell-names:
+++    minItems: 1
++     items:
++       - const: csi0
+++      - const: csi1
++ 
++   mediatek,vcp:
++     $ref: /schemas/types.yaml#/definitions/phandle
++@@ -102,6 +110,29 @@ properties:
++         $ref: /schemas/graph.yaml#/properties/port
++         description: Output to the camera DMA engines
++ 
+++      port@2:
+++        $ref: /schemas/graph.yaml#/$defs/port-base
+++        unevaluatedProperties: false
+++        description:
+++          CSI port 1. It shares the output with CSI port 0, so one of the two
+++          sensors runs at a time.
+++
+++        properties:
+++          endpoint:
+++            $ref: video-interfaces.yaml#
+++            unevaluatedProperties: false
+++
+++            properties:
+++              data-lanes:
+++                items:
+++                  - const: 1
+++                  - const: 2
+++                  - const: 3
+++                  - const: 4
+++
+++            required:
+++              - data-lanes
+++
++     required:
++       - port@0
++ 
+diff --git a/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch b/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
+new file mode 100644
+index 0000000..0ee66f6
+--- /dev/null
++++ b/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
+@@ -0,0 +1,787 @@
++From: buntOS contributors
++Subject: [PATCH] media: mediatek: mt6897-seninf: add CSI port 1
++
++Port 1 has its own analog front end (0x8000), clock, trims and seninf unit
++(seninf3), and goes through the same mux1 and cam-mux 0 as port 0. The
++numbers come from MediaTek's isp7sp driver. The media link that is enabled
++selects the sensor, and only one of the two can be.
++
++The media device is complete only when all sensors are bound. Add port 1
++only if the drivers of its sensor and lens have probed, so that a rear
++camera that fails can't take the front camera away. Without port 1 the
++pads and the link of port 0 are the same as before.
++
++Port 1 is compile-tested only.
++---
++diff --git a/drivers/media/platform/mediatek/mt6897-seninf/Kconfig b/drivers/media/platform/mediatek/mt6897-seninf/Kconfig
++index ce6b085..4991efa 100644
++--- a/drivers/media/platform/mediatek/mt6897-seninf/Kconfig
+++++ b/drivers/media/platform/mediatek/mt6897-seninf/Kconfig
++@@ -2,6 +2,7 @@
++ config VIDEO_MEDIATEK_MT6897_SENINF
++ 	tristate "MediaTek MT6897 sensor interface (seninf)"
++ 	depends on ARCH_MEDIATEK || COMPILE_TEST
+++	depends on I2C
++ 	depends on VIDEO_DEV
++ 	depends on MTK_MT6897_VCP
++ 	depends on PM
++@@ -11,7 +12,7 @@ config VIDEO_MEDIATEK_MT6897_SENINF
++ 	help
++ 	  Say y or m here for the MIPI CSI-2 receiver of the MT6897, the
++ 	  sensor interface (seninf) with its CSI RX analog front ends. It
++-	  supports CSI port 0 as a four-lane D-PHY port for now.
+++	  supports CSI ports 0 and 1 as four-lane D-PHY ports, one at a time.
++ 
++ 	  To compile this driver as a module, choose M here: the module will
++ 	  be called mt6897-seninf.
++diff --git a/drivers/media/platform/mediatek/mt6897-seninf/mt6897-seninf.c b/drivers/media/platform/mediatek/mt6897-seninf/mt6897-seninf.c
++index 2bba800..d94c61f 100644
++--- a/drivers/media/platform/mediatek/mt6897-seninf/mt6897-seninf.c
+++++ b/drivers/media/platform/mediatek/mt6897-seninf/mt6897-seninf.c
++@@ -7,10 +7,12 @@
++  * seninf unit, and routes the pixels through a mux and a cam-mux to the
++  * camera DMA engines.
++  *
++- * This driver supports one path for now: CSI port 0 as a four-lane D-PHY port
++- * over both of its halves (A and B), seninf1, mux1 and cam-mux 0. The register
++- * sequence follows MediaTek's isp7sp seninf driver for CSI PHY 3.0
++- * (mtk_cam-seninf-hw_phy_3_0.c in the OnePlus MT6897 kernel modules).
+++ * This driver supports CSI port 0 or 1 as a four-lane D-PHY port over both of
+++ * its halves (A and B). Port 0 goes through seninf1, port 1 through seninf3,
+++ * and both through mux1 and cam-mux 0, so one of them runs at a time: the one
+++ * whose media link is enabled. The register sequence follows MediaTek's isp7sp
+++ * seninf driver for CSI PHY 3.0 (mtk_cam-seninf-hw_phy_3_0.c in the OnePlus
+++ * MT6897 kernel modules).
++  *
++  * camsv1 takes the cam-mux output; its driver (mt6897-camsv) owns the media
++  * device and binds this subdevice, which binds the sensor in turn. For
++@@ -32,6 +34,7 @@
++ #include <linux/clk.h>
++ #include <linux/debugfs.h>
++ #include <linux/delay.h>
+++#include <linux/i2c.h>
++ #include <linux/io.h>
++ #include <linux/kstrtox.h>
++ #include <linux/math64.h>
++@@ -58,6 +61,7 @@
++ /* The "base" region */
++ #define SENINF_TOP_CTRL2			0x0004
++ #define  SENINF_TOP_AFIFOA_POP_HALF_EN		BIT(0)
+++#define  SENINF_TOP_AFIFOB_POP_HALF_EN		BIT(1)
++ #define SENINF_TOP_MUX_CTRL_0			0x0010
++ #define  SENINF_TOP_MUX1_SRC_SEL		GENMASK(4, 0)
++ 
++@@ -135,7 +139,7 @@
++ #define CAM_MUX_GCSR_MUX_EN			0x80
++ #define CAM_MUX_GCSR_VSYNC_IRQ_STS		0xd8
++ 
++-/* The "ana-rx" region, CSI port 0 */
+++/* The "ana-rx" region of a CSI port */
++ #define CSI0A					0x0000
++ #define CSI0B					0x1000
++ #define CDPHY_RX_ANA_0				0x00
++@@ -289,8 +293,9 @@
++  * sensor asks the vendor seninf driver for (data and clock settle 0x28, trail
++  * 0x40, in cycles of the 312 MHz seninf clock), written here in nanoseconds.
++  * The data settle sits in the middle of the D-PHY window at about 660 Mbit/s
++- * per lane. Without HS trail handling every packet of that sensor arrives
++- * with a CRC error, so the trail is always on.
+++ * per lane, and inside it at 1.2 Gbit/s: the stock drivers of the GC13A0 and
+++ * the OV13B10 ask for the same values. Without HS trail handling every packet of
+++ * the SC820CS arrives with a CRC error, so the trail is always on.
++  */
++ #define SENINF_DPHY_DATA_SETTLE_NS		128
++ #define SENINF_DPHY_CLK_SETTLE_NS		128
++@@ -300,8 +305,9 @@
++ #define SENINF_MAX_LANE_RATE			(2500 * HZ_PER_MHZ)
++ 
++ enum {
++-	SENINF_PAD_SINK,
+++	SENINF_PAD_SINK,	/* CSI port 0 */
++ 	SENINF_PAD_SOURCE,
+++	SENINF_PAD_SINK_1,	/* CSI port 1, if a sensor is there */
++ 	SENINF_NUM_PADS,
++ };
++ 
++@@ -334,6 +340,37 @@ static const struct seninf_format seninf_formats[] = {
++ 	{ MEDIA_BUS_FMT_SRGGB12_1X12, MIPI_CSI2_DT_RAW12, 12 },
++ };
++ 
+++/* What differs between the CSI ports */
+++struct seninf_port_data {
+++	const char *trims;	/* nvmem cell */
+++	unsigned int pad;
+++	unsigned int unit;	/* index of the seninf unit */
+++	u32 ana;		/* offset in the "ana-rx" region */
+++	u32 afifo;		/* bit in SENINF_TOP_CTRL2 */
+++};
+++
+++static const struct seninf_port_data seninf_port_data[] = {
+++	{ "csi0", SENINF_PAD_SINK, 0, 0x0000, SENINF_TOP_AFIFOA_POP_HALF_EN },
+++	{ "csi1", SENINF_PAD_SINK_1, 2, 0x8000, SENINF_TOP_AFIFOB_POP_HALF_EN },
+++};
+++
+++#define SENINF_NUM_PORTS	ARRAY_SIZE(seninf_port_data)
+++#define SENINF_UNIT_OFFSET	0x1000
+++
+++struct seninf_port {
+++	const struct seninf_port_data *data;
+++	struct clk *clk;	/* CSI clock, unless it is one of clks */
+++	unsigned long csi_rate;
+++	unsigned int num_lanes;	/* 0 without a sensor */
+++	u32 trims;		/* termination trims from the fuses */
+++	bool have_trims;
+++};
+++
+++struct seninf_async_connection {
+++	struct v4l2_async_connection base;
+++	struct seninf_port *port;
+++};
+++
++ struct mt6897_seninf {
++ 	struct device *dev;
++ 	void __iomem *base;
++@@ -341,10 +378,8 @@ struct mt6897_seninf {
++ 	struct clk_bulk_data clks[ARRAY_SIZE(seninf_clk_names)];
++ 	struct dev_pm_domain_list *pds;
++ 	struct mt6897_vcp *vcp;
++-	unsigned long csi_rate;
++-	unsigned int num_lanes;
++-	u32 trims;		/* CSI0 termination trims from the fuses */
++-	bool have_trims;
+++	struct seninf_port ports[SENINF_NUM_PORTS];
+++	struct seninf_port *port;	/* the one that runs, or ran last */
++ 
++ 	struct v4l2_subdev sd;
++ 	struct media_pad pads[SENINF_NUM_PADS];
++@@ -378,20 +413,33 @@ static void seninf_update(void __iomem *reg, u32 mask, u32 val)
++ 
++ #define seninf_field(reg, mask, val)	seninf_update(reg, mask, FIELD_PREP(mask, val))
++ 
+++/* The seninf unit and the analog front end of the port that runs */
+++static void __iomem *seninf_unit(struct mt6897_seninf *seninf)
+++{
+++	return seninf->base + SENINF_UNIT_OFFSET * seninf->port->data->unit;
+++}
+++
+++static void __iomem *seninf_ana(struct mt6897_seninf *seninf)
+++{
+++	return seninf->ana + seninf->port->data->ana;
+++}
+++
++ #define R_TOP(s, off)		((s)->base + (off))
++-#define R_S1(s, off)		((s)->base + SENINF1 + (off))
++-#define R_CSI2(s, off)		((s)->base + SENINF1_CSI2 + (off))
+++#define R_UNIT(s, off)		(seninf_unit(s) + (off))
+++#define R_S1(s, off)		R_UNIT(s, SENINF1 + (off))
+++#define R_CSI2(s, off)		R_UNIT(s, SENINF1_CSI2 + (off))
++ #define R_MUX(s, n, off)		((s)->base + SENINF_MUX(n) + (off))
++ #define R_CAM_MUX(s, n, off)	((s)->base + SENINF_CAM_MUX(n) + (off))
++ #define R_GCSR(s, off)		((s)->base + SENINF_CAM_MUX_GCSR + (off))
++-#define R_ANA(s, half, off)	((s)->ana + (half) + (off))
++-#define R_DPHY(s, off)		((s)->ana + DPHY_RX + (off))
++-#define R_MACT(s, off)		((s)->ana + CSIRX_MAC_TOP + (off))
++-#define R_MACC(s, off)		((s)->ana + CSIRX_MAC_CSI2 + (off))
+++#define R_ANA(s, half, off)	(seninf_ana(s) + (half) + (off))
+++#define R_DPHY(s, off)		R_ANA(s, DPHY_RX, off)
+++#define R_CPHY(s, off)		R_ANA(s, CPHY_RX, off)
+++#define R_MACT(s, off)		R_ANA(s, CSIRX_MAC_TOP, off)
+++#define R_MACC(s, off)		R_ANA(s, CSIRX_MAC_CSI2, off)
++ 
++ static u32 seninf_ns_to_cycles(struct mt6897_seninf *seninf, u32 ns)
++ {
++-	return DIV_ROUND_UP_ULL((u64)ns * seninf->csi_rate, NSEC_PER_SEC);
+++	return DIV_ROUND_UP_ULL((u64)ns * seninf->port->csi_rate, NSEC_PER_SEC);
++ }
++ 
++ /* What the vendor does when the first user powers seninf up */
++@@ -531,7 +579,7 @@ static void seninf_dphy_timing(struct mt6897_seninf *seninf)
++ 	}
++ 
++ 	/* The vendor sets this for D-PHY too */
++-	seninf_update(seninf->ana + CPHY_RX + CPHY_RX_DETECT_CTRL_POST,
+++	seninf_update(R_CPHY(seninf, CPHY_RX_DETECT_CTRL_POST),
++ 		      CPHY_DATA_VALID_POST_EN, CPHY_DATA_VALID_POST_EN);
++ }
++ 
++@@ -545,7 +593,7 @@ static void seninf_mac_setup(struct mt6897_seninf *seninf)
++ 
++ 	seninf_update(R_MACC(seninf, MAC_CSI2_OPT), MAC_CSI2_CPHY_SEL, 0);
++ 	seninf_field(R_MACC(seninf, MAC_CSI2_EN), MAC_CSI2_LANE_EN,
++-		     GENMASK(seninf->num_lanes - 1, 0));
+++		     GENMASK(seninf->port->num_lanes - 1, 0));
++ 	seninf_update(R_MACC(seninf, MAC_CSI2_OPT),
++ 		      MAC_CSI2_8_16_PIXEL_SEL | MAC_CSI2_ECC_EN | MAC_CSI2_B2P_EN |
++ 		      MAC_CSI2_IMG_PACKET_EN | MAC_CSI2_SPEC_V2P0_SEL |
++@@ -619,7 +667,7 @@ static void seninf_dphy_lanes(struct mt6897_seninf *seninf)
++ 
++ 	seninf_update(R_DPHY(seninf, DPHY_RX_LANE_EN), DPHY_LC0_EN | DPHY_LC1_EN |
++ 		      DPHY_LD_EN, DPHY_LC0_EN | DPHY_LD_EN);
++-	/* The vendor's fixed wiring of a four-lane port 0 */
+++	/* The vendor's fixed wiring of a four-lane port 0 or 1 */
++ 	seninf_field(R_DPHY(seninf, DPHY_RX_LANE_SELECT), DPHY_LC0_SEL, 2);
++ 	seninf_field(R_DPHY(seninf, DPHY_RX_LANE_SELECT), DPHY_LC1_SEL, 0);
++ 	seninf_field(R_DPHY(seninf, DPHY_RX_LANE_SELECT), DPHY_LD0_SEL, 1);
++@@ -660,8 +708,9 @@ static void seninf_mux_setup(struct mt6897_seninf *seninf)
++ 	writel(val | MUX_IRQ_SW_RST | MUX_SW_RST, R_MUX(seninf, 0, SENINF_MUX_CTRL_0));
++ 	writel(val & ~(MUX_IRQ_SW_RST | MUX_SW_RST),
++ 	       R_MUX(seninf, 0, SENINF_MUX_CTRL_0));
++-	/* mux1 takes seninf1 */
++-	seninf_field(R_TOP(seninf, SENINF_TOP_MUX_CTRL_0), SENINF_TOP_MUX1_SRC_SEL, 0);
+++	/* mux1 takes the seninf unit of the port */
+++	seninf_field(R_TOP(seninf, SENINF_TOP_MUX_CTRL_0), SENINF_TOP_MUX1_SRC_SEL,
+++		     seninf->port->data->unit);
++ 	seninf_field(R_MUX(seninf, 0, SENINF_MUX_VC_SEL0), MUX_B0_VC_SEL, 0);
++ 	seninf_update(R_MUX(seninf, 0, SENINF_MUX_VC_SEL0), MUX_B0_VC_REF_EN,
++ 		      MUX_B0_VC_REF_EN);
++@@ -704,7 +753,7 @@ static void seninf_rx_start(struct mt6897_seninf *seninf,
++ {
++ 	unsigned int i;
++ 
++-	/* Reset seninf1's CSI-2 unit and the CSI-RX MAC */
+++	/* Reset the CSI-2 unit of the seninf unit and the CSI-RX MAC */
++ 	seninf_update(R_S1(seninf, SENINF_CSI2_CTRL), SENINF_CSI2_SW_RST,
++ 		      SENINF_CSI2_SW_RST);
++ 	udelay(1);
++@@ -734,16 +783,16 @@ static void seninf_rx_start(struct mt6897_seninf *seninf,
++ 
++ 	seninf_ana_init(seninf, CSI0A);
++ 	seninf_ana_init(seninf, CSI0B);
++-	if (seninf->have_trims) {
+++	if (seninf->port->have_trims) {
++ 		const u32 a[3] = {
++-			(seninf->trims >> 27) & 0x1f,
++-			(seninf->trims >> 22) & 0x1f,
++-			(seninf->trims >> 17) & 0x1f,
+++			(seninf->port->trims >> 27) & 0x1f,
+++			(seninf->port->trims >> 22) & 0x1f,
+++			(seninf->port->trims >> 17) & 0x1f,
++ 		};
++ 		const u32 b[3] = {
++-			(seninf->trims >> 12) & 0x1f,
++-			(seninf->trims >> 7) & 0x1f,
++-			(seninf->trims >> 2) & 0x1f,
+++			(seninf->port->trims >> 12) & 0x1f,
+++			(seninf->port->trims >> 7) & 0x1f,
+++			(seninf->port->trims >> 2) & 0x1f,
++ 		};
++ 
++ 		seninf_ana_hsrt(seninf, CSI0A, a);
++@@ -753,8 +802,8 @@ static void seninf_rx_start(struct mt6897_seninf *seninf,
++ 	seninf_dphy_timing(seninf);
++ 	seninf_mac_setup(seninf);
++ 
++-	seninf_update(R_TOP(seninf, SENINF_TOP_CTRL2), SENINF_TOP_AFIFOA_POP_HALF_EN,
++-		      SENINF_TOP_AFIFOA_POP_HALF_EN);
+++	seninf_update(R_TOP(seninf, SENINF_TOP_CTRL2), seninf->port->data->afifo,
+++		      seninf->port->data->afifo);
++ 	seninf_update(R_S1(seninf, SENINF_CSI2_CTRL), SENINF_CSI2_EN, SENINF_CSI2_EN);
++ 	seninf_update(R_S1(seninf, SENINF_CTRL), SENINF_EN, SENINF_EN);
++ 
++@@ -787,7 +836,7 @@ static void seninf_rx_stop(struct mt6897_seninf *seninf)
++ 
++ 	seninf_update(R_S1(seninf, SENINF_CTRL), SENINF_EN, 0);
++ 	seninf_update(R_S1(seninf, SENINF_CSI2_CTRL), SENINF_CSI2_EN, 0);
++-	seninf_update(R_TOP(seninf, SENINF_TOP_CTRL2), SENINF_TOP_AFIFOA_POP_HALF_EN, 0);
+++	seninf_update(R_TOP(seninf, SENINF_TOP_CTRL2), seninf->port->data->afifo, 0);
++ 	seninf_update(R_DPHY(seninf, DPHY_RX_LANE_EN), DPHY_LC0_EN | DPHY_LD_EN, 0);
++ }
++ 
++@@ -807,8 +856,10 @@ static const struct v4l2_mbus_framefmt seninf_default_fmt = {
++ static int seninf_init_state(struct v4l2_subdev *sd,
++ 			     struct v4l2_subdev_state *state)
++ {
++-	*v4l2_subdev_state_get_format(state, SENINF_PAD_SINK) = seninf_default_fmt;
++-	*v4l2_subdev_state_get_format(state, SENINF_PAD_SOURCE) = seninf_default_fmt;
+++	unsigned int i;
+++
+++	for (i = 0; i < sd->entity.num_pads; i++)
+++		*v4l2_subdev_state_get_format(state, i) = seninf_default_fmt;
++ 	return 0;
++ }
++ 
++@@ -820,7 +871,7 @@ static int seninf_enum_mbus_code(struct v4l2_subdev *sd,
++ 		if (code->index)
++ 			return -EINVAL;
++ 		code->code = v4l2_subdev_state_get_format(state,
++-							  SENINF_PAD_SINK)->code;
+++							  SENINF_PAD_SOURCE)->code;
++ 		return 0;
++ 	}
++ 
++@@ -836,7 +887,7 @@ static int seninf_set_fmt(struct v4l2_subdev *sd,
++ {
++ 	struct v4l2_mbus_framefmt *fmt = &format->format;
++ 
++-	/* The source pad passes on what comes in */
+++	/* The source pad passes on what comes in: the sink pad set last */
++ 	if (format->pad == SENINF_PAD_SOURCE)
++ 		return v4l2_subdev_get_fmt(sd, state, format);
++ 
++@@ -850,34 +901,68 @@ static int seninf_set_fmt(struct v4l2_subdev *sd,
++ 	fmt->height = clamp(fmt->height, 1U, 0xffffU);
++ 	fmt->field = V4L2_FIELD_NONE;
++ 
++-	*v4l2_subdev_state_get_format(state, SENINF_PAD_SINK) = *fmt;
+++	*v4l2_subdev_state_get_format(state, format->pad) = *fmt;
++ 	*v4l2_subdev_state_get_format(state, SENINF_PAD_SOURCE) = *fmt;
++ 	return 0;
++ }
++ 
+++/* The port whose sensor link is enabled, and the pad of that sensor */
+++static struct seninf_port *seninf_active_port(struct mt6897_seninf *seninf,
+++					      struct media_pad **sensor)
+++{
+++	struct seninf_port *active = NULL;
+++	struct media_pad *remote;
+++	unsigned int i;
+++
+++	for (i = 0; i < SENINF_NUM_PORTS; i++) {
+++		struct seninf_port *port = &seninf->ports[i];
+++
+++		if (!port->num_lanes)
+++			continue;
+++		remote = media_pad_remote_pad_first(&seninf->pads[port->data->pad]);
+++		if (!remote)
+++			continue;
+++		if (active) {
+++			dev_err(seninf->dev, "the links of both sensors are enabled\n");
+++			return ERR_PTR(-EBUSY);
+++		}
+++		active = port;
+++		*sensor = remote;
+++	}
+++
+++	return active ?: ERR_PTR(-ENOLINK);
+++}
+++
++ static int seninf_enable_streams(struct v4l2_subdev *sd,
++ 				 struct v4l2_subdev_state *state, u32 pad,
++ 				 u64 streams_mask)
++ {
++ 	struct mt6897_seninf *seninf = sd_to_seninf(sd);
++-	const struct v4l2_mbus_framefmt *fmt;
+++	const struct v4l2_mbus_framefmt *fmt, *source_fmt;
++ 	const struct seninf_format *sfmt;
+++	struct seninf_port *port;
++ 	struct v4l2_subdev *source;
++ 	struct media_pad *remote;
++ 	s64 link_freq;
++ 	int ret;
++ 
++-	remote = media_pad_remote_pad_first(&seninf->pads[SENINF_PAD_SINK]);
++-	if (!remote)
++-		return -ENOLINK;
+++	port = seninf_active_port(seninf, &remote);
+++	if (IS_ERR(port))
+++		return PTR_ERR(port);
++ 	source = media_entity_to_v4l2_subdev(remote->entity);
++ 
++-	fmt = v4l2_subdev_state_get_format(state, SENINF_PAD_SINK);
+++	fmt = v4l2_subdev_state_get_format(state, port->data->pad);
+++	source_fmt = v4l2_subdev_state_get_format(state, SENINF_PAD_SOURCE);
+++	if (fmt->code != source_fmt->code || fmt->width != source_fmt->width ||
+++	    fmt->height != source_fmt->height) {
+++		dev_err(seninf->dev, "the format was not set after the change of the sensor\n");
+++		return -EPIPE;
+++	}
++ 	sfmt = seninf_find_format(fmt->code);
++ 	if (!sfmt)
++ 		return -EINVAL;
++ 
++-	link_freq = v4l2_get_link_freq(remote, sfmt->bpp, 2 * seninf->num_lanes);
+++	link_freq = v4l2_get_link_freq(remote, sfmt->bpp, 2 * port->num_lanes);
++ 	if (link_freq < 0) {
++ 		dev_err(seninf->dev, "no link frequency from %s: %lld\n",
++ 			source->name, link_freq);
++@@ -895,17 +980,27 @@ static int seninf_enable_streams(struct v4l2_subdev *sd,
++ 	if (ret)
++ 		return ret;
++ 
+++	ret = clk_prepare_enable(port->clk);
+++	if (ret)
+++		goto err_rpm;
+++
+++	seninf->port = port;
++ 	seninf_rx_start(seninf, fmt, sfmt->dt);
++ 
++ 	ret = v4l2_subdev_enable_streams(source, remote->index, BIT_ULL(0));
++ 	if (ret) {
++ 		dev_err(seninf->dev, "starting %s failed: %d\n", source->name, ret);
++-		seninf_rx_stop(seninf);
++-		pm_runtime_put_sync(seninf->dev);
++-		return ret;
+++		goto err_rx;
++ 	}
++ 
++ 	return 0;
+++
+++err_rx:
+++	seninf_rx_stop(seninf);
+++	clk_disable_unprepare(port->clk);
+++err_rpm:
+++	pm_runtime_put_sync(seninf->dev);
+++	return ret;
++ }
++ 
++ static int seninf_disable_streams(struct v4l2_subdev *sd,
++@@ -916,7 +1011,7 @@ static int seninf_disable_streams(struct v4l2_subdev *sd,
++ 	struct media_pad *remote;
++ 	int ret;
++ 
++-	remote = media_pad_remote_pad_first(&seninf->pads[SENINF_PAD_SINK]);
+++	remote = media_pad_remote_pad_first(&seninf->pads[seninf->port->data->pad]);
++ 	if (remote) {
++ 		ret = v4l2_subdev_disable_streams(media_entity_to_v4l2_subdev(remote->entity),
++ 						  remote->index, BIT_ULL(0));
++@@ -925,6 +1020,7 @@ static int seninf_disable_streams(struct v4l2_subdev *sd,
++ 	}
++ 
++ 	seninf_rx_stop(seninf);
+++	clk_disable_unprepare(seninf->port->clk);
++ 	pm_runtime_put_sync(seninf->dev);
++ 	return 0;
++ }
++@@ -956,7 +1052,7 @@ static const struct media_entity_operations seninf_entity_ops = {
++ 	.get_fwnode_pad = v4l2_subdev_get_fwnode_pad_1_to_1,
++ };
++ 
++-/* ---- the sensor --------------------------------------------------------- */
+++/* ---- the sensors -------------------------------------------------------- */
++ 
++ static int seninf_notify_bound(struct v4l2_async_notifier *notifier,
++ 			       struct v4l2_subdev *source,
++@@ -964,30 +1060,92 @@ static int seninf_notify_bound(struct v4l2_async_notifier *notifier,
++ {
++ 	struct mt6897_seninf *seninf =
++ 		container_of(notifier, struct mt6897_seninf, notifier);
+++	struct seninf_port *port =
+++		container_of(asc, struct seninf_async_connection, base)->port;
+++	u32 flags;
+++
+++	/* User space selects the sensor if there are two; port 0 comes first */
+++	if (!seninf->ports[1].num_lanes)
+++		flags = MEDIA_LNK_FL_ENABLED | MEDIA_LNK_FL_IMMUTABLE;
+++	else if (port == &seninf->ports[0])
+++		flags = MEDIA_LNK_FL_ENABLED;
+++	else
+++		flags = 0;
++ 
++ 	dev_dbg(seninf->dev, "bound %s\n", source->name);
++ 	return v4l2_create_fwnode_links_to_pad(source,
++-					       &seninf->pads[SENINF_PAD_SINK],
++-					       MEDIA_LNK_FL_ENABLED |
++-					       MEDIA_LNK_FL_IMMUTABLE);
+++					       &seninf->pads[port->data->pad],
+++					       flags);
++ }
++ 
++ static const struct v4l2_async_notifier_operations seninf_notify_ops = {
++ 	.bound = seninf_notify_bound,
++ };
++ 
++-static int seninf_parse_endpoint(struct mt6897_seninf *seninf)
+++static bool seninf_i2c_probed(struct fwnode_handle *fwnode)
+++{
+++	struct i2c_client *client = i2c_find_device_by_fwnode(fwnode);
+++	bool probed;
+++
+++	if (!client)
+++		return false;
+++
+++	device_lock(&client->dev);
+++	probed = device_is_bound(&client->dev);
+++	device_unlock(&client->dev);
+++	put_device(&client->dev);
+++
+++	return probed;
+++}
+++
+++/*
+++ * The camera pipeline is complete only when every sensor of the notifier is
+++ * there, and a sensor waits for its lens. A camera on port 1 that has no
+++ * driver or did not answer would so take the camera on port 0 away. Look for
+++ * it only if the drivers have probed all of it.
+++ */
+++static bool seninf_sensor_probed(struct fwnode_handle *ep)
+++{
+++	struct fwnode_handle *sensor = fwnode_graph_get_remote_port_parent(ep);
+++	struct fwnode_handle *lens;
+++	bool probed;
+++
+++	probed = seninf_i2c_probed(sensor);
+++	lens = fwnode_find_reference(sensor, "lens-focus", 0);
+++	if (probed && !IS_ERR(lens))
+++		probed = seninf_i2c_probed(lens);
+++	if (!IS_ERR(lens))
+++		fwnode_handle_put(lens);
+++	fwnode_handle_put(sensor);
+++
+++	return probed;
+++}
+++
+++static struct fwnode_handle *seninf_get_endpoint(struct mt6897_seninf *seninf,
+++						 struct seninf_port *port)
+++{
+++	/* The pads and the ports of the device tree have the same numbers */
+++	return fwnode_graph_get_endpoint_by_id(dev_fwnode(seninf->dev),
+++					       port->data->pad, 0,
+++					       FWNODE_GRAPH_ENDPOINT_NEXT);
+++}
+++
+++static int seninf_parse_endpoint(struct mt6897_seninf *seninf,
+++				 struct seninf_port *port)
++ {
++ 	struct v4l2_fwnode_endpoint vep = { .bus_type = V4L2_MBUS_CSI2_DPHY };
++-	struct v4l2_async_connection *asc;
++ 	struct fwnode_handle *ep;
++ 	int ret;
++ 
++-	ep = fwnode_graph_get_endpoint_by_id(dev_fwnode(seninf->dev), 0, 0,
++-					     FWNODE_GRAPH_ENDPOINT_NEXT);
+++	ep = seninf_get_endpoint(seninf, port);
++ 	if (!ep)
++-		return dev_err_probe(seninf->dev, -ENODEV,
++-				     "no endpoint on port 0\n");
+++		return -ENODEV;
+++
+++	if (port != &seninf->ports[0] && !seninf_sensor_probed(ep)) {
+++		dev_info(seninf->dev, "no driver has the camera on CSI port 1, continuing without it\n");
+++		ret = -ENODEV;
+++		goto out;
+++	}
++ 
++ 	ret = v4l2_fwnode_endpoint_parse(ep, &vep);
++ 	if (ret) {
++@@ -999,29 +1157,42 @@ static int seninf_parse_endpoint(struct mt6897_seninf *seninf)
++ 				    "only four data lanes are supported\n");
++ 		goto out;
++ 	}
++-	seninf->num_lanes = vep.bus.mipi_csi2.num_data_lanes;
++-
++-	asc = v4l2_async_nf_add_fwnode_remote(&seninf->notifier, ep,
++-					      struct v4l2_async_connection);
++-	if (IS_ERR(asc))
++-		ret = dev_err_probe(seninf->dev, PTR_ERR(asc),
++-				    "adding the sensor failed\n");
+++	port->num_lanes = vep.bus.mipi_csi2.num_data_lanes;
++ out:
++ 	fwnode_handle_put(ep);
++ 	return ret;
++ }
++ 
+++static int seninf_add_sensor(struct mt6897_seninf *seninf,
+++			     struct seninf_port *port)
+++{
+++	struct seninf_async_connection *asc;
+++	struct fwnode_handle *ep;
+++
+++	ep = seninf_get_endpoint(seninf, port);
+++	asc = v4l2_async_nf_add_fwnode_remote(&seninf->notifier, ep,
+++					      struct seninf_async_connection);
+++	fwnode_handle_put(ep);
+++	if (IS_ERR(asc))
+++		return dev_err_probe(seninf->dev, PTR_ERR(asc),
+++				     "adding the sensor failed\n");
+++	asc->port = port;
+++	return 0;
+++}
+++
++ /*
++- * The fuses hold termination trims for the six pins of each half of CSI port
++- * 0, with a checksum in the low five bits. Use them only when the checksum
++- * holds, as the vendor driver checks them. The value itself stays private.
+++ * The fuses hold termination trims for the six pins of each half of a CSI
+++ * port, with a checksum in the low five bits that includes the number of the
+++ * port. Use them only when the checksum holds, as the vendor driver checks
+++ * them. The value itself stays private.
++  */
++-static int seninf_read_trims(struct mt6897_seninf *seninf)
+++static int seninf_read_trims(struct mt6897_seninf *seninf,
+++			     struct seninf_port *port)
++ {
++ 	u32 val, sum, check;
++ 	int ret;
++ 
++-	ret = nvmem_cell_read_u32(seninf->dev, "csi0", &val);
+++	ret = nvmem_cell_read_u32(seninf->dev, port->data->trims, &val);
++ 	if (ret == -EPROBE_DEFER)
++ 		return ret;
++ 	if (ret) {
++@@ -1035,6 +1206,7 @@ static int seninf_read_trims(struct mt6897_seninf *seninf)
++ 		dev_info(seninf->dev, "the CSI trim fuses are blank, using the defaults\n");
++ 		return 0;
++ 	}
+++	sum += port - seninf->ports;
++ 	check = (((sum >> 4) & 0xf) + (sum & 0xf)) & 0x1f;
++ 	if (check != (val & 0x1f)) {
++ 		dev_warn(seninf->dev,
++@@ -1042,8 +1214,8 @@ static int seninf_read_trims(struct mt6897_seninf *seninf)
++ 		return 0;
++ 	}
++ 
++-	seninf->trims = val;
++-	seninf->have_trims = true;
+++	port->trims = val;
+++	port->have_trims = true;
++ 	dev_info(seninf->dev, "using the CSI trims from the fuses\n");
++ 	return 0;
++ }
++@@ -1061,6 +1233,7 @@ static int seninf_status_show(struct seq_file *m, void *data)
++ 		return 0;
++ 	}
++ 
+++	seq_printf(m, "CSI port %td\n", seninf->port - seninf->ports);
++ 	frame = readl(R_MACC(seninf, MAC_CSI2_LINE_FRAME_NUM));
++ 	seq_printf(m, "mac: packets %u, frame %u, line %u, irq 0x%08x, last packet 0x%08x\n",
++ 		   readl(R_MACC(seninf, MAC_CSI2_PACKET_CNT_STATUS)) & 0xffff,
++@@ -1073,7 +1246,7 @@ static int seninf_status_show(struct seq_file *m, void *data)
++ 		   readl(R_DPHY(seninf, DPHY_RX_STATUS_2)),
++ 		   readl(R_ANA(seninf, CSI0A, CDPHY_RX_ANA_AD_0)) & 0x333,
++ 		   readl(R_ANA(seninf, CSI0B, CDPHY_RX_ANA_AD_0)) & 0x333);
++-	seq_printf(m, "seninf1: irq 0x%08x\n",
+++	seq_printf(m, "seninf%u: irq 0x%08x\n", seninf->port->data->unit + 1,
++ 		   readl(R_CSI2(seninf, SENINF_CSI2_IRQ_STATUS)));
++ 	seq_printf(m, "mux1: size 0x%08x, irq 0x%08x, monitor 0x%08x 0x%08x 0x%08x 0x%08x\n",
++ 		   readl(R_MUX(seninf, 0, SENINF_MUX_SIZE)),
++@@ -1108,13 +1281,14 @@ static int seninf_stream_start(struct mt6897_seninf *seninf)
++ 	struct v4l2_subdev_format format = {
++ 		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
++ 	};
+++	struct seninf_port *port;
++ 	struct v4l2_subdev *source;
++ 	struct media_pad *remote;
++ 	int ret;
++ 
++-	remote = media_pad_remote_pad_first(&seninf->pads[SENINF_PAD_SINK]);
++-	if (!remote)
++-		return -ENOLINK;
+++	port = seninf_active_port(seninf, &remote);
+++	if (IS_ERR(port))
+++		return PTR_ERR(port);
++ 	source = media_entity_to_v4l2_subdev(remote->entity);
++ 
++ 	/* Take over the sensor's format, as link validation would demand */
++@@ -1122,7 +1296,7 @@ static int seninf_stream_start(struct mt6897_seninf *seninf)
++ 	ret = v4l2_subdev_call_state_active(source, pad, get_fmt, &format);
++ 	if (ret)
++ 		return ret;
++-	format.pad = SENINF_PAD_SINK;
+++	format.pad = port->data->pad;
++ 	ret = v4l2_subdev_call_state_active(&seninf->sd, pad, set_fmt, &format);
++ 	if (ret)
++ 		return ret;
++@@ -1213,6 +1387,22 @@ err_pds:
++ static DEFINE_RUNTIME_DEV_PM_OPS(seninf_pm_ops, seninf_runtime_suspend,
++ 				 seninf_runtime_resume, NULL);
++ 
+++/* Port 1 is an extra: whatever is missing, port 0 has to work without it */
+++static void seninf_probe_port_1(struct mt6897_seninf *seninf,
+++				struct seninf_port *port)
+++{
+++	if (seninf_parse_endpoint(seninf, port))
+++		return;
+++
+++	port->clk = devm_clk_get(seninf->dev, "csi1");
+++	if (!IS_ERR(port->clk))
+++		port->csi_rate = clk_get_rate(port->clk);
+++	if (!port->csi_rate) {
+++		dev_warn(seninf->dev, "no clock for CSI port 1, continuing without it\n");
+++		port->num_lanes = 0;
+++	}
+++}
+++
++ static int seninf_probe(struct platform_device *pdev)
++ {
++ 	static const struct dev_pm_domain_attach_data pd_data = {
++@@ -1243,10 +1433,14 @@ static int seninf_probe(struct platform_device *pdev)
++ 	ret = devm_clk_bulk_get(dev, ARRAY_SIZE(seninf->clks), seninf->clks);
++ 	if (ret)
++ 		return dev_err_probe(dev, ret, "getting the clocks failed\n");
++-	seninf->csi_rate = clk_get_rate(seninf->clks[SENINF_CLK_CSI].clk);
++-	if (!seninf->csi_rate)
+++	seninf->ports[0].csi_rate = clk_get_rate(seninf->clks[SENINF_CLK_CSI].clk);
+++	if (!seninf->ports[0].csi_rate)
++ 		return dev_err_probe(dev, -EINVAL, "the CSI clock has no rate\n");
++ 
+++	for (i = 0; i < SENINF_NUM_PORTS; i++)
+++		seninf->ports[i].data = &seninf_port_data[i];
+++	seninf->port = &seninf->ports[0];
+++
++ 	seninf->vcp = mt6897_vcp_get(dev);
++ 	if (IS_ERR(seninf->vcp))
++ 		return dev_err_probe(dev, PTR_ERR(seninf->vcp),
++@@ -1262,9 +1456,18 @@ static int seninf_probe(struct platform_device *pdev)
++ 	for (i = 0; i < seninf->pds->num_pds; i++)
++ 		dev_pm_syscore_device(seninf->pds->pd_devs[i], true);
++ 
++-	ret = seninf_read_trims(seninf);
+++	ret = seninf_parse_endpoint(seninf, &seninf->ports[0]);
++ 	if (ret)
++-		return dev_err_probe(dev, ret, "reading the CSI trims failed\n");
+++		return dev_err_probe(dev, ret, "no sensor on CSI port 0\n");
+++	seninf_probe_port_1(seninf, &seninf->ports[1]);
+++
+++	for (i = 0; i < SENINF_NUM_PORTS; i++) {
+++		if (!seninf->ports[i].num_lanes)
+++			continue;
+++		ret = seninf_read_trims(seninf, &seninf->ports[i]);
+++		if (ret)
+++			return dev_err_probe(dev, ret, "reading the CSI trims failed\n");
+++	}
++ 
++ 	ret = devm_mutex_init(dev, &seninf->debugfs_lock);
++ 	if (ret)
++@@ -1282,10 +1485,14 @@ static int seninf_probe(struct platform_device *pdev)
++ 	strscpy(seninf->sd.name, dev_name(dev), sizeof(seninf->sd.name));
++ 	seninf->sd.entity.function = MEDIA_ENT_F_VID_IF_BRIDGE;
++ 	seninf->sd.entity.ops = &seninf_entity_ops;
++-	seninf->pads[SENINF_PAD_SINK].flags = MEDIA_PAD_FL_SINK |
++-					      MEDIA_PAD_FL_MUST_CONNECT;
+++	seninf->pads[SENINF_PAD_SINK].flags = MEDIA_PAD_FL_SINK;
++ 	seninf->pads[SENINF_PAD_SOURCE].flags = MEDIA_PAD_FL_SOURCE;
++-	ret = media_entity_pads_init(&seninf->sd.entity, SENINF_NUM_PADS,
+++	seninf->pads[SENINF_PAD_SINK_1].flags = MEDIA_PAD_FL_SINK;
+++	if (!seninf->ports[1].num_lanes)
+++		seninf->pads[SENINF_PAD_SINK].flags |= MEDIA_PAD_FL_MUST_CONNECT;
+++	ret = media_entity_pads_init(&seninf->sd.entity,
+++				     seninf->ports[1].num_lanes ?
+++				     SENINF_NUM_PADS : SENINF_PAD_SINK_1,
++ 				     seninf->pads);
++ 	if (ret)
++ 		return ret;
++@@ -1293,12 +1500,16 @@ static int seninf_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		goto err_entity;
++ 
++-	/* The sensor through a notifier of this subdevice, which camsv binds */
+++	/* The sensors through a notifier of this subdevice, which camsv binds */
++ 	v4l2_async_subdev_nf_init(&seninf->notifier, &seninf->sd);
++ 	seninf->notifier.ops = &seninf_notify_ops;
++-	ret = seninf_parse_endpoint(seninf);
++-	if (ret)
++-		goto err_nf;
+++	for (i = 0; i < SENINF_NUM_PORTS; i++) {
+++		if (!seninf->ports[i].num_lanes)
+++			continue;
+++		ret = seninf_add_sensor(seninf, &seninf->ports[i]);
+++		if (ret)
+++			goto err_nf;
+++	}
++ 	ret = v4l2_async_nf_register(&seninf->notifier);
++ 	if (ret)
++ 		goto err_nf;
++@@ -1312,8 +1523,11 @@ static int seninf_probe(struct platform_device *pdev)
++ 	debugfs_create_file("stream", 0200, seninf->debugfs, seninf,
++ 			    &seninf_stream_fops);
++ 
++-	dev_info(dev, "CSI port 0, %u lanes, CSI clock %lu Hz\n",
++-		 seninf->num_lanes, seninf->csi_rate);
+++	for (i = 0; i < SENINF_NUM_PORTS; i++)
+++		if (seninf->ports[i].num_lanes)
+++			dev_info(dev, "CSI port %u, %u lanes, CSI clock %lu Hz\n", i,
+++				 seninf->ports[i].num_lanes,
+++				 seninf->ports[i].csi_rate);
++ 	return 0;
++ 
++ err_nf_unreg:
+diff --git a/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch b/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
+new file mode 100644
+index 0000000..a42b885
+--- /dev/null
++++ b/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
+@@ -0,0 +1,60 @@
++From: buntOS contributors
++Subject: [PATCH] dt-bindings: media: i2c: add Giantec GT9772
++
++The GT9772 drives the voice coil motor that moves the lens of a camera
++module. Lenovo's device tree has it at the rear camera of the TB375FC.
++
++The binding wasn't checked with dt_binding_check.
++---
++diff --git a/Documentation/devicetree/bindings/media/i2c/giantec,gt9772.yaml b/Documentation/devicetree/bindings/media/i2c/giantec,gt9772.yaml
++new file mode 100644
++index 0000000..c684e12
++--- /dev/null
+++++ b/Documentation/devicetree/bindings/media/i2c/giantec,gt9772.yaml
++@@ -0,0 +1,46 @@
+++# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+++%YAML 1.2
+++---
+++$id: http://devicetree.org/schemas/media/i2c/giantec,gt9772.yaml#
+++$schema: http://devicetree.org/meta-schemas/core.yaml#
+++
+++title: Giantec GT9772 voice coil motor driver
+++
+++maintainers:
+++  - buntOS contributors <buntos@localhost>
+++
+++description:
+++  The GT9772 moves the lens of a camera module. It has a 10 bit DAC for the
+++  current through the voice coil and an I2C compatible control bus.
+++
+++properties:
+++  compatible:
+++    const: giantec,gt9772
+++
+++  reg:
+++    maxItems: 1
+++
+++  vdd-supply:
+++    description: Supply of the chip and of the voice coil, 2.8 V.
+++
+++required:
+++  - compatible
+++  - reg
+++  - vdd-supply
+++
+++additionalProperties: false
+++
+++examples:
+++  - |
+++    i2c {
+++        #address-cells = <1>;
+++        #size-cells = <0>;
+++
+++        lens@c {
+++            compatible = "giantec,gt9772";
+++            reg = <0x0c>;
+++            vdd-supply = <&mt6368_vibr>;
+++        };
+++    };
+++
+++...
+diff --git a/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch b/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
+new file mode 100644
+index 0000000..9a4de01
+--- /dev/null
++++ b/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
+@@ -0,0 +1,286 @@
++From: buntOS contributors
++Subject: [PATCH] media: i2c: add a driver for the Giantec GT9772 lens motor
++
++Add a V4L2 subdevice driver with an absolute focus control from 0 to 1023.
++The position register and the time between the steps come from the GPL
++driver in Lenovo's kernel source (GT9772AF). The lens moves in steps when
++the device opens and closes, so that it does not hit its stop.
++
++The chip has power only while the subdevice is open. Its damping stays at
++the default of the chip, because the vendor sets it from closed user
++space.
++
++Compile-tested only.
++---
++diff --git a/drivers/media/i2c/Kconfig b/drivers/media/i2c/Kconfig
++index 872d3c8..1bfe1c9 100644
++--- a/drivers/media/i2c/Kconfig
+++++ b/drivers/media/i2c/Kconfig
++@@ -946,6 +946,15 @@ config VIDEO_DW9807_VCM
++ 	  capability. This is designed for linear control of
++ 	  voice coil motors, controlled via I2C serial interface.
++ 
+++config VIDEO_GT9772
+++	tristate "GT9772 lens voice coil support"
+++	help
+++	  This is a driver for the Giantec GT9772 camera lens voice coil
+++	  driver with a 10 bit DAC, controlled via I2C.
+++
+++	  To compile this driver as a module, choose M here: the
+++	  module will be called gt9772.
+++
++ endif
++ 
++ menu "Flash devices"
++diff --git a/drivers/media/i2c/Makefile b/drivers/media/i2c/Makefile
++index 497e915..988933b 100644
++--- a/drivers/media/i2c/Makefile
+++++ b/drivers/media/i2c/Makefile
++@@ -43,6 +43,7 @@ obj-$(CONFIG_VIDEO_GC05A2) += gc05a2.o
++ obj-$(CONFIG_VIDEO_GC08A3) += gc08a3.o
++ obj-$(CONFIG_VIDEO_GC13A0) += gc13a0.o
++ obj-$(CONFIG_VIDEO_GC2145) += gc2145.o
+++obj-$(CONFIG_VIDEO_GT9772) += gt9772.o
++ obj-$(CONFIG_VIDEO_HI556) += hi556.o
++ obj-$(CONFIG_VIDEO_HI846) += hi846.o
++ obj-$(CONFIG_VIDEO_HI847) += hi847.o
++diff --git a/drivers/media/i2c/gt9772.c b/drivers/media/i2c/gt9772.c
++new file mode 100644
++index 0000000..843795e
++--- /dev/null
+++++ b/drivers/media/i2c/gt9772.c
++@@ -0,0 +1,234 @@
+++// SPDX-License-Identifier: GPL-2.0-only
+++/*
+++ * Driver for the Giantec GT9772 voice coil motor driver
+++ *
+++ * Copyright (c) 2019 MediaTek Inc.
+++ * Copyright (c) 2026 buntOS contributors
+++ *
+++ * The position register, the wait after power on and the slow way back to the
+++ * rest position come from the gt9772b driver in the Lenovo TB375FC kernel
+++ * source. The vendor sets up the damping from closed user space, so this
+++ * driver leaves it at the power on default.
+++ */
+++
+++#include <linux/container_of.h>
+++#include <linux/delay.h>
+++#include <linux/err.h>
+++#include <linux/i2c.h>
+++#include <linux/minmax.h>
+++#include <linux/module.h>
+++#include <linux/pm_runtime.h>
+++#include <linux/regulator/consumer.h>
+++
+++#include <media/v4l2-async.h>
+++#include <media/v4l2-ctrls.h>
+++#include <media/v4l2-subdev.h>
+++
+++/* 10 bits, high byte first */
+++#define GT9772_REG_POSITION		0x03
+++#define GT9772_POSITION_MAX		1023
+++
+++#define GT9772_POWER_ON_US		5000
+++
+++/* The lens would hit its stop with a click if it moved in one step */
+++#define GT9772_MOVE_STEP		100
+++#define GT9772_MOVE_US			5000
+++
+++struct gt9772 {
+++	struct v4l2_subdev sd;
+++	struct v4l2_ctrl_handler ctrls;
+++	struct v4l2_ctrl *focus;
+++	struct regulator *vdd;
+++};
+++
+++static inline struct gt9772 *to_gt9772(struct v4l2_subdev *sd)
+++{
+++	return container_of(sd, struct gt9772, sd);
+++}
+++
+++static int gt9772_set_position(struct gt9772 *lens, u16 position)
+++{
+++	return i2c_smbus_write_word_swapped(v4l2_get_subdevdata(&lens->sd),
+++					    GT9772_REG_POSITION, position);
+++}
+++
+++static int gt9772_runtime_suspend(struct device *dev)
+++{
+++	struct gt9772 *lens = to_gt9772(dev_get_drvdata(dev));
+++	int position = lens->focus->cur.val;
+++
+++	while (position > 0) {
+++		position = max(position - GT9772_MOVE_STEP, 0);
+++		if (gt9772_set_position(lens, position))
+++			break;
+++		fsleep(GT9772_MOVE_US);
+++	}
+++
+++	return regulator_disable(lens->vdd);
+++}
+++
+++static int gt9772_runtime_resume(struct device *dev)
+++{
+++	struct gt9772 *lens = to_gt9772(dev_get_drvdata(dev));
+++	int target = lens->focus->cur.val, position = 0;
+++	int ret;
+++
+++	ret = regulator_enable(lens->vdd);
+++	if (ret)
+++		return ret;
+++	fsleep(GT9772_POWER_ON_US);
+++
+++	do {
+++		position = min(position + GT9772_MOVE_STEP, target);
+++		ret = gt9772_set_position(lens, position);
+++		if (ret) {
+++			dev_err(dev, "failed to move the lens: %d\n", ret);
+++			regulator_disable(lens->vdd);
+++			return ret;
+++		}
+++		fsleep(GT9772_MOVE_US);
+++	} while (position < target);
+++
+++	return 0;
+++}
+++
+++static int gt9772_set_ctrl(struct v4l2_ctrl *ctrl)
+++{
+++	struct gt9772 *lens = container_of(ctrl->handler, struct gt9772, ctrls);
+++	struct device *dev = lens->sd.dev;
+++	int ret;
+++
+++	/* Without power the position waits for the next power on */
+++	if (pm_runtime_get_if_in_use(dev) <= 0)
+++		return 0;
+++
+++	ret = gt9772_set_position(lens, ctrl->val);
+++	pm_runtime_put_autosuspend(dev);
+++
+++	return ret;
+++}
+++
+++static const struct v4l2_ctrl_ops gt9772_ctrl_ops = {
+++	.s_ctrl = gt9772_set_ctrl,
+++};
+++
+++/* The lens holds its position while the subdevice is open */
+++static int gt9772_open(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+++{
+++	return pm_runtime_resume_and_get(sd->dev);
+++}
+++
+++static int gt9772_close(struct v4l2_subdev *sd, struct v4l2_subdev_fh *fh)
+++{
+++	pm_runtime_put_autosuspend(sd->dev);
+++
+++	return 0;
+++}
+++
+++static const struct v4l2_subdev_internal_ops gt9772_internal_ops = {
+++	.open = gt9772_open,
+++	.close = gt9772_close,
+++};
+++
+++static const struct v4l2_subdev_ops gt9772_ops = { };
+++
+++static int gt9772_probe(struct i2c_client *client)
+++{
+++	struct device *dev = &client->dev;
+++	struct gt9772 *lens;
+++	int ret;
+++
+++	lens = devm_kzalloc(dev, sizeof(*lens), GFP_KERNEL);
+++	if (!lens)
+++		return -ENOMEM;
+++
+++	lens->vdd = devm_regulator_get(dev, "vdd");
+++	if (IS_ERR(lens->vdd))
+++		return dev_err_probe(dev, PTR_ERR(lens->vdd),
+++				     "failed to get VDD\n");
+++
+++	v4l2_i2c_subdev_init(&lens->sd, client, &gt9772_ops);
+++	lens->sd.internal_ops = &gt9772_internal_ops;
+++	lens->sd.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;
+++	lens->sd.entity.function = MEDIA_ENT_F_LENS;
+++
+++	v4l2_ctrl_handler_init(&lens->ctrls, 1);
+++	lens->focus = v4l2_ctrl_new_std(&lens->ctrls, &gt9772_ctrl_ops,
+++					V4L2_CID_FOCUS_ABSOLUTE, 0,
+++					GT9772_POSITION_MAX, 1, 0);
+++	lens->sd.ctrl_handler = &lens->ctrls;
+++	if (lens->ctrls.error) {
+++		ret = lens->ctrls.error;
+++		goto err_ctrls;
+++	}
+++
+++	ret = media_entity_pads_init(&lens->sd.entity, 0, NULL);
+++	if (ret)
+++		goto err_ctrls;
+++
+++	pm_runtime_set_autosuspend_delay(dev, 1000);
+++	pm_runtime_use_autosuspend(dev);
+++	pm_runtime_enable(dev);
+++
+++	/* Does the chip answer? */
+++	ret = pm_runtime_resume_and_get(dev);
+++	if (ret)
+++		goto err_rpm;
+++	pm_runtime_put_autosuspend(dev);
+++
+++	ret = v4l2_async_register_subdev(&lens->sd);
+++	if (ret)
+++		goto err_rpm;
+++
+++	return 0;
+++
+++err_rpm:
+++	pm_runtime_dont_use_autosuspend(dev);
+++	pm_runtime_disable(dev);
+++	if (!pm_runtime_status_suspended(dev))
+++		gt9772_runtime_suspend(dev);
+++	pm_runtime_set_suspended(dev);
+++	media_entity_cleanup(&lens->sd.entity);
+++err_ctrls:
+++	v4l2_ctrl_handler_free(&lens->ctrls);
+++	return ret;
+++}
+++
+++static void gt9772_remove(struct i2c_client *client)
+++{
+++	struct v4l2_subdev *sd = i2c_get_clientdata(client);
+++	struct gt9772 *lens = to_gt9772(sd);
+++	struct device *dev = &client->dev;
+++
+++	v4l2_async_unregister_subdev(sd);
+++	pm_runtime_dont_use_autosuspend(dev);
+++	pm_runtime_disable(dev);
+++	if (!pm_runtime_status_suspended(dev))
+++		gt9772_runtime_suspend(dev);
+++	pm_runtime_set_suspended(dev);
+++	media_entity_cleanup(&sd->entity);
+++	v4l2_ctrl_handler_free(&lens->ctrls);
+++}
+++
+++static DEFINE_RUNTIME_DEV_PM_OPS(gt9772_pm_ops, gt9772_runtime_suspend,
+++				 gt9772_runtime_resume, NULL);
+++
+++static const struct of_device_id gt9772_of_match[] = {
+++	{ .compatible = "giantec,gt9772" },
+++	{ }
+++};
+++MODULE_DEVICE_TABLE(of, gt9772_of_match);
+++
+++static struct i2c_driver gt9772_driver = {
+++	.driver = {
+++		.name = "gt9772",
+++		.of_match_table = gt9772_of_match,
+++		.pm = pm_ptr(&gt9772_pm_ops),
+++	},
+++	.probe = gt9772_probe,
+++	.remove = gt9772_remove,
+++};
+++module_i2c_driver(gt9772_driver);
+++
+++MODULE_DESCRIPTION("Giantec GT9772 voice coil motor driver");
+++MODULE_LICENSE("GPL");
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 2263086..5dc7bc3 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -423,3 +423,15 @@
+ 0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
+ # 0310: the accelerometer of the sensor hub, for a picture that turns with the tablet. Off by default (tb375fc_scp.accel)
+ 0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
++# 0320, 0321: rear camera, probable sensor 1 of 2 (GC13A0). Only used with TB375FC_REAR_CAMERA in test-kernel/rear-camera.dtsi
++0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
++0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
++# 0322, 0323: rear camera, probable sensor 2 of 2 (OV13B10): the driver of mainline for the device tree and 24 MHz
++0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
++0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
++# 0324, 0325: CSI port 1 in seninf. Without a rear camera that answers, the front camera has the same path as before
++0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
++0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
++# 0326, 0327: focus motor of the rear camera (GT9772). Only used with TB375FC_REAR_LENS
++0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
++0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
+diff --git a/kernel/tb375fc/test-kernel/rear-camera.dtsi b/kernel/tb375fc/test-kernel/rear-camera.dtsi
+new file mode 100644
+index 0000000..f598bb0
+--- /dev/null
++++ b/kernel/tb375fc/test-kernel/rear-camera.dtsi
+@@ -0,0 +1,139 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
++/*
++ * Rear camera of the TB375FC, included by test-stage.dtsi.
++ *
++ * TB375FC_REAR_CAMERA	0 none (the hog of the board file holds the reset low)
++ *			1 GalaxyCore GC13A0
++ *			2 OmniVision OV13B10 at 0x36
++ *			3 OmniVision OV13B10 at 0x10
++ * TB375FC_REAR_LENS	1 also the focus motor
++ *
++ * scripts/rear-camera in the buntos_tablet repository tells which sensor is
++ * there. Only one sensor node may exist: both would claim the reset and MCLK.
++ *
++ * Sources: cust_mt6897_camera_v4l2.dtsi in the Lenovo kernel source and the
++ * stock device tree of the tablet.
++ */
++
++#if TB375FC_REAR_CAMERA
++
++#if TB375FC_REAR_CAMERA == 1
++#define REAR_COMPATIBLE		"galaxycore,gc13a0"
++#define REAR_ADDR		11
++#define REAR_LINK_FREQ		600000000
++#define REAR_MCLK_MA		4
++#elif TB375FC_REAR_CAMERA == 2
++#define REAR_COMPATIBLE		"ovti,ov13b10"
++#define REAR_ADDR		36
++#define REAR_LINK_FREQ		560000000
++#define REAR_MCLK_MA		6
++#else
++#define REAR_COMPATIBLE		"ovti,ov13b10"
++#define REAR_ADDR		10
++#define REAR_LINK_FREQ		560000000
++#define REAR_MCLK_MA		6
++#endif
++
++#define REAR_NODE_(addr)	camera@addr
++#define REAR_NODE(addr)		REAR_NODE_(addr)
++#define REAR_REG_(addr)		0x##addr
++#define REAR_REG(addr)		REAR_REG_(addr)
++
++/ {
++	aliases {
++		i2c4 = &i2c4;
++	};
++
++	/* A switch: the hardware fixes the voltage, 1.2 V is the usual one */
++	cam2_dvdd: regulator-cam2-dvdd {
++		compatible = "regulator-fixed";
++		regulator-name = "cam2_dvdd";
++		regulator-min-microvolt = <1200000>;
++		regulator-max-microvolt = <1200000>;
++		gpio = <&pio 38 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++	};
++};
++
++&pio {
++	/* The sensor driver holds the reset now */
++	/delete-node/ rear-camera-reset-hog;
++
++	cam2_mclk_pins: cam2-mclk-pins {
++		pins-mclk {
++			pinmux = <PINMUX_GPIO124__FUNC_CMMCLK1>;
++			drive-strength = <REAR_MCLK_MA>;
++		};
++	};
++
++	i2c4_pins: i2c4-pins {
++		pins-bus {
++			pinmux = <PINMUX_GPIO145__FUNC_SCL4>,
++				 <PINMUX_GPIO146__FUNC_SDA4>;
++		};
++	};
++};
++
++&i2c4 {
++	clock-frequency = <400000>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&i2c4_pins>;
++	status = "okay";
++
++#if TB375FC_REAR_LENS
++	rear_lens: lens@c {
++		compatible = "giantec,gt9772";
++		reg = <0x0c>;
++		vdd-supply = <&mt6368_vibr>;
++	};
++#endif
++
++	rear_camera: REAR_NODE(REAR_ADDR) {
++		compatible = REAR_COMPATIBLE;
++		reg = <REAR_REG(REAR_ADDR)>;
++		pinctrl-names = "default";
++		pinctrl-0 = <&cam2_mclk_pins>;
++		clocks = <&topckgen CLK_TOP_CAMTG2>;
++		assigned-clocks = <&topckgen CLK_TOP_CAMTG2>;
++		assigned-clock-parents = <&topckgen CLK_TOP_UNIVPLL_192M_D8>;
++		assigned-clock-rates = <24000000>;
++		avdd-supply = <&cam_avdd>;
++		dovdd-supply = <&mt6368_vsim2>;
++		dvdd-supply = <&cam2_dvdd>;
++		reset-gpios = <&pio 116 GPIO_ACTIVE_LOW>;
++		orientation = <1>;
++#if TB375FC_REAR_LENS
++		lens-focus = <&rear_lens>;
++#endif
++
++		port {
++			rear_camera_out: endpoint {
++				data-lanes = <1 2 3 4>;
++				link-frequencies = /bits/ 64 <REAR_LINK_FREQ>;
++				remote-endpoint = <&seninf_in1>;
++			};
++		};
++	};
++};
++
++&seninf_port2 {
++	seninf_in1: endpoint {
++		data-lanes = <1 2 3 4>;
++		remote-endpoint = <&rear_camera_out>;
++	};
++};
++
++#if TB375FC_REAR_LENS
++&mt6368_regulators {
++	mt6368_vibr: vibr {
++		regulator-name = "mt6368_vibr";
++		regulator-min-microvolt = <2800000>;
++		regulator-max-microvolt = <2800000>;
++		regulator-enable-ramp-delay = <680>;
++		regulator-allowed-modes = <0 2>;
++	};
++};
++#endif
++
++#endif /* TB375FC_REAR_CAMERA */
+diff --git a/kernel/tb375fc/test-kernel/test-stage.dtsi b/kernel/tb375fc/test-kernel/test-stage.dtsi
+index c7801c0..5d33f53 100644
+--- a/kernel/tb375fc/test-kernel/test-stage.dtsi
++++ b/kernel/tb375fc/test-kernel/test-stage.dtsi
+@@ -531,6 +531,18 @@
+ 	};
+ };
+ 
++/*
++ * Rear camera. Off until the chip ID test has told which sensor is there; the
++ * values are in rear-camera.dtsi. Turn the lens on only after a first picture.
++ */
++#ifndef TB375FC_REAR_CAMERA
++#define TB375FC_REAR_CAMERA	0
++#endif
++#ifndef TB375FC_REAR_LENS
++#define TB375FC_REAR_LENS	0
++#endif
++#include "rear-camera.dtsi"
++
+ / {
+ 	// 앞 카메라 2단계의 시험 노드. 꺼 둔 채 부팅하고, 시험 모듈(.handoff의 camtest)이 손으로 올릴 때만 이 노드로 장치를 만든다
+ 	camera-power-test {
+-- 
+2.54.0 (Apple Git-157)
+
