@@ -464,6 +464,8 @@ radios come back. A second sleep at 16:53:13 also woke, but the log shows only t
 off, `mtk_crtc_atomic_disable()` reads `keep_power` once and keeps the domains if it is `Y`. The dock's monitor went off at
 16:50:38, and `prep.sh` set `keep_power` to `0` at 16:51:12. So the hold stayed until the next use of the monitor or a restart.
 On `-10`, `keep_power` was `0` before the dock was used, and the sleep after it was good (16:18). `prep.sh` now warns about it.
+**Fix proven (16:57):** the dock's monitor in and out once with the switches on, then the cover closed for 25.6 s in one piece:
+`978=d00000f0` (`APSRC_SLEEP`, `EMI_SLEEP`), all display domains and `MM_INFRA` off, 0 mAh on the gauge. The cover woke it, no faults.
 The permanent version must set `keep_power` before a monitor can go off, or the kernel must release the hold when it changes.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)

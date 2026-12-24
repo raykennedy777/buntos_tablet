@@ -75,7 +75,8 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24 16:44) Kernel `-11`, `bunt-comp`, `charge-sleep` and the udev rule for the cover installed. Start is good.
 - [x] (2026-12-24 16:50) Sleep and wake-up with the cover work in the normal sleep.
 - [x] (2026-12-24 16:52) The cover wakes the tablet from a stage 3 sleep. The memory stayed on: the monitor output kept its power (`docs/issues/power.md`).
-- [ ] Plug the dock's monitor in and out once with the switches on, then one stage 3 sleep: the memory must go off.
+- [x] (2026-12-24 16:57) The dock's monitor in and out once with the switches on, then a stage 3 sleep with the cover: the memory went off.
+- [ ] 2-hour stage 3 sleep on battery. Stop `alarm-guard` and clear the alarm before it.
 - [ ] A sleep of 2 hours with the best set, later one night.
 - [ ] Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
