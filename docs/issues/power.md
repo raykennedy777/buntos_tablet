@@ -525,6 +525,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 |---|---|---|---|
 | 17:01:55, 3494 s, one piece | Closed | 8327 to 8259 mAh: **70 mA** | Off (`978=d00000f0`), `released 0x1c` |
 | 18:01:02, 600 s, same switches, same start | Open | 8247 to 8246 mAh: 6 mA | Off, the same |
+| 18:50:01, 3498 s, one piece, kernel `-13` | Open | 41 mAh: **42 mA** | Off, the same. `26m=+0 vcore=+0`: 26 MHz and VCORE on for the whole hour |
 
 - **Not solved: 70 mA or a few mA.** The power state is the same in both. Either the closed cover makes a part use power, or the gauge
   corrects itself only in a long sleep. A long sleep with the cover open tells which. If it also gives about 70 mA, the 2 mA of `-9` was never true.
@@ -543,8 +544,13 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   | 1 | INFRA power off (`0x1`) | Reset |
   | 1 | `0xe5`, flags1 `0x300001`, MCUPM time base, UART0 clock on | Reset |
 
-  So the single steps of the SPM are probably not the cause, if the firmware uses these flags. The marks of 0345 do not survive the restart, and the bootloader clears the
-  SPM registers.
+- **The marks of 0345 are in the crash dump** (`/var/lib/buntos/kedump/`), not in the memory after the restart: file offset `0xe3000`, magic `CR42`. The bootloader
+  clears the SPM registers, but the dump has them too, in the part `SYS_LAST_SPM_DATA` (`PCM_WDT_LATCH_*`), and the program memory of the SPM in `SYS_LAST_SPM_SRAM_DATA`.
+- **From the dumps of the last two resets** (`0x1` and `0xe5`):
+  - All 8 CPUs went to EL3 one time, and none came back. The 8 s timer inside the SPM did not bring one back either. No bus timeout.
+  - The first latch is different: `0x150e` with `0x1`, `0x1468` with `0xe5`. It is probably the program counter of the SPM (inference): both numbers are inside its
+    program, in one block that calls the same helper at `0x8bc` again and again. So the flags do change what the firmware does.
+  - Not known: what the helper waits for. The instruction set is not public.
 - **Known:** in all five resets INFRA was free to go off. Probably no CPU comes back, so a register that Linux does not restore is not the first cause (inference).
 - **First candidate:** the MCUPM, which switches the CPUs on, loses its power with INFRA. The test needs no new kernel: `lpmset` with `flagset 0x4` and `peri 1 0x7ffed`.
 - **Causes, switches and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md). Each failed step restarts the tablet, so ask the user first.
