@@ -4,7 +4,8 @@
 # The old file goes to /var/lib/comp-old/bunt-comp-<name>. The new one starts with the next login.
 set -euo pipefail
 new=$1 old=/var/lib/comp-old/bunt-comp-$2 bin=/usr/bin/bunt-comp
-[ -x "$new" ] && ! ldd "$new" | grep "not found"
+[ -x "$new" ] || { echo "$new is not a program"; exit 1; }
+if ldd "$new" | grep "not found"; then exit 1; fi
 if cmp -s "$new" $bin; then echo "already installed"; exit 0; fi
 [ ! -e "$old" ] || cmp -s $bin "$old" || { echo "$old exists and is a different file"; exit 1; }
 mkdir -p /var/lib/comp-old
