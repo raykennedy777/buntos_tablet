@@ -47,7 +47,8 @@ started since the install.
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `gh` signed in as `raykennedy777`; Git uses it for GitHub; this repo in `~/Projects/buntos_tablet` | `gh auth logout`, delete the folder |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
-| `helium-bin` from Helium's own apt source; default browser in `~/.config/mimeapps.list` | `apt remove helium-bin`, delete `/etc/apt/sources.list.d/helium.list` |
+| `helium-bin`: removed by the user on 2026-12-23, its apt source too. Firefox is the default browser | None |
+| `~/buntos-build/chromium` (2026-12-25, 1.4 GB): unpacked Chromium 156 and Helium 0.23.4.1, a test build of the VA-API driver in `dri/`, test videos. Nothing is installed | Delete the folder |
 | `ardia` and all its data removed. The Recovery Kit and sync folder stay in Dropbox | Install the package again |
 | Claude Code, Codex and Antigravity CLIs in `~/.local/bin` | Delete the files, `~/.local/share/claude` and `~/.codex/packages` |
 | AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |

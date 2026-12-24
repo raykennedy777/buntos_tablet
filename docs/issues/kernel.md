@@ -213,8 +213,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   - **Hardware video decode (`vaapi`):** the V4L2 kernel driver supports
     H.264/HEVC/VP9/AV1, but the packaged `mt6897_va.c` exposes only VP9 (tested in
     Firefox with `media.av1.enabled = false`). Since 2026-12-23 the installed driver offers all four: see
-    [below](#video-decode-of-h264-and-hevc). Wiring Chromium/Helium is harder (may try
-    Chromium's native V4L2 stateful path).
+    [below](#video-decode-of-h264-and-hevc). Chromium and Helium:
+    [below](#video-decode-in-chromium-and-helium).
   - **Display overlay DMA (`swiotlb`):** see [desktop.md](desktop.md#mouse-input-is-late).
 
 ## Rear camera has no driver
@@ -295,6 +295,46 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Checked without the tablet:** about 75 streams give the same frames as `libdav1d`, with a software
   decoder in place of the firmware. Damaged streams cause no memory error.
 - **Still to check:** real videos with 60 frames per second at 1440p and 4K.
+
+## Video decode in Chromium and Helium
+
+- **State (2026-12-25):** works on the tablet in a test folder. **Not installed.** The code is on branch `job/chromium-decode` of `source/`.
+- **Result:** Debian's Chromium 156 and Helium 0.23.4.1 (engine 159) use `VaapiVideoDecoder` for H.264, HEVC, VP9 and AV1, 480p to 2160p. The
+  decoder writes into the memory of the browser, without a copy (854×480 H.264 is copied).
+- **What it needs:** the changed `mt6897_va.c`, and the option `--render-node-override=/dev/dri/renderD128`, because Chromium looks only at PCI GPUs.
+- **What was changed in the driver:** Chromium exports a surface before the first picture and never waits for a frame. Such a surface now owns its
+  memory (a buffer of the GPU), and `vaEndPicture()` waits for the frame. AV1 data may come before its parameters. Exported memory can come back as
+  a new surface.
+- **CPU time of all browser processes in 1 s of play, Chromium, videos with 60 frames/s:**
+
+  | Video | Hardware | Software |
+  |---|---|---|
+  | VP9 1080p | 511 ms, 8 of 509 dropped | 1631 ms, 8 of 444 |
+  | AV1 1080p | 524 ms, 3 of 506 | 1338 ms, 3 of 445 |
+  | H.264 1080p | 525 ms, 7 of 441 | 1402 ms, 4 of 447 |
+  | VP9 2160p | 503 ms, 2 of 507 | 2491 ms, 4 of 447 |
+  | AV1 2160p | 516 ms, 2 of 500 | 1727 ms, 3 of 444 |
+  | H.264 2160p | 501 ms, 2 of 443 | not measured |
+  | HEVC 2160p | 495 ms, 2 of 502 | does not play: Chromium has no software decoder for HEVC |
+
+  One run each, synthetic video of 9 to 35 Mbit/s, on battery. Power use was not measured.
+- **Seek and change of quality:** a local page with Media Source, as video sites use it, goes 720p, 1080p, 1440p, 2160p, 720p while it plays, then seeks
+  5 times. All four codecs pass in Chromium, VP9 and AV1 in Helium.
+- **Pictures:** stills of hardware and software decoding are the same for VP9 and AV1 (69 to 73 dB). H.264 differs only in colour, see the next point.
+  HEVC was looked at only.
+- **Known fault, small colour shift:** the browser converts normal HD video (BT.709) with the BT.601 matrix. Pure red `ff0000` becomes `e70006`. The
+  value is fixed in Chromium (`native_pixmap_egl_binding.cc`, also in 159) and applies to each Linux computer that decodes this way. No option
+  changes it.
+- **Falls back to software and plays:** 10-bit AV1 and H.264, interlaced H.264. 10-bit HEVC does not play.
+- **One video at a time:** the decoder takes one session. A second video, also one in another browser, is decoded in software. HEVC then fails.
+- **Sandbox:** Chromium starts its GPU process without a sandbox when Mesa already has threads. That is so on this tablet, with or without video. So the
+  browser can open `/dev/video0`, and needs no rule for it. If a later version turns the sandbox on, hardware decode stops.
+- **YouTube: not tested.** It asks a new profile to sign in ("confirm you're not a bot").
+- **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (commit on the same branch, not built
+  yet). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
+- **Install and way back:** `docs/tablet-jobs.md`, "Hardware video in Chromium and Helium".
+- **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
+  `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).
 
 ## Kernel options for memory, scheduling and Tailscale
 
