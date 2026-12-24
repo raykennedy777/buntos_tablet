@@ -39,10 +39,11 @@ fresh; rm $SYSROOT/var/lib/sleep-log/x/clkoff.ko; ds on; ds pre; ok "other kerne
 fresh; echo x >$W/x; rm $M/mtk_scanout/parameters/required; mkdir $M/mtk_scanout/parameters/required; ds on
 ok "no picture mapping: no deep sleep, keep_power 0" "$(stage) $(get mediatek_drm/parameters/keep_power) $(marks) $([ -e $SYSROOT/run/deep-sleep/ready ] && echo ready)" "0 0 0 "
 fresh; ds on; ds pre; rm -rf $SYSROOT/run/*; ds on; ok "1 failed sleep: tries again, mark stays" "$(stage) $(marks)" "1 1"
-ds pre; ok "the sleep after it is deep" "$(stage) $(marks)" "3 2"; rm -rf $SYSROOT/run/*; echo 0 >$M/mt6897_sleep/parameters/stage; ds on; ds pre
-ok "2 failed sleeps with good starts between: off" "$(stage) $(marks)" "0 2"
+ds pre; ok "the sleep after it is deep" "$(stage) $(marks)" "3 2"; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "also after 2" "$(stage) $(marks)" "3 3"
+rm -rf $SYSROOT/run/*; echo 0 >$M/mt6897_sleep/parameters/stage; ds on; ds pre
+ok "3 failed sleeps with good starts between: off" "$(stage) $(marks)" "0 3"
 fresh; ds on; ds pre; rm -rf $SYSROOT/run/*; ds on; ds pre; ds post; ok "a good sleep forgets the failure" "$(marks)" 0
-fresh; mkdir -p $SYSROOT/var/lib/deep-sleep; echo 2 >$SYSROOT/var/lib/deep-sleep/marks; ds on; ds pre; ok "2 failures: off" "$(stage) $(get mediatek_drm/parameters/keep_power)" "0 Y"
+fresh; mkdir -p $SYSROOT/var/lib/deep-sleep; echo 3 >$SYSROOT/var/lib/deep-sleep/marks; ds on; ds pre; ok "3 failures: off" "$(stage) $(get mediatek_drm/parameters/keep_power)" "0 Y"
 ds retry; ds on; ok "retry" "$(stage) $(marks)" "1 0"
 fresh; SETTLE=30 sh "$A/deep-sleep" on >/dev/null 2>&1 & p=$!; sleep 1; m=$(marks); kill $p; wait $p; ok "shutdown soon after the start: mark gone" "$m $(marks)" "1 0"
 infra() { echo "$(get mt6897_sleep/parameters/infra_sleep) $(get mt6897_sleep/parameters/wake_timer) $(get mtk_mcupm/parameters/sleep_sync)"; }
@@ -52,13 +53,20 @@ apu 0; ds on; ok "apuboot loaded, nothing set while awake" "$(grep -c apuboot $W
 ok "USB repair loaded, Wi-Fi check after the start" "$(grep -c usbback $W/calls) $(grep -c '^systemd-run.*wifi' $W/calls)" "1 1"
 ds pre; ok "INFRA off with the safety timer" "$(stage) $(infra)" "3 2 600 1"; ds post; ok "awake: taken back" "$(stage) $(infra)" "1 0 0 0"
 regs 0 00000020; ds pre; ok "wake signal: stage 1, INFRA stays" "$(stage) $(infra)" "1 0 0 0"; ds post
-regs 0 00000000; ds pre; rm -rf $SYSROOT/run/*; for i in infra_sleep wake_timer; do echo 0 >$M/mt6897_sleep/parameters/$i; done; echo 0 >$M/mtk_mcupm/parameters/sleep_sync; ds on; ds pre
-ok "after 1 failed sleep: deep, but INFRA stays" "$(stage) $(infra) $(marks)" "3 0 0 0 2"
+# hang: the tablet stops in this sleep, and starts again
+hang() { ds pre; rm -rf $SYSROOT/run/*; for i in infra_sleep wake_timer; do echo 0 >$M/mt6897_sleep/parameters/$i; done; echo 0 >$M/mtk_mcupm/parameters/sleep_sync; ds on; }
+regs 0 00000000; hang; ds pre; ok "after 1 failed sleep: INFRA goes off again" "$(stage) $(infra) $(marks)" "3 2 600 1 2"; ds post
+hang; hang; ds pre; ok "after 2 in a row: deep, but INFRA stays" "$(stage) $(infra) $(marks)" "3 0 0 0 3"
 ds post; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "a good sleep later does not turn INFRA on again" "$(stage) $(infra) $(marks)" "3 0 0 0 1"
 ds post; ds retry; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "retry turns it on" "$(infra)" "2 600 1"
 apu 0; printf '#!/bin/sh\ncase $* in *usbback*) exit 1 ;; esac\n' >$W/insmod2; chmod +x $W/insmod2; INSMOD=$W/insmod2 ds on; ds pre; ok "no USB repair: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"; ds post
 apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
 ds post; ok "the Wi-Fi check runs after the start and after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 2
+apu 0; hang; ds pre; ds post; ok "a good sleep forgets the failed one" "$(ls $SYSROOT/var/lib/deep-sleep | grep -c infra-try)" 0
+# A restart while the AI processor starts (seen on 2026-12-25): the start ends with TERM, that is no failure
+apu 0; printf '#!/bin/sh\ncase $* in *apuboot*) sleep 2 ;; esac\n' >$W/insmod3; chmod +x $W/insmod3
+INSMOD=$W/insmod3 sh "$A/deep-sleep" on >/dev/null 2>&1 & p=$!; sleep 1; m=$(ls $SYSROOT/var/lib/deep-sleep | grep -c infra-try); kill $p; wait $p
+ok "restart in the start: no failure stays" "$m $(ls $SYSROOT/var/lib/deep-sleep | grep -c infra-try) $(marks)" "1 0 0"
 apu 0; rm $SYSROOT/var/lib/sleep-log/x/*.ko; mkdir -p $SYSROOT/lib/modules/x/kernel/drivers/soc/mediatek/tb375fc-sleep; ds on; ds pre
 ok "modules of the kernel: loaded by name, INFRA off" "$(grep -c '^insmod' $W/calls) $(grep -cE '^modprobe (spmlog|clkoff mask=8191|usbback|apuboot)$' $W/calls) $(stage) $(infra)" "0 4 3 2 600 1"; ds post
 bad3() { for i in 1 2 3; do echo "wlan0: authentication with x timed out"; done; }

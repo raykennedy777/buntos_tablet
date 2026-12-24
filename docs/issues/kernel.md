@@ -127,7 +127,10 @@
 - **Analysis (2026-12-24):** [tb375fc-restart-hang.md](../research/tb375fc-restart-hang.md). Only an *extra* step of the normal
   restart can be the cause, because SysRq `b` works. Most likely (inference): Linux blocks before the display is off. The
   hang never ends because Linux stops the watchdog first. The stock system leaves it on.
-- **Next:** more normal restarts with the watchdog on. If they stay good, the workaround can go.
+- **10 normal restarts on `-13` (2026-12-25, 08:09 to 08:22):** all good, 26 to 29 s until the network is back, boot reason `reboot`. A restart that the
+  watchdog ends takes about 85 s, so none of them hung. Five came after a sleep. All were unplugged, at the login screen, without the dock
+  (`scripts/restart-fix/normal-restart-test.sh`).
+- **Next:** normal restarts from a session in use, and with the dock. If they stay good too, the workaround can go.
 - Keep the workaround, and do not offer 0282 to upstream.
 
 | Restart on 2026-12-23, unplugged | Result |

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/../.."; IP=192.168.31.202; k=$1
 up() { ping -c1 -t1 $IP >/dev/null 2>&1; }
 if [ "$2" = sleep ]; then
 	scripts/tablet-root.sh <<'E2' >/dev/null || { echo "$k NOROOT"; exit 1; }
-systemctl stop afk-awake 2>/dev/null; rtcwake -m no -s 16 >/dev/null; systemd-run --quiet --on-active=1 systemctl suspend
+for i in $(seq 90); do [ -e /run/deep-sleep/infra ] && [ -e /run/deep-sleep/ready ] && break; sleep 1; done; sleep 5; systemctl stop afk-awake 2>/dev/null; rtcwake -m no -s 16 >/dev/null; systemd-run --quiet --on-active=1 systemctl suspend
 E2
 	sleep 20; for i in $(seq 60); do ssh -o ConnectTimeout=2 ray@$IP true 2>/dev/null && break; sleep 1; done
 fi

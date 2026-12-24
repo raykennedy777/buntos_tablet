@@ -7,10 +7,11 @@
 #				also without a sleep, so "on" starts this check too)
 #   deep-sleep status
 #   deep-sleep retry		forget earlier failures
-# Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
+# Protection: a start or a sleep that does not come back leaves a mark. After 3 marks in a row it does nothing, and the
 # tablet sleeps as without it. It also does nothing on a kernel without our modules (patch 0360, or /var/lib/sleep-log/<release>/).
 # If /var/lib/deep-sleep/infra exists, it also starts the AI processor (apuboot) and the USB repair (usbback), and INFRA, 26 MHz and VCORE go off in a sleep.
-# After 1 failure of a start or of such a sleep it leaves that part out until "retry". The SPM timer looks for a missed wake-up every 10 minutes.
+# After 2 failures in a row of a start or of such a sleep it leaves that part out until "retry". One is not enough: an empty
+# battery or a long press of the power key in a sleep looks the same. The SPM timer looks for a missed wake-up every 10 minutes.
 R=${SYSROOT:-} S=$R/sys RUN=$R/run/deep-sleep V=$R/var/lib/deep-sleep
 REL=${RELEASE:-$(uname -r)}
 # The kernel brings our modules since patch 0360. Before that they were built by hand
@@ -25,9 +26,17 @@ PULSE=${PULSE:-1} SETTLE=${SETTLE:-60}
 say() { echo "$*"; [ ! -d "$V" ] || echo "$(date '+%F %T') $*" >> "$V/log"; }
 marks() { cat "$V/marks" 2>/dev/null || echo 0; }
 mark() { echo $(($(marks) + 1)) > "$V/marks"; sync "$V/marks" 2>/dev/null || :; }
+# The same for the part with INFRA. The file of the older version was empty and meant 1 failure
+tries() { t=$(cat "$V/infra-try" 2>/dev/null) && echo "${t:-1}" || echo 0; }
+try() { echo $(($(tries) + 1)) > "$V/infra-try"; sync "$V/infra-try" 2>/dev/null || :; }
 clear_mark() { rm -f "$V/marks"; }
 # A good start takes only its own mark back. Marks of failed sleeps stay until a sleep is good
-unmark() { if [ "$old" = 0 ]; then clear_mark; else echo "$old" > "$V/marks"; fi; }
+unmark() { if [ "$old" = 0 ]; then clear_mark; else echo "$old" > "$V/marks"; fi; untry; }
+# One time only: a sleep soon after the start has its own mark
+untry() {
+	case $oldtry in "") return ;; 0) rm -f "$V/infra-try" ;; *) echo "$oldtry" > "$V/infra-try" ;; esac
+	oldtry=
+}
 set_to() { printf '%s\n' "$1" > "$2" || { say "not accepted: $1 > ${2#"$R"}"; return 1; }; }
 # reg <spm|hwv> <offset>: the value now
 reg() { awk -v k="$1" -v r="$2" '/^\[/ { n = /^\[now/ } n && $1 == k && $2 == r { print $3; exit }' "$SPM"; }
@@ -47,10 +56,10 @@ need() {
 on() {
 	mkdir -p "$V" "$RUN"
 	[ ! -e "$RUN/ready" ] || { echo "already on"; return 0; }
-	[ "$(marks)" -lt 2 ] || { say "off after 2 failures in a row. \"deep-sleep retry\" turns it on again"; return 0; }
+	[ "$(marks)" -lt 3 ] || { say "off after 3 failures in a row. \"deep-sleep retry\" turns it on again"; return 0; }
 	need || return 0
 	# The protection counts from here. A tablet that hangs leaves the mark, a normal shutdown does not
-	old=$(marks)
+	old=$(marks) oldtry=$(tries)
 	mark
 	trap 'unmark; exit 0' TERM
 	"$RELEASE_POWER" || { say "the display power stays on, so no deep sleep"; unmark; return 1; }
@@ -67,18 +76,18 @@ on() {
 	*) say "the video firmware still votes for clocks (${v:-no reading}), univpll stays on" ;;
 	esac
 	set_to 1 "$P/mt6897_sleep/parameters/mem_sleep" && set_to 1 "$STAGE" || { unmark; return 1; }
-	if [ -e "$V/infra-try" ]; then
-		say "a sleep with INFRA off failed, so INFRA stays on until \"deep-sleep retry\""
+	if [ "$oldtry" -ge 2 ]; then
+		say "2 sleeps with INFRA off failed in a row, so INFRA stays on until \"deep-sleep retry\""
 	elif [ -e "$V/infra" ] && has apuboot; then
 		# USB loses its state in such a sleep. Without the repair it is dead until a restart
 		[ -d "$P/usbback" ] || load usbback && usb=1 || usb=0
-		touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null
+		try
 		load apuboot
 		r=$(cat "$P/apuboot/parameters/result" 2>/dev/null)
 		if [ "$r" != 0 ]; then say "the AI processor does not answer (${r:-not loaded}), so INFRA stays on"
 		elif [ $usb = 0 ]; then say "the USB repair does not load, so INFRA stays on"
 		else touch "$RUN/infra"; fi
-		rm "$V/infra-try"
+		untry
 	fi
 	touch "$RUN/ready"
 	say "ready$([ ! -e "$RUN/infra" ] || echo ", INFRA can go off")"
@@ -98,7 +107,7 @@ infra() {
 pre() {
 	[ -e "$RUN/ready" ] || return 0
 	[ "$(cat "$S/class/power_supply/mt6375-charger/online")" = 0 ] || return 0
-	[ "$(marks)" -lt 2 ] || return 0
+	[ "$(marks)" -lt 3 ] || return 0
 	"$SYSTEMCTL" stop tb375fc-deep-sleep-wifi.service buntos-bluetooth.service 2>/dev/null
 	touch "$RUN/active"
 	mark
@@ -108,7 +117,7 @@ pre() {
 	s=1 a=$(reg spm 800)
 	case $a in ??????[014589cdCD]?) s=3 ;; ????????) ;; *) a="no reading" ;; esac
 	[ $s = 3 ] || say "wake signals $a, so stage 1"
-	[ $s != 3 ] || [ ! -e "$RUN/infra" ] || { touch "$V/infra-try"; sync "$V/infra-try" 2>/dev/null; infra 2 600 1; } || set_to 0 "$P/mt6897_sleep/parameters/infra_sleep"
+	[ $s != 3 ] || [ ! -e "$RUN/infra" ] || { try; infra 2 600 1; } || set_to 0 "$P/mt6897_sleep/parameters/infra_sleep"
 	set_to $s "$STAGE"
 }
 

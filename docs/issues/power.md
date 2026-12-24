@@ -454,7 +454,10 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
   kernel they are built by hand into `/var/lib/sleep-log/<release>/`. The sources stay in `sleep/`; after a change there, put it into 0360 too.
 - **What it does:** the service sets the switches of `prep.sh` at each start. The hook unloads the radio drivers and sets stage 3 for a sleep on battery. With a
   charger the tablet stays at stage 1 with the radios on.
-- **Protection:** a start or sleep that does not come back leaves a mark, and after 2 in a row it stays off. `deep-sleep retry` turns it on again. On a kernel without its
+- **Protection:** a start or sleep that does not come back leaves a mark, and after 2 in a row it stays off. `deep-sleep retry` turns it on again. **Changed on 2026-12-25, not
+  installed yet:** the limit is 3 in a row, and INFRA stays on only after 2 in a row (was 1). Reason: a restart in the first 10 s after a start left the
+  mark of a failed INFRA sleep, and the tablet then slept without its deepest part until `retry`, with no message. Found at 08:11 in the restart tests,
+  repaired with `retry`. A restart in that time is no failure any more. An empty battery or a long press of the power key in a sleep also counts as 1. On a kernel without its
   modules it changes nothing.
 - **`keep_power`** is now the first switch that `release-power` sets, so a monitor that goes off later gives its power back.
 - **Cost:** each wake-up connects Wi-Fi and Bluetooth again. Remote access ends during a sleep.
