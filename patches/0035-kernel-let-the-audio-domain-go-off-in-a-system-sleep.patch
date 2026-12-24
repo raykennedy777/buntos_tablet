@@ -1,7 +1,7 @@
-From 307e29662694a169470e6eee9240c70e70539385 Mon Sep 17 00:00:00 2001
+From b9f0373e21b65eaa6d6000b6148b97fec548093e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 08:15:40 +1100
-Subject: [PATCH 2/2] kernel: let the audio domain go off in a system sleep
+Subject: [PATCH 35/40] kernel: let the audio domain go off in a system sleep
 
 A sound stream that was open at the entry of a sleep kept the audio domain
 and its clocks on. Kernel patch 0290 suspends the sound driver. Compiled only.
@@ -79,5 +79,5 @@ index 635789a..6f44f09 100644
 +# 0290: a sound stream that is open at the entry of a sleep kept the audio domain and its clocks on
 +0290-ASoC-mediatek-mt6897-let-the-audio-domain-go-off-in-a-system-sleep.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

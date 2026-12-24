@@ -1,8 +1,8 @@
-From 4ae131e2253f9799e3fef9025812d2ee4a8ba0c0 Mon Sep 17 00:00:00 2001
+From 744fff062a2fb18f3f64ed2a0cacd845fadf0cd0 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:38:22 +0000
-Subject: [PATCH 4/6] kernel: add opt-in Wi-Fi fw_own sleep and connsys LP rail
- mode
+Subject: [PATCH 37/40] kernel: add opt-in Wi-Fi fw_own sleep and connsys LP
+ rail mode
 
 Add two opt-in test switches for keeping radios loaded across MT6897 deep
 sleep (0x020180ff):
@@ -400,5 +400,5 @@ index 6f44f09..e6d4298 100644
 +# 0292: test switch to put active connsys radio LDOs into REGULATOR_MODE_IDLE (LP). Off by default (lp_mode)
 +0292-soc-mediatek-mtk-connsys-add-an-opt-in-low-power-mode-switch-for-the-radio-rails.patch
 -- 
-2.56.1
+2.54.0 (Apple Git-157)
 

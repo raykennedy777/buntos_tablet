@@ -40,6 +40,7 @@ SHORT_SECS=15
 WDT_TIMEOUT=31
 CONSOLE_SUSPEND_MODE="auto" # auto | force-no | keep
 WAIT_INHIBIT=90
+START_WAIT=60 # seconds awake that a sleep may take to start and to finish
 POST_SETTLE=5
 WIFI_WAIT=25
 ALLOW_USB=0
@@ -55,6 +56,7 @@ REPORT_FILE=""
 STATE_FILE=""
 WDT_ARMED_BY_US=0
 CONSOLE_SUSPEND_SAVED=""
+WOKE_AT=0
 RADIO_OFF_ARMED_BY_US=0
 
 usage() {
@@ -118,7 +120,8 @@ EOF
 ts() { date '+%F %T'; }
 
 log() {
-	local line="[$(ts)] $*"
+	local line
+	line="[$(ts)] $*"
 	echo "$line"
 	if [ -n "$REPORT_FILE" ]; then
 		echo "$line" >> "$REPORT_FILE"
@@ -221,7 +224,7 @@ find_spm_reg_h() {
 	local cand
 	for cand in \
 		"$REPO_DIR/sleep/spm_reg.h" \
-		"/home/ray/buntos-build/android/spm_reg.h" \
+		"/home/ray/buntos-build/ref/lmod/drivers/misc/mediatek/lpm/modules/include/mt6897/spm_reg.h" \
 		"/home/ray/buntos-build/spm_reg.h"; do
 		if [ -r "$cand" ]; then
 			echo "$cand"
@@ -340,22 +343,20 @@ capture_dmesg() {
 	fi
 }
 
+# The new lines, by time stamp. Not by line count: the kernel log is a ring and loses old lines.
 diff_dmesg() {
 	local pre=$1 post=$2 delta=$3
-	local pre_n post_n
-	pre_n=$(wc -l < "$pre")
-	post_n=$(wc -l < "$post")
-	if [ "$post_n" -ge "$pre_n" ]; then
-		tail -n +"$((pre_n + 1))" "$post" > "$delta"
-	else
-		# Ring buffer wrapped; fall back to full post capture
-		cp "$post" "$delta"
-	fi
+	awk '
+		function t(l) { return match(l, /^\[ *[0-9]+\.[0-9]+\]/) ? substr(l, 2, RLENGTH - 2) + 0 : -1 }
+		NR == FNR { if (t($0) >= 0) last = t($0); next }
+		t($0) > last { on = 1 }
+		on
+	' "$pre" "$post" > "$delta"
 }
 
 check_dmesg_faults() {
 	local step=$1 delta=$2
-	local pattern='off failed|1e8[01]0000\.iommu.*fault|Unhandled context fault|hardware voter did not|no driver own|BUG:|Oops:|Kernel panic|Internal error:|Unable to handle kernel|Call trace:'
+	local pattern='off failed|bus_prot timeout|driver own after sleep failed|WFDMA reinit after sleep failed|firmware own (for sleep failed|timed out)|does not wake up|1e8[01]0000\.iommu.*fault|Unhandled context fault|hardware voter did not|no driver own|BUG:|Oops:|Kernel panic|Internal error:|Unable to handle kernel|Call trace:'
 	local hits
 	hits=$(grep -E "$pattern" "$delta" || true)
 	if [ -n "$hits" ]; then
@@ -406,6 +407,32 @@ maybe_release_display() {
 	fi
 }
 
+sleeps_done() { sys_read "$SYS/power/suspend_stats/success"; }
+
+# Seconds that this system has slept since it started
+slept_total() {
+	"$PYTHON_CMD" -c 'import time; print(int(time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()))'
+}
+
+# `systemctl suspend` returns before the sleep starts. Wait for the kernel to count one more sleep,
+# and then for the job to end, with its hooks. The time asleep does not count.
+wait_for_sleep() {
+	local step=$1 before=$2 waited=0
+	while [ "$(sleeps_done)" = "$before" ]; do
+		[ "$waited" -lt "$START_WAIT" ] || die "no sleep within ${START_WAIT}s awake in step '$step'"
+		sleep 1
+		waited=$((waited + 1))
+	done
+	WOKE_AT=$(date +%s)
+	# The kernel stopped the watchdog in its resume. This also covers a kernel where it did not
+	disarm_wdt
+	while case $("$SYSTEMCTL_CMD" is-active systemd-suspend.service 2>/dev/null) in active|activating|deactivating) true ;; *) false ;; esac; do
+		[ "$waited" -lt "$START_WAIT" ] || die "the sleep job did not end within ${START_WAIT}s in step '$step'"
+		sleep 1
+		waited=$((waited + 1))
+	done
+}
+
 # Run one timed rtcwake + systemctl suspend cycle with full guards and post-checks.
 # Args: <step_name> <sleep_secs> <risky_0_or_1> <expect_wifi_0_or_1>
 do_sleep_cycle() {
@@ -413,7 +440,7 @@ do_sleep_cycle() {
 	local pre_dmesg="$RUN_OUT_DIR/dmesg-${step}-pre.log"
 	local post_dmesg="$RUN_OUT_DIR/dmesg-${step}-post.log"
 	local delta_dmesg="$RUN_OUT_DIR/dmesg-${step}.log"
-	local prev_state new_state wdt_p cs_p arm_wdt=0
+	local prev_state new_state wdt_p cs_p arm_wdt=0 count0 slept0 slept alarm_at
 
 	CURRENT_STEP="$step"
 	check_battery_and_usb
@@ -463,15 +490,19 @@ do_sleep_cycle() {
 		log "[dry-run] $RTCWAKE_CMD -m no -s $secs"
 		log "[dry-run] $SYSTEMCTL_CMD suspend"
 	else
+		count0=$(sleeps_done)
+		slept0=$(slept_total)
+		alarm_at=$(($(date +%s) + secs))
 		"$RTCWAKE_CMD" -m no -s "$secs" || die "rtcwake -m no -s $secs failed"
 		"$SYNC_CMD" 2>/dev/null || true
 		if ! "$SYSTEMCTL_CMD" suspend; then
 			disarm_wdt
 			die "systemctl suspend returned non-zero in step '$step'"
 		fi
+		wait_for_sleep "$step" "$count0"
 	fi
 
-	# Always clear watchdog & restore console_suspend immediately on return
+	# Always clear watchdog & restore console_suspend after the wake-up
 	disarm_wdt
 	restore_console_suspend
 	write_state "$step" "post-resume" "settling"
@@ -485,6 +516,9 @@ do_sleep_cycle() {
 	rm -f "$pre_dmesg" "$post_dmesg"
 
 	check_dmesg_faults "$step" "$delta_dmesg"
+	if [ "$arm_wdt" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && ! grep -q 'watchdog armed for one sleep' "$delta_dmesg"; then
+		log "WARN: the kernel did not report that it armed the watchdog in this sleep"
+	fi
 	if [ "$expect_wifi" -eq 1 ]; then
 		check_wifi_back
 	fi
@@ -514,6 +548,13 @@ do_sleep_cycle() {
 		echo "$notes" | while IFS= read -r l; do log "  $l"; done
 	fi
 
+	if [ "$DRY_RUN" -eq 0 ]; then
+		slept=$(($(slept_total) - slept0))
+		log "asleep ${slept}s of ${secs}s, wake-up at alarm $((WOKE_AT - alarm_at))s"
+		[ "$slept" -ge 3 ] || die "asleep for only ${slept}s in step '$step': not a valid test"
+		[ "$WOKE_AT" -ge $((alarm_at - 1)) ] || die "woke $((alarm_at - WOKE_AT))s before the alarm in step '$step'"
+	fi
+
 	write_state "$step" "passed" "ok"
 	log "=== step '$step' PASSED ==="
 }
@@ -525,12 +566,28 @@ step_baseline() {
 	do_sleep_cycle "baseline" "$SHORT_SECS" 0 1
 }
 
+# The sleep-log hook loads spmlog only at the first sleep on battery
+ensure_spmlog() {
+	local ko
+	ko="$SLEEP_LOG_DIR/$(uname -r)/spmlog.ko"
+	[ -d "$SYS/module/spmlog" ] && return 0
+	if [ "$DRY_RUN" -eq 1 ]; then log "[dry-run] insmod $ko"; return 0; fi
+	insmod "$ko" || die "cannot load $ko"
+}
+
 step_spmlog_extra() {
 	CURRENT_STEP="spmlog-extra"
+	ensure_spmlog
 	local p="$SYS/module/spmlog/parameters/extra"
 	[ -e "$p" ] || die "spmlog module not loaded or old build without extra parameter ($p)"
 	log "enabling spmlog extra=1 (SRCLKEN_RC + DVFSRC passive reads)"
 	sys_write "$p" "1"
+	# First read of these registers: awake, not inside a sleep
+	if [ "$DRY_RUN" -eq 0 ]; then
+		write_state "spmlog-extra" "first-read" "SRCLKEN_RC and DVFSRC"
+		awk '/^\[/ { n = $1 == "[now]" } n && ($1 == "rc" || $1 == "dvfsrc")' "$SYS/kernel/debug/spmlog/state" \
+			| while IFS= read -r l; do log "  $l"; done
+	fi
 	write_state "spmlog-extra" "passed" "extra=1"
 }
 
@@ -540,6 +597,7 @@ step_k8_mmdvfs() {
 	local hold="$SYS/kernel/debug/mt6897-vcp/hold"
 	local before after
 	[ -e "$p" ] || die "missing $p (needs kernel -8+ / patch 0288)"
+	ensure_spmlog
 	before=$(read_hwv_0f90)
 	log "k8-mmdvfs: hwv 0xf90 before=$before; setting mmdvfs_init=1"
 	sys_write "$p" "1"
@@ -553,6 +611,9 @@ step_k8_mmdvfs() {
 	fi
 	after=$(read_hwv_0f90)
 	log "k8-mmdvfs: hwv 0xf90 after=$after"
+	if [ "$DRY_RUN" -eq 0 ] && [ "$after" != "00000000" ]; then
+		die "video firmware still votes for PLLs: hwv 0xf90=$after"
+	fi
 	write_state "k8-mmdvfs" "passed" "0xf90:$before->$after"
 }
 
@@ -590,9 +651,10 @@ step_k8_univpll() {
 	local p="$SYS/module/clk_mt6897_apmixedsys/parameters/keep_univpll"
 	local f90
 	[ -e "$p" ] || die "missing $p (needs kernel -8+ / patch 0287)"
+	ensure_spmlog
 	f90=$(read_hwv_0f90)
 	log "k8-univpll: current hwv 0xf90=$f90"
-	if [ "$DRY_RUN" -eq 0 ] && [ "$f90" != "00000000" ] && [ "$f90" != "unknown" ]; then
+	if [ "$DRY_RUN" -eq 0 ] && [ "$f90" != "00000000" ]; then
 		die "refusing keep_univpll=0 while video firmware still holds hwv 0xf90=$f90 (run k8-mmdvfs first)"
 	fi
 	maybe_release_display

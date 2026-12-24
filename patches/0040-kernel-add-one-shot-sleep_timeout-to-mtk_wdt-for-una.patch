@@ -1,8 +1,8 @@
-From 2d84d31ec25665e76cad9d1ee81a08c89826029f Mon Sep 17 00:00:00 2001
+From bb16029795fe05b7ccdc3a831b1d110430dac01d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:49:09 +0000
-Subject: [PATCH] kernel: add one-shot sleep_timeout to mtk_wdt for unattended
- sleep tests
+Subject: [PATCH 40/40] kernel: add one-shot sleep_timeout to mtk_wdt for
+ unattended sleep tests
 
 Add kernel patch 0295 exposing /sys/module/mtk_wdt/parameters/sleep_timeout
 (default 0, matching 0184). When set to 2..31 seconds before a short
@@ -149,5 +149,5 @@ index f283112..6b48e8d 100644
 +# 0295: opt-in one-shot watchdog reset timeout (2..31 s, default 0) for unattended test sleeps
 +0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
 -- 
-2.56.1
+2.54.0 (Apple Git-157)
 
