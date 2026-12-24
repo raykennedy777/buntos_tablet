@@ -447,15 +447,15 @@ A key on the keyboard cover does not: upstream switched that off on 2026-11-19 (
 
 ### Sleep and wake-up with the keyboard cover
 
-- **State:** `patches/0042-*` and `0043-*`, installed on 2026-12-24 16:44 (user's decision). Not tested with the cover yet.
+- **State:** `patches/0042-*` and `0043-*`, installed on 2026-12-24 16:44 (user's decision). **Works in the normal sleep:** the user did the five tests at 16:46 to 16:50, and the log agrees. Open: a stage 3 sleep, and the login screen.
 - **Before:** closing the cover locked the tablet and turned the screen off, no more. In Android the kernel driver (`hall.c`) reports both directions and can wake the
   tablet; what Android then does is not known.
 - **Closing** (`comp/src/lid.rs`): without an external screen the compositor asks for sleep after 2 s. After a wake-up with the cover closed it sleeps again after 10 s, so a
   dock has time to bring its screen. A program that blocks sleep, or "stay awake", keeps the tablet awake. It asks again each minute.
 - **Opening** wakes the tablet. `wakeup-event-action` in the device tree (kernel `-11`) lets the kernel wake for this direction only. With a charger, `charge-sleep` ends its loop.
 - **Parts:** `bunt-comp`, kernel `-11`, and by hand `/usr/libexec/buntos/charge-sleep` and `/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules`. Without `-11` closing also wakes.
-- **Test:** close and open on battery, with the charger, and at the login screen; close after the power key (stays asleep); close with the dock's monitor (clamshell as before);
-  a stage 3 sleep.
+- **Tested:** close and open on battery (sleep after 2 s) and with the charger (3 checks of `charge-sleep`, then "woken early"); close after the power key (stays asleep);
+  open again within 2 s (only locks); close with the dock's monitor (clamshell as before).
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
