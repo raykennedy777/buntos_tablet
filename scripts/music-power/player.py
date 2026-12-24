@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A media player for tests: the name org.mpris.MediaPlayer2.powertest on the session bus, always "Playing". No sound."""
+"""A media player for tests: the name org.mpris.MediaPlayer2.<argument> on the session bus, always "Playing". No sound."""
+import sys
+
 from gi.repository import Gio, GLib
 
 XML = """<node><interface name="org.mpris.MediaPlayer2"><property name="Identity" type="s" access="read"/></interface>
@@ -20,5 +22,5 @@ def bus_ready(bus, _name):
             lambda *a: a[-1].return_value(None), lambda *a: VALUES[a[4]], None)
 
 
-Gio.bus_own_name(Gio.BusType.SESSION, "org.mpris.MediaPlayer2.powertest", Gio.BusNameOwnerFlags.NONE, bus_ready, None, None)
+Gio.bus_own_name(Gio.BusType.SESSION, "org.mpris.MediaPlayer2." + (sys.argv[1] if sys.argv[1:] else "powertest"), Gio.BusNameOwnerFlags.NONE, bus_ready, None, None)
 GLib.MainLoop().run()

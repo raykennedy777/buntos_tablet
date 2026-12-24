@@ -1,7 +1,7 @@
 From 9d09f0734b0c1b6c66295c34dff860378b1e8695 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 20:29:48 +1100
-Subject: [PATCH 27/52] kernel: keep the UFS supply on over a restart
+Subject: [PATCH 27/53] kernel: keep the UFS supply on over a restart
 
 A restart left the tablet at a black screen until a long press of the power
 button. Linux turned off VCC of the UFS device, which holds the bootloader.

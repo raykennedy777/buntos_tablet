@@ -492,7 +492,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   reset. A change of track takes 5 to 10 s, and the player says `Paused` for up to 3 s of it.
 - **Sleep after the music (same day):** paused in the dark at 07:11:24, sleep at 07:12:27 by itself, deepest state (`released 0x1f`), awake by the
   alarm at 07:13:30, light and Wi-Fi back. The user then tested the closed cover with
-  Firefox: "works great". Open: the power use of the dark screen.
+  Firefox: "works great".
 - **Repeat the test over SSH:** as root, `sudo -u ray XDG_RUNTIME_DIR=/run/user/1000 bunt agent …` drives Firefox (a plain SSH user is refused).
   Seek with `SetPosition` of MPRIS, also while locked. A write of `KEY_POWER` to the event device `mtk-pmic-keys` is a press of the power key.
 - **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
@@ -508,7 +508,20 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 - **Lock screen** (`greeter/src/lock/media.rs`): title, artist, previous, play or pause, next. No cover pictures: a program could name any file or
   address. The card hides while the screen keyboard is open. Media keys, also of a headset, work on a locked or dark screen.
 - **The screen stays off:** a lock screen that came on during music goes dark after 15 s without input. If the music is paused, the tablet then sleeps.
-- **Cost:** the tablet is awake with a dark screen during music, so the radios, sound and the CPU use power. A dark screen also keeps the display hardware on. Not measured. Android can do more in the audio DSP.
+- **Cost, measured on 2026-12-25 on battery, sound at 0** (`scripts/music-power/`):
+
+  | State | Current |
+  |---|---|
+  | Sound, screen off (a player without a hardware decoder) | 330 mA |
+  | Sound, dark screen at 120 Hz (with or without Firefox) | 637 to 654 mA |
+  | YouTube in Firefox, dark screen at 120 Hz, decoder on | 706 mA |
+
+  The CPU is 98.7 % idle in the dark. The display hardware takes the power: it reads the whole picture from memory for each frame. Without any
+  desktop or sound (`scanout-power.sh`): screen off 261 mA, 30 Hz 377 to 399 mA, 60 Hz 435 mA, 120 Hz 546 mA. A picture of 64x64 points in
+  place of the full one saves 110 mA at 120 Hz, but only 21 to 43 mA at 30 Hz.
+- **Dark screen at 30 Hz** (`patches/0053-*`, 2026-12-25): the dark screen takes the lowest refresh rate of the panel. All 398 tests of `bunt-comp` pass.
+  Tested on the second console: dark within 1.4 s, back to 120 Hz within 0.6 s. The change switches the display off for a moment, so the decoder
+  was started 93 times during 16 changes: no reset, no bad picture. **Not installed:** `~/buntos-build/music-fix/bunt-comp-30hz` on the tablet.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
