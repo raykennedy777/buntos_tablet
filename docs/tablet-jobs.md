@@ -4,6 +4,8 @@ Ordered checklist of hardware tests, measurements, builds, and verifications to
 run once back with the tablet (and Mac build VM). Update `docs/tablet-state.md`
 and the matching `docs/issues/*.md` file after each change.
 
+**Tonight (2026-12-24, after 19:06):** [test-program.md](test-program.md).
+
 **Order (user, 2026-12-23):** the corrected kernel and the restart tests, the new parts of that kernel, the camera crash, the
 `1.0.4` desktop packages, deep sleep (section 2), then the rear camera (`docs/issues/kernel.md`).
 
