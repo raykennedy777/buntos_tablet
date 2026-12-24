@@ -2,9 +2,10 @@
 
 ## Sleep uses too much power
 
-- **State:** open. The baseline is **162 mA** (2026-12-23). Best long sleep before kernel `-9`: 112 mA. **Best test on `-9`: 1798 s for 1 mAh, 2 mA by the gauge**
-  (2026-12-24 14:32, radios off, memory and SYSPLL released). See "Long sleeps" below for the doubt about the exact value.
-  Kernel `-9` runs since 2026-12-24. All its switches are off after a restart, so nothing of this is permanent yet.
+- **State:** open. The baseline is **162 mA** (2026-12-23). With the memory and SYSPLL off a sleep really uses **about 40 to 50 mA** (2026-12-24, see
+  "Long sleeps"). The 2 mA and 6 mA of short sleeps were never true: the gauge does not see a small current, and corrects itself later in one jump.
+  With the AI processor started one time (`sleep/apuwake/apuboot.c`), INFRA, 26 MHz and VCORE go off too. That current is not measured yet.
+  All switches are off after a restart, so nothing of this is permanent yet.
 - **What blocks now:** see [Results on kernel -9](#results-on-kernel--9-2026-12-24).
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
@@ -527,43 +528,47 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 | 18:01:02, 600 s, same switches, same start | Open | 8247 to 8246 mAh: 6 mA | Off, the same |
 | 18:50:01, 3498 s, one piece, kernel `-13` | Open | 41 mAh: **42 mA** | Off, the same. `26m=+0 vcore=+0`: 26 MHz and VCORE on for the whole hour |
 
-- **Not solved: 70 mA or a few mA.** The power state is the same in both. Either the closed cover makes a part use power, or the gauge
-  corrects itself only in a long sleep. A long sleep with the cover open tells which. If it also gives about 70 mA, the 2 mA of `-9` was never true.
+- **Solved: the real current is 40 to 50 mA.** Five sleeps of 601 s in a row (`sleep/gauge-series.sh`) lost 1, 1, 1, 40 and 1 mAh by the gauge: 53 mA together, and
+  about 39 mA by the voltage. The gauge (MM8013) ignores a small current and then corrects itself in one jump. So one short sleep proves nothing:
+  measure 50 minutes or more, or a series. The 70 mA with the closed cover is one sleep, so an effect of the cover is not proven.
 - **Wi-Fi can stay loaded** (`-12`, `sleep_fw_own=1`, Bluetooth unloaded, `scripts/wifi-test.sh sleep`): with the switches of `prep.sh` the memory went off in
   3 of 3 sleeps of 15 s, no early wake-up, and Wi-Fi is back after 2 s. Without the mask it passed too.
 - **The wake-up signal, awake** (`own`): `sleep_prep` bits 1, 2, 4 and 8 change nothing. Bit 16 alone clears it, and so does `sleep_wake_mask=0x2100c` alone.
 
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
-- **State:** not solved. In kernels `-12` and `-13`, all off by default. Tests on `-13`, 2026-12-24 18:44 to 18:49, all with `wake_timer=8` (`sleep/infra-step.sh`):
+- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). One problem is open: a sleep without `wake_timer` did not end.
+- **Cause (proven): the AI processor (APU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the APU (`0x1c001414` bit 4) and waits, without
+  a limit, for the answer (bit 8) to clear. The APU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
+  Linux has no driver for it. So the SPM waited until the watchdog reset the tablet. `sleep/apu-ack.py` shows the two bits.
+- **How it was found:** the crash dump (`/var/lib/buntos/kedump/`) has the SPM registers (`SYS_LAST_SPM_DATA`, `PCM_WDT_LATCH_*`) and the SPM program
+  (`SYS_LAST_SPM_SRAM_DATA`). The first latch is the program counter, a **byte** address: `0x150e` and `0x1468` are the half-words `0xa87` and `0xa34`, both in the INFRA
+  part of the program. The marks of 0345 are at the file offset `0xe3000`, magic `CR42`. The dumps stay private.
+- **Cure:** `insmod apuboot.ko` one time after each start (`sleep/apuwake/`). It starts the APU firmware, answers its first messages and lets it go to sleep. It then tests
+  the request of the SPM: `release ok, take back ok`. Never start it a second time: that reset the tablet. The module refuses it (`-EALREADY`).
+- **Never write to the power registers of the APU (`0x190f0000`) from Linux:** SError and reset (`apuwake.ko` with `steps=4`).
 
-  | `infra_sleep` | Held back | Result |
+  | Time | Test on `-13` | Result |
   |---|---|---|
-  | 0 | nothing | Pass, two sleeps. The SPM timer woke a CPU after 8003 ms |
-  | 1 | MCUPM power off (`0x4`) | Reset by the watchdog |
-  | 1 | INFRA power off (`0x1`) | Reset |
-  | 1 | `0xe5`, flags1 `0x300001`, MCUPM time base, UART0 clock on | Reset |
+  | 18:44 | `infra_sleep=0`, two sleeps | Pass |
+  | 18:45 to 18:49 | `infra_sleep=1` with MCUPM on (`0x4`), INFRA power on (`0x1`), or `0xe5` and flags1 `0x300001` | Reset, 3 of 3 |
+  | later | `infra_sleep=1` with the setup of the stock kernel (`boot_setup=7`) | Reset |
+  | 21:11, 21:14 | After `apuboot.ko`: `infra_sleep=1`, two sleeps | **Pass**, `released 0x1e`, 26M and VCORE off 99.9 % of the time |
+  | 21:14 | After `apuboot.ko`: `infra_sleep=2` | **Pass**, `released 0x1f`, 6.4 s |
+  | 21:15 | The same, but without `wake_timer` | **Did not come back.** No reset by the watchdog of 31 s either |
 
-- **The marks of 0345 are in the crash dump** (`/var/lib/buntos/kedump/`), not in the memory after the restart: file offset `0xe3000`, magic `CR42`. The bootloader
-  clears the SPM registers, but the dump has them too, in the part `SYS_LAST_SPM_DATA` (`PCM_WDT_LATCH_*`), and the program memory of the SPM in `SYS_LAST_SPM_SRAM_DATA`.
-- **From the dumps of the last two resets** (`0x1` and `0xe5`):
-  - All 8 CPUs went to EL3 one time, and none came back. The 8 s timer inside the SPM did not bring one back either. No bus timeout.
-  - The first latch is different: `0x150e` with `0x1`, `0x1468` with `0xe5`. It is probably the program counter of the SPM (inference): both numbers are inside its
-    program, in one block that calls the same helper at `0x8bc` again and again. So the flags do change what the firmware does.
-  - Not known: what the helper waits for. The instruction set is not public.
-- **Known:** in all five resets INFRA was free to go off. Probably no CPU comes back, so a register that Linux does not restore is not the first cause (inference).
-- **First candidate:** the MCUPM, which switches the CPUs on, loses its power with INFRA. The test needs no new kernel: `lpmset` with `flagset 0x4` and `peri 1 0x7ffed`.
-- **Causes, switches and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md). Each failed step restarts the tablet, so ask the user first.
+- **What the passes show:** in each of them the SPM timer woke a CPU after 8 s, the tablet went back to sleep, and then the RTC ended the sleep (`wake 0x40` = EINT, 6.3 s
+  later). So the RTC can wake it with INFRA, 26 MHz and VCORE off. The cause of the last row is not known.
+- **Rule:** each sleep with `infra_sleep` has a `wake_timer`, until the last row is explained.
+- **Older causes and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md).
 
 ### Next steps
 
-1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
-2. The current of a long sleep with Bluetooth loaded at stage 3, against one without it.
-3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`). State 2026-12-24: most likely the driver does not prepare the firmware (full power, log on).
-   Kernel patches 0353 to 0356 are ready, off by default, not tested: `sleep_prep`, `sleep_wake_mask`, `sleep_report` and an awake test.
-   Next: `scripts/wifi-test.sh -d own` (2 minutes, awake), see the [research](../research/mt6897-wifi.md#tests).
-4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
-5. Make the set of 14:32 permanent (ask the user), after the night.
+1. INFRA: find why the sleep without `wake_timer` did not end. Then five or more sleeps in a row, and test the RTC, the power key, the cover and the dock.
+2. Measure the current with INFRA, 26 MHz and VCORE off: 50 minutes or more.
+3. Then put `apuboot.ko` and `infra_sleep=2` into `sleep/deep/`, and make it permanent (ask the user).
+4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
+5. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

@@ -22,7 +22,12 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   bit 10) are opt-in for the two unused HWV-voted peripheral gates, 11 (`tvdpll`) and 12 (`imgpll`) for the two
   PLLs that the bootloader leaves on.
 - `lpmset/` is a test module: it releases the resources that UART3 holds, one at a time, and traces the CPUs into the
-  crash log. See the comment at the top. **Danger:** with INFRA released the tablet does not wake.
+  crash log. See the comment at the top. **Danger:** with INFRA released the tablet does not wake, unless
+  `apuboot.ko` was loaded before.
+- `apuwake/` has two modules. `apuboot` is the cure for INFRA: it starts the AI processor one time, so that it answers the power controller. Load it one time after a start. `apuwake` was the first
+  test. **Danger:** never use its `steps=4`, the tablet restarts.
+- `apu-ack.py` shows if the AI processor answers the power controller.
+- `infra-step.sh` does one sleep with INFRA off. Always give it a `wake_timer`.
 - `prep.sh` sets every switch that passed, after a restart.
 - `gauge-series.sh [sleeps] [seconds]`: deep sleeps in a row with the raw charge before and after each. It shows if the gauge counts late.
 - `deep/` is the permanent version of `prep.sh`: `deep-sleep` (boot service and sleep hook, only on battery, off after 2 failures in a row),

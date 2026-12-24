@@ -9,7 +9,9 @@ inference for this tablet.
 
 ## Result
 
-- **The cause is not proven.** The source gives six candidates, and the tests below separate them.
+- **The cause was found later on 2026-12-24, and it is none of the six below:** the AI processor (APU) never ran, so it never answers the SPM, and the SPM waits without a limit.
+  Cause 2 was the nearest: a step of INFRA off that does not end. See [`power.md`](../issues/power.md), "INFRA, 26 MHz and VCORE off".
+- The rest of this file is the state before that. The six candidates and the tests:
 - **The common factor of the five resets is INFRA off,** not 26 MHz or VCORE. In the three runs with resource 1 masked, UART3 still held 26M,
   PMIC and VCORE (fact). With the UART3 clock off, all requests of UART3 go, INFRA too (fact).
 - **Most probable: no CPU comes back at all.** The crash dumps say "all CPUs off", no bus timeout, and the SSPM is idle (fact). So a
