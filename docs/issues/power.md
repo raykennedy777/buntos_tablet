@@ -484,7 +484,14 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 - **State:** `patches/0044-*` (user's decision, 2026-12-24) runs since 2026-12-24 18:12. The user on 2026-12-25: the buttons of the lock screen
   work, but the power key stops YouTube in Firefox. **Fix:** commit `01a2083` on branch `next` of `source/`. All 397 tests of `bunt-comp` pass in
-  the VM. Installed on 2026-12-25 at 07:01, runs from the next login. Test open.
+  the VM. Installed on 2026-12-25 at 07:01.
+- **Tested on the tablet (2026-12-25, YouTube in Firefox, on battery):** three tracks changed by themselves, one with the screen on, one on the lit
+  lock screen, one with the dark screen. In the dark one the decoder stopped at 07:10:43 and ran again at 07:10:50 with the backlight at 0: no
+  reset. A change of track takes 5 to 10 s, and the player says `Paused` for up to 3 s of it.
+- **Sleep after the music (same day):** paused in the dark at 07:11:24, sleep at 07:12:27 by itself, deepest state (`released 0x1f`), awake by the
+  alarm at 07:13:30, light and Wi-Fi back. Open: closed cover with Firefox, and the power use of the dark screen.
+- **Repeat the test over SSH:** as root, `sudo -u ray XDG_RUNTIME_DIR=/run/user/1000 bunt agent …` drives Firefox (a plain SSH user is refused).
+  Seek with `SetPosition` of MPRIS, also while locked. A write of `KEY_POWER` to the event device `mtk-pmic-keys` is a press of the power key.
 - **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
   60 s after the music stops, the tablet sleeps. If nothing played, it sleeps as before. "Sleep" in the power menu always sleeps.
 - **A media player** is a program with a name `org.mpris.MediaPlayer2.*` on the session bus (MPRIS) and `PlaybackStatus` = `Playing`. Music and
