@@ -192,17 +192,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Rear camera has no driver
 
-- **State:** looked at on 2026-12-23, nothing started. Upstream leaves it out of its plan
-  (`source/docs/tb375fc/camera.md`). The device tree holds its reset (GPIO116) low.
-- **Sensor:** not read on the tablet yet. Lenovo's device tree names four sensors: `gc13a0`, `ov13b10`, `s5k4h7` and
-  `sc820cs`. The last two are the front candidates, so the rear one is probably `gc13a0` or `ov13b10`.
-- **Ready:** the clocks, power domains, sensor interface (`seninf`) and capture engine (`camsv`) work for the front camera.
-  The rear camera shares AVDD and DOVDD with it.
-- **Missing:** the sensor type, a sensor driver, the device tree nodes (DVDD GPIO38, clock `camtg2` on GPIO124, own I2C bus),
-  the second CSI port in `seninf`, which has only run with port 0, a change between the two cameras, a driver for the
-  focus motor (its supply is VIBR), and a tuning file for the colours.
-- **First step:** a test module that switches the sensor on and reads its chip ID, as upstream did for the front one.
-- **Before it:** the camera crash above, because the rear camera uses the same power domains.
+- **State (2026-12-24):** open. All parts for a first picture are written and compile. None of them ran on the tablet.
+- **Sensor:** not identified. `gc13a0` or `ov13b10` is probable; there is a driver for both.
+- **Next step:** the chip ID test in `scripts/rear-camera/`. It loads one module on kernel `-11`, and needs no restart. First read the stock device
+  tree (step 0): it must show the sensor on the same I2C bus.
+- **After it:** set `TB375FC_REAR_CAMERA` in `source/kernel/tb375fc/test-kernel/test-stage.dtsi` and build a kernel. It is 0 (off) by default.
+- **In the code:** kernel patches 0320 to 0327 and libcamera patch 0003, on branch `job/camera` of `source`.
+- **Front camera:** `seninf` leaves the rear camera out if its driver did not probe, so the front camera and face unlock work without it.
+- **Missing:** autofocus, a tuning file for the colours, the flash light.
+- **Details, all test steps and open points:** `docs/research/tb375fc-rear-camera.md`.
 
 ## Video decode of H.264 and HEVC
 
