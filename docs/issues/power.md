@@ -595,6 +595,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 1. The current over a longer sleep, one or more days: `/var/lib/sleep-log/log`.
 2. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
 3. Install kernel `-14` (ask the user): it has `apuboot` and `usbback` as its own modules (patch 0360).
+   Built on 2026-12-25; the only change against `-13` is 0360. Both start tests in QEMU pass, 1665 modules load, 0 errors. The package is in the VM in
+   `~/buntos-build/tb375fc/kernel-deb/`, the fingerprint modules in `~/buntos-build/modules-14/`. Install the new `sleep/deep/deep-sleep` before it.
 4. The current with Bluetooth and Wi-Fi loaded, against one without them. Not needed for the goal: the user does not need messages in a sleep.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
