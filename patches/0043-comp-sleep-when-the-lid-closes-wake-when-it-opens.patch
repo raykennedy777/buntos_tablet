@@ -1,4 +1,4 @@
-From 5ed33892b6f200ba3bcf2377f20cee0b7ba2890e Mon Sep 17 00:00:00 2001
+From 609a93397ffaa6a707381456d45d8627aaf70b5d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 16:21:13 +1100
 Subject: [PATCH 43/43] comp: sleep when the lid closes, wake when it opens
@@ -18,10 +18,10 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
  .../lib/systemd/logind.conf.d/50-tb375fc.conf |  2 +
  .../rules.d/70-buntos-tb375fc-wakeup.rules    |  4 +-
- .../usr/libexec/buntos/charge-sleep           | 84 +++++++++++++++----
- comp/src/lid.rs                               | 80 +++++++++++++++++-
+ .../usr/libexec/buntos/charge-sleep           | 84 ++++++++++++++----
+ comp/src/lid.rs                               | 85 ++++++++++++++++++-
  comp/src/udev.rs                              | 12 +++
- 5 files changed, 161 insertions(+), 21 deletions(-)
+ 5 files changed, 166 insertions(+), 21 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
 index d109bda..4a6de20 100644
@@ -256,7 +256,7 @@ index 6d2b836..547e7ac 100755
                  why += " (" + let_go(fds) + ")"
          finally:
 diff --git a/comp/src/lid.rs b/comp/src/lid.rs
-index e7cb485..d29ba35 100644
+index e7cb485..72248e4 100644
 --- a/comp/src/lid.rs
 +++ b/comp/src/lid.rs
 @@ -10,6 +10,11 @@
@@ -309,12 +309,17 @@ index e7cb485..d29ba35 100644
      }
  }
  
-@@ -121,6 +137,14 @@ impl Lid {
+@@ -121,6 +137,19 @@ impl Lid {
          (outcome.lock && now < until && self.applied != Some(outcome)).then_some(until)
      }
  
 +    /// The closed lid asks for sleep now. `last_input` also counts the lid itself and a wake-up (idle_wake)
-+    pub fn sleep_due(&self, last_input: Instant, resumed_at: Option<Instant>, now: Instant) -> bool {
++    pub fn sleep_due(
++        &self,
++        last_input: Instant,
++        resumed_at: Option<Instant>,
++        now: Instant,
++    ) -> bool {
 +        self.closed
 +            && self.applied.is_some_and(|outcome| outcome.sleep)
 +            && now.saturating_duration_since(last_input) >= SLEEP_AFTER
@@ -324,7 +329,7 @@ index e7cb485..d29ba35 100644
      /// 덮개가 닫혀 내장 입력을 버려야 한다
      pub fn blocks_internal_input(&self) -> bool {
          self.closed
-@@ -150,14 +174,24 @@ mod tests {
+@@ -150,14 +179,24 @@ mod tests {
      const ON: Outcome = Outcome {
          builtin_on: true,
          lock: false,
@@ -349,7 +354,7 @@ index e7cb485..d29ba35 100644
      };
  
      /// 설계의 표 (외장 디스플레이 2차 2.1절, 잠자기 대신 잠그기)
-@@ -177,9 +211,9 @@ mod tests {
+@@ -177,9 +216,9 @@ mod tests {
          // 닫힘 + 바깥 화면 없음 → 잠그고 내장 화면만 끈다
          assert_eq!(decide(inputs(true, false, true, true)), LOCKED_OFF);
          // 닫힘 + 바깥 입력 없음 → 쓸 입력이 없다
@@ -361,7 +366,7 @@ index e7cb485..d29ba35 100644
          assert_eq!(decide(inputs(true, false, false, false)), LOCKED_OFF);
      }
  
-@@ -307,4 +341,46 @@ mod tests {
+@@ -307,4 +346,46 @@ mod tests {
          lid.closed = true;
          assert!(lid.blocks_internal_input());
      }
