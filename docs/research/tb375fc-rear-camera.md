@@ -5,6 +5,10 @@ Written on 2026-12-24 from source code. Nothing here ran on the tablet yet. Stat
 
 **Fact** = two sources agree. **Inference** = one source, or my conclusion.
 
+
+**Result on the tablet (2026-12-24 18:14, kernel `-12`): OV13B10 at 0x36.** Register `0x300a` = `0x560d42`. No answer at `0x11` and `0x10`. `0x50` (EEPROM) answers, `0x0c`
+(focus motor, without power) does not. The rails were the same before and after, and the front camera gave 10 frames. `TB375FC_REAR_CAMERA` is 2.
+
 ## 1. Sources
 
 | Short name | Source |

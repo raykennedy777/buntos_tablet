@@ -1,6 +1,8 @@
 # TB375FC automatic rotation
 
-Written on 2026-12-24. All parts are ready on the Mac. **Nothing here ran on the tablet yet.** Do the [test](#test-on-the-tablet) first.
+Written on 2026-12-24. All parts are ready on the Mac. **Result on the tablet (2026-12-24, kernel `-12`):** the accelerometer works after a restart with
+`accel=1` (9.86 m/s² in total, "normal" on its stand). A reload of the driver without a restart fails: "sensor hub did not answer READY: -110". Open: the four
+directions with the cover off, the switch, the power use.
 
 ## How it works
 

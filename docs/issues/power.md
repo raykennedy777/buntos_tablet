@@ -519,6 +519,19 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   ```
 - **If a risky step triggers a watchdog reboot or SSPM reset:** SSH back in after ~60 s and inspect `/var/lib/sleep-log/auto-latest/state`, `/var/lib/sleep-log/auto-latest/report.log`, `/sys/fs/pstore/`, and `/var/lib/buntos/kedump/`.
 
+### Long sleeps on `-11` and Wi-Fi in the deep sleep on `-12` (2026-12-24)
+
+| Sleep | Cover | Gauge | Memory |
+|---|---|---|---|
+| 17:01:55, 3494 s, one piece | Closed | 8327 to 8259 mAh: **70 mA** | Off (`978=d00000f0`), `released 0x1c` |
+| 18:01:02, 600 s, same switches, same start | Open | 8247 to 8246 mAh: 6 mA | Off, the same |
+
+- **Not solved: 70 mA or a few mA.** The power state is the same in both. Either the closed cover makes a part use power, or the gauge
+  corrects itself only in a long sleep. A long sleep with the cover open tells which. If it also gives about 70 mA, the 2 mA of `-9` was never true.
+- **Wi-Fi can stay loaded** (`-12`, `sleep_fw_own=1`, Bluetooth unloaded, `scripts/wifi-test.sh sleep`): with the switches of `prep.sh` the memory went off in
+  3 of 3 sleeps of 15 s, no early wake-up, and Wi-Fi is back after 2 s. Without the mask it passed too.
+- **The wake-up signal, awake** (`own`): `sleep_prep` bits 1, 2, 4 and 8 change nothing. Bit 16 alone clears it, and so does `sleep_wake_mask=0x2100c` alone.
+
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
 - **State:** the cause is not proven. The test switches are written and compiled (`source`, branch `job/infra`), all off by default. Not in a kernel and not run yet.

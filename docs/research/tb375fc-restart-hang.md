@@ -3,6 +3,10 @@
 Written on 2026-12-24 from source code, the measurements in [kernel.md](../issues/kernel.md#long-gap-at-restart)
 and the boot logs of the stock system in the private backup. Nothing here was tried on the tablet.
 
+
+**Result 1 (2026-12-24 18:23, kernel `-12`, `restartlog` with the watchdog on): no hang.** All five steps in 63 ms after the first device, logo after about 8 s, network back after
+28 s. All devices shut down. So the running watchdog can be the difference: next, more samples, then one run with `wdt=0` while the user is near.
+
 ## Conclusion
 
 1. **The cause is not proven.** The most likely one (inference, about 60 %): Linux itself blocks before it switches the
