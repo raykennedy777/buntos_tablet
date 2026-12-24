@@ -302,7 +302,12 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 ## Video decode in Chromium and Helium
 
 - **State (2026-12-25 10:11):** installed for Chromium 156, and the code is in `tablet` of `source/`. Helium passes with the same driver, but it is not installed.
-  Open: YouTube, and music with a dark screen in Chromium.
+  The user played YouTube and changed the quality: good. Music with a dark screen passes (`scripts/music-power/chromium-dark.sh`): the next track starts by itself, its
+  hardware decode begins in the dark, no reset.
+- **Open fault, `HW busy now` (2026-12-25 10:24 to 10:25, 4 times on YouTube):** the new video finds the one session of the decoder taken, `vaCreateContext` fails, and Chromium
+  decodes that whole video in software (renderer 87 % CPU). Not seen at the next track of a playlist. Probable cause, not proven: YouTube opens the new player, or a preview, before
+  it closes the old one. To wait in `va_CreateContext` probably does not help: Chromium holds one lock for all VA-API calls of a driver that it does not know as thread-safe, so the
+  old context cannot close in that time. Lead: open the session later, or take it from a context that decodes nothing.
 - **Test of the driver with the review fixes, on the tablet, before the install:** all four codecs in hardware up to 2160p, with seeks, at most 1 dropped frame at 2160p.
   Quality changes 720p to 2160p and back: 20 of 20 seeks good. Stills against software: VP9 69 dB, AV1 71 dB, H.264 differs only in colour. Firefox: all four.
 - **Trap, test in Firefox:** its sandbox cannot read a driver in a home folder. It then says `va_openDriver() returns -1` and decodes in software. Put a test driver into a

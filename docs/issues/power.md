@@ -527,7 +527,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   place of the full one saves 110 mA at 120 Hz, but only 21 to 43 mA at 30 Hz.
 - **Dark screen at 30 Hz** (`patches/0053-*`, 2026-12-25): the dark screen takes the lowest refresh rate of the panel. All 398 tests of `bunt-comp` pass.
   Tested on the second console: dark within 1.4 s, back to 120 Hz within 0.6 s. The change switches the display off for a moment, so the decoder
-  was started 93 times during 16 changes: no reset, no bad picture. Installed on 2026-12-25 at 09:46. Open: the current with music in Firefox after a login.
+  was started 93 times during 16 changes: no reset, no bad picture. Installed on 2026-12-25 at 09:46. With YouTube music in Chromium and sound on (10:27):
+  533 mA (software decode) and 582 mA (hardware decode, just after the start of a track), against 706 mA in Firefox at 120 Hz. Screen on: 1044 mA. Open: the same in Firefox.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 

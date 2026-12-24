@@ -90,8 +90,9 @@ Stop and restart at the first `off failed` in `dmesg`.
   4. Pause, then close the cover: asleep after 2 s. Play a video in Firefox and close the cover: asleep, no reset.
 - [ ] **Hardware video in Chromium and Helium** (`docs/issues/kernel.md`). Steps 0 to 4 are done for Chromium (2026-12-25). For Helium: install the
      package, copy `helium.desktop` to `~/.local/share/applications/`, and put `--render-node-override=/dev/dri/renderD128` into its `Exec` lines.
-  5. The user plays YouTube, 2160p too, and changes the quality. `chrome://media-internals` names `VaapiVideoDecoder`.
-  6. Dark screen with music in Chromium: the next track starts, no reset.
+  5. Done: the user plays YouTube, 2160p too, and changes the quality. `chrome://media-internals` names `VaapiVideoDecoder`.
+  6. Done: dark screen with music in Chromium: the next track starts, no reset.
+  7. Fix `HW busy now` on YouTube (`docs/issues/kernel.md`).
   - Way back: delete the file of step 4 (software decode again), `apt remove chromium`, copy `before-chromium.so` back, restart Firefox.
 - [ ] **Restart hang:** one normal restart with the module `restartlog` (`docs/research/tb375fc-restart-hang.md`; ask before the module and each restart).
 
