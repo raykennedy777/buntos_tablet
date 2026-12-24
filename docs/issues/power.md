@@ -489,7 +489,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   lock screen, one with the dark screen. In the dark one the decoder stopped at 07:10:43 and ran again at 07:10:50 with the backlight at 0: no
   reset. A change of track takes 5 to 10 s, and the player says `Paused` for up to 3 s of it.
 - **Sleep after the music (same day):** paused in the dark at 07:11:24, sleep at 07:12:27 by itself, deepest state (`released 0x1f`), awake by the
-  alarm at 07:13:30, light and Wi-Fi back. Open: closed cover with Firefox, and the power use of the dark screen.
+  alarm at 07:13:30, light and Wi-Fi back. The user then tested the closed cover with
+  Firefox: "works great". Open: the power use of the dark screen.
 - **Repeat the test over SSH:** as root, `sudo -u ray XDG_RUNTIME_DIR=/run/user/1000 bunt agent …` drives Firefox (a plain SSH user is refused).
   Seek with `SetPosition` of MPRIS, also while locked. A write of `KEY_POWER` to the event device `mtk-pmic-keys` is a press of the power key.
 - **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
