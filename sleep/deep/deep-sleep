@@ -3,6 +3,7 @@
 #   deep-sleep on		the boot service. It only prepares; a restart takes all of it back
 #   deep-sleep pre|post		the systemd sleep hook. On battery: radio drivers off, stage 3. With a charger the tablet
 #				wakes each 10 s, so it stays at stage 1 with the radios on
+#   deep-sleep wifi		after a wake-up: if Wi-Fi cannot log in, load both radio drivers again (seen in about 1 of 50 loads)
 #   deep-sleep status
 #   deep-sleep retry		forget earlier failures
 # Protection: a start or a sleep that does not come back leaves a mark. After 2 marks in a row it does nothing, and the
@@ -15,6 +16,7 @@ P=$S/module T=$S/kernel/debug/mtk-power-test SPM=$S/kernel/debug/spmlog/state
 STAGE=$P/mt6897_sleep/parameters/stage
 RELEASE_POWER=${RELEASE_POWER:-/usr/local/libexec/tb375fc-release-power}
 MODPROBE=${MODPROBE:-/usr/sbin/modprobe} INSMOD=${INSMOD:-/usr/sbin/insmod} SYSTEMCTL=${SYSTEMCTL:-systemctl}
+DMESG=${DMESG:-dmesg} NMCLI=${NMCLI:-nmcli} SYSTEMD_RUN=${SYSTEMD_RUN:-systemd-run}
 PULSE=${PULSE:-1} SETTLE=${SETTLE:-60}
 
 say() { echo "$*"; [ ! -d "$V" ] || echo "$(date '+%F %T') $*" >> "$V/log"; }
@@ -83,6 +85,7 @@ pre() {
 	[ -e "$RUN/ready" ] || return 0
 	[ "$(cat "$S/class/power_supply/mt6375-charger/online")" = 0 ] || return 0
 	[ "$(marks)" -lt 2 ] || return 0
+	"$SYSTEMCTL" stop tb375fc-deep-sleep-wifi.service 2>/dev/null
 	touch "$RUN/active"
 	mark
 	timeout 15 "$MODPROBE" -r btmtkbeif mt7921soc || say "a radio driver stayed loaded"
@@ -95,6 +98,28 @@ pre() {
 	set_to $s "$STAGE"
 }
 
+# Only both radios off and on again cures it, a new load of the Wi-Fi driver alone does not
+timeouts() { "$DMESG" | grep -c 'wlan0: authentication with .* timed out'; }
+connected() { "$NMCLI" -t -f DEVICE,STATE dev 2>/dev/null | grep -q '^wlan0:connected'; }
+wifi() {
+	try=0 i=0 base=$(timeouts)
+	while [ $i -lt 20 ]; do
+		sleep $((PULSE * 3)); i=$((i + 1))
+		! connected || return 0
+		[ $(($(timeouts) - base)) -ge 3 ] || continue
+		[ $try -lt 3 ] || { say "Wi-Fi does not log in after 3 new loads"; return 1; }
+		try=$((try + 1)) i=0
+		say "Wi-Fi does not log in, both radio drivers load again"
+		"$SYSTEMCTL" stop buntos-bluetooth.service
+		timeout 15 "$MODPROBE" -r btmtkbeif mt7921soc
+		sleep $((PULSE * 2))
+		"$MODPROBE" mt7921soc
+		sleep $((PULSE * 4))	# first Wi-Fi calibrates, then Bluetooth
+		"$SYSTEMCTL" restart buntos-bluetooth.service
+		base=$(timeouts)
+	done
+}
+
 post() {
 	[ -e "$RUN/active" ] || return 0
 	rm "$RUN/active"
@@ -104,16 +129,18 @@ post() {
 	"$MODPROBE" mt7921soc || say "the Wi-Fi driver did not load"
 	# This loads the Bluetooth driver and sets the address, as at start-up
 	"$SYSTEMCTL" restart --no-block buntos-bluetooth.service || say "Bluetooth did not start"
+	"$SYSTEMD_RUN" --quiet --collect --unit=tb375fc-deep-sleep-wifi "$(readlink -f "$0")" wifi || say "no check of Wi-Fi"
 }
 
 case $1 in
 on) on ;;
 pre) pre; exit 0 ;;
 post) post; exit 0 ;;
+wifi) wifi ;;
 retry) clear_mark; rm -f "$V/infra-try"; echo "failures forgotten. It is on after \"systemctl restart tb375fc-deep-sleep\" or a restart" ;;
 status)
 	[ -e "$RUN/ready" ] && echo "on" || echo "off"
 	echo "failures in a row: $(marks)"
 	tail -n 5 "$V/log" 2>/dev/null ;;
-*) sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 1 ;;
+*) sed -n '2,13s/^# \{0,1\}//p' "$0"; exit 1 ;;
 esac

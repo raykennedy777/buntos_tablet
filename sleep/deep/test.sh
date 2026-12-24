@@ -13,8 +13,9 @@ fresh() {
 }
 # regs <hwv 0f90> <spm 800>: the old reading before [now] must not count
 regs() { printf 'spm 800 00000020\nhwv 0f90 00000006\n[last] ns 1\nspm 800 00000020\n[now] ns 2\nspm 800 %s\nhwv 0f90 %s\n' "$2" "$1" >$SYSROOT/sys/kernel/debug/spmlog/state; }
-for t in modprobe insmod systemctl; do printf '#!/bin/sh\necho "%s $*" >>%s\n' $t "$W/calls" >$W/$t; chmod +x $W/$t; done
-export MODPROBE=$W/modprobe INSMOD=$W/insmod SYSTEMCTL=$W/systemctl RELEASE_POWER=$A/../../scripts/display-power/release-power
+for t in modprobe insmod systemctl systemd-run; do printf '#!/bin/sh\necho "%s $*" >>%s\n' $t "$W/calls" >$W/$t; chmod +x $W/$t; done
+export MODPROBE=$W/modprobe INSMOD=$W/insmod SYSTEMCTL=$W/systemctl SYSTEMD_RUN=$W/systemd-run DMESG=$W/dmesg NMCLI=$W/nmcli RELEASE_POWER=$A/../../scripts/display-power/release-power
+printf '#!/bin/sh\ncat %s\n' "$W/log" >$W/dmesg; printf '#!/bin/sh\ncat %s\n' "$W/net" >$W/nmcli; chmod +x $W/dmesg $W/nmcli; : >$W/log; echo wlan0:connected >$W/net
 command -v timeout >/dev/null || { printf '#!/bin/sh\nshift; exec "$@"\n' >$W/timeout; chmod +x $W/timeout; PATH=$PATH:$W; }
 ds() { sh "$A/deep-sleep" "$@" >>$W/out 2>&1; }
 get() { cat "$M/$1" 2>/dev/null; }
@@ -55,4 +56,13 @@ ok "after 1 failed sleep: deep, but INFRA stays" "$(stage) $(infra) $(marks)" "3
 ds post; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "a good sleep later does not turn INFRA on again" "$(stage) $(infra) $(marks)" "3 0 0 0 1"
 ds post; ds retry; rm -rf $SYSROOT/run/*; ds on; ds pre; ok "retry turns it on" "$(infra)" "2 600 1"
 apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
+ds post; ok "the Wi-Fi check starts after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 1
+bad3() { for i in 1 2 3; do echo "wlan0: authentication with x timed out"; done; }
+: >$W/calls; bad3 >$W/log; ds wifi; ok "Wi-Fi connected: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
+echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
+# Each load of the driver gives 3 new timeouts, or a connection from load number $W/good on
+printf '#!/bin/sh\necho "modprobe $*" >>%s\nn=$(grep -c "^modprobe mt7921soc" %s)\n[ "$n" -ge "$(cat %s)" ] && echo wlan0:connected >%s\nexit 0\n' $W/calls $W/calls $W/good $W/net >$W/modprobe
+printf '#!/bin/sh\ncat %s; for i in 1 2 3; do echo "wlan0: authentication with x timed out" >>%s; done\n' $W/log $W/log >$W/dmesg
+echo 1 >$W/good; ds wifi; ok "no login: both off and on, one time" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'restart buntos-bluetooth' $W/calls)" "1 1"
+echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 3" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 3
 echo "$n checks, $bad failed"; [ $bad = 0 ]

@@ -537,7 +537,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
-- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). One problem is open: a sleep without `wake_timer` did not end.
+- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). Four of four sleeps passed.
 - **Cause (proven): the AI processor (APU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the APU (`0x1c001414` bit 4) and waits, without
   a limit, for the answer (bit 8) to clear. The APU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
   Linux has no driver for it. So the SPM waited until the watchdog reset the tablet. `sleep/apu-ack.py` shows the two bits.
@@ -555,16 +555,17 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   | later | `infra_sleep=1` with the setup of the stock kernel (`boot_setup=7`) | Reset |
   | 21:11, 21:14 | After `apuboot.ko`: `infra_sleep=1`, two sleeps | **Pass**, `released 0x1e`, 26M and VCORE off 99.9 % of the time |
   | 21:14 | After `apuboot.ko`: `infra_sleep=2` | **Pass**, `released 0x1f`, 6.4 s |
-  | 21:15 | The same, but without `wake_timer` | **Did not come back.** No reset by the watchdog of 31 s either |
+  | 21:15 | The same, but without `wake_timer` | **Pass**, 10.6 s in one piece, ended by the RTC. Wi-Fi did not log in after it, so the tablet seemed to be gone |
 
-- **What the passes show:** in each of them the SPM timer woke a CPU after 8 s, the tablet went back to sleep, and then the RTC ended the sleep (`wake 0x40` = EINT, 6.3 s
-  later). So the RTC can wake it with INFRA, 26 MHz and VCORE off. The cause of the last row is not known.
-- **Rule:** each sleep with `infra_sleep` has a `wake_timer`, until the last row is explained.
+- **The RTC wakes the tablet with INFRA, 26 MHz and VCORE off** (`wake 0x40` = EINT). A `wake_timer` is still a good safety net: the SPM then looks for a missed wake-up.
+- **Wi-Fi after the sleep of 21:15:** the known fault of the late connect (`docs/issues/kernel.md`): the radio hears all networks, each login has `authentication timed out`. A new load of
+  the Wi-Fi driver alone did not cure it, also not a restart of NetworkManager. Both radio drivers off and on did (23:00). `sleep/deep/deep-sleep wifi` now does that by itself.
+- **Not checked: USB data after such a sleep.** At 22:48 the Legion did not see the tablet (`not attached`), but it charged. Cable, port or a lost USB state: not known.
 - **Older causes and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md).
 
 ### Next steps
 
-1. INFRA: find why the sleep without `wake_timer` did not end. Then five or more sleeps in a row, and test the RTC, the power key, the cover and the dock.
+1. INFRA: five or more sleeps in a row, then test the power key, the cover, the dock and USB data.
 2. Measure the current with INFRA, 26 MHz and VCORE off: 50 minutes or more.
 3. Then put `apuboot.ko` and `infra_sleep=2` into `sleep/deep/`, and make it permanent (ask the user).
 4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
