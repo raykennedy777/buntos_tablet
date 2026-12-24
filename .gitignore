@@ -12,3 +12,4 @@ known_hosts
 tabletfw/
 .DS_Store
 __pycache__/
+*.ko
