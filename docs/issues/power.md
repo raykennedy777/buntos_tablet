@@ -482,18 +482,23 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### Music with a closed cover or a dark screen
 
-- **State:** `patches/0044-*` (user's decision, 2026-12-24). Compiled, not installed. Tests in the VM pass: 390 of `bunt-comp`, 18 of `bunt-lock`, a
-  test player on a real session bus, and the three buttons of the lock screen in a virtual display. Not tested on the tablet.
+- **State:** `patches/0044-*` (user's decision, 2026-12-24) runs since 2026-12-24 18:12. The user on 2026-12-25: the buttons of the lock screen
+  work, but the power key stops YouTube in Firefox. **Fix:** commit `01a2083` on branch `next` of `source/`. All 397 tests of `bunt-comp` pass in
+  the VM. The program is on the tablet in `~/buntos-build/music-fix/`, not installed.
 - **Rule** (`comp/src/media.rs`): while a media player plays, the closed cover, the power key and the time without input turn only the screen off.
   60 s after the music stops, the tablet sleeps. If nothing played, it sleeps as before. "Sleep" in the power menu always sleeps.
 - **A media player** is a program with a name `org.mpris.MediaPlayer2.*` on the session bus (MPRIS) and `PlaybackStatus` = `Playing`. Music and
   video players have it, and browsers have it for a page with sound or video. Games, notification sounds and calls do not.
-- **Not counted:** `playerctld` and `kdeconnect` (they repeat another player); each player while `mt6897-vdec` runs; Firefox. A hardware decoder
-  that starts with the built-in screen off can reset the tablet (`docs/tb375fc/video-decode.md` 7.4 in `source/`). Helium decodes in software.
+- **Not counted:** `playerctld` and `kdeconnect` (they repeat another player). `patches/0044-*` also leaves out Firefox, and each player while
+  `mt6897-vdec` runs: a hardware decoder that starts with the built-in screen off can reset the tablet (`docs/tb375fc/video-decode.md` 7.4 in
+  `source/`).
+- **Dark screen instead of off** (`01a2083`): Firefox counts. While `mt6897-vdec` runs, or a program of the list `DECODES_LATER` in `media.rs` has
+  a player, only the backlight goes off. The display hardware runs on and shows the lock screen, so the decoder can start. Touch and pen do not wake
+  the dark screen. **Before Chromium or Helium decode in hardware for daily use, add their names to `DECODES_LATER`.** Helium decodes in software now.
 - **Lock screen** (`greeter/src/lock/media.rs`): title, artist, previous, play or pause, next. No cover pictures: a program could name any file or
   address. The card hides while the screen keyboard is open. Media keys, also of a headset, work on a locked or dark screen.
 - **The screen stays off:** a lock screen that came on during music goes dark after 15 s without input. If the music is paused, the tablet then sleeps.
-- **Cost:** the tablet is awake with a dark screen during music, so the radios, sound and the CPU use power. Not measured. Android can do more in the audio DSP.
+- **Cost:** the tablet is awake with a dark screen during music, so the radios, sound and the CPU use power. A dark screen also keeps the display hardware on. Not measured. Android can do more in the audio DSP.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
