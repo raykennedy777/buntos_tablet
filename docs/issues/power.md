@@ -420,7 +420,7 @@ radios off, stage 3:
 
 ### Kernel patches for `-10` (0296 to 0298)
 
-Written on 2026-12-24, all off by default. Not tested on the tablet.
+Written on 2026-12-24, all off by default. Kernel `-10` is installed and starts at the next restart. The patches are not tested on the tablet yet.
 
 | Patch | Switch | What it does |
 |---|---|---|
@@ -463,7 +463,7 @@ then `sleep/prep.sh` and a sleep with the hook `radio-off-test`. `prep.sh` sets 
 ### Next steps
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
-2. Kernel `-10`: install it (ask the user), then the tests in "Kernel patches for `-10`".
+2. Kernel `-10`: restart into it (ask the user), then the tests in "Kernel patches for `-10`".
 3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
 4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
 5. Make the set of 14:32 permanent (ask the user), after the night and a wake-up by the power key at stage 3.
