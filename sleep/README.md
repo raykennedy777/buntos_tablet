@@ -26,12 +26,13 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   `apuboot.ko` was loaded before.
 - `apuwake/` has two modules. `apuboot` is the cure for INFRA: it starts the AI processor one time, so that it answers the power controller. Load it one time after a start. `apuwake` was the first
   test. **Danger:** never use its `steps=4`, the tablet restarts.
+- `usbback/` sets the USB controller and its PHY up again after a sleep with INFRA off. It uses private structures of `mtu3`, so build it from the source of the running kernel.
 - `apu-ack.py` shows if the AI processor answers the power controller.
 - `infra-step.sh` does one sleep with INFRA off. Always give it a `wake_timer`.
 - `prep.sh` sets every switch that passed, after a restart.
 - `gauge-series.sh [sleeps] [seconds]`: deep sleeps in a row with the raw charge before and after each. It shows if the gauge counts late.
 - `deep/` is the permanent version of `prep.sh`: `deep-sleep` (boot service and sleep hook, only on battery, off after 2 failures in a row),
-  `install.sh [undo]`, and `test.sh` with a simulated `/sys`. It needs `spmlog.ko` and `clkoff.ko` in `/var/lib/sleep-log/<release>/`.
+  `install.sh [undo]`, and `test.sh` with a simulated `/sys`. It needs `spmlog.ko` and `clkoff.ko`, and for INFRA `apuboot.ko` and `usbback.ko`, in `/var/lib/sleep-log/<release>/`.
 - `spm-requests.py` shows who asks the power controller for clocks and voltages, plus
   `0x978`/`0x97c` sleep milestones and aborts, `R13`, HWV votes, suspend counter deltas, and
   optional `SRCLKEN_RC`/`DVFSRC` lines, from a `state-*` file. Pass `-` instead of `spm_reg.h`

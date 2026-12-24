@@ -60,12 +60,14 @@ apu 0; printf '#!/bin/sh\ncase $* in *usbback*) exit 1 ;; esac\n' >$W/insmod2; c
 apu -110; ds on; ds pre; ok "the APU does not answer: deep, INFRA stays" "$(stage) $(infra)" "3 0 0 0"
 ds post; ok "the Wi-Fi check runs after the start and after a wake-up" "$(grep -c '^systemd-run.*wifi' $W/calls)" 2
 bad3() { for i in 1 2 3; do echo "wlan0: authentication with x timed out"; done; }
-: >$W/calls; bad3 >$W/log; ds wifi; ok "Wi-Fi connected: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
-echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(wc -l <$W/calls | tr -d ' ')" 0
+: >$W/calls; bad3 >$W/log; ds wifi; ok "Wi-Fi connected: nothing" "$(grep -vc is-active $W/calls)" 0
+echo wlan0:disconnected >$W/net; ds wifi; ok "only old timeouts: nothing" "$(grep -vc is-active $W/calls)" 0
 # Each load of the driver gives 3 new timeouts, or a connection from load number $W/good on
 printf '#!/bin/sh\necho "modprobe $*" >>%s\nn=$(grep -c "^modprobe mt7921soc" %s)\n[ "$n" -ge "$(cat %s)" ] && echo wlan0:connected >%s\nexit 0\n' $W/calls $W/calls $W/good $W/net >$W/modprobe
 printf '#!/bin/sh\ncat %s; for i in 1 2 3; do echo "wlan0: authentication with x timed out" >>%s; done\n' $W/log $W/log >$W/dmesg
 echo 1 >$W/good; ds wifi; ok "no login: both off and on, one time" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'restart buntos-bluetooth' $W/calls)" "1 1"
 echo wlan0:disconnected >$W/net; echo 99 >$W/good; : >$W/calls; ds wifi; ok "never a login: stops after 10" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls)" 10
 echo wlan0:disconnected >$W/net; echo 7 >$W/good; : >$W/calls; ds wifi; ok "login after 7 loads: the log says so" "$(grep -c 'modprobe -r btmtkbeif mt7921soc' $W/calls) $(grep -c 'logs in after 7' $SYSROOT/var/lib/deep-sleep/log)" "7 1"
+printf '#!/bin/sh\necho "systemctl $*" >>%s\n[ $1 = is-active ] && [ $(grep -c is-active %s) -lt 5 ] && echo activating\nexit 0\n' $W/calls $W/calls >$W/systemctl
+echo wlan0:disconnected >$W/net; echo 1 >$W/good; : >$W/calls; ds wifi; ok "waits for the boot service, then loads" "$(grep -c is-active $W/calls) $(grep -n 'modprobe -r' $W/calls | cut -d: -f1)" "5 7"
 echo "$n checks, $bad failed"; [ $bad = 0 ]

@@ -111,6 +111,9 @@ pre() {
 timeouts() { "$DMESG" | grep -c 'wlan0: authentication with .* timed out'; }
 connected() { "$NMCLI" -t -f DEVICE,STATE dev 2>/dev/null | grep -q '^wlan0:connected'; }
 wifi() {
+	# In the first 75 s after a start this service does the same one time. Two at once would unload each other's drivers
+	i=0
+	while [ $i -lt 40 ] && [ "$("$SYSTEMCTL" is-active buntos-wifi-boot-kick.service 2>/dev/null)" = activating ]; do sleep $((PULSE * 3)); i=$((i + 1)); done
 	try=0 i=0 base=$(timeouts)
 	while [ $i -lt 20 ]; do
 		sleep $((PULSE * 3)); i=$((i + 1))

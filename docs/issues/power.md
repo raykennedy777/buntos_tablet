@@ -537,7 +537,8 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### INFRA, 26 MHz and VCORE off (patches 0340 to 0345)
 
-- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). Ten of ten sleeps passed, one of them with the permanent version.
+- **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). All 32 sleeps passed, with the
+  permanent version too, 0 `off failed`. The user checked the power key, the cover and the external display by hand.
 - **Cause (proven): the AI processor (APU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the APU (`0x1c001414` bit 4) and waits, without
   a limit, for the answer (bit 8) to clear. The APU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
   Linux has no driver for it. So the SPM waited until the watchdog reset the tablet. `sleep/apu-ack.py` shows the two bits.
@@ -558,16 +559,26 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
   | 21:15 | The same, but without `wake_timer` | **Pass**, 10.6 s in one piece, ended by the RTC. Wi-Fi did not log in after it, so the tablet seemed to be gone |
   | 23:03 to 23:05 | Five sleeps in a row of 12 to 20 s, `infra_sleep=2` | **Pass**, 5 of 5, `released 0x1f`, all ended by the RTC, Wi-Fi back each time |
   | 23:07 | After a restart, the permanent version, without `boot_setup` | **Pass**, 26M off for 18.6 s of 20 s |
+  | 23:36 to 23:41 | 14 sleeps of 12 s in a row on battery | **Pass**, 14 of 14, Wi-Fi back after 4 s each time |
+  | 23:44 | After a restart, permanent version with `usbback.ko` | **Pass**, USB set up again, Wi-Fi back after 5 s |
 
 - **The RTC wakes the tablet with INFRA, 26 MHz and VCORE off** (`wake 0x40` = EINT). A `wake_timer` is still a good safety net: the SPM then looks for a missed wake-up.
 - **Wi-Fi after the sleep of 21:15:** the known fault of the late connect (`docs/issues/kernel.md`): the radio hears all networks, each login has `authentication timed out`. A new load of
-  the Wi-Fi driver alone did not cure it, also not a restart of NetworkManager. Both radio drivers off and on did (23:00). `sleep/deep/deep-sleep wifi` now does that by itself.
-- **Not checked: USB data after such a sleep.** At 22:48 the Legion did not see the tablet (`not attached`), but it charged. Cable, port or a lost USB state: not known.
+  the Wi-Fi driver alone did not cure it, also not a restart of NetworkManager. Both radio drivers off and on did (23:00). `sleep/deep/deep-sleep wifi` does that by itself.
+  - Rate: 3 of about 135 loads, one of them without a sleep. So the sleep is probably not the cause.
+  - At 23:19 three new loads with breaks of 2 s did not help, one at 23:29 did. So it now tries 10 times, with breaks up to 60 s. Not known: does it need the longer break?
+  - In the bad state the radio hears all networks, but its own frames get no answer (new try each 12 ms). It survives a full power cycle of the chip. The registers of the
+    PMIC, the clocks, the pins and the SPM are as in a good state.
+- **USB loses its state in such a sleep** (found by the user at 23:11: no keyboard, mouse or sound at the dock). The controller comes back in reset (`SSUSB_IP_SW_RST`) and the
+  PHY has its default values. `mtu3` expects that both keep their state: `clks of sts1 are not stable`, `Host halt failed -110`. Only a restart brought USB back.
+  - **Repair:** `sleep/usbback/`, a module that sets both up again before `mtu3` resumes, and binds xHCI again. `deep-sleep on` loads it; without it INFRA stays on.
+  - Checked: the Legion sees the tablet again and SSH over the cable works; the change to host and back works. **Not checked: the dock with its devices after a deep sleep.**
+  - Later: the same repair in the kernel, in `mtu3_resume_common()`.
 - **Older causes and the test ladder:** [`docs/research/mt6897-infra-off.md`](../research/mt6897-infra-off.md).
 
 ### Next steps
 
-1. By hand: the power key, the cover, the dock and USB data after a sleep with INFRA off.
+1. By hand: keyboard, mouse and sound at the dock after a sleep with INFRA off.
 2. The current over a whole night (unplugged): `/var/lib/sleep-log/log`.
 3. If a sleep fails, `/usr/local/libexec/tb375fc-deep-sleep status` shows it, and INFRA stays on until `retry`.
 4. A driver in the kernel in place of `apuboot.ko` (ask the user before a new kernel).
