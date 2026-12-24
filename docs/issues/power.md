@@ -437,7 +437,10 @@ then `sleep/prep.sh` and a sleep with the hook `radio-off-test`. `prep.sh` sets 
 
 **Still outside the kernel** for a permanent set: `clkoff` (unused clocks, `tvdpll`, `imgpll`), the release of the display domains, and the hook that unloads the radio drivers.
 
-**Not tested yet at stage 3:** a wake-up by the power key, the keyboard cover, its lid, or the charger. All stage 3 tests on `-9` woke by the alarm.
+**Wake-up from stage 3** (2026-12-24 16:06 to 16:08, by the user, 4 sleeps with the memory released, 0 errors): the power key and the dock wake the tablet at once.
+A key on the keyboard cover does not. The user accepts that; nobody knows if it works in Android. Not tested: a plain charger.
+
+**For a permanent set:** with a charger the tablet wakes each 10 s, and the hook would unload and load the radio drivers each time. Use it only on battery.
 
 ### Unattended remote sleep testing (`sleep/auto-test.sh`)
 
@@ -468,10 +471,10 @@ then `sleep/prep.sh` and a sleep with the hook `radio-off-test`. `prep.sh` sets 
 ### Next steps
 
 1. A sleep of one night with the set of 14:32 (`sleep/prep.sh`, then `lpmset` as in its header). It gives the real current.
-2. A wake-up by the power key at stage 3. Then Bluetooth loaded at stage 3 with `sleep_fw_own`.
+2. Bluetooth loaded at stage 3 with `sleep_fw_own`.
 3. Wi-Fi: find why the firmware wakes the tablet at stage 3 (`CONN2AP`).
 4. INFRA: send the stock list of retained interrupts and wake-up sources (`lpm_irqremain.c`), then a sleep with `peri 1` also masked. It is the way to 26 MHz and VCORE off.
-5. Make the set of 14:32 permanent (ask the user), after the night and a wake-up by the power key at stage 3.
+5. Make the set of 14:32 permanent (ask the user), after the night.
 
 **Tests, one at a time.** Ask the user before each. Stop and restart at the first `off failed`
 in `dmesg`, also when it voted again with success.

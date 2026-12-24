@@ -70,7 +70,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24) Bluetooth firmware own: solved with kernel patches 0297 and 0298 in `-10`.
 - [x] (2026-12-24 15:59) Kernel `-10` installed, both QEMU package tests pass.
 - [x] (2026-12-24 16:02) Kernel `-10` runs; 0296 and 0298 pass in sleeps of 15 s (`docs/issues/power.md`).
-- [ ] Wake the tablet from a stage 3 sleep with the power key, the keyboard cover and the charger.
+- [x] (2026-12-24) Wake-up from a stage 3 sleep: power key and dock yes, keyboard cover no (accepted).
 - [ ] One night of sleep with the best set, for the real current.
 - [ ] Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
