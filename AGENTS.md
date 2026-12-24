@@ -58,6 +58,8 @@ Fingerprint, power and speed each have a thread. They share one tablet.
   the login screen or a boot service.
 - Before you measure, check with `uptime` and `ps` that no other thread builds or
   measures.
+- `scripts/tablet-lock.sh take <name> <minutes>` before you load, measure, install on
+  or restart the tablet, `free <name>` after. It runs on the Mac.
 
 ## Traps
 
