@@ -37,6 +37,7 @@ User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order 
 | 30 Hz instead of 120 Hz | **187 mA** | 8 |
 | All browsers stopped (24 processes, no video) | 16 mA | 7 |
 | All helper programs stopped too: shell, Tailscale, USB watcher, sensors, file services | 4 mA: no gain | 4 |
+| A paused video in a Chromium window removed | 24 mA (38 without one unsteady block) | 14 |
 
 **Programs are not the cost.** With all of them stopped, about 820 mA stay: the CPUs are 99 % idle, the GPU is off, and the
 screen still shows a still picture at 120 Hz.
@@ -87,6 +88,15 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
   picks meanwhile stays. It waits for a signal, so it costs nothing between the changes.
 - **Install:** `scripts/saver-rate/install.sh install` as the user on the tablet, no logout. Take back: `install.sh undo`.
 - **Without it:** Settings, screen, 60 Hz saves the same, all the time.
+
+## A paused video keeps the decoder on
+
+- **State:** open. Work for the decoder driver.
+- **Seen:** while a video is paused, the decoder device is `active` and Chromium holds `/dev/video0`. 6 s after the page removes the
+  video, both are free. It costs 25 to 40 mA.
+- **It gets worse with memory scaling:** patch 0375 holds the top level while the decoder has power, so one paused video in any tab
+  takes that saving away.
+- **Idea:** the driver gives the power back after some seconds without a picture and keeps the session.
 
 ## Looked at, no gain
 
