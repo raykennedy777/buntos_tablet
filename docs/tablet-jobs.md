@@ -21,9 +21,10 @@ Everything is built and tested off the tablet, nothing of it is installed. `sour
 - [ ] 60 Hz in the power mode "saver": `scripts/saver-rate/install.sh install` as the user.
 
 **Step 2: one restart, the user is there to log in** (about 00:05:00)
-- [ ] Kernel `-16` and the four desktop packages (build VM: `~/buntos-build/tb375fc/kernel-deb`, `~/buntos-build/desktop/debs-16`).
-  Back: old kernel in the recovery menu, `apt-guard rollback` for the packages.
-- [ ] `speed/start/install.sh install`, then `install readahead rcu`, with the desktop open.
+- [ ] Kernel `-16` and the four desktop packages, files already on the tablet in `~/buntos-build/k16/`. As root:
+  `scripts/install-16.sh install ~ray/buntos-build/k16`. It also puts the fingerprint modules and the line in `greeter-session` in place.
+  Back: previous kernel in the recovery menu; desktop: `install-16.sh undo-desktop ~ray/buntos-build/debs`.
+- [ ] `~ray/buntos-build/k16/speed/start/install.sh install`, then `install readahead rcu`, with the desktop open.
 - [ ] After it: login, touch, sound, Wi-Fi, one video, one sleep, dock. `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`
   (before: 7.34 s and 4.7 s).
 
