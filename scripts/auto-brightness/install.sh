@@ -8,7 +8,7 @@ R=${ROOT:-} O=$R/var/lib/auto-brightness-old
 FILES="usr/libexec/buntos/auto-brightness usr/lib/modprobe.d/tb375fc-scp.conf"
 POLL=/sys/module/tb375fc_scp/parameters/poll_ms
 LAYOUT="['wifi:medium', 'focus:medium', 'bluetooth:medium', 'stay-awake:medium', 'dark-mode:small', 'low-power:small', 'screenshot:small', 'lock-screen:small', 'auto-brightness:medium', 'auto-rotate:medium', 'display:wide', 'sound:wide']"
-as_user() { runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" "$@"; }
+as_user() { runuser -u "$user" -- env HOME="$(getent passwd "$user" | cut -d: -f6)" XDG_RUNTIME_DIR="/run/user/$(id -u "$user")" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u "$user")/bus" "$@"; } # with the HOME of root the settings are lost
 put() { cp "$1" "$2.new"; chmod "$3" "$2.new"; [ -n "$R" ] || chown root:root "$2.new"; mv "$2.new" "$2"; }
 case ${1:-} in
 install)

@@ -16,7 +16,7 @@
 
 ## An upstream release will replace our desktop and kernel
 
-- **State:** fix ready, not installed (found 2026-12-25). No harm yet: upstream publishes `r851`, the tablet has `r1030`.
+- **State:** fixed on 2026-12-25 16:38, the pin file is installed. No harm was done: upstream publishes `r851`, the tablet has `r1030`.
 - **Cause, desktop:** the version holds the number of commits (`0.1.0+r1030.g…`), and the apt source of upstream has priority 500.
   Upstream `v1.0.5` is at 1004 commits. The first release with more commits than ours counts as newer, so `apt upgrade`, or the button
   on the Software Update page of 1.0.5, puts it over ours, without our patches.
@@ -30,7 +30,8 @@
 
 Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 starts to about ±0.1 s.
 
-- **State:** nothing is installed yet. Prepared: `speed/start/install.sh` (services, each part alone), `source/` branch
+- **State:** 5 parts of `speed/start/install.sh` and kernel `-17` run since 2026-12-25 16:40. **The login screen is ready 4.98 s after the start of Linux,
+  before 7.34 s** (one start). Not installed: parts `manager` and `display`. Sources: `source/` branch
   `job/system-speed` (login screen, shell, start-up image, [kernel](kernel.md#the-kernel-start-has-06-s-of-tests)).
 - **Before Linux: 13.1 s.** That is the bootloader (processor counter against the clock of Linux). It holds the text of a 5 s
   warning for an unlocked tablet, so about 5 s are probably that. It is signed vendor code: it stays as it is.

@@ -80,7 +80,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 
 ## Memory clock and core voltage never go down
 
-- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix. Not installed, not measured. My own patch
+- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix. In kernel `-17`, off, not measured. My own patch
   0371 for the same is gone.
 - **Seen:** the level register of DVFSRC (the block that sets both) gave the top level in 500 of 500 readings in 2 s:
   memory 8533 Mbit/s, core 0.775 V, also with a still picture.
@@ -89,7 +89,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 
 ## A still picture goes out 120 times a second
 
-- **State:** patch 0370 is ready, not installed. It passes a model of the two display links, and has not run on the tablet.
+- **State:** patch 0370 is in kernel `-17`, off. It passes a model of the two display links, and has not run on the tablet.
 - **Cause:** the panel has no memory of its own that we use, so the overlays read 21.7 MB for each frame.
 - **Fix:** `idle_hz` of `mediatek_drm` (0 = off, 60 or 30). After 100 ms without a new picture the pause between two frames gets
   longer; the next picture makes it short again. No new mode, no black gap. The vendor's driver does the same.
@@ -114,7 +114,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## 60 Hz while the power mode is "saver"
 
-- **State:** ready in `scripts/saver-rate/`, not installed. 8 of 8 checks pass with simulated bus tools. Run by hand on the tablet
+- **State:** installed on 2026-12-25 16:38 from `scripts/saver-rate/`. 8 of 8 checks pass with simulated bus tools. Run by hand on the tablet
   (2026-12-25 12:55): 120 Hz, then 60 Hz 4 s after the change to "saver", then 120 Hz again after it.
 - **Seen:** the "saver" mode in the menu bar only keeps the compositor from raising the GPU clock.
 - **Fix:** a user service that sets 60 Hz when the mode changes to "saver" and brings the old rate back after it. A rate that the user

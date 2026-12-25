@@ -281,7 +281,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Automatic brightness
 
-- **State:** fixed, not installed (2026-12-25). Tested on the tablet with simulated light. The user turns the switch on after the install.
+- **State:** installed on 2026-12-25 16:38, the switch is off. Tested on the tablet with simulated light. The user turns it on and tests by hand.
 - **Cause:** upstream has the function: a service of the user (`/usr/libexec/buntos/auto-brightness`), a switch in Settings › Displays, and a tile
   that only the editor of the control center adds. The switch was never on, so the service never ran. It also had faults, see below.
 - **Sensor:** `tb375fc-als`, whole lux, one new value each second. `iio-sensor-proxy` offers it (`HasAmbientLight` is true, unit lux), but the
