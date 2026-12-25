@@ -37,14 +37,25 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
 - **Login: 1.3 to 2.3 s** from the accepted finger or password to the first line of the shell:
   - **450 ms were a fixed wait** for the loading bar. Now 100 ms, or 300 ms with the on-screen keyboard open.
   - **The user manager takes 0.55–0.7 s** before the desktop may start. Two logins came within 10 s of a logout, while it still ran:
-    0.67 and 0.73 s in all. Part `manager` starts it 10 s after the kernel, with its sockets only. The login starts the rest.
-  - **It reads 80 Android partitions with all their names,** 173,000 system calls. Without them 621 ms in place of 721 ms (median of 5).
-  - **The shell waits about 180 ms for the desktop portal,** which starts at the same moment. The lock screen already avoided that.
+    0.67 and 0.73 s in all. Opening a session of the login screen's user (median of 5, normal clocks): 926 ms, and 254 ms with its manager
+    running.
+  - **Part `manager`** starts it 10 s after the kernel, without the services of a session. The login starts the rest. Without a session the
+    manager stays (25 s seen), and after a logout it ends as before. The loading of Files waits for the login. All this was tested in the VM
+    with a test user (systemd 257). Not tested: a real login with it, and the keyring.
+  - **It reads 80 Android partitions with all their names,** 173,000 system calls. Part `partitions` takes a tag from them: 621 ms in place
+    of 721 ms (median of 5). The main service manager (PID 1) still reads them.
+  - **The shell waits for the desktop portal,** which starts at the same moment. New session bus, first picture, median of 4: 434 ms, without
+    the portal 290 ms, with the new build of the shell 297 and 275 ms. The lock screen already avoided the portal.
+- **Read-ahead:** the 178 MB that the login screen and the desktop need take 0.11 s with 6 readers at a time (0.28 s with one).
+- **`rcu_expedited`** (part `rcu`, only during the first 40 s): user manager 776 → 713 ms, a service with a sandbox 92 → 57 ms (median of 5; the
+  single values overlap). The effect on a real start is not known.
 - **After a wake-up** Wi-Fi is back after 5.8–6.9 s (4 wake-ups): 3.3 s driver and firmware, 1.6 s search, the rest login and address.
   `wifi.scan-rand-mac-address=no` could save about 0.7 s of the search, at a cost in privacy. Not tested.
 - **Memory and background services: nothing to gain now.** 4.2 GB are free with two browsers open, no swap is used, and no large service runs
   without need.
 - **To check after the next restart:** `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`. Before: 7.34 s and 4.7 s.
+- **Order:** first `install`, then `install readahead rcu`, with the new kernel. `install manager`, `install display` and the new login screen
+  only when the user is there to log in, once with the password and once with a finger. Watch for a question of the keyring.
 - **Take it back:** `sudo speed/start/install.sh undo [part]`, then a restart. In the recovery menu, an older snapshot does the same.
 
 ## Tailscale cannot set its firewall rules

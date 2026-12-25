@@ -76,10 +76,12 @@ if __name__=="__main__":
     for d in ("dconf","gtk-4.0","buntos"): subprocess.run(["cp","-r",f"/home/ray/.config/{d}",T+"/home/.config/"],stderr=subprocess.DEVNULL)
     subprocess.run(["chown","-R","ray:",T]); had=set(os.listdir(RT))
     sway=subprocess.Popen([RIG+"/sway.sh"],env=dict(base(),HOME="/home/ray"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,preexec_fn=demote)
+    main=None
     try:
-        for _ in range(50):
+        for _ in range(100):
             time.sleep(.1); new=[x for x in set(os.listdir(RT))-had if re.fullmatch(r"wayland-\d+",x)]
             if new: break
+        if not new: sys.exit("the hidden sway did not start")
         disp=new[0]
         # one session bus for all runs, as in a real session: the portal and accessibility services start once
         main,BUS["DBUS_SESSION_BUS_ADDRESS"]=bus(disp)
@@ -90,4 +92,4 @@ if __name__=="__main__":
                 for c in conds[i%len(conds):]+conds[:i%len(conds)]: R[c].append(run(app,c,disp))
             for c in conds: print(f"{app:9}{c:14} {st.median(x[0] for x in R[c]):5.0f} ms  {st.median(x[1] for x in R[c]):4.0f} MB |",*[round(x[0]) for x in R[c]],flush=True)
     finally:
-        main.terminate(); os.killpg(sway.pid,15); sway.wait(); shutil.rmtree(T,ignore_errors=True)
+        main and main.terminate(); os.killpg(sway.pid,15); sway.wait(); shutil.rmtree(T,ignore_errors=True)

@@ -228,6 +228,22 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   | 512 | 505 ms | 327 ms |
   | 1024 | 380 ms | 311 ms |
 
+- **First start against later starts (2026-12-25),** first picture, `speed/measure/headless/cold.py` with the clocks of `input-boost`:
+
+  | | Files in memory | Not in memory |
+  |---|---|---|
+  | Text Editor | 290 ms | 494 ms (89 MB read) |
+  | Files | 294 ms | 460 ms |
+  | Firefox (own bus, 2 runs) | 647 ms | 859 ms |
+  | Chromium (own bus, 2 runs) | 706 ms | 913 ms |
+
+  Reading ahead at the click gives back about 50 ms. Reading the libraries once after a login (`speed/vmtouch-pin.sh`) gives back all of it.
+- **Mesa without LLVM: 15 to 35 ms less for each start** (`speed/mesa-nollvm.sh`, same version, median of 7): Text Editor 289 → 265 ms,
+  Files 292 → 265, shell 236 → 221, T3 Code 816 → 781 (5 runs), Chromium no change that is above the noise. Each program also saves 2.4 MB.
+  The cost: if the GPU driver fails, drawing with the CPU is much slower. Not installed.
+- **No gain:** GTK without Vulkan or `dmabuf`, without accessibility, without the portal while it runs already; large pages only on request
+  (`madvise`): 281–293 ms against 284–295 ms.
+
 ## No keys to put windows side by side
 
 - **State:** `patches/0017`, installed on 2026-12-23. Works for the user on the built-in screen. On the

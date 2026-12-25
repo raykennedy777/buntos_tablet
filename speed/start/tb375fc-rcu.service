@@ -1,0 +1,11 @@
+# The kernel waits less long for its own readers while the tablet starts. Off again after 40 s.
+[Unit]
+Description=Shorter RCU waits during the start
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=exec
+ExecStart=/bin/sh -c 'echo 1 > /sys/kernel/rcu_expedited; sleep 40'
+ExecStopPost=/bin/sh -c 'echo 0 > /sys/kernel/rcu_expedited'

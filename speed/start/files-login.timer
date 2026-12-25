@@ -1,0 +1,7 @@
+[Unit]
+Description=Load Files once, 8 seconds after the login (its own timer counts from the early start of the user manager)
+
+[Timer]
+OnActiveSec=8
+AccuracySec=1s
+Unit=files-ready.service
