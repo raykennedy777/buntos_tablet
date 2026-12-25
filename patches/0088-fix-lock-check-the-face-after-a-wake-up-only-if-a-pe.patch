@@ -1,0 +1,123 @@
+From 76664538e84df7ef5d5733dcc30cf05aa64ccb93 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:20:19 +1100
+Subject: [PATCH 88/89] fix(lock): check the face after a wake-up only if a
+ person caused it
+
+A timer or a dock can end a sleep too. The suspend job of the TB375FC says
+in /run/buntos/woke what it was. If it was not a person, the check waits
+for the first input, as on a screen that was locked. Without the file
+nothing changes. A lock screen that starts in the middle of a sleep
+waits for the end of it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/lock/face.rs | 52 +++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 51 insertions(+), 1 deletion(-)
+
+diff --git a/greeter/src/lock/face.rs b/greeter/src/lock/face.rs
+index b25fa5e..5e55631 100644
+--- a/greeter/src/lock/face.rs
++++ b/greeter/src/lock/face.rs
+@@ -12,6 +12,9 @@
+ //!   커널이 삼켜 이 화면에 입력이 오지 않고, 깨운 사람은 이미 화면 앞에 있다(iPhone처럼). 잠들려 하면(true) 확인하던
+ //!   것을 그만둔다(서비스도 카메라를 끈다). 이 화면이 다 뜨기 전에 잠들었다 깼으면, 서비스와 이어진 뒤에 시작한다:
+ //!   깬 신호를 받았거나, 이 프로세스가 뜬 뒤로 잠든 시간(CLOCK_BOOTTIME − CLOCK_MONOTONIC)이 늘었으면.
++//! - Something other than a person can end a sleep too: a timer, or a dock with the lid closed. The suspend job says so
++//!   in [`WOKE`]. Then the check does not start by itself, only with the first input as on a screen that was locked.
++//!   Without that file (a device without such a job) every wake-up counts as a person's.
+ //! - 확인하는 동안 오른쪽 위에 초록 카메라 표시가 보인다. 잠긴 동안에는 메뉴 막대가 그려지지 않아 그 표시를 이 화면이
+ //!   대신 보인다.
+ //! - 암호를 치기 시작하면 얼굴 확인을 그만둔다.
+@@ -31,6 +34,8 @@ use bunt_i18n::Translations;
+ use gtk4::{self as gtk, gio, glib, prelude::*};
+ 
+ const NAME: &str = "org.buntos.Face1";
++/// What ended the last sleep: `person` or `other` (bsp/lenovo-tb375fc, charge-sleep)
++const WOKE: &str = "/run/buntos/woke";
+ const LOGIN1: &str = "org.freedesktop.login1";
+ const LOGIN1_PATH: &str = "/org/freedesktop/login1";
+ const LOGIN1_MANAGER: &str = "org.freedesktop.login1.Manager";
+@@ -333,6 +338,11 @@ impl Face {
+     /// 잠자기에서 깼다: 깨운 사람이 화면 앞에 있으니 입력을 기다리지 않고 확인한다. 서비스와 아직 이어지지 않았으면
+     /// (Off) 이어진 뒤에 한다. 얼굴 인식을 쓰지 않아 Off라면 이어진 뒤에도 Off라 아무것도 하지 않는다
+     fn woke(self: &Rc<Self>) {
++        if !woken_by_a_person(std::fs::read_to_string(WOKE).ok().as_deref()) {
++            eprintln!("bunt-lock: woke from sleep, but not by a person");
++            self.armed.set(true);
++            return;
++        }
+         self.last_activity.set(Some(Instant::now()));
+         self.armed.set(false);
+         match self.state.get() {
+@@ -365,6 +375,7 @@ impl Face {
+         let weak = Rc::downgrade(self);
+         glib::spawn_future_local(async move {
+             let usable = usable(&proxy).await;
++            let sleeping = preparing_for_sleep(&proxy.connection()).await;
+             if let Some(face) = weak.upgrade() {
+                 face.enrolled.set(usable.is_some());
+                 let unlock = usable == Some(true);
+@@ -374,7 +385,8 @@ impl Face {
+                 face.show(if unlock { State::Ready } else { State::Off }, "");
+                 // 이어지기 전에 잠들었다 깼다 (깬 신호를 받았거나, 신호를 듣기 전에 지나갔다)
+                 let slept = time_asleep().saturating_sub(face.asleep_at_start) >= SLEPT;
+-                if unlock && (face.woke_early.take() || slept) {
++                // Up for a moment only, in the middle of a sleep: its end is still to come (woke)
++                if unlock && !sleeping && (face.woke_early.take() || slept) {
+                     eprintln!("bunt-lock: woke from sleep before the face service answered");
+                     face.woke();
+                 }
+@@ -602,6 +614,31 @@ pub fn is_activity(event: &gtk::gdk::Event) -> bool {
+     )
+ }
+ 
++/// Whether logind is in the middle of a sleep
++async fn preparing_for_sleep(connection: &gio::DBusConnection) -> bool {
++    let reply = connection
++        .call_future(
++            Some(LOGIN1),
++            LOGIN1_PATH,
++            "org.freedesktop.DBus.Properties",
++            "Get",
++            Some(&(LOGIN1_MANAGER, "PreparingForSleep").to_variant()),
++            None,
++            gio::DBusCallFlags::NONE,
++            CALL_TIMEOUT,
++        )
++        .await;
++    reply
++        .ok()
++        .and_then(|reply| reply.try_child_value(0)?.as_variant()?.get::<bool>())
++        .unwrap_or(false)
++}
++
++/// Whether a person ended the sleep, from the text of [`WOKE`]. Only a clear no counts
++fn woken_by_a_person(woke: Option<&str>) -> bool {
++    woke.is_none_or(|woke| woke.trim() != "other")
++}
++
+ /// 켠 뒤로 잠들어 있던 시간. CLOCK_BOOTTIME은 잠든 동안에도 가고 CLOCK_MONOTONIC은 멈춘다
+ fn time_asleep() -> Duration {
+     fn read(clock: libc::clockid_t) -> Duration {
+@@ -620,3 +657,16 @@ fn time_asleep() -> Duration {
+     }
+     read(libc::CLOCK_BOOTTIME).saturating_sub(read(libc::CLOCK_MONOTONIC))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::woken_by_a_person;
++
++    #[test]
++    fn only_a_clear_no_stops_the_check_after_a_wake_up() {
++        assert!(woken_by_a_person(None));
++        assert!(woken_by_a_person(Some("person\n")));
++        assert!(woken_by_a_person(Some("")));
++        assert!(!woken_by_a_person(Some("other\n")));
++    }
++}
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,737 @@
+From 2392d616227347b656a4401f769467b077d06420 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:20:19 +1100
+Subject: [PATCH 85/89] kernel: bring the monitor of a dock back after a sleep
+
+After a sleep with a dock the monitor stayed dark or came back with
+640x480 until the dock was plugged again: the forced hot-plug level of
+the DisplayPort transmitter is lost with its power domain, and nothing
+set it again. Patch 0400 sets it in the resume, trains the link again
+for the first picture, and lets DRM read the EDID again after a read
+that failed. A link that a monitor lost or that came back with fewer
+lanes is trained again too. It also powers the monitor down before the link goes, so
+that the dock does not wake the tablet for the lost link.
+
+The cause is proven on the tablet: setting the level by hand brought the
+picture back. The patch is compiled with W=1 and ran against a simulated
+transmitter, not on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...USB-C-port-back-after-a-system-sleep.patch | 692 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 694 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch
+
+diff --git a/kernel/tb375fc/patches/0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch b/kernel/tb375fc/patches/0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch
+new file mode 100644
+index 0000000..3619623
+--- /dev/null
++++ b/kernel/tb375fc/patches/0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch
+@@ -0,0 +1,692 @@
++From: buntOS contributors
++Subject: [PATCH] drm/mediatek: dp: bring the monitor of a USB-C port back after a system sleep
++
++After a sleep with a dock on a TB375FC, each AUX transfer failed with -110
++until the dock was plugged again. The monitor stayed dark or came back with
++640x480, and the driver trained without capabilities for 70 seconds.
++
++A system sleep switches the power domain of the transmitter off. The resume
++writes the registers of the port again, but not
++
++- the forced HPD level, which hpd_notify() sets once per plug. PD has the same
++  state after the sleep, so nothing sets it again, and the transmitter does
++  not send on AUX without it. Proven on the tablet: 0x3414 was 3 before the
++  sleep and 0 after it, 211 transfers failed in 2 seconds, and the link was
++  trained 60 ms after the two bits were set by hand.
++- what phy_init() wrote, the driving parameters of the lanes.
++
++The EDID was read while AUX failed, and nobody read it again: the fallback
++modes stayed even with a trained link. And cable_plugged_in was cleared with
++nothing to set it again, and PD could write to registers of a domain that is
++off.
++
++For a USB-C port, now:
++
++- The suspend waits for the interrupt thread, and powers the sink down while
++  the link is still there. A dock that just loses the link says so over PD,
++  and that woke the tablet again after 10 ms. From there until the resume no
++  AUX transfer starts, and what PD says is only noted.
++- The resume writes the PHY and the forced HPD from what PD says then: a dock
++  that went meanwhile leaves the level at 0. A change raises the event that a
++  plug raises. All this is before DRM resumes (in the complete phase) and
++  before a program can look at the connector.
++- With the same sink the link is trained again when the output is enabled,
++  not in the resume: a tablet with a charger wakes every 10 seconds to look at
++  it, and the monitor should stay asleep. An EDID read before that powers the
++  sink up only for the read.
++- A sink gets three tries to answer. Without its capabilities there is no
++  training.
++- When the EDID or the link of an enabled output still fails, a work tries
++  again each second, and sends a hotplug event when the sink answers. DRM
++  then reads the EDID again. After 10 tries only a link that an enabled
++  output needs is tried, each 30 seconds. An attention brings that forward.
++- A link that comes back with fewer lanes is trained once more. If that does
++  not help, DRM checks the modes against it again.
++- An attention from PD with the output on makes the same work look at the link.
++  A monitor that was switched off and on can lose it while its HPD stays up.
++- Setting the forced level also raises the connect of the line itself (two
++  trainings in the test by hand). That is no plug.
++
++Without a USB-C port only the training without capabilities is gone.
++
++Compiled with W=1. The functions ran against a simulated transmitter, sink and
++PD (35 checks). Not tested on hardware yet.
++---
++diff --git a/drivers/gpu/drm/mediatek/mtk_dp.c b/drivers/gpu/drm/mediatek/mtk_dp.c
++index 2bf629a..27c47aa 100644
++--- a/drivers/gpu/drm/mediatek/mtk_dp.c
+++++ b/drivers/gpu/drm/mediatek/mtk_dp.c
++@@ -15,6 +15,7 @@
++ #include <drm/drm_panel.h>
++ #include <drm/drm_print.h>
++ #include <drm/drm_probe_helper.h>
+++#include <drm/drm_sysfs.h>
++ #include <linux/arm-smccc.h>
++ #include <linux/bitfield.h>
++ #include <linux/clk.h>
++@@ -88,6 +89,16 @@
++ #define MTK_DP_TRAIN_VOLTAGE_LEVEL_RETRY 5
++ /* How long the EDID of a USB-C plug waits for the training of its link */
++ #define MTK_DP_USBC_TRAIN_WAIT_MS 2000
+++/* A sink that was powered down can need some time before its AUX channel answers */
+++#define MTK_DP_USBC_LINK_TRIES 3
+++#define MTK_DP_USBC_LINK_RETRY_MS 100
+++/* A link or an EDID that failed is tried again in the background, this often per plug or resume */
+++#define MTK_DP_USBC_REPAIR_TRIES 10
+++#define MTK_DP_USBC_REPAIR_MS 1000
+++/* After those tries a link that an enabled output needs is tried this often */
+++#define MTK_DP_USBC_REPAIR_SLOW_MS 30000
+++/* How long after an attention from PD the link is looked at */
+++#define MTK_DP_USBC_CHECK_MS 200
++ #define MTK_DP_TRAIN_DOWNSCALE_RETRY 10
++ #define MTK_DP_VERSION 0x11
++ #define MTK_DP_SDP_AUI 0x4
++@@ -145,6 +156,24 @@ struct mtk_dp {
++ 	bool aux_swap;
++ 	/* The HPD of the sink on a USB-C port, from PD */
++ 	bool usbc_hpd;
+++	/* The HPD changed while the transmitter was suspended */
+++	bool usbc_hpd_changed;
+++	/* The registers of a USB-C transmitter are out of reach for PD */
+++	bool usbc_suspended;
+++	/* A suspend ended the trained link of a USB-C port, the sink is still there */
+++	bool usbc_link_lost;
+++	/* protects usbc_hpd, usbc_hpd_changed, usbc_suspended, and the registers PD writes */
+++	spinlock_t usbc_lock;
+++	/* DRM has no EDID of the sink, and offers fallback modes only */
+++	bool usbc_edid_failed;
+++	/* The output is enabled and needs the link now */
+++	bool usbc_output_on;
+++	int usbc_repair_tries;
+++	/* under usbc_lock: the repair work waits for its slow time */
+++	bool usbc_repair_slow;
+++	struct delayed_work usbc_repair_work;
+++	/* one training or EDID read at a time, and usbc_link_lost to usbc_repair_tries */
+++	struct mutex usbc_link_lock;
++ 	int irq;
++ 	u8 max_lanes;
++ 	u8 max_linkrate;
++@@ -2149,12 +2178,149 @@ static void mtk_dp_init_port(struct mtk_dp *mtk_dp)
++ 	mtk_dp_digital_sw_reset(mtk_dp);
++ }
++ 
+++/* Power the sink up, read what it can do and train the link */
+++static int mtk_dp_link_up(struct mtk_dp *mtk_dp)
+++{
+++	int tries = mtk_dp->typec_sw ? MTK_DP_USBC_LINK_TRIES : 1;
+++	int ret;
+++
+++	for (;;) {
+++		mtk_dp_aux_panel_poweron(mtk_dp, true);
+++
+++		ret = mtk_dp_parse_capabilities(mtk_dp);
+++		if (ret) {
+++			drm_err(mtk_dp->drm_dev, "Can't parse capabilities\n");
+++		} else {
+++			ret = mtk_dp_training(mtk_dp);
+++			if (ret)
+++				drm_err(mtk_dp->drm_dev, "Training failed, %d\n", ret);
+++		}
+++
+++		if (!ret || !--tries || !mtk_dp->train_info.cable_plugged_in)
+++			return ret;
+++
+++		msleep(MTK_DP_USBC_LINK_RETRY_MS);
+++	}
+++}
+++
+++/* An attention that came meanwhile asks for an earlier look, which stays */
+++static void mtk_dp_usbc_repair_slowly(struct mtk_dp *mtk_dp)
+++{
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&mtk_dp->usbc_lock, flags);
+++	if (schedule_delayed_work(&mtk_dp->usbc_repair_work,
+++				  msecs_to_jiffies(MTK_DP_USBC_REPAIR_SLOW_MS)))
+++		mtk_dp->usbc_repair_slow = true;
+++	spin_unlock_irqrestore(&mtk_dp->usbc_lock, flags);
+++}
+++
+++/* Under usbc_link_lock. Try again later what failed */
+++static void mtk_dp_usbc_repair_later(struct mtk_dp *mtk_dp)
+++{
+++	bool link = mtk_dp->usbc_link_lost && mtk_dp->usbc_output_on;
+++
+++	if (mtk_dp->usbc_repair_tries > 0 && (link || mtk_dp->usbc_edid_failed))
+++		mod_delayed_work(system_percpu_wq, &mtk_dp->usbc_repair_work,
+++				 msecs_to_jiffies(MTK_DP_USBC_REPAIR_MS));
+++	else if (link)
+++		mtk_dp_usbc_repair_slowly(mtk_dp);
+++}
+++
+++/*
+++ * Under usbc_link_lock. Train the link of the same sink again. True if DRM must
+++ * check the modes against it again, because it did not get what it had before.
+++ */
+++static bool mtk_dp_usbc_relink(struct mtk_dp *mtk_dp)
+++{
+++	struct mtk_dp_train_info *info = &mtk_dp->train_info;
+++	int before = info->link_rate * info->lane_count;
+++	int ret;
+++
+++	ret = mtk_dp_link_up(mtk_dp);
+++	/* A sink that has just woken up can need a second training for all lanes */
+++	if (!ret && info->link_rate * info->lane_count < before)
+++		ret = mtk_dp_link_up(mtk_dp);
+++
+++	mtk_dp->usbc_link_lost = ret;
+++	if (!ret)
+++		mtk_dp->usbc_repair_tries = MTK_DP_USBC_REPAIR_TRIES;
+++
+++	return !ret && info->link_rate * info->lane_count != before;
+++}
+++
+++/*
+++ * A sink that was switched off and on can lose the link while its HPD stays up.
+++ * Then PD brings only an attention, and nobody else looks at the link.
+++ */
+++static bool mtk_dp_usbc_link_is_down(struct mtk_dp *mtk_dp)
+++{
+++	u8 status[DP_LINK_STATUS_SIZE];
+++
+++	if (drm_dp_dpcd_read_link_status(&mtk_dp->aux, status) < 0)
+++		return false;
+++
+++	return !drm_dp_channel_eq_ok(status, mtk_dp->train_info.lane_count);
+++}
+++
+++/*
+++ * DRM reads the EDID once per plug. If that fails while the sink is there, the
+++ * fallback modes would stay until the next plug: ask for a new look at the
+++ * connector as soon as the sink answers. Also brings a lost link back.
+++ */
+++static void mtk_dp_usbc_repair_work(struct work_struct *work)
+++{
+++	struct mtk_dp *mtk_dp = container_of(to_delayed_work(work), struct mtk_dp,
+++					     usbc_repair_work);
+++	struct drm_device *changed = NULL;
+++	bool ok = true;
+++	int lanes;
+++	u8 val;
+++
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	if (!mtk_dp->drm_dev || !mtk_dp->train_info.cable_plugged_in)
+++		goto unlock;
+++
+++	lanes = mtk_dp->train_info.lane_count;
+++	if (mtk_dp->usbc_output_on && !mtk_dp->usbc_link_lost && mtk_dp_usbc_link_is_down(mtk_dp))
+++		mtk_dp->usbc_link_lost = true;
+++
+++	if (mtk_dp->usbc_link_lost && mtk_dp->usbc_output_on) {
+++		mtk_dp->usbc_repair_tries--;
+++		if (mtk_dp_usbc_relink(mtk_dp))
+++			changed = mtk_dp->drm_dev;
+++		ok = !mtk_dp->usbc_link_lost;
+++		/* The mode can stay, but the encoder counts with the lanes */
+++		if (ok && mtk_dp->train_info.lane_count != lanes)
+++			mtk_dp_set_tx_out(mtk_dp);
+++		if (ok && mtk_dp->usbc_edid_failed)
+++			changed = mtk_dp->drm_dev;
+++	} else if (mtk_dp->usbc_edid_failed && mtk_dp->usbc_repair_tries > 0) {
+++		mtk_dp->usbc_repair_tries--;
+++		if (mtk_dp->usbc_link_lost)
+++			mtk_dp_aux_panel_poweron(mtk_dp, true);
+++		ok = drm_dp_dpcd_readb(&mtk_dp->aux, DP_DPCD_REV, &val) == 1;
+++		if (mtk_dp->usbc_link_lost)
+++			mtk_dp_aux_panel_poweron(mtk_dp, false);
+++		if (ok)
+++			changed = mtk_dp->drm_dev;
+++	}
+++
+++	if (!ok)
+++		mtk_dp_usbc_repair_later(mtk_dp);
+++unlock:
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++
+++	/* The EDID read that follows clears usbc_edid_failed, or comes back here */
+++	if (changed)
+++		drm_sysfs_hotplug_event(changed);
+++}
+++
++ static irqreturn_t mtk_dp_hpd_event_thread(int hpd, void *dev)
++ {
++ 	struct mtk_dp *mtk_dp = dev;
++ 	unsigned long flags;
++ 	u32 status;
++-	int ret;
++ 
++ 	if (mtk_dp->need_debounce && mtk_dp->train_info.cable_plugged_in)
++ 		msleep(100);
++@@ -2181,29 +2347,27 @@ static irqreturn_t mtk_dp_hpd_event_thread(int hpd, void *dev)
++ 			memset(&mtk_dp->info.audio_cur_cfg, 0,
++ 			       sizeof(mtk_dp->info.audio_cur_cfg));
++ 
+++			mutex_lock(&mtk_dp->usbc_link_lock);
+++			mtk_dp->usbc_link_lost = false;
+++			mtk_dp->usbc_edid_failed = false;
++ 			mtk_dp->enabled = false;
++ 			/* power off aux */
++ 			mtk_dp_update_bits(mtk_dp, MTK_DP_TOP_PWR_STATE,
++ 					   DP_PWR_STATE_BANDGAP_TPLL,
++ 					   DP_PWR_STATE_MASK);
+++			mutex_unlock(&mtk_dp->usbc_link_lock);
++ 
++ 			mtk_dp->need_debounce = false;
++ 			mod_timer(&mtk_dp->debounce_timer,
++ 				  jiffies + msecs_to_jiffies(100) - 1);
++ 			complete_all(&mtk_dp->usbc_trained);
++ 		} else {
++-			mtk_dp_aux_panel_poweron(mtk_dp, true);
++-
++-			ret = mtk_dp_parse_capabilities(mtk_dp);
++-			if (ret)
++-				drm_err(mtk_dp->drm_dev, "Can't parse capabilities\n");
++-
++-			/* Training */
++-			ret = mtk_dp_training(mtk_dp);
++-			if (ret)
++-				drm_err(mtk_dp->drm_dev, "Training failed, %d\n", ret);
++-
+++			mutex_lock(&mtk_dp->usbc_link_lock);
+++			mtk_dp->usbc_repair_tries = MTK_DP_USBC_REPAIR_TRIES;
+++			mtk_dp->usbc_link_lost = mtk_dp_link_up(mtk_dp) && mtk_dp->typec_sw;
++ 			mtk_dp->enabled = true;
+++			mtk_dp_usbc_repair_later(mtk_dp);
+++			mutex_unlock(&mtk_dp->usbc_link_lock);
++ 			complete_all(&mtk_dp->usbc_trained);
++ 
++ 			if (mtk_dp->bridge.dev)
++@@ -2234,9 +2398,19 @@ static irqreturn_t mtk_dp_hpd_event(int hpd, void *dev)
++ 	struct mtk_dp *mtk_dp = dev;
++ 	bool cable_sta_chg = false;
++ 	unsigned long flags;
++-	u32 irq_status = mtk_dp_swirq_get_clear(mtk_dp) |
++-			 mtk_dp_hwirq_get_clear(mtk_dp);
+++	u32 sw_status = mtk_dp_swirq_get_clear(mtk_dp);
+++	u32 hw_status = mtk_dp_hwirq_get_clear(mtk_dp);
+++	u32 irq_status;
+++
+++	/*
+++	 * PD raises the changes on a USB-C port in software. The line is forced
+++	 * there: what it seems to do when a resume sets its level again is no plug.
+++	 */
+++	if (mtk_dp->typec_sw &&
+++	    mtk_dp_hpd_level(mtk_dp) == mtk_dp->train_info.cable_plugged_in)
+++		hw_status &= MTK_DP_HPD_INTERRUPT;
++ 
+++	irq_status = sw_status | hw_status;
++ 	if (!irq_status)
++ 		return IRQ_HANDLED;
++ 
++@@ -2323,14 +2497,17 @@ static int mtk_dp_typec_switch_set(struct typec_switch_dev *sw,
++ 				   enum typec_orientation orientation)
++ {
++ 	struct mtk_dp *mtk_dp = typec_switch_get_drvdata(sw);
+++	unsigned long flags;
++ 
++ 	/* With nothing attached the AUX pair stays as it was */
++ 	if (orientation == TYPEC_ORIENTATION_NONE)
++ 		return 0;
++ 
+++	spin_lock_irqsave(&mtk_dp->usbc_lock, flags);
++ 	mtk_dp->aux_swap = orientation == TYPEC_ORIENTATION_REVERSE;
++-	if (pm_runtime_active(mtk_dp->dev))
+++	if (pm_runtime_active(mtk_dp->dev) && !mtk_dp->usbc_suspended)
++ 		mtk_dp_set_aux_swap(mtk_dp);
+++	spin_unlock_irqrestore(&mtk_dp->usbc_lock, flags);
++ 
++ 	return 0;
++ }
++@@ -2411,16 +2588,17 @@ mtk_dp_bdg_detect(struct drm_bridge *bridge, struct drm_connector *connector)
++ 	enum drm_connector_status ret = connector_status_disconnected;
++ 	bool enabled = mtk_dp->enabled;
++ 
++-	if (!mtk_dp->train_info.cable_plugged_in)
++-		return ret;
++-
++ 	/*
++ 	 * On USB-C the sink is there when PD says so. The status goes back to
++-	 * hpd_notify, which must not lose the HPD on a failed AUX read.
+++	 * hpd_notify, which must not lose the HPD on a failed AUX read, or
+++	 * because the interrupt of the plug has not run yet.
++ 	 */
++ 	if (mtk_dp->typec_sw)
++ 		return mtk_dp->usbc_hpd ? connector_status_connected : ret;
++ 
+++	if (!mtk_dp->train_info.cable_plugged_in)
+++		return ret;
+++
++ 	if (!enabled)
++ 		mtk_dp_aux_panel_poweron(mtk_dp, true);
++ 
++@@ -2445,8 +2623,9 @@ static const struct drm_edid *mtk_dp_edid_read(struct drm_bridge *bridge,
++ 					       struct drm_connector *connector)
++ {
++ 	struct mtk_dp *mtk_dp = mtk_dp_from_bridge(bridge);
++-	bool enabled;
+++	bool enabled, link_lost;
++ 	const struct drm_edid *drm_edid;
+++	int tries;
++ 	struct mtk_dp_audio_cfg *audio_caps = &mtk_dp->info.audio_cur_cfg;
++ 
++ 	/*
++@@ -2460,14 +2639,33 @@ static const struct drm_edid *mtk_dp_edid_read(struct drm_bridge *bridge,
++ 					 msecs_to_jiffies(MTK_DP_USBC_TRAIN_WAIT_MS)))
++ 		dev_warn(mtk_dp->dev, "reading the EDID before the link is trained\n");
++ 
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	if (mtk_dp->usbc_suspended) {
+++		/* The power domain can be off. The resume asks for a new look */
+++		mtk_dp->usbc_edid_failed = true;
+++		mutex_unlock(&mtk_dp->usbc_link_lock);
+++		return NULL;
+++	}
+++
++ 	enabled = mtk_dp->enabled;
+++	/* After a suspend the sink is powered down until the link is needed again */
+++	link_lost = mtk_dp->usbc_link_lost;
++ 
++-	if (!enabled) {
+++	if (!enabled)
++ 		drm_atomic_bridge_chain_pre_enable(bridge, connector->state->state);
+++	if (!enabled || link_lost)
++ 		mtk_dp_aux_panel_poweron(mtk_dp, true);
++-	}
++ 
+++	tries = link_lost ? MTK_DP_USBC_LINK_TRIES : 1;
++ 	drm_edid = drm_edid_read_ddc(connector, &mtk_dp->aux.ddc);
+++	while (!drm_edid && --tries) {
+++		msleep(MTK_DP_USBC_LINK_RETRY_MS);
+++		drm_edid = drm_edid_read_ddc(connector, &mtk_dp->aux.ddc);
+++	}
+++	if (mtk_dp->typec_sw) {
+++		mtk_dp->usbc_edid_failed = !drm_edid_valid(drm_edid);
+++		mtk_dp_usbc_repair_later(mtk_dp);
+++	}
++ 
++ 	/*
++ 	 * Parse capability here to let atomic_get_input_bus_fmts and
++@@ -2504,10 +2702,11 @@ static const struct drm_edid *mtk_dp_edid_read(struct drm_bridge *bridge,
++ 		audio_caps->detect_monitor = drm_detect_monitor_audio(edid);
++ 	}
++ 
++-	if (!enabled) {
+++	if (!enabled || link_lost)
++ 		mtk_dp_aux_panel_poweron(mtk_dp, false);
+++	if (!enabled)
++ 		drm_atomic_bridge_chain_post_disable(bridge, connector->state->state);
++-	}
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
++ 
++ 	return drm_edid;
++ }
++@@ -2657,11 +2856,40 @@ static void mtk_dp_bridge_detach(struct drm_bridge *bridge)
++ 		mtk_dp_hwirq_enable(mtk_dp, false);
++ 		disable_irq(mtk_dp->irq);
++ 	}
+++	mutex_lock(&mtk_dp->usbc_link_lock);
++ 	mtk_dp->drm_dev = NULL;
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++	cancel_delayed_work_sync(&mtk_dp->usbc_repair_work);
++ 	mtk_dp_poweroff(mtk_dp);
++ 	drm_dp_aux_unregister(&mtk_dp->aux);
++ }
++ 
+++/*
+++ * The link of a USB-C port that a suspend ended is trained again for the first
+++ * picture, not in the resume: a tablet that wakes every few seconds to look at its
+++ * charger must leave the monitor asleep.
+++ */
+++static void mtk_dp_usbc_restore_link(struct mtk_dp *mtk_dp)
+++{
+++	bool changed = false;
+++
+++	/* A plug during the suspend trains the link from its own interrupt */
+++	if (!wait_for_completion_timeout(&mtk_dp->usbc_trained,
+++					 msecs_to_jiffies(MTK_DP_USBC_TRAIN_WAIT_MS)))
+++		dev_warn(mtk_dp->dev, "enabling before the link is trained\n");
+++
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	mtk_dp->usbc_output_on = true;
+++	mtk_dp->usbc_repair_tries = MTK_DP_USBC_REPAIR_TRIES;
+++	if (mtk_dp->usbc_link_lost && mtk_dp->train_info.cable_plugged_in)
+++		changed = mtk_dp_usbc_relink(mtk_dp);
+++	mtk_dp_usbc_repair_later(mtk_dp);
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++
+++	if (changed)
+++		drm_sysfs_hotplug_event(mtk_dp->drm_dev);
+++}
+++
++ static void mtk_dp_bridge_atomic_enable(struct drm_bridge *bridge,
++ 					struct drm_atomic_commit *state)
++ {
++@@ -2687,6 +2915,9 @@ static void mtk_dp_bridge_atomic_enable(struct drm_bridge *bridge,
++ 		}
++ 	}
++ 
+++	if (mtk_dp->typec_sw)
+++		mtk_dp_usbc_restore_link(mtk_dp);
+++
++ 	ret = mtk_dp_video_config(mtk_dp);
++ 	if (ret)
++ 		goto power_off_aux;
++@@ -2726,6 +2957,10 @@ static void mtk_dp_bridge_atomic_disable(struct drm_bridge *bridge,
++ 		mtk_dp_aux_panel_poweron(mtk_dp, false);
++ 	}
++ 
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	mtk_dp->usbc_output_on = false;
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++
++ 	mtk_dp_update_plugged_status(mtk_dp);
++ 	mtk_dp_video_enable(mtk_dp, false);
++ 	mtk_dp_audio_mute(mtk_dp, true);
++@@ -2868,29 +3103,71 @@ static int mtk_dp_bridge_atomic_check(struct drm_bridge *bridge,
++  * an out-of-band event of the connector brings it here. Forcing the HPD of the
++  * transmitter lets it follow the sink as if it came on the line.
++  */
+++/* Force the HPD line of the transmitter to what PD says */
+++static void mtk_dp_usbc_set_hpd(struct mtk_dp *mtk_dp)
+++{
+++	mtk_dp_update_bits(mtk_dp, MTK_DP_TRANS_P0_3414,
+++			   MTK_DP_HPD_OVR_EN | (mtk_dp->usbc_hpd ? MTK_DP_HPD_SET : 0),
+++			   MTK_DP_HPD_OVR_EN | MTK_DP_HPD_SET);
+++}
+++
+++/* As the vendor kernel does, raise the event the line would have */
+++static void mtk_dp_usbc_raise_hpd(struct mtk_dp *mtk_dp)
+++{
+++	mtk_dp_write(mtk_dp, MTK_DP_TRANS_P0_35C0,
+++		     mtk_dp->usbc_hpd ? MTK_DP_HPD_CONNECT : MTK_DP_HPD_DISCONNECT);
+++}
+++
++ static void mtk_dp_bridge_hpd_notify(struct drm_bridge *bridge,
++ 				     struct drm_connector *connector,
++ 				     enum drm_connector_status status)
++ {
++ 	struct mtk_dp *mtk_dp = mtk_dp_from_bridge(bridge);
++ 	bool connected = status == connector_status_connected;
+++	unsigned long flags;
++ 
++-	if (!mtk_dp->typec_sw || !pm_runtime_active(mtk_dp->dev) ||
++-	    mtk_dp->usbc_hpd == connected)
+++	if (!mtk_dp->typec_sw)
++ 		return;
++ 
+++	spin_lock_irqsave(&mtk_dp->usbc_lock, flags);
+++	if (!pm_runtime_active(mtk_dp->dev))
+++		goto out;
+++
+++	if (mtk_dp->usbc_hpd == connected) {
+++		/*
+++		 * An attention, or only a detect. A repair that waits already does the
+++		 * same, but the slow one can be far away. Bring only that one forward,
+++		 * or a sink that never stops talking would put the look off for ever.
+++		 */
+++		if (connected && !mtk_dp->usbc_suspended && mtk_dp->usbc_output_on) {
+++			unsigned long delay = msecs_to_jiffies(MTK_DP_USBC_CHECK_MS);
+++
+++			if (mtk_dp->usbc_repair_slow)
+++				mod_delayed_work(system_percpu_wq, &mtk_dp->usbc_repair_work,
+++						 delay);
+++			else
+++				schedule_delayed_work(&mtk_dp->usbc_repair_work, delay);
+++			mtk_dp->usbc_repair_slow = false;
+++		}
+++		goto out;
+++	}
+++
++ 	mtk_dp->usbc_hpd = connected;
++ 	if (connected)
++ 		reinit_completion(&mtk_dp->usbc_trained);
++ 	else
++ 		complete_all(&mtk_dp->usbc_trained);
++ 
++-	mtk_dp_update_bits(mtk_dp, MTK_DP_TRANS_P0_3414,
++-			   MTK_DP_HPD_OVR_EN | (connected ? MTK_DP_HPD_SET : 0),
++-			   MTK_DP_HPD_OVR_EN | MTK_DP_HPD_SET);
++-	/* As the vendor kernel does, raise the event the line would have */
++-	mtk_dp_write(mtk_dp, MTK_DP_TRANS_P0_35C0,
++-		     connected ? MTK_DP_HPD_CONNECT : MTK_DP_HPD_DISCONNECT);
+++	if (mtk_dp->usbc_suspended) {
+++		/* The power domain can be off. The resume does the rest */
+++		mtk_dp->usbc_hpd_changed = true;
+++		goto out;
+++	}
+++
+++	mtk_dp_usbc_set_hpd(mtk_dp);
+++	mtk_dp_usbc_raise_hpd(mtk_dp);
+++out:
+++	spin_unlock_irqrestore(&mtk_dp->usbc_lock, flags);
++ }
++ 
++ static const struct drm_bridge_funcs mtk_dp_bridge_funcs = {
++@@ -3130,6 +3407,9 @@ static int mtk_dp_probe(struct platform_device *pdev)
++ 		return ret;
++ 
++ 	/* Before the switch is there: PD can tell of a plug from then on */
+++	spin_lock_init(&mtk_dp->usbc_lock);
+++	mutex_init(&mtk_dp->usbc_link_lock);
+++	INIT_DELAYED_WORK(&mtk_dp->usbc_repair_work, mtk_dp_usbc_repair_work);
++ 	init_completion(&mtk_dp->usbc_trained);
++ 	/* No plug yet: nothing to wait for */
++ 	complete_all(&mtk_dp->usbc_trained);
++@@ -3211,13 +3491,99 @@ static void mtk_dp_remove(struct platform_device *pdev)
++ }
++ 
++ #ifdef CONFIG_PM_SLEEP
+++/* The bridge is attached: its interrupt and its PHY are on */
+++static bool mtk_dp_usbc_attached(struct mtk_dp *mtk_dp)
+++{
+++	return mtk_dp->typec_sw && mtk_dp->drm_dev;
+++}
+++
+++static void mtk_dp_usbc_suspend(struct mtk_dp *mtk_dp)
+++{
+++	if (!mtk_dp_usbc_attached(mtk_dp)) {
+++		spin_lock_irq(&mtk_dp->usbc_lock);
+++		mtk_dp->usbc_suspended = true;
+++		spin_unlock_irq(&mtk_dp->usbc_lock);
+++		return;
+++	}
+++
+++	/* Also waits for a training that runs. An event that stays pending is seen in the resume */
+++	disable_irq(mtk_dp->irq);
+++	/* DRM is suspended already, so nothing queues it again */
+++	cancel_delayed_work_sync(&mtk_dp->usbc_repair_work);
+++
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	if (mtk_dp->train_info.cable_plugged_in && mtk_dp->usbc_hpd && !mtk_dp->usbc_link_lost) {
+++		/*
+++		 * Tell the sink first. A dock that loses the link without this
+++		 * reports it over PD, and that wakes the system at once.
+++		 */
+++		mtk_dp_aux_panel_poweron(mtk_dp, false);
+++		mtk_dp->usbc_link_lost = true;
+++	}
+++
+++	spin_lock_irq(&mtk_dp->usbc_lock);
+++	mtk_dp->usbc_suspended = true;
+++	/* A change whose interrupt did not run any more */
+++	mtk_dp->usbc_hpd_changed = mtk_dp->usbc_hpd != mtk_dp->train_info.cable_plugged_in;
+++	/* No AUX transfer from here until the resume */
+++	mtk_dp->train_info.cable_plugged_in = false;
+++	spin_unlock_irq(&mtk_dp->usbc_lock);
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++}
+++
+++/* The power domain was off: nothing that PD wrote is left */
+++static void mtk_dp_usbc_resume(struct mtk_dp *mtk_dp, const struct mtk_dp_train_info *before)
+++{
+++	if (!mtk_dp_usbc_attached(mtk_dp)) {
+++		spin_lock_irq(&mtk_dp->usbc_lock);
+++		mtk_dp->usbc_suspended = false;
+++		spin_unlock_irq(&mtk_dp->usbc_lock);
+++		return;
+++	}
+++
+++	/* The modes are checked against the link until it is trained again */
+++	mtk_dp->train_info.link_rate = before->link_rate;
+++	mtk_dp->train_info.lane_count = before->lane_count;
+++
+++	spin_lock_irq(&mtk_dp->usbc_lock);
+++	mtk_dp->usbc_suspended = false;
+++	mtk_dp_set_aux_swap(mtk_dp);
+++	mtk_dp_usbc_set_hpd(mtk_dp);
+++	if (mtk_dp->usbc_hpd_changed) {
+++		/*
+++		 * Unplugged, plugged, or both. For DRM and the training it is one
+++		 * event. The state from before must not hide it.
+++		 */
+++		mtk_dp->train_info.cable_plugged_in = !mtk_dp->usbc_hpd;
+++		mtk_dp_usbc_raise_hpd(mtk_dp);
+++	} else {
+++		mtk_dp->train_info.cable_plugged_in = mtk_dp->usbc_hpd;
+++		/* No training comes from here: nothing to wait for */
+++		complete_all(&mtk_dp->usbc_trained);
+++	}
+++	mtk_dp->usbc_hpd_changed = false;
+++	spin_unlock_irq(&mtk_dp->usbc_lock);
+++
+++	enable_irq(mtk_dp->irq);
+++
+++	mutex_lock(&mtk_dp->usbc_link_lock);
+++	mtk_dp->usbc_repair_tries = MTK_DP_USBC_REPAIR_TRIES;
+++	mtk_dp_usbc_repair_later(mtk_dp);
+++	mutex_unlock(&mtk_dp->usbc_link_lock);
+++}
+++
++ static int mtk_dp_suspend(struct device *dev)
++ {
++ 	struct mtk_dp *mtk_dp = dev_get_drvdata(dev);
++ 
+++	if (mtk_dp->typec_sw)
+++		mtk_dp_usbc_suspend(mtk_dp);
+++
++ 	mtk_dp_power_disable(mtk_dp);
++ 	if (mtk_dp->bridge.type != DRM_MODE_CONNECTOR_eDP)
++ 		mtk_dp_hwirq_enable(mtk_dp, false);
+++	if (mtk_dp_usbc_attached(mtk_dp))
+++		phy_exit(mtk_dp->phy);
++ 	pm_runtime_put_sync(dev);
++ 
++ 	return 0;
++@@ -3226,12 +3592,17 @@ static int mtk_dp_suspend(struct device *dev)
++ static int mtk_dp_resume(struct device *dev)
++ {
++ 	struct mtk_dp *mtk_dp = dev_get_drvdata(dev);
+++	struct mtk_dp_train_info before = mtk_dp->train_info;
++ 
++ 	pm_runtime_get_sync(dev);
+++	if (mtk_dp_usbc_attached(mtk_dp) && phy_init(mtk_dp->phy))
+++		dev_err(dev, "Failed to initialize the phy again\n");
++ 	mtk_dp_init_port(mtk_dp);
++ 	if (mtk_dp->bridge.type != DRM_MODE_CONNECTOR_eDP)
++ 		mtk_dp_hwirq_enable(mtk_dp, true);
++ 	mtk_dp_power_enable(mtk_dp);
+++	if (mtk_dp->typec_sw)
+++		mtk_dp_usbc_resume(mtk_dp, &before);
++ 
++ 	return 0;
++ }
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 2ec9b2a..cd1d0bc 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -477,3 +477,5 @@
+ 0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
+ # 0396: the watch for that no longer starts again with each scan, and logs the pages
+ 0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch
++# 0400: a monitor on a dock comes back after a sleep, and the dock no longer wakes the tablet for the lost link. Not tested on the tablet
++0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch
+-- 
+2.54.0 (Apple Git-157)
+

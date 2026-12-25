@@ -1,7 +1,7 @@
 From 50787ba3f48a59b418463e0a35bab93bd3a37e79 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:38:17 +1100
-Subject: [PATCH 52/84] kernel: bring the helpers for the deepest sleep with
+Subject: [PATCH 52/89] kernel: bring the helpers for the deepest sleep with
  each kernel
 
 Add kernel patch 0360: spmlog, clkoff, apuboot and usbback as modules of

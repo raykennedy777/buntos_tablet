@@ -1,7 +1,7 @@
 From 6e8df5d15bf90084fde5dd44eb1669d4f54f888a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 13:36:01 +1100
-Subject: [PATCH 78/84] kernel: let the Wi-Fi chip sleep between packets, off
+Subject: [PATCH 78/89] kernel: let the Wi-Fi chip sleep between packets, off
  by default
 
 The firmware never got the chip while the tablet was awake, which costs

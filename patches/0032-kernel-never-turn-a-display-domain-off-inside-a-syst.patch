@@ -1,7 +1,7 @@
 From a450bf804b504bcec0df41eac03ff2fc159be998 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 32/84] kernel: never turn a display domain off inside a system
+Subject: [PATCH 32/89] kernel: never turn a display domain off inside a system
  sleep
 
 The display IOMMUs have stopped by then, and the power firmware resets the

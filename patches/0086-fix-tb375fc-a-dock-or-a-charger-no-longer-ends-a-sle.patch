@@ -1,0 +1,1443 @@
+From 4974242600bb1e620ede6720deba9426f67c3725 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:20:19 +1100
+Subject: [PATCH 86/89] fix(tb375fc): a dock or a charger no longer ends a
+ sleep
+
+The power key with a dock and a monitor: the tablet slept for 10 ms, then
+the dock reported over USB-C that its monitor had lost the link. That
+wake-up ended the suspend job, so all screens came on.
+
+A wake-up by the USB-C port alone now stays in the job, with the screens
+off: it waits until the port is quiet and sleeps again. This also holds
+for a charger that is plugged in or pulled out. A port that does this
+again and again is muted, for 10 seconds at first and 10 minutes at most.
+A new dock with a closed lid still ends the job, for the clamshell. A
+timer, the fingerprint sensor and the charger's complaints do as before,
+and an alarm that another program has set in the clock is kept.
+
+A USB or Bluetooth keyboard or mouse that is used while the system is up
+for a moment ends the job, and so does a key of the cover while the
+system is up for the charge pump. The job also says in /run/buntos/woke whether
+a person ended it.
+
+The new test runs the job against a simulated tablet. Not tested on
+hardware yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/README.md                  |   2 +
+ .../usr/libexec/buntos/charge-sleep           | 556 +++++++++++---
+ tests/unit/charge-sleep-test.py               | 696 ++++++++++++++++++
+ 3 files changed, 1172 insertions(+), 82 deletions(-)
+ create mode 100755 tests/unit/charge-sleep-test.py
+
+diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
+index 8682626..32d31a4 100644
+--- a/bsp/lenovo-tb375fc/README.md
++++ b/bsp/lenovo-tb375fc/README.md
+@@ -50,6 +50,8 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
+ 
+ 잠든 동안 충전: 충전기가 꽂혀 있으면 잠자기가 `libexec/buntos/charge-sleep`으로 간다(`systemd-suspend.service.d/50-buntos-charge-sleep.conf`). 순정처럼 RTC 알람으로 10초마다 화면 없이 깨어, 충전 드라이버가 온도와 전압을 다시 보고 깨어 있을 때와 같이 충전하게 한 뒤 다시 잠든다(패치 0205~0208). 차지 펌프가 도는 동안은 잠들지 않고 화면만 끈 채 깨어 있다. 키, 덮개, 충전기 뽑기에 끝나고, 기록은 `/var/log/buntos-charge/sleep.log`에 남는다. `charge-guard`의 30초 타이머는 잠든 시간을 세지 않으므로, `buntos-charge.service`가 도는 동안은 `charge-sleep`이 세 번 깰 때마다(30초) `charge-guard check`로 한 번 보게 한다. 충전기가 없으면 예전과 같은 잠자기다.
+ 
++The USB-C port during a sleep: a message, a plug or an unplug wakes the tablet, but does not end the sleep job, so the screens stay off. The job waits until the port is quiet and sleeps again. A port that ends three sleeps in a row within a minute each cannot wake the tablet for 10 seconds, then for twice as long each time, up to 10 minutes. A new dock ends the job only with the lid closed (clamshell). `/run/buntos/woke` says whether a `person` or something `other` ended the job, and the lock screen starts the face check only for a person. Test: `tests/unit/charge-sleep-test.py`, on a computer, against a simulated tablet.
++
+ Wi-Fi, 소리, 충전, 비디오는 `multi-user.target` 앞이라, 적재에서 멈추면 슬롯의 재시도가 줄어 안드로이드로 돌아갈 길이 남는다(`buntos-slot-keep.service`). LK는 슬롯 b로 켤 때마다 재시도를 줄이므로(LK 부팅 메뉴와 fastboot로 들어갈 때도 준다), 꺼진 채 충전 부팅도 충전 화면을 띄운 뒤 `buntos-slot-keep.service`를 부르고, 복구 메뉴가 돌고 끝난 부팅은 initramfs가 `recovery-action keep-slot`으로 되돌린다. 바뀐 곳(2026-12-10): 전에는 이 두 부팅이 재시도를 줄이기만 해, 시험하며 충전·복구·fastboot를 이어서 거치자 `_b`가 1까지 내려갔다. 덮개를 닫은 채 켜 비디오를 `buntos-video-late`로 넘긴 부팅은 디코더 적재를 기다리지 않고 성공으로 표시된다.
+ 
+ LK의 덤프: 순정 LK는 패닉이나 워치독 뒤에 pstore 자리와 하드웨어 상태를 `expdb` 파티션 앞에 적고, 그 뒤의 모든 부팅에서 그 사본을 pstore 자리에 덮는다. 남겨 두면 직전 부팅의 커널 기록(`console-ramoops-0`)이 넘어오지 않으므로, `buntos-kedump-clear.service`(`libexec/buntos/kedump-clear`)가 부팅 때 덤프를 `/var/lib/buntos/kedump`에 gzip으로 보관하고(새것 둘, root만 읽는다) 머리를 0으로 한다. 덤프에는 장치 트리와 메모리 조각이 들어 있으니 밖에 올리지 않는다.
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+index 547e7ac..75952cf 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+@@ -18,8 +18,20 @@ the ExecStart of systemd-suspend.service:
+ - The power key ends the job whenever it goes down: before a suspend, while the system
+   goes to sleep, asleep, and in the short wakes of the alarm. Opening the lid ends it in
+   the same places (2026-12-24: the compositor sleeps when the lid closes, and opening it
+-  wakes the tablet). Closing it does not. Anything else that woke the system before the
+-  alarm ends it too, as a normal resume does.
++  wakes the tablet). Closing it does not. A USB or Bluetooth keyboard or mouse ends it when
++  it is used while the system is up for a moment (it cannot wake the system itself).
++  Anything else that woke the system before the alarm ends it too, as a normal resume does,
++  but not the USB-C port:
++- A message, a plug or an unplug at the USB-C port alone does not end the job, also
++  without a charger (2026-12-25: a dock reported that its monitor had lost the link, 10 ms
++  after the tablet slept, and all screens came on). The job waits until the port is quiet
++  and sleeps again, and starts or stops watching the battery when the charger came or
++  went. Only a new dock with the lid closed ends it: it can make a clamshell.
++- A port that wakes the system again and again is muted: for a time it cannot wake it. The
++  time starts at 10 seconds and doubles up to 10 minutes. Without a charger the alarm
++  ends it. What the port has to say is handled in each wake.
++- The job leaves in /run/buntos/woke whether a "person" ended it or something "other".
++  The lock screen starts the face check only for a person.
+ - A press while the system goes to sleep must stop the suspend, or the screen stays
+   off until the next alarm (10 seconds, seen on 2026-11-30) or, without a charger, the
+   next press. So each suspend is guarded with /sys/power/wakeup_count: the count is
+@@ -42,7 +54,7 @@ the ExecStart of systemd-suspend.service:
+   look once.
+ 
+ Without a charger, the RTC alarm or the driver parameter it is one plain systemd-sleep,
+-guarded the same way.
++guarded the same way, and again after a wake by the USB-C port.
+ 
+ /run/buntos/charge-sleep-test (JSON) is for unattended tests: "until" (epoch seconds)
+ ends the job at that time, and "writes" ([{"cycle": n, "path": p, "value": v}]) writes
+@@ -50,8 +62,11 @@ values to files at the given check.
+ """
+ 
+ import fcntl
++import glob
+ import json
++import math
+ import os
++import re
+ import select
+ import signal
+ import struct
+@@ -112,8 +127,41 @@ SLEEP_SIGNAL = ("type='signal',sender='org.freedesktop.login1',"
+ EVIOCGSW = 2 << 30 | 8 << 16 | ord("E") << 8 | 0x1b
+ SW_LID = 0
+ 
++# What ended the last suspend job, for the lock screen (greeter/src/lock/face.rs)
++WOKE = "/run/buntos/woke"
++PERSON = ("key", "power key", "lid", "input", "finger")
++
++# The USB-C port. Its chip wakes the system for each message, and two interrupts of the
++# charger come with a plug and an unplug
++INTERRUPTS = "/proc/interrupts"
++PORT_CHIP = "mt6375-tcpc"
++PORT_IRQS = (PORT_CHIP, "pwr_rdy", "detach")
++# Interrupts that say that something else woke the system (too): a timer of the RTC, and
++# the charger's complaints
++OTHER_IRQS = ("rtc@", "vbus_ov", "chg_tout")
++FINGER = "goodix_fp"
++PORT_WAKE = "/sys/bus/i2c/devices/*-0034/mt6375-tcpc.*/power/wakeup"
++# A dock with DisplayPort. A new plug makes a new directory
++DOCK = "/sys/class/typec/port*-partner/port*-partner.*/displayport"
++# What woke the system can take this long to be counted
++WHO_WAIT_S = 0.5
++LOOK_S = 0.05
++# The port is quiet when nothing came for this long. Do not wait longer than the second
++QUIET_S = 1.5
++QUIET_MAX_S = 10.0
++# A sleep that the port ended before this counts as short. After so many in a row the port
++# is muted, first for this long, then twice as long each time. It then gets less time awake
++SHORT_SLEEP_S = 60
++SHORT_SLEEPS = 3
++QUIET_MUTED_S = 3.0
++MUTE_S = 10
++MUTE_MAX_S = 600
++
+ EV_KEY = 0x01
++EV_REL = 0x02
+ KEY_POWER = 116
++# Bus types of input devices that a person brings: USB and Bluetooth
++OUTER_BUSES = (0x03, 0x05)
+ EVENT = struct.Struct("llHHi")
+ 
+ 
+@@ -227,6 +275,270 @@ class Lid:
+         return before and not self.closed
+ 
+ 
++class People:
++    """Sees a USB or Bluetooth keyboard or mouse being used. They cannot wake the system, but
++    a dock brings them back when the system is up for a moment, and the compositor leaves
++    the screens off until this job ends. The keys of the tablet and its cover count only
++    where asked for: they must not wake it in a bag"""
++
++    def __init__(self):
++        self.fds = {}
++        self.outer = set()
++        self.clicked = False
++
++    def look(self):
++        base = "/sys/class/input"
++        now = {e for e in (os.listdir(base) if os.path.isdir(base) else [])
++               if e.startswith("event")}
++        for e in [e for e in self.fds if e not in now]:
++            self.drop(e)
++        for e in now - set(self.fds):
++            try:
++                bus = int(read(f"{base}/{e}/device/id/bustype", "0") or "0", 16)
++            except ValueError:
++                continue
++            # Of the tablet itself only keys, not the touch screen and the pen
++            if bus not in OUTER_BUSES and read(
++                    f"{base}/{e}/device/capabilities/abs", "0").strip("0 "):
++                continue
++            try:
++                self.fds[e] = os.open(f"/dev/input/{e}", os.O_RDONLY | os.O_NONBLOCK)
++            except OSError:
++                continue
++            if bus in OUTER_BUSES:
++                self.outer.add(e)
++
++    def drop(self, e):
++        os.close(self.fds.pop(e))
++        self.outer.discard(e)
++
++    def acted(self, moves=True, inner=False):
++        """True when a key or button went down since the last look, or (`moves`) a pointer
++        moved. `inner`: also at the tablet itself"""
++        self.look()
++        acted, self.clicked = self.clicked, False
++        for e, fd in list(self.fds.items()):
++            while True:
++                try:
++                    data = os.read(fd, EVENT.size * 64)
++                except BlockingIOError:
++                    break
++                except OSError:
++                    self.drop(e)
++                    break
++                if not data:
++                    break
++                for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
++                    _, _, etype, code, value = EVENT.unpack_from(data, i)
++                    # The power key has its own ways (key_count, user_input)
++                    if (inner or e in self.outer) and code != KEY_POWER:
++                        acted |= moves and etype == EV_REL or etype == EV_KEY and value == 1
++        return acted
++
++    def slept(self):
++        """Right after a suspend: the moves until now can be from the way into it. Forgets
++        them, and keeps a click for acted()"""
++        self.clicked = self.acted(moves=False)
++
++    def close(self):
++        for e in list(self.fds):
++            self.drop(e)
++
++
++def boottime():
++    """Seconds since the boot, with the time asleep"""
++    return time.clock_gettime(time.CLOCK_BOOTTIME)
++
++
++def dock():
++    """Which dock with DisplayPort is plugged in, or None. Another number after a new plug"""
++    for path in glob.glob(DOCK):
++        try:
++            return os.stat(path).st_ino
++        except OSError:
++            pass
++    return None
++
++
++class Port:
++    """The USB-C port: tells whether it alone woke the system, and mutes it when it does so
++    again and again"""
++
++    def __init__(self):
++        self.short = 0
++        self.mute_s = MUTE_S
++        self.mute_until = None
++        self.docked = dock()
++        self.quiet_since = boottime()
++        # A job that was killed can have left it muted
++        for path in glob.glob(PORT_WAKE):
++            if read(path) == "disabled":
++                write(path, "enabled")
++        self.note()
++
++    def counts(self):
++        """The interrupts of the port, and a count for each other thing that can wake"""
++        port, others = 0, {}
++        for line in read(INTERRUPTS).splitlines():
++            fields = line.split()
++            if not fields or not fields[0].endswith(":"):
++                continue
++            count = 0
++            for field in fields[1:]:
++                if not field.isdigit():
++                    break
++                count += int(field)
++            if fields[-1].startswith(PORT_IRQS):
++                port += count
++            elif any(name in fields[-1] for name in OTHER_IRQS):
++                others[fields[0]] = count
++        base = "/sys/class/wakeup"
++        for w in os.listdir(base) if os.path.isdir(base) else []:
++            # The power key, the lid and the port have their own checks. A power supply only
++            # tells what an interrupt has changed. USB cannot wake the system, but its hubs
++            # count each plug at the dock
++            name = read(f"{base}/{w}/name")
++            if (name.endswith(":keys") or name == "gpio-keys" or name.startswith(PORT_CHIP) or
++                    re.search(r"/power_supply/|\.usb/|/usb\d+/",
++                              os.path.realpath(f"{base}/{w}"))):
++                continue
++            others[FINGER if name == FINGER else w] = int(read(f"{base}/{w}/wakeup_count", "0") or 0)
++        return port, others
++
++    def note(self):
++        """Before a suspend: what is counted from here on belongs to it"""
++        self.before = self.counts()
++
++    def woke(self):
++        """True when the port did something since note() and nothing else did"""
++        port, others = self.counts()
++        return port != self.before[0] and not self.others(others)
++
++    def others(self, counts=None):
++        """What else happened since note()"""
++        return [name for name, count in (counts or self.counts()[1]).items()
++                if count > self.before[1].get(name, 0)]
++
++    def new_dock(self):
++        """True once for a dock that was not there when the job began"""
++        now = dock()
++        new = now is not None and now != self.docked
++        self.docked = now
++        return new
++
++    def spoke(self):
++        """The port ended a sleep. Mutes it when that happens too often"""
++        if boottime() - self.quiet_since >= SHORT_SLEEP_S:
++            self.short = 0
++            self.mute_s = MUTE_S
++        self.quiet_since = boottime()
++        self.short += 1
++        if self.short < SHORT_SLEEPS:
++            return
++        # The first wake after the mute ends counts at once
++        self.short = SHORT_SLEEPS - 1
++        for path in glob.glob(PORT_WAKE):
++            if write(path, "disabled"):
++                self.mute_until = boottime() + self.mute_s
++                log(f"port: muted for {self.mute_s} s")
++        self.mute_s = min(self.mute_s * 2, MUTE_MAX_S)
++
++    def mute_left(self):
++        """Seconds until the port may wake the system again, or 0. Ends a mute that is over"""
++        if self.mute_until is None:
++            return 0
++        left = self.mute_until - boottime()
++        if left > 0:
++            return left
++        self.unmute()
++        return 0
++
++    def unmute(self):
++        if self.mute_until is None:
++            return
++        self.mute_until = None
++        # What it did while it was muted is not known
++        self.quiet_since = boottime()
++        for path in glob.glob(PORT_WAKE):
++            write(path, "enabled")
++
++
++class Job:
++    """What can end the job: the power key's count when it began, the lid, a keyboard or a
++    mouse. And the USB-C port, which does not"""
++
++    def __init__(self, keys):
++        self.keys = keys
++        self.lid = Lid()
++        self.people = People()
++        self.people.acted()
++        self.port = Port()
++        self.test = load_test()
++
++    def pressed(self):
++        """The power key or the lid since the job began, or None"""
++        if key_count() != self.keys:
++            return "key"
++        return "lid" if self.lid.opened() else None
++
++    def person(self):
++        """What a person did, or None"""
++        return self.pressed() or ("input" if self.people.acted() else None)
++
++    def why_awake(self):
++        """Something ended the sleep: what a person did, "port", or None"""
++        end = time.monotonic() + WHO_WAIT_S
++        while True:
++            why = self.person()
++            if why:
++                # This press reached no input device: no click to wait for (let_go)
++                return "power key" if why == "key" else why
++            if self.port.woke():
++                return "port"
++            if FINGER in self.port.others():
++                return "finger"
++            if time.monotonic() > end:
++                return None
++            time.sleep(LOOK_S)
++
++    def new_dock(self):
++        """A dock came while the lid is closed: it can make a clamshell"""
++        return self.port.new_dock() and self.lid.closed
++
++    def port_quiet(self):
++        """The port ended a sleep. Waits until it is quiet, with the screens off. Returns why
++        the job ends, or None when the system can sleep again"""
++        self.port.spoke()
++        # The alarm of this job is not needed now, and would look like another one
++        disarm_alarm()
++        longest = QUIET_MAX_S if self.port.mute_until is None else QUIET_MUTED_S
++        start = quiet = time.monotonic()
++        count = self.port.counts()[0]
++        while True:
++            why = self.person()
++            if why:
++                return why
++            if test_over(self.test):
++                return "test"
++            if self.new_dock():
++                return "dock"
++            others = self.port.others()
++            if others:
++                return "finger" if FINGER in others else "other"
++            now = time.monotonic()
++            port = self.port.counts()[0]
++            if port != count:
++                count, quiet = port, now
++            if now - quiet >= QUIET_S or now - start >= longest:
++                log(f"port: awake for {now - start:.1f} s, " + state())
++                return None
++            time.sleep(LOOK_S)
++
++    def close(self):
++        self.port.unmute()
++        self.people.close()
++
++
+ def suspend_attempts():
+     """Suspends the kernel tried since boot, whether they slept or failed"""
+     return sum(int(read(f"{SUSPEND_STATS}/{name}", "0") or 0) for name in ("success", "fail"))
+@@ -371,47 +683,102 @@ def suspend_once():
+     return subprocess.run(["/usr/lib/systemd/systemd-sleep", "suspend"]).returncode
+ 
+ 
+-def suspend_guarded(keys, lid):
+-    """One suspend that a press of the power key while going to sleep gives up.
++def suspend_guarded(job, busy=0):
++    """One suspend that a press of the power key while going to sleep gives up. When other
++    events have stopped it too often (`busy`), one without the guard.
+ 
+     Returns "slept" after a resume, "key" when the power key went down, "lid" when the
+-    lid opened, "busy" when another wakeup event stopped the suspend, or "suspend
+-    failed"."""
+-    count = wakeup_count()
+-    if key_count() != keys:
+-        return "key"
+-    if lid.opened():
+-        return "lid"
++    lid opened, "input" for a USB or Bluetooth key, "port stopped it" when only the USB-C
++    port stopped the suspend, "busy" when another wakeup event did, or "suspend failed"."""
++    guarded = busy < BUSY_RETRIES
++    count = wakeup_count() if guarded else None
++    why = job.pressed()
++    if why:
++        return why
++    # A hand that still moves the mouse does not keep the system awake, a click does
++    if job.people.acted(moves=False):
++        return "input"
++    job.port.note()
++    if not guarded:
++        release_wakeups()
+     if count is not None and not guard_wakeups(count):
+-        return "key" if key_count() != keys else "busy"
+-    if suspend_once() == 0:
++        return "key" if key_count() != job.keys else "busy"
++    code = suspend_once()
++    job.people.slept()
++    if code == 0:
+         return "slept"
+-    if key_count() != keys:
++    if key_count() != job.keys:
+         return "key"
++    if job.port.woke():
++        return "port stopped it"
+     return "busy" if count is not None else "suspend failed"
+ 
+ 
+-def plain(keys, lid):
+-    """Suspend without the alarm (no charger, or no alarm): one resume ends it"""
+-    for _ in range(BUSY_RETRIES):
+-        slept = suspend_guarded(keys, lid)
+-        if slept != "busy":
+-            return "plain" if slept == "slept" else slept
+-        time.sleep(BUSY_WAIT_S)
+-    release_wakeups()
+-    if key_count() != keys:
+-        return "key"
+-    return "plain" if suspend_once() == 0 else "suspend failed"
++def busier(busy, slept):
++    """Counts what stops the suspends, for suspend_guarded. A port can do that each time, muted
++    or not: after enough of them only every second suspend is one that it can stop"""
++    return busy + 1 if slept in ("busy", "port stopped it") else max(busy - 1, 0)
++
++
++def plain(job, watchable=True):
++    """Suspend without watching (no charger, or no alarm): one resume ends it, but not one by
++    the USB-C port alone. Returns "charger" when there is one to watch now"""
++    busy = 0
++    while True:
++        if watchable and can_watch():
++            return "charger"
++        if job.new_dock():
++            return "dock"
++        muted = job.port.mute_left()
++        # An alarm that another program has set is kept: it wakes the system as before
++        foreign = read(RTC + "/wakealarm") if muted else ""
++        if muted and not (foreign.isdigit() and int(foreign) <= time.time() + muted):
++            arm(math.ceil(muted))
++        slept = suspend_guarded(job, busy)
++        # The clock clears an alarm that has rung. If it is still set, another timer came first
++        rang = armed and slept == "slept" and not read(RTC + "/wakealarm")
++        if disarm_alarm() and foreign:
++            write(RTC + "/wakealarm", foreign)
++        busy = busier(busy, slept)
++        if slept == "busy":
++            time.sleep(BUSY_WAIT_S)
++            continue
++        if slept == "slept":
++            slept = job.why_awake()
++            if slept is None:
++                if rang:
++                    continue
++                return "plain"
++        if slept not in ("port", "port stopped it"):
++            return slept
++        why = job.port_quiet()
++        if why:
++            return why
++
++
++armed = False
+ 
+ 
+ def arm(seconds):
++    global armed
+     write(RTC + "/wakealarm", 0)
+-    return write(RTC + "/wakealarm", f"+{seconds}")
++    armed = write(RTC + "/wakealarm", f"+{seconds}")
++    return armed
++
++
++def disarm_alarm():
++    """Clears the alarm if this job has set it, and says so"""
++    global armed
++    was, armed = armed, False
++    if was:
++        write(RTC + "/wakealarm", 0)
++    return was
+ 
+ 
+ def disarm():
+-    write(RTC + "/wakealarm", 0)
+-    write(PARAMS + "/sleep_check_ms", 0)
++    disarm_alarm()
++    if os.path.exists(PARAMS + "/sleep_check_ms"):
++        write(PARAMS + "/sleep_check_ms", 0)
+     release_wakeups()
+ 
+ 
+@@ -449,7 +816,7 @@ def user_input(fds, timeout):
+     return False
+ 
+ 
+-def stay_up_while_pumping(test, lid):
++def stay_up_while_pumping(job):
+     """The pump runs: keep the system up, screen off. Returns why it stopped"""
+     inhibit = subprocess.Popen(
+         ["systemd-inhibit", "--what=handle-power-key:handle-lid-switch",
+@@ -462,10 +829,15 @@ def stay_up_while_pumping(test, lid):
+         while True:
+             if user_input(fds, PUMP_LOOK_S):
+                 return "key"
+-            if lid.opened():
++            if job.lid.opened():
+                 return "lid"
+-            if test_over(test):
++            # The system is not asleep here: the cover's keys count too, unless it is closed
++            if job.people.acted(inner=not job.lid.closed):
++                return "input"
++            if test_over(job.test):
+                 return "test"
++            if job.new_dock():
++                return "dock"
+             if not charger_in():
+                 return "unplugged"
+             if not pump_on():
+@@ -480,73 +852,89 @@ def stay_up_while_pumping(test, lid):
+         inhibit.wait()
+ 
+ 
+-def watch(keys, lid):
+-    """`keys`: the power key's count when the job began. Any press after it ends the job,
+-    and so does the lid when it opens"""
+-    test = load_test()
++def watch(job):
++    """Watches the battery until something ends the job, or until the charger goes"""
+     check = 0
+     busy = 0
+     log("start: " + state())
+     while True:
+-        if test_over(test):
++        if test_over(job.test):
+             return "test"
+-        if key_count() != keys:
+-            return "key"
++        why = job.pressed()
++        if why:
++            return why
++        if job.new_dock():
++            return "dock"
+         if not charger_in():
+             disarm()
+             log("unplugged: plain suspend")
+-            return plain(keys, lid)
++            return "unplugged"
+         if pump_on():
+-            why = stay_up_while_pumping(test, lid)
++            why = stay_up_while_pumping(job)
+             log(f"pump: {why}, " + state())
+-            if why != "pump off":
++            if why not in ("pump off", "unplugged"):
+                 return why
+             continue
+ 
++        # Ends a mute that is over. The port may wake the system before the alarm then
++        job.port.mute_left()
+         checks = int(read(PARAMS + "/sleep_checks", "0") or 0)
+         write(PARAMS + "/sleep_check_ms", INTERVAL_S * 1000 + SLACK_MS)
+         if not arm(INTERVAL_S):
+             disarm()
+-            plain(keys, lid)
+-            return "no alarm"
++            log("no alarm: plain suspend")
++            return plain(job, watchable=False)
+         due = time.time() + INTERVAL_S
+-        slept = suspend_guarded(keys, lid) if busy < BUSY_RETRIES else None
+-        if slept is None:
+-            # Other wakeup events keep stopping the guarded suspend: as before the guard
+-            release_wakeups()
+-            slept = "slept" if suspend_once() == 0 else "suspend failed"
++        slept = suspend_guarded(job, busy)
++        busy = busier(busy, slept)
+         if slept == "busy":
+-            busy += 1
+             log(f"a wakeup event stopped the suspend ({busy})")
+             time.sleep(BUSY_WAIT_S)
+             continue
++        if slept == "slept" and time.time() < due - 1:
++            slept = job.why_awake() or "woken early"
++        if slept in ("port", "port stopped it"):
++            why = job.port_quiet()
++            if why:
++                return why
++            check += 1
++            if check % GUARD_EVERY == 0:
++                guard()
++            continue
+         if slept != "slept":
+             return slept
+-        busy = 0
+-
+-        early = time.time() < due - 1
+-        if early or key_count() != keys:
+-            return "woken early" if early else "key"
+ 
+-        # The alarm alone woke it: let the driver look, then sleep again. A press of the
+-        # power key meanwhile ends the job
++        # The alarm alone woke it: let the driver look, then sleep again. What a person does
++        # meanwhile ends the job
+         end = time.monotonic() + CHECK_WAIT_S
+-        while int(read(PARAMS + "/sleep_checks", "0") or 0) == checks:
+-            if key_count() != keys:
+-                return "key"
+-            if lid.opened():
+-                return "lid"
+-            if time.monotonic() > end:
++        while True:
++            why = job.person()
++            if why:
++                return why
++            if (int(read(PARAMS + "/sleep_checks", "0") or 0) != checks or
++                    time.monotonic() > end):
+                 break
+-            time.sleep(0.05)
++            time.sleep(LOOK_S)
+         seen = int(read(PARAMS + "/sleep_checks", "0") or 0) != checks
+         check += 1
+         log(f"check {check}{'' if seen else ' (driver did not report)'}: " + state())
+-        test_writes(test, check)
++        test_writes(job.test, check)
+         if check % GUARD_EVERY == 0:
+             guard()
+ 
+ 
++def tell_who(why):
++    """For the lock screen: did a person end the job? It reads this when logind says that the
++    suspend is over"""
++    try:
++        os.makedirs(os.path.dirname(WOKE), exist_ok=True)
++        with open(WOKE + ".new", "w") as f:
++            f.write(("person" if why in PERSON else "other") + "\n")
++        os.replace(WOKE + ".new", WOKE)
++    except OSError as e:
++        log(f"write {WOKE}: {e.strerror}")
++
++
+ def main():
+     if sys.argv[1:] == ["mark"]:
+         return mark()
+@@ -556,28 +944,32 @@ def main():
+         log("power key while the suspend waited: not suspending")
+     # The power key's input device, to see whether the driver reported a click (let_go)
+     fds = input_devices()
+-    lid = Lid()
++    # Without this file (no job, or one that died) the lock screen counts on a person
++    if os.path.exists(WOKE):
++        os.unlink(WOKE)
++    job = Job(keys)
++    watched = False
++    why = "charger" if can_watch() else "unplugged"
+     try:
+-        if not can_watch():
+-            try:
+-                why = plain(keys, lid)
+-                if why == "key":
+-                    let_go(fds)
+-                return 1 if why == "suspend failed" else 0
+-            finally:
+-                release_wakeups()
++        while why in ("charger", "unplugged"):
++            if why == "charger":
++                watched = True
++                why = watch(job)
++            else:
++                why = plain(job)
++        tell_who(why)
++        if why == "key":
++            why += " (" + let_go(fds) + ")"
++    except BaseException:
+         why = "error"
+-        try:
+-            why = watch(keys, lid)
+-            if why == "key":
+-                why += " (" + let_go(fds) + ")"
+-        finally:
+-            disarm()
+-            log(f"end: {why}, " + state())
+-        return 0
++        raise
+     finally:
++        job.close()
++        disarm()
++        log(f"end: {why}, " + state())
+         for fd in fds:
+             os.close(fd)
++    return 1 if why == "suspend failed" and not watched else 0
+ 
+ 
+ if __name__ == "__main__":
+diff --git a/tests/unit/charge-sleep-test.py b/tests/unit/charge-sleep-test.py
+new file mode 100755
+index 0000000..e5984e8
+--- /dev/null
++++ b/tests/unit/charge-sleep-test.py
+@@ -0,0 +1,696 @@
++#!/usr/bin/python3
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Runs the suspend job of the TB375FC (charge-sleep) against a simulated tablet: a copy of
++the files in /sys that it uses, and a clock that jumps. Hours of sleep take a moment.
++
++    tests/unit/charge-sleep-test.py [path of charge-sleep]
++"""
++
++import bisect
++import multiprocessing
++import os
++import pathlib
++import re
++import shutil
++import struct
++import sys
++import tempfile
++import types
++
++HERE = pathlib.Path(__file__).resolve().parent
++JOB = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else (
++    HERE / "../../bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep")
++EVENT = struct.Struct("llHHi")
++CHIP = "devices/platform/i2c/5-0034/mt6375-tcpc.8.auto"
++RESUME_S = 0.3
++
++
++class Tablet:
++    top = None
++
++    def __init__(self, charger=False, dock=False, lid=False, pump=False, mouse=False):
++        self.root = pathlib.Path(tempfile.mkdtemp(dir=self.top))
++        self.now = 1000.0
++        self.asleep = 0.0
++        self.sleeps = 0
++        self.guards = 0
++        self.lid = lid
++        self.events = []
++        self.order = 0
++        self.irqs = {"pwr_rdy": 0, "detach": 0, "vbus_ov": 0, "chg_tout": 0,
++                     "mt6375-tcpc.8.auto": 0, "1cc04000.spmi:pmic@9:rtc@580": 0, "ufshcd": 0}
++        self.held_back = 0
++        self.alarm = None
++        self.fail = None
++        self.no_alarm = False
++        self.file("sys/class/power_supply/mt6375-charger/online", int(charger))
++        self.file("sys/class/power_supply/mt6375-charger/status", "Charging")
++        self.file("sys/class/power_supply/upm6720-direct/online", int(pump))
++        self.file("sys/class/rtc/rtc0/wakealarm", "")
++        self.file("sys/module/mt6375_charger/parameters/sleep_check_ms", 0)
++        self.file("sys/module/mt6375_charger/parameters/sleep_checks", 0)
++        self.file("sys/power/wakeup_count", 5)
++        self.source("wakeup0", "1cc04000.spmi:pmic@4:keys")
++        self.source("wakeup1", "1cc04000.spmi:pmic@9:rtc@580")
++        self.source("wakeup2", "tcpm-source-psy-mt6375-tcpc.8.auto",
++                    "devices/x/power_supply/tcpm")
++        self.source("wakeup3", "goodix_fp")
++        self.source("wakeup4", "usb1", "devices/platform/soc/11201000.usb/11200000.usb/usb1")
++        self.file("run/buntos/woke", "stale")
++        self.file(f"sys/{CHIP}/power/wakeup", "enabled")
++        link = self.root / "sys/bus/i2c/devices/5-0034"
++        link.parent.mkdir(parents=True)
++        link.symlink_to(self.root / "sys/devices/platform/i2c/5-0034")
++        (self.root / "dev/input").mkdir(parents=True)
++        self.writers = {}
++        self.input("event0", "1cc04000.spmi:pmic@4:keys", "0019")
++        if mouse:
++            self.input("event7", "Mouse", "0003")
++        self.input("event3", "Cover keyboard", "0019")
++        if dock:
++            self.dock()
++        self.interrupts()
++        self.job = self.load()
++
++    def file(self, path, value):
++        path = self.root / path
++        path.parent.mkdir(parents=True, exist_ok=True)
++        path.write_text(f"{value}\n")
++
++    def text(self, path):
++        return (self.root / path).read_text().strip()
++
++    def bump(self, path):
++        self.file(path, int(self.text(path)) + 1)
++
++    def source(self, name, title, place=None):
++        path = self.root / "sys" / (place or f"devices/{name}") / "wakeup" / name
++        path.mkdir(parents=True)
++        for count in ("event_count", "wakeup_count", "active_time_ms"):
++            (path / count).write_text("0\n")
++        (path / "name").write_text(title + "\n")
++        base = self.root / "sys/class/wakeup"
++        base.mkdir(parents=True, exist_ok=True)
++        (base / name).symlink_to(path)
++
++    def input(self, event, name, bus):
++        self.file(f"sys/class/input/{event}/device/name", name)
++        self.file(f"sys/class/input/{event}/device/id/bustype", bus)
++        fifo = self.root / "dev/input" / event
++        os.mkfifo(fifo)
++        self.writers[event] = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
++
++    def dock(self):
++        self.undock()
++        (self.root / "sys/class/typec/port0-partner/port0-partner.0/displayport").mkdir(
++            parents=True)
++
++    def undock(self):
++        # Keep the old directory, so that its inode is not used again
++        old = self.root / "sys/class/typec/port0-partner"
++        if old.exists():
++            old.rename(self.root / f"gone{self.now}-{len(os.listdir(self.root))}")
++
++    def interrupts(self):
++        lines = ["           CPU0       CPU1"]
++        for i, (name, count) in enumerate(self.irqs.items()):
++            lines.append(f"{200 + i:4}: {count:10} {0:10}  mt6375-irqs {i:3} Edge      {name}")
++        lines.append("IPI0:          1          2       Rescheduling interrupts")
++        self.file("proc/interrupts", "\n".join(lines))
++
++    # What happens at a time. Each returns True when it wakes the system
++    def port(self):
++        if self.sleeping and self.muted:
++            self.held_back += 1
++            return False
++        self.irqs["mt6375-tcpc.8.auto"] += 1
++        self.bump("sys/class/wakeup/wakeup2/wakeup_count")
++        return True
++
++    def charger(self, on):
++        self.file("sys/class/power_supply/mt6375-charger/online", int(on))
++        self.irqs["pwr_rdy" if on else "detach"] += 1
++        return self.port()
++
++    def irq(self, name):
++        self.irqs[name] += 1
++        return True
++
++    def timer(self):
++        """An alarm of somebody else, through the same RTC"""
++        self.bump("sys/class/wakeup/wakeup1/wakeup_count")
++        return self.irq("1cc04000.spmi:pmic@9:rtc@580")
++
++    def key(self):
++        self.bump("sys/class/wakeup/wakeup0/event_count")
++        return True
++
++    def lid_to(self, closed):
++        self.lid = closed
++        return not closed
++
++    def move(self, etype=2, code=0, value=1, event="event7"):
++        os.write(self.writers[event], EVENT.pack(0, 0, etype, code, value))
++        return False
++
++    def hub(self):
++        """A plug at the dock, which its hub counts"""
++        self.bump("sys/class/wakeup/wakeup4/wakeup_count")
++        return self.port()
++
++    def plug_dock(self, after=1.0):
++        self.at(self.now + after - 1000, self.dock)
++        return self.port()
++
++    def at(self, when, what, *args):
++        """`when`: seconds after the job began"""
++        self.order += 1
++        bisect.insort(self.events, (1000.0 + when, self.order, what, args),
++                      key=lambda event: event[:2])
++
++    def every(self, step, until, what, start=0.25):
++        while start < until:
++            self.at(start, what)
++            start += step
++
++    sleeping = False
++
++    def run_until(self, end):
++        """The clock goes on. Asleep, it stops at the first thing that wakes the system"""
++        done = 0
++        woke = False
++        while done < len(self.events) and self.events[done][0] <= end and not woke:
++            when, _, what, args = self.events[done]
++            done += 1
++            self.now = max(self.now, when)
++            woke = what(*args) and self.sleeping
++        if done:
++            # Events that came meanwhile are later than the ones done
++            del self.events[:done]
++            self.interrupts()
++        if not woke:
++            self.now = max(self.now, end)
++        return woke
++
++    def suspend(self):
++        self.sleeps += 1
++        assert self.sleeps < 5000, "a fast loop"
++        if self.fail:
++            code = self.fail()
++            self.interrupts()
++            if code:
++                self.now += 0.1
++                return code
++        self.sleeping = True
++        chip = self.root / f"sys/{CHIP}/power/wakeup"
++        self.muted = chip.exists() and chip.read_text().strip() != "enabled"
++        start = self.now
++        end = self.alarm if self.alarm is not None else 1e9
++        assert self.events or self.alarm is not None, "it would sleep for ever"
++        if not self.run_until(end):
++            self.alarm = None
++            self.file("sys/class/rtc/rtc0/wakealarm", "")
++            self.timer()
++        self.sleeping = False
++        self.asleep += self.now - start
++        self.irqs["mt6375-tcpc.8.auto"] += self.held_back
++        self.held_back = 0
++        if self.text("sys/class/power_supply/mt6375-charger/online") == "1":
++            self.bump("sys/module/mt6375_charger/parameters/sleep_checks")
++        self.interrupts()
++        self.run_until(self.now + RESUME_S)
++        return 0
++
++    def load(self):
++        code = JOB.read_text()
++        code = re.sub('"(/(?:sys|proc|run|dev|var)/)', lambda m: f'"{self.root}{m[1]}', code)
++        job = types.ModuleType("charge_sleep")
++        exec(compile(code, str(JOB), "exec"), job.__dict__)
++        clock = types.SimpleNamespace(
++            CLOCK_BOOTTIME=0, time=lambda: self.now, monotonic=lambda: self.now,
++            clock_gettime=lambda which: self.now, sleep=lambda s: self.run_until(self.now + s),
++            strftime=lambda form: f"{self.now - 1000:9.2f}")
++        job.time = clock
++
++        def select(fds, _w, _x, timeout):
++            self.run_until(self.now + timeout)
++            return [], [], []
++
++        job.select = types.SimpleNamespace(select=select)
++        process = types.SimpleNamespace(terminate=lambda: None, wait=lambda: None)
++        job.subprocess = types.SimpleNamespace(Popen=lambda *a, **k: process)
++        job.suspend_once = self.suspend
++        job.lid_closed = lambda: self.lid
++        job.guard = lambda: setattr(self, "guards", self.guards + 1)
++        write = job.write
++
++        def note_alarm(path, value):
++            if path.endswith("wakealarm"):
++                if self.no_alarm:
++                    return False
++                value = str(value)
++                self.alarm = (self.now + int(value[1:]) if value.startswith("+") else
++                              float(value) if value != "0" else None)
++                self.file("sys/class/rtc/rtc0/wakealarm", int(self.alarm) if self.alarm else "")
++                return True
++            return write(path, value)
++
++        job.write = note_alarm
++        return job
++
++    def run(self):
++        """Returns the reason in the log, what the lock screen reads, and the exit code"""
++        sys.argv = ["charge-sleep"]
++        code = self.job.main()
++        self.log = self.text("var/log/buntos-charge/sleep.log")
++        why = self.log.splitlines()[-1].split("end: ")[1].split(",")[0]
++        assert self.text(f"sys/{CHIP}/power/wakeup") == "enabled", "the port stays muted"
++        return why, self.text("run/buntos/woke"), code
++
++    def awake(self):
++        return (self.now - 1000 - self.asleep) / (self.now - 1000)
++
++
++TESTS = []
++
++
++def test(run):
++    TESTS.append(run)
++    return run
++
++
++def same(got, want):
++    assert got == want, f"{got}, not {want}"
++
++
++@test
++def a_dock_that_reports_the_lost_link_leaves_the_screens_off():
++    t = Tablet(dock=True)
++    t.at(0.25, t.port)
++    t.at(3600, t.key)
++    same(t.run(), ("power key", "person", 0))
++    same(t.sleeps, 2)
++
++
++@test
++def the_same_with_a_charger():
++    t = Tablet(dock=True, charger=True)
++    t.at(0.25, t.port)
++    t.at(605, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert t.guards >= 15, t.guards
++
++
++def never_stops(step, charger):
++    t = Tablet(dock=True, charger=charger)
++    t.every(step, 2 * 3600, t.port)
++    t.at(2 * 3600 + 0.1, t.key)
++    why, who, code = t.run()
++    assert who == "person" and code == 0, why
++    # The alarm of a charger alone keeps it awake for 3 % of the time here
++    assert t.awake() < (0.06 if charger else 0.03), t.awake()
++    return f"awake {t.awake():.1%} of 2 h, {t.sleeps} sleeps"
++
++
++@test
++def a_dock_that_speaks_5_times_a_second_gets_muted():
++    return never_stops(0.2, False)
++
++
++@test
++def a_dock_that_speaks_5_times_a_second_gets_muted_with_a_charger():
++    return never_stops(0.2, True)
++
++
++@test
++def a_dock_that_speaks_every_second_gets_muted():
++    return never_stops(1, False)
++
++
++@test
++def a_dock_that_speaks_every_3_seconds_gets_muted_with_a_charger():
++    return never_stops(3, True)
++
++
++@test
++def a_dock_that_speaks_every_20_seconds_gets_muted():
++    return never_stops(20, False)
++
++
++@test
++def a_muted_port_does_not_stop_the_power_key_or_the_lid():
++    for what, want in ((lambda t: t.key, "power key"), (lambda t: lambda: t.lid_to(False), "lid")):
++        t = Tablet(dock=True, lid=want == "lid")
++        t.every(1, 1000, t.port)
++        t.at(1000.6, what(t))
++        why, who, code = t.run()
++        assert why.startswith(("key", want)) and who == "person", why
++
++
++@test
++def a_dock_that_speaks_now_and_then_is_not_muted():
++    t = Tablet(dock=True)
++    t.every(300, 7200, t.port)
++    t.at(7201, t.key)
++    t.run()
++    assert "muted" not in t.log
++
++
++@test
++def a_port_that_was_left_muted_is_free_again():
++    t = Tablet(dock=True)
++    t.file(f"sys/{CHIP}/power/wakeup", "disabled")
++    t.at(50, t.port)
++    t.at(100, t.key)
++    same(t.run()[1], "person")
++    same(t.sleeps, 2)
++
++
++@test
++def a_timer_ends_the_job_as_before():
++    for charger, why in ((False, "plain"), (True, "woken early")):
++        for with_port in (False, True):
++            t = Tablet(dock=True, charger=charger)
++            t.at(54, t.timer)
++            if with_port:
++                t.at(54.01, t.port)
++            same(t.run(), (why, "other", 0))
++
++
++@test
++def a_timer_ends_the_job_while_the_port_is_muted():
++    t = Tablet(dock=True)
++    t.every(1, 400, t.port)
++    t.at(1000, t.timer)
++    same(t.run(), ("plain", "other", 0))
++    # In the middle of a mute
++    t = Tablet(dock=True)
++    t.every(1, 4000, t.port)
++    t.at(300, t.timer)
++    same(t.run(), ("plain", "other", 0))
++
++
++@test
++def a_full_battery_goes_on_being_watched():
++    t = Tablet(charger=True)
++    t.at(100, lambda: t.file("sys/class/power_supply/mt6375-charger/status", "Full"))
++    t.at(605, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert "st=Full" in t.log
++    checks = t.log.count(": t=")
++    assert 50 <= checks <= 62, checks
++
++
++@test
++def a_complaint_of_the_charger_ends_the_job_as_before():
++    for name in ("chg_tout", "vbus_ov"):
++        for with_port in (False, True):
++            t = Tablet(charger=True)
++            t.at(54, t.irq, name)
++            if with_port:
++                t.at(54, t.port)
++            same(t.run(), ("woken early", "other", 0))
++
++
++@test
++def the_fingerprint_sensor_ends_the_job_for_a_person():
++    t = Tablet(charger=True, dock=True)
++    t.at(54, lambda: t.bump("sys/class/wakeup/wakeup3/wakeup_count") or True)
++    same(t.run(), ("finger", "person", 0))
++
++
++@test
++def an_alarm_or_a_finger_while_the_port_talks_ends_the_job():
++    for charger in (False, True):
++        t = Tablet(dock=True, charger=charger)
++        t.at(54, t.port)
++        t.at(55, t.timer)
++        same(t.run(), ("other", "other", 0))
++        t = Tablet(dock=True, charger=charger)
++        t.at(54, t.port)
++        t.at(55, lambda: t.bump("sys/class/wakeup/wakeup3/wakeup_count"))
++        same(t.run(), ("finger", "person", 0))
++
++
++@test
++def the_hub_of_the_dock_does_not_end_the_job():
++    for charger in (False, True):
++        t = Tablet(dock=True, charger=charger)
++        t.at(54, t.hub)
++        t.at(55, t.hub)
++        t.at(205, t.key)
++        same(t.run()[1], "person")
++
++
++@test
++def the_alarm_of_another_program_is_kept():
++    # A plain sleep does not touch it
++    t = Tablet()
++    t.job.write(f"{t.root}/sys/class/rtc/rtc0/wakealarm", 9000)
++    t.at(50, t.key)
++    t.run()
++    same(t.alarm, 9000)
++    # Before, in and after a mute
++    for when in (1003, 1012, 5000):
++        t = Tablet(dock=True)
++        t.job.write(f"{t.root}/sys/class/rtc/rtc0/wakealarm", when)
++        t.every(0.2, 30, t.port)
++        t.at(9000, t.key)
++        assert t.run()[1] == "other" and abs(t.now - when) < 12, (when, t.now)
++
++
++@test
++def without_an_alarm_a_charger_still_gets_a_plain_suspend():
++    t = Tablet(charger=True)
++    t.no_alarm = True
++    t.at(50, t.key)
++    same(t.run(), ("power key", "person", 0))
++    same(t.sleeps, 1)
++
++
++@test
++def the_keys_of_the_cover_count_only_while_the_pump_runs():
++    t = Tablet(charger=True, pump=True)
++    t.at(100, t.move, 1, 30, 1, "event3")
++    same(t.run(), ("input", "person", 0))
++    t = Tablet(charger=True, pump=True, lid=True)
++    t.at(100, t.move, 1, 30, 1, "event3")
++    t.at(200, t.lid_to, False)
++    same(t.run()[0], "lid")
++    t = Tablet(charger=True, dock=True)
++    t.at(54, t.port)
++    t.at(55, t.move, 1, 30, 1, "event3")
++    t.at(105, t.key)
++    same(t.run()[0], "power key")
++
++
++@test
++def a_click_just_before_a_suspend_is_not_lost():
++    t = Tablet(dock=True, mouse=True, charger=True)
++    guard = t.job.guard
++    t.job.guard = lambda: guard() or t.move(1, 0x110, 1)
++    t.at(605, t.key)
++    same(t.run(), ("input", "person", 0))
++
++
++@test
++def a_charger_that_comes_is_watched_and_one_that_goes_is_not():
++    t = Tablet()
++    t.at(100, t.charger, True)
++    t.at(300, t.charger, False)
++    t.at(900, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert "start: " in t.log and "unplugged: plain suspend" in t.log
++    assert 15 <= t.sleeps <= 24, t.sleeps
++
++
++@test
++def the_dock_pulled_out_and_plugged_in_stays_dark():
++    t = Tablet(dock=True)
++    t.at(50, lambda: t.undock() or t.port())
++    t.at(100, t.plug_dock)
++    t.at(200, t.key)
++    same(t.run(), ("power key", "person", 0))
++    same(t.sleeps, 3)
++
++
++@test
++def a_new_dock_with_a_closed_lid_can_make_a_clamshell():
++    for charger in (False, True):
++        t = Tablet(lid=True, charger=charger)
++        t.at(54, t.plug_dock)
++        same(t.run(), ("dock", "other", 0))
++        assert t.now - 1054 < 3
++
++
++@test
++def an_old_dock_with_a_closed_lid_does_not():
++    t = Tablet(lid=True, dock=True)
++    t.at(0.25, t.port)
++    t.at(54, t.port)
++    t.at(100, t.lid_to, False)
++    same(t.run(), ("lid", "person", 0))
++
++
++@test
++def a_mouse_counts_while_the_system_is_up_for_a_moment():
++    t = Tablet(dock=True, mouse=True)
++    t.at(0, t.move)
++    t.at(50, t.port)
++    t.at(51, t.move)
++    same(t.run(), ("input", "person", 0))
++    # A key that is let go, or a hand on the mouse on the way to sleep, does not
++    t = Tablet(dock=True, mouse=True)
++    t.move()
++    t.at(50, t.port)
++    t.at(51, t.move, 1, 30, 0)
++    t.at(100, t.key)
++    same(t.run()[0], "power key")
++
++
++@test
++def a_move_on_the_way_to_sleep_does_not_end_it_later():
++    for charger in (False, True):
++        t = Tablet(dock=True, mouse=True, charger=charger)
++        t.fail = lambda: t.move() and 0
++        t.at(50, t.port)
++        t.at(100, t.key)
++        same(t.run()[0], "power key")
++        # A click does
++        t = Tablet(dock=True, mouse=True, charger=charger)
++        t.fail = lambda: t.move(1, 0x110, 1) and 0
++        t.at(50, t.port)
++        t.at(100, t.key)
++        same(t.run()[0], "input")
++
++
++@test
++def a_port_that_stops_each_suspend_does_not_keep_it_awake():
++    shares = []
++    for charger in (False, True):
++        t = Tablet(dock=True, charger=charger)
++        # Stops only a suspend with the guard, as the kernel does
++        guarded = []
++        guard = t.job.guard_wakeups
++        t.job.guard_wakeups = lambda count: guarded.append(1) or guard(count)
++        t.fail = lambda: bool(guarded and guarded.pop() and t.port())
++        t.at(3600, t.key)
++        same(t.run()[1], "person")
++        shares.append(t.awake())
++        assert t.awake() < (0.02, 0.3)[charger], t.awake()
++    return "awake {:.1%} of 1 h, {:.1%} with a charger".format(*shares)
++
++
++@test
++def a_dock_that_speaks_now_and_then_is_not_muted_with_a_charger():
++    t = Tablet(dock=True, charger=True)
++    t.every(300, 7200, t.port)
++    t.at(7201, t.key)
++    t.run()
++    assert "muted" not in t.log
++
++
++@test
++def a_timer_just_before_the_end_of_a_mute_ends_the_job():
++    # The first mute begins with the third message and lasts 10 s
++    probe = Tablet(dock=True)
++    probe.every(3, 8, probe.port)
++    probe.at(100, probe.key)
++    probe.run()
++    line = next(line for line in probe.log.splitlines() if "muted for" in line)
++    end = float(line.split()[0]) + 10
++    for before in (0.2, 0.5, 0.9, 5):
++        t = Tablet(dock=True)
++        t.every(3, 8, t.port)
++        t.at(end - before, t.timer)
++        t.at(100, t.key)
++        same(t.run()[:2], ("plain", "other"))
++
++
++@test
++def a_press_while_the_port_talks_ends_the_job():
++    t = Tablet(dock=True)
++    t.at(50, t.port)
++    t.at(51, t.key)
++    why, who, code = t.run()
++    assert why.startswith("key (let go") and (who, code) == ("person", 0), why
++
++
++@test
++def a_press_before_the_job_ends_it_without_a_sleep():
++    t = Tablet(dock=True)
++    t.job.noted_keys = lambda: -1
++    why, who, code = t.run()
++    assert why.startswith("key") and who == "person" and t.sleeps == 0
++
++
++@test
++def a_message_on_the_way_to_sleep_does_not_end_the_job():
++    for charger in (False, True):
++        t = Tablet(dock=True, charger=charger)
++        fails = [1, 1]
++        t.fail = lambda: fails.pop() if fails and t.port() else 0
++        t.at(305, t.key)
++        same(t.run(), ("power key", "person", 0))
++
++
++@test
++def a_suspend_that_fails_is_reported_as_before():
++    t = Tablet()
++    t.fail = lambda: 1
++    same(t.run(), ("suspend failed", "other", 1))
++    same(t.sleeps, 6)
++    t = Tablet(charger=True)
++    t.fail = lambda: 1
++    same(t.run(), ("suspend failed", "other", 0))
++
++
++@test
++def the_charge_pump_keeps_it_up():
++    t = Tablet(charger=True, pump=True, mouse=True)
++    t.at(100, lambda: t.file("sys/class/power_supply/upm6720-direct/online", 0))
++    t.at(205, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert t.asleep > 90
++    t = Tablet(charger=True, pump=True, mouse=True)
++    t.at(100, t.move)
++    same(t.run(), ("input", "person", 0))
++    same(t.sleeps, 0)
++
++
++@test
++def without_the_files_of_the_port_it_is_a_plain_suspend():
++    t = Tablet()
++    shutil.rmtree(t.root / "sys/devices/platform")
++    t.at(50, t.irq, "ufshcd")
++    sys.argv = ["charge-sleep"]
++    same(t.job.main(), 0)
++    same(t.text("run/buntos/woke"), "other")
++    same(t.sleeps, 1)
++
++
++def attempt(index):
++    run = TESTS[index]
++    name = run.__name__.replace("_", " ")
++    with tempfile.TemporaryDirectory() as top:
++        Tablet.top = top
++        try:
++            more = run()
++            return True, f"pass  {name}{f': {more}' if more else ''}"
++        except Exception as e:
++            return False, f"FAIL  {name}: {type(e).__name__}: {e}"
++
++
++def main():
++    with multiprocessing.get_context("fork").Pool(4) as pool:
++        results = pool.map(attempt, range(len(TESTS)), 1)
++    for _, line in results:
++        print(line)
++    failed = sum(not ok for ok, _ in results)
++    print(f"{len(TESTS)} tests, {failed} failed")
++    return failed != 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+-- 
+2.54.0 (Apple Git-157)
+

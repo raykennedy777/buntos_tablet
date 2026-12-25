@@ -1,7 +1,7 @@
 From 5bc0d9868efafb94d4f38f8453505de5d47c28a2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 13:14:26 +1100
-Subject: [PATCH 77/84] fix(comp): keep the variable refresh rate off until a
+Subject: [PATCH 77/89] fix(comp): keep the variable refresh rate off until a
  person has tested it
 
 The kernel side has only run in a model. With the switch on by default, a
