@@ -1,7 +1,7 @@
 From 95a7327233d6e0d4f8f93a2ff89dce2270a910de Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 13:09:23 +1100
-Subject: [PATCH 73/78] vaapi: give the decoder back after 10 s, and start none
+Subject: [PATCH 73/79] vaapi: give the decoder back after 10 s, and start none
  in the dark
 
 A paused video kept the decoder powered (25 to 40 mA on the TB375FC) and

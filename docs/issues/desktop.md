@@ -281,7 +281,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Automatic brightness
 
-- **State:** installed on 2026-12-25 16:38, the switch is off. Tested on the tablet with simulated light. The user turns it on and tests by hand.
+- **State:** installed on 2026-12-25 16:38. The user turned it on and tested by hand: it works, but the steps of the fade were visible.
+  Changed at 17:00: one smooth movement (`patches/0079-*`), 60 writes a second of 1 or 2 levels of 400. Up about 3 s, down 7 to 12 s. The look is not confirmed yet.
 - **Cause:** upstream has the function: a service of the user (`/usr/libexec/buntos/auto-brightness`), a switch in Settings › Displays, and a tile
   that only the editor of the control center adds. The switch was never on, so the service never ran. It also had faults, see below.
 - **Sensor:** `tb375fc-als`, whole lux, one new value each second. `iio-sensor-proxy` offers it (`HasAmbientLight` is true, unit lux), but the
@@ -301,8 +302,8 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 | The tile was not in the control center | In the standard layout, together with the rotation | shell, or one setting |
 | 100 levels: one step at 5 % changes the light by 17 % | 400 levels, as fine as the PWM (12 bit) at the dark end | kernel |
 
-**How it works.** Curve: 0 lux 5 %, 3 lux 18 %, 30 lux 41 %, 300 lux 66 %, 3000 lux 90 %, from 10000 lux 100 %. It follows a change of 1.6x after 2 readings and
-at 60 % per second when the light rises, and of 1.8x after 5 readings and at 15 % per second when it falls. A level that the user sets, and that holds
+**How it works.** Curve: 0 lux 5 %, 3 lux 18 %, 30 lux 41 %, 300 lux 66 %, 3000 lux 90 %, from 10000 lux 100 %. It follows a change of 1.7x after 2 readings and
+at up to 25 % per second when the light rises, and of 1.8x after 5 readings and at up to 8 % per second when it falls. Light that goes on changing bends the same fade. A level that the user sets, and that holds
 still for 1 s, is a point of the curve from then on; the effect ends at 1.5 decades of light from there. It does nothing in a dark or switched-off screen, and
 while another session is in front. The lock screen belongs to the session, so it works there. The login screen keeps the last level. External
 monitors have no backlight here and stay as they are.

@@ -17,7 +17,7 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 
 **Step 1: no restart, closes nothing** (about 00:02:00)
 - [x] Pin file against packages of upstream: `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
-- [ ] Automatic brightness: installed. `docs/issues/desktop.md`, "Automatic brightness". The user tests it by hand for 2 minutes.
+- [x] Automatic brightness: installed, works. Left: the look of the smoother fade. `docs/issues/desktop.md`, "Automatic brightness". The user tests it by hand for 2 minutes.
 - [x] 60 Hz in the power mode "saver": `scripts/saver-rate/install.sh install` as the user.
 
 **Step 2: one restart, the user is there to log in** (about 00:05:00)
@@ -25,7 +25,7 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
   `scripts/install-17.sh install ~ray/buntos-build/k17`. It also puts the fingerprint modules and the line in `greeter-session` in place.
   Back: previous kernel in the recovery menu; desktop: `install-17.sh undo-desktop ~ray/buntos-build/debs`.
 - [x] `~ray/buntos-build/k17/speed/start/install.sh install`, then `install readahead rcu`, with the desktop open.
-- [ ] After it: login, touch, sound, Wi-Fi, one video, one sleep, dock. `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`
+- [x] After it: login, touch, sound, Wi-Fi, a YouTube video, sleep and wake-up are good (2026-12-25 16:50). Dock not tested. `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`
   (before: 7.34 s and 4.7 s; first start with it: 4.98 s and 2.5 s).
 
 **Step 3: new switches, one at a time** (all off after step 2, so the screen and the memory work as before)

@@ -1,0 +1,220 @@
+From 465b7067d98cbf3c91f1c6ecdfb71de2041fcd70 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 16:54:54 +1100
+Subject: [PATCH 79/79] fix(tb375fc): fade the automatic brightness in one
+ smooth movement
+
+The fade wrote 30 times a second and rose by up to 60 % a second, so a
+write was a jump of 2 to 3 %. Light that went on changing started a new
+fade from standstill each time.
+
+A fade now speeds up, keeps its speed and slows down, and a new end only
+bends it. It writes 60 times a second, 1 or 2 of the 400 levels each.
+Up takes about 3 s, down 7 to 12 s.
+
+0 to 2 lux is two digits of the sensor and no longer counts as a change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/auto-brightness/test.py    | 50 ++++++++++++++---
+ .../usr/libexec/buntos/auto-brightness        | 53 ++++++++++++-------
+ 2 files changed, 77 insertions(+), 26 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/auto-brightness/test.py b/bsp/lenovo-tb375fc/auto-brightness/test.py
+index e8e42a6..c280dd0 100644
+--- a/bsp/lenovo-tb375fc/auto-brightness/test.py
++++ b/bsp/lenovo-tb375fc/auto-brightness/test.py
+@@ -49,7 +49,7 @@ class Room:
+         return self
+ 
+     def settle(self):
+-        return self.run(20)
++        return self.run(30)
+ 
+ 
+ def reach(room, level):
+@@ -118,12 +118,12 @@ class RulesTest(unittest.TestCase):
+         room.settle()
+         room.lux = 30
+         down = reach(room, 41)
+-        self.assertLess(up, 4)
++        self.assertLess(up, 6)
+         self.assertGreater(down, 6)
+-        self.assertLess(down, 11)
++        self.assertLess(down, 14)
+ 
+     def test_fades_go_one_way_in_small_steps(self):
+-        for top in (100, 1000, 4095):
++        for top in (100, 400, 4095):
+             room = Room(raw=round(0.41 * top), top=top).settle()
+             for lux in (3000, 0, 300, 5, 20000):
+                 room.writes.clear()
+@@ -133,7 +133,43 @@ class RulesTest(unittest.TestCase):
+                 levels = [start] + [level for _, level in room.writes]
+                 steps = [b - a for a, b in zip(levels, levels[1:])]
+                 self.assertTrue(steps and (all(s > 0 for s in steps) or all(s < 0 for s in steps)), steps)
+-                self.assertLessEqual(max(map(abs, steps)), 0.041 * top, (top, lux))
++                self.assertLessEqual(max(map(abs, steps)), max(1, math.ceil(0.0043 * top)) + (top > 100), (top, lux))
++
++    def speeds(self, room, seconds):
++        """The place of the fade in percent for each 0.1 s, and the largest change of speed in between"""
++        places = []
++        for _ in range(int(seconds * 10)):
++            room.run(0.1)
++            places.append(100 * room.raw / room.top)
++        speeds = [10 * (b - a) for a, b in zip(places, places[1:])]
++        return places, max(abs(b - a) for a, b in zip(speeds, speeds[1:]))
++
++    def test_light_that_goes_on_changing_gives_one_movement(self):
++        # A walk to a window: 30 to 3000 lux in 6 s, and back in 10 s
++        room = Room(lambda t: 30 * 100 ** min(1, max(0, (t - 40) / 6)), 164, 400).run(40)
++        room.writes.clear()
++        places, jerk = self.speeds(room, 20)
++        # The last bit can be too small a change to follow
++        self.assertAlmostEqual(places[-1], 90, delta=6)
++        self.assertEqual(places, sorted(places))
++        self.assertLess(jerk, 8)
++        room = Room(lambda t: 3000 / 100 ** min(1, max(0, (t - 40) / 10)), 360, 400).run(40)
++        places, jerk = self.speeds(room, 30)
++        self.assertAlmostEqual(places[-1], 41, delta=2.5)
++        self.assertEqual(places, sorted(places, reverse=True))
++        self.assertLess(jerk, 6)
++
++    def test_a_turn_in_a_fade_is_smooth(self):
++        room = Room(lambda t: 30 if t < 40 else 2 if t < 48 else 300, 164, 400).run(40)
++        places, jerk = self.speeds(room, 30)
++        self.assertLess(min(places), 38)
++        self.assertAlmostEqual(places[-1], 66, delta=1)
++        self.assertLessEqual(max(places), 66.5)
++        self.assertLess(jerk, 10)
++
++    def test_a_flash_in_a_fade_does_nothing(self):
++        room = Room(lambda t: 30 if t < 40 else 20000 if 42 <= t < 42.9 else 300, 164, 400).run(80)
++        self.assertLessEqual(max(level for _, level in room.writes), 266)
+ 
+     def test_a_short_shadow_or_flash_does_nothing(self):
+         room = Room(lambda t: 1 if 30 <= t < 33.5 else 2000 if 50 <= t < 50.9 else 30).run(80)
+@@ -216,7 +252,7 @@ class PauseTest(unittest.TestCase):
+         room.run(600)
+         self.assertEqual((room.raw, room.writes), (0, []))
+         room.raw = before
+-        self.assertLess(reach(room, 90), 6)
++        self.assertLess(reach(room, 90), 8)
+         self.assertFalse(room.auto.learned)
+ 
+     def test_an_opened_cover_does_not_make_it_dark_first(self):
+@@ -232,7 +268,7 @@ class PauseTest(unittest.TestCase):
+ 
+     def test_first_start_takes_the_level_of_the_light(self):
+         room = Room(raw=90)
+-        self.assertLess(reach(room, 41), 8)
++        self.assertLess(reach(room, 41), 12)
+         self.assertFalse(room.auto.learned)
+ 
+ 
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
+index 4b6550a..b41228f 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
+@@ -36,11 +36,12 @@ REACH = 1.5         # a correction by the user fades out over this distance, in
+ 
+ CHECK = 1.0         # seconds between light readings, as often as the sensor hub makes one
+ IDLE = 2.0          # ... between looks at the backlight while the screen is off or dark
+-TICK = 1 / 30       # ... between writes in a fade
+-UP, DOWN = 0.2, 0.25        # decades of light that count as a change: about 1.6x and 1.8x
++TICK = 1 / 60       # ... between writes in a fade
++UP, DOWN = 0.23, 0.25       # decades of light that count as a change: about 1.7x and 1.8x, and not 0 to 2 lux
+ WAIT_UP, WAIT_DOWN = 0.9, 3.9   # seconds that a change must last, so 2 and 5 readings
+-RATE_UP, RATE_DOWN = 60.0, 15.0     # percent per second in a fade
+-FADE_UP, FADE_DOWN = (0.4, 1.5), (0.8, 4.0)     # shortest and longest fade, seconds
++# A fade speeds up, keeps its speed and slows down, like a spring without a swing. Percent per second, percent per second
++# squared, and how hard it pulls at the end (1 / seconds). A write is then a single level of the 400, not a visible step
++UP_FADE, DOWN_FADE = (25.0, 30.0, 3.5), (8.0, 8.0, 1.5)
+ DEAD = 2.0          # percent: a smaller move is not worth a fade
+ HOLD = 0.9          # seconds that a level of the user must hold still before it is learned
+ GAP = 5.0           # seconds without a look at the light: the system slept
+@@ -107,7 +108,8 @@ class Auto:
+         self.mine = None        # the levels that count as ours: the last write, and the one before until it is done
+         self.anchor = None      # the light that the level was last set for
+         self.run = []           # (time, light) of the readings on one side of it
+-        self.fading = None      # start, end, from, to
++        self.fading = None      # the level at the end of the fade
++        self.place, self.speed, self.last = 0.0, 0.0, None  # where the fade is, levels per second, and when that was
+         self.foreign = None     # a level of somebody else, and since when
+         self.since = None       # the end of the pause
+ 
+@@ -119,7 +121,7 @@ class Auto:
+         if self.since is None:
+             self.since, self.mine = now, (raw,)
+         if raw not in self.mine:
+-            self.fading = None
++            self.stop()
+             if self.foreign is None or self.foreign[0] != raw:
+                 self.foreign = (raw, now)
+         else:
+@@ -130,6 +132,9 @@ class Auto:
+             self.light(now, raw, decades(lux))
+         return None if self.foreign else self.write(now)
+ 
++    def stop(self):
++        self.fading, self.speed = None, 0.0
++
+     def light(self, now, raw, x):
+         if self.foreign:
+             if now - self.foreign[1] >= HOLD:
+@@ -147,28 +152,38 @@ class Auto:
+         if self.run and (self.run[-1][1] > self.anchor) != up:
+             self.run = []
+         self.run.append((now, x))
+-        if now - self.run[0][0] >= (WAIT_UP if up else WAIT_DOWN):
++        # While it already gets darker, more of that needs no new wait: one long movement, not several with a stop
++        darker = self.fading is not None and self.fading < self.place
++        if now - self.run[0][0] >= (WAIT_UP if up or darker else WAIT_DOWN):
+             # The middle one: a lamp that flickers or a shadow in between does not decide
+             self.follow(now, raw, sorted(x for _, x in self.run)[len(self.run) // 2])
+ 
+     def follow(self, now, raw, x):
+         self.anchor, self.run = x, []
+         want = max(1, min(self.top, round(self.curve.at(x) * self.top / 100)))
+-        diff = 100 * (want - raw) / self.top
+-        if abs(diff) < DEAD:
+-            self.fading = None
+-            return
+-        rate, (least, most) = (RATE_UP, FADE_UP) if diff > 0 else (RATE_DOWN, FADE_DOWN)
+-        self.fading = (now, now + min(most, max(least, abs(diff) / rate)), raw, want)
++        if self.fading is None:
++            if abs(want - raw) * 100 < DEAD * self.top:
++                return
++            self.place, self.speed, self.last = float(raw), 0.0, now
++        self.fading = want
+ 
+     def write(self, now):
+-        if not self.fading:
++        if self.fading is None:
+             return None
+-        start, end, a, b = self.fading
+-        part = min(1.0, (now - start) / (end - start))
+-        if part >= 1:
+-            self.fading = None
+-        level = round(a + (b - a) * part * part * (3 - 2 * part))
++        spent, self.last = min(0.1, now - self.last), now
++        way = self.fading - self.place
++        most, push, pull = UP_FADE if way > 0 else DOWN_FADE
++        most, push = most * self.top / 100, push * self.top / 100
++        force = pull * pull * way - 2 * pull * self.speed
++        # Slowly into the fade. The end is soft by itself
++        force = min(force, push) if way > 0 else max(force, -push)
++        self.speed = min(most, max(-most, self.speed + force * spent))
++        self.place += self.speed * spent
++        if abs(self.fading - self.place) < 0.5 and abs(self.speed) < most / 10:
++            self.place = self.fading
++        level = max(1, min(self.top, round(self.place)))
++        if self.place == self.fading:
++            self.stop()
+         if level == self.mine[0]:
+             return None
+         self.mine = (level, self.mine[0])
+-- 
+2.54.0 (Apple Git-157)
+
