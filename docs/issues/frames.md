@@ -33,7 +33,7 @@ Nothing is installed. The method of 0380 is proven on the panel with a test prog
 ## How 0380 works
 
 The mode stays at 120 Hz and the pause at the length of 30 Hz. A commit asks the DSI to end the pause at the next line of the 120 Hz grid. A timer in each picture reads the
-line counter, tells the compositor that the old picture is free, and asks again if a commit came too late. The compositor turns it on (`[display] variable-refresh`, on by default).
+line counter, tells the compositor that the old picture is free, and asks again if a commit came too late. The compositor turns it on (`[display] variable-refresh`, off by default).
 
 **On the panel (test program, the same way as the patch, pause of 30 Hz, requests at random times):** 5191 requests in 3 minutes. No frame off the 120 Hz grid
 (0.06 ms at most), links in step, no restart of the touch controller, no late data. With the length and the request in one write, 2160 requests gave at least two
