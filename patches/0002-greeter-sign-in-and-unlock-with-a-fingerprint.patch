@@ -1,7 +1,7 @@
 From 80803b7f0408487721de49aa52eda6799a6d4d23 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:02:45 +1100
-Subject: [PATCH 02/81] greeter: sign in and unlock with a fingerprint
+Subject: [PATCH 02/82] greeter: sign in and unlock with a fingerprint
 
 The login screen and the lock screen ask the tb375fc-fp service for a scan
 while they are shown. A match signs in or unlocks. Without the service, or

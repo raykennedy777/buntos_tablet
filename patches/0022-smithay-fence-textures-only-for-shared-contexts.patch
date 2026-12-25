@@ -1,7 +1,7 @@
 From eb1b26ce1b8fbb394bde48d18444b558734401fe Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:08:03 +1100
-Subject: [PATCH 22/81] smithay: fence textures only for shared contexts
+Subject: [PATCH 22/82] smithay: fence textures only for shared contexts
 
 The GLES renderer of Smithay makes a fence for each texture that it draws
 and waits for the one before. Only another EGL context needs that: the

@@ -1,7 +1,7 @@
 From d926d157c367aa65853446eb72612c7113a6dfdc Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:02:08 +1100
-Subject: [PATCH 64/81] fix(comp): keep a dark screen dark when a program is
+Subject: [PATCH 64/82] fix(comp): keep a dark screen dark when a program is
  fading the brightness
 
 Auto-brightness writes up to 30 times a second in a fade. It looks for
