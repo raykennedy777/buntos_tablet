@@ -1,7 +1,7 @@
 From 635a1da2714de6736b259b3d1e007388b3f3a20a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:08:55 +1100
-Subject: [PATCH 70/73] initramfs: find the root and check the recovery key
+Subject: [PATCH 70/77] initramfs: find the root and check the recovery key
  faster
 
 - The search for a partition started one grep for each block device. The

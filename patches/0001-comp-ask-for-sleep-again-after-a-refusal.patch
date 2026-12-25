@@ -1,7 +1,7 @@
 From 312c0228db1d5a9cf6d7dcbd3d9759fc3baebff2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:02:45 +1100
-Subject: [PATCH 01/73] comp: ask for sleep again after a refusal
+Subject: [PATCH 01/77] comp: ask for sleep again after a refusal
 
 The idle check asked logind for sleep once. If a program held a block
 inhibitor at that moment, the device stayed awake with the screen off until

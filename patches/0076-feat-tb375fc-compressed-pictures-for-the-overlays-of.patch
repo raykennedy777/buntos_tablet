@@ -1,0 +1,340 @@
+From 9424b91434096c4b026a72ff00201e6dc399b8a3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 12:08:45 +1100
+Subject: [PATCH 76/77] feat(tb375fc): compressed pictures for the overlays,
+ off by default
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...er-compressed-pictures-on-the-MT6897.patch | 307 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 309 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
+
+diff --git a/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch b/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
+new file mode 100644
+index 0000000..a182687
+--- /dev/null
++++ b/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
+@@ -0,0 +1,307 @@
++From: buntOS contributors
++Subject: [PATCH] drm/mediatek: offer compressed pictures on the MT6897
++
++The overlays read the whole picture from the memory for each frame. They
++can read a picture that the GPU has compressed (AFBC, blocks of 32x8,
++split and sparse), and Mesa can write that.
++
++Upstream has taken this modifier away (9882a4064003), because the picture
++was garbled with Mesa. The driver looked for the data at the wrong place:
++Mesa aligns the header to 128 bytes, not 1024, and the driver skipped one
++block. Mesa also pads the height to 16 lines, with blocks of 8 lines. Take
++the layout of Mesa and the registers as the vendor's driver writes them.
++Only whole blocks are accepted, because the clip registers are not in use,
++and only on the primary plane of a screen with two pipes.
++
++Not tested on the hardware yet, so it is off: mediatek_drm.afbc=1.
++Without that, no plane takes or offers a compressed picture, and the
++overlays get the same register writes as before.
++---
++diff --git a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
++index 386ede5..41529d4 100644
++--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
+++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
++@@ -478,7 +478,7 @@ static void mtk_crtc_layer_config(struct mtk_crtc *mtk_crtc, struct mtk_ddp_comp
++ 	struct mtk_plane_pending_state *pending = &state->pending;
++ 	struct mtk_plane_state part = *state;
++ 	const struct drm_format_info *info;
++-	unsigned int mid, right_x, cpp;
+++	unsigned int mid, right_x, cpp, blocks;
++ 	int left_w, right_w;
++ 	bool enable;
++ 
++@@ -503,7 +503,16 @@ static void mtk_crtc_layer_config(struct mtk_crtc *mtk_crtc, struct mtk_ddp_comp
++ 	part.pending.enable = enable && right_w > 0;
++ 	part.pending.width = max(right_w, 0);
++ 	part.pending.x = right_x - mid;
++-	part.pending.addr = pending->addr + (right_x - pending->x) * cpp;
+++	if (pending->modifier == DRM_FORMAT_MOD_LINEAR) {
+++		part.pending.addr = pending->addr + (right_x - pending->x) * cpp;
+++	} else {
+++		/* Only whole blocks: mtk_plane_check_afbc() */
+++		blocks = (right_x - pending->x) / AFBC_DATA_BLOCK_WIDTH;
+++		part.pending.addr = pending->addr + blocks * cpp *
+++				    AFBC_DATA_BLOCK_WIDTH * AFBC_DATA_BLOCK_HEIGHT;
+++		part.pending.hdr_addr = pending->hdr_addr +
+++					blocks * AFBC_HEADER_BLOCK_SIZE;
+++	}
++ 	mtk_ddp_comp_layer_config(mtk_crtc->ddp_comp[mtk_crtc->second_pipe],
++ 				  local_layer, &part, cmdq_handle);
++ }
++@@ -1934,7 +1943,9 @@ static int mtk_crtc_init_comp_planes(struct drm_device *drm_dev,
++ 				mtk_ddp_comp_get_blend_modes(comp),
++ 				mtk_ddp_comp_get_formats(comp),
++ 				mtk_ddp_comp_get_num_formats(comp),
++-				mtk_ddp_comp_is_afbc_supported(comp), i);
+++				mtk_ddp_comp_is_afbc_supported(comp),
+++				/* mtk_plane_check_afbc() fits a mode for two pipes */
+++				mtk_crtc->second_pipe, i);
++ 		if (ret)
++ 			return ret;
++ 
++diff --git a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
++index 390a118..423b81b 100644
++--- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+++++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
++@@ -42,7 +42,6 @@
++ #define DISP_REG_OVL_SRC_SIZE(n)		(0x0038 + 0x20 * (n))
++ #define DISP_REG_OVL_OFFSET(n)			(0x003c + 0x20 * (n))
++ #define DISP_REG_OVL_PITCH_MSB(n)		(0x0040 + 0x20 * (n))
++-#define OVL_PITCH_MSB_2ND_SUBBUF			BIT(16)
++ #define DISP_REG_OVL_PITCH(n)			(0x0044 + 0x20 * (n))
++ #define OVL_CONST_BLEND					BIT(28)
++ #define DISP_REG_OVL_RDMA_CTRL(n)		(0x00c0 + 0x20 * (n))
++@@ -184,6 +183,8 @@ struct mtk_disp_ovl_data {
++ 	bool fmt_rgb565_is_0;
++ 	bool smi_id_en;
++ 	bool supports_afbc;
+++	/* Only with the switch: without it, this SoC gets no write of the AFBC registers */
+++	bool afbc_is_optional;
++ 	const u32 blend_modes;
++ 	const u32 *formats;
++ 	size_t num_formats;
++@@ -218,6 +219,15 @@ struct mtk_disp_ovl {
++ 	void				*vblank_cb_data;
++ };
++ 
+++static bool afbc;
+++module_param(afbc, bool, 0444);
+++MODULE_PARM_DESC(afbc, "Offer compressed pictures on the primary plane (default: false)");
+++
+++static bool mtk_ovl_afbc(struct mtk_disp_ovl *ovl)
+++{
+++	return ovl->data->supports_afbc && (afbc || !ovl->data->afbc_is_optional);
+++}
+++
++ static irqreturn_t mtk_disp_ovl_irq_handler(int irq, void *dev_id)
++ {
++ 	struct mtk_disp_ovl *priv = dev_id;
++@@ -353,7 +363,7 @@ bool mtk_ovl_is_afbc_supported(struct device *dev)
++ {
++ 	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
++ 
++-	return ovl->data->supports_afbc;
+++	return mtk_ovl_afbc(ovl);
++ }
++ 
++ int mtk_ovl_clk_enable(struct device *dev)
++@@ -667,8 +677,8 @@ static void mtk_ovl_afbc_layer_config(struct mtk_disp_ovl *ovl,
++ 	if (pending->modifier != DRM_FORMAT_MOD_LINEAR) {
++ 		mtk_ddp_write_relaxed(cmdq_pkt, hdr_addr, &ovl->cmdq_reg, ovl->regs,
++ 				      DISP_REG_OVL_HDR_ADDR(ovl, idx));
++-		mtk_ddp_write_relaxed(cmdq_pkt,
++-				      OVL_PITCH_MSB_2ND_SUBBUF | pitch_msb,
+++		/* Bit 16 is for a picture that starts in the lower half of a block */
+++		mtk_ddp_write_relaxed(cmdq_pkt, pitch_msb,
++ 				      &ovl->cmdq_reg, ovl->regs, DISP_REG_OVL_PITCH_MSB(idx));
++ 		mtk_ddp_write_relaxed(cmdq_pkt, hdr_pitch, &ovl->cmdq_reg, ovl->regs,
++ 				      DISP_REG_OVL_HDR_PITCH(ovl, idx));
++@@ -737,7 +747,7 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
++ 		addr += pending->pitch - 1;
++ 	}
++ 
++-	if (ovl->data->supports_afbc)
+++	if (mtk_ovl_afbc(ovl))
++ 		mtk_ovl_set_afbc(ovl, cmdq_pkt, idx,
++ 				 pending->modifier != DRM_FORMAT_MOD_LINEAR);
++ 
++@@ -752,7 +762,7 @@ void mtk_ovl_layer_config(struct device *dev, unsigned int idx,
++ 	mtk_ddp_write_relaxed(cmdq_pkt, addr, &ovl->cmdq_reg, ovl->regs,
++ 			      DISP_REG_OVL_ADDR(ovl, idx));
++ 
++-	if (ovl->data->supports_afbc)
+++	if (mtk_ovl_afbc(ovl))
++ 		mtk_ovl_afbc_layer_config(ovl, idx, pending, cmdq_pkt);
++ 
++ 	mtk_ovl_set_bit_depth(dev, idx, fmt, cmdq_pkt);
++@@ -948,6 +958,8 @@ static const struct mtk_disp_ovl_data mt6897_ovl_2l_driver_data = {
++ 	.layer_nr = 2,
++ 	.fmt_rgb565_is_0 = true,
++ 	.smi_id_en = true,
+++	.supports_afbc = true,
+++	.afbc_is_optional = true,
++ 	.blend_modes = BIT(DRM_MODE_BLEND_PREMULTI) |
++ 		       BIT(DRM_MODE_BLEND_COVERAGE) |
++ 		       BIT(DRM_MODE_BLEND_PIXEL_NONE),
++diff --git a/drivers/gpu/drm/mediatek/mtk_plane.c b/drivers/gpu/drm/mediatek/mtk_plane.c
++index 2598c8e..4eaa888 100644
++--- a/drivers/gpu/drm/mediatek/mtk_plane.c
+++++ b/drivers/gpu/drm/mediatek/mtk_plane.c
++@@ -20,11 +20,22 @@
++ #include "mtk_drm_drv.h"
++ #include "mtk_plane.h"
++ 
+++#define MTK_AFBC_MODIFIER						\
+++	DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |	\
+++				AFBC_FORMAT_MOD_SPLIT |			\
+++				AFBC_FORMAT_MOD_SPARSE)
+++
++ static const u64 modifiers[] = {
++ 	DRM_FORMAT_MOD_LINEAR,
++ 	DRM_FORMAT_MOD_INVALID,
++ };
++ 
+++static const u64 modifiers_afbc[] = {
+++	DRM_FORMAT_MOD_LINEAR,
+++	MTK_AFBC_MODIFIER,
+++	DRM_FORMAT_MOD_INVALID,
+++};
+++
++ static void mtk_plane_reset(struct drm_plane *plane)
++ {
++ 	struct mtk_plane_state *state;
++@@ -69,7 +80,48 @@ static bool mtk_plane_format_mod_supported(struct drm_plane *plane,
++ 					   uint32_t format,
++ 					   uint64_t modifier)
++ {
++-	return modifier == DRM_FORMAT_MOD_LINEAR;
+++	unsigned int i;
+++
+++	if (modifier == DRM_FORMAT_MOD_LINEAR)
+++		return true;
+++
+++	if (format != DRM_FORMAT_XRGB8888 && format != DRM_FORMAT_ARGB8888 &&
+++	    format != DRM_FORMAT_XBGR8888 && format != DRM_FORMAT_ABGR8888)
+++		return false;
+++
+++	/* The core asks this instead of the list of the plane */
+++	for (i = 0; i < plane->modifier_count; i++)
+++		if (plane->modifiers[i] == modifier)
+++			return true;
+++
+++	return false;
+++}
+++
+++/* Without a clip register the overlay only shows whole blocks, also in each pipe */
+++static int mtk_plane_check_afbc(const struct drm_plane_state *state)
+++{
+++	unsigned int width = AFBC_DATA_BLOCK_WIDTH, height = AFBC_DATA_BLOCK_HEIGHT;
+++	u64 blocks, size;
+++
+++	if (!state->visible || state->fb->modifier == DRM_FORMAT_MOD_LINEAR)
+++		return 0;
+++
+++	blocks = (u64)DIV_ROUND_UP(state->fb->width, width) *
+++		 (ALIGN(state->fb->height, AFBC_HEIGHT_ALIGNMENT) / height);
+++	size = ALIGN(blocks * AFBC_HEADER_BLOCK_SIZE, AFBC_HEADER_ALIGNMENT) +
+++	       blocks * width * height * state->fb->format->cpp[0];
+++	if (state->fb->obj[0]->size < size)
+++		return -EINVAL;
+++
+++	if (state->fb->offsets[0] || state->rotation != DRM_MODE_ROTATE_0 ||
+++	    !IS_ALIGNED(state->src.x1 >> 16, width) ||
+++	    !IS_ALIGNED(state->src.y1 >> 16, height) ||
+++	    !IS_ALIGNED(state->dst.x1, 2 * width) ||
+++	    !IS_ALIGNED(drm_rect_width(&state->dst), 2 * width) ||
+++	    !IS_ALIGNED(drm_rect_height(&state->dst), height))
+++		return -EINVAL;
+++
+++	return 0;
++ }
++ 
++ static void mtk_plane_destroy_state(struct drm_plane *plane,
++@@ -143,7 +195,7 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
++ 	} else {
++ 		int width_in_blocks = ALIGN(fb->width, AFBC_DATA_BLOCK_WIDTH)
++ 				      / AFBC_DATA_BLOCK_WIDTH;
++-		int height_in_blocks = ALIGN(fb->height, AFBC_DATA_BLOCK_HEIGHT)
+++		int height_in_blocks = ALIGN(fb->height, AFBC_HEIGHT_ALIGNMENT)
++ 				       / AFBC_DATA_BLOCK_HEIGHT;
++ 		int x_offset_in_blocks = (new_state->src.x1 >> 16) / AFBC_DATA_BLOCK_WIDTH;
++ 		int y_offset_in_blocks = (new_state->src.y1 >> 16) / AFBC_DATA_BLOCK_HEIGHT;
++@@ -164,10 +216,9 @@ static void mtk_plane_update_new_state(struct drm_plane_state *new_state,
++ 		 */
++ 		hdr_addr = addr + hdr_offset;
++ 
++-		/* The data plane is offset by 1 additional block. */
++ 		offset = pitch * y_offset_in_blocks +
++ 			 AFBC_DATA_BLOCK_WIDTH * AFBC_DATA_BLOCK_HEIGHT *
++-			 fb->format->cpp[0] * (x_offset_in_blocks + 1);
+++			 fb->format->cpp[0] * x_offset_in_blocks;
++ 
++ 		/*
++ 		 * Using dma_addr_t variable to calculate with multiplier of different types,
++@@ -252,11 +303,15 @@ static int mtk_plane_atomic_check(struct drm_plane *plane,
++ 	if (IS_ERR(crtc_state))
++ 		return PTR_ERR(crtc_state);
++ 
++-	return drm_atomic_helper_check_plane_state(new_plane_state,
++-						   crtc_state,
++-						   DRM_PLANE_NO_SCALING,
++-						   DRM_PLANE_NO_SCALING,
++-						   true, true);
+++	ret = drm_atomic_helper_check_plane_state(new_plane_state,
+++						  crtc_state,
+++						  DRM_PLANE_NO_SCALING,
+++						  DRM_PLANE_NO_SCALING,
+++						  true, true);
+++	if (ret)
+++		return ret;
+++
+++	return mtk_plane_check_afbc(new_plane_state);
++ }
++ 
++ static void mtk_plane_atomic_disable(struct drm_plane *plane,
++@@ -308,7 +363,7 @@ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
++ 		   unsigned long possible_crtcs, enum drm_plane_type type,
++ 		   unsigned int supported_rotations, const u32 blend_modes,
++ 		   const u32 *formats, size_t num_formats,
++-		   bool supports_afbc, unsigned int plane_idx)
+++		   bool supports_afbc, bool offer_afbc, unsigned int plane_idx)
++ {
++ 	int err;
++ 
++@@ -320,7 +375,9 @@ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
++ 	err = drm_universal_plane_init(dev, plane, possible_crtcs,
++ 				       &mtk_plane_funcs, formats,
++ 				       num_formats,
++-				       supports_afbc ? modifiers : NULL,
+++				       !supports_afbc ? NULL :
+++				       offer_afbc && type == DRM_PLANE_TYPE_PRIMARY ?
+++				       modifiers_afbc : modifiers,
++ 				       type, NULL);
++ 	if (err) {
++ 		DRM_ERROR("failed to initialize plane\n");
++diff --git a/drivers/gpu/drm/mediatek/mtk_plane.h b/drivers/gpu/drm/mediatek/mtk_plane.h
++index 95c5fa5..b737396 100644
++--- a/drivers/gpu/drm/mediatek/mtk_plane.h
+++++ b/drivers/gpu/drm/mediatek/mtk_plane.h
++@@ -13,7 +13,10 @@
++ #define AFBC_DATA_BLOCK_WIDTH 32
++ #define AFBC_DATA_BLOCK_HEIGHT 8
++ #define AFBC_HEADER_BLOCK_SIZE 16
++-#define AFBC_HEADER_ALIGNMENT 1024
+++/* The GPU pads the height to this, also with blocks of 8 lines (Mesa, pan_afbc.h) */
+++#define AFBC_HEIGHT_ALIGNMENT 16
+++/* Where the GPU of the same SoCs puts the data after the header (Mesa, pan_afbc.h) */
+++#define AFBC_HEADER_ALIGNMENT 128
++ 
++ struct mtk_plane_pending_state {
++ 	bool				config;
++@@ -50,5 +53,5 @@ int mtk_plane_init(struct drm_device *dev, struct drm_plane *plane,
++ 		   unsigned long possible_crtcs, enum drm_plane_type type,
++ 		   unsigned int supported_rotations, const u32 blend_modes,
++ 		   const u32 *formats, size_t num_formats,
++-		   bool supports_afbc, unsigned int plane_idx);
+++		   bool supports_afbc, bool offer_afbc, unsigned int plane_idx);
++ #endif
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index bfb0d6b..fb9b98f 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -466,3 +466,5 @@
+ 0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+ # 0380: variable refresh rate from 30 to 120 Hz on the built-in screen. Off until the compositor turns it on (VRR_ENABLED). Then idle_hz of 0370 does nothing
+ 0380-drm-mediatek-let-the-TB375FC-wait-for-the-next-picture.patch
++# 0381: the overlays read a picture that the GPU has compressed. Not tested on the tablet. Off by default (mediatek_drm.afbc). mediatek_drm.underruns shows late frames
++0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
+-- 
+2.54.0 (Apple Git-157)
+

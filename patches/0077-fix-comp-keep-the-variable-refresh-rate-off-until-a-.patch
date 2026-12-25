@@ -1,0 +1,65 @@
+From 5bc0d9868efafb94d4f38f8453505de5d47c28a2 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:14:26 +1100
+Subject: [PATCH 77/77] fix(comp): keep the variable refresh rate off until a
+ person has tested it
+
+The kernel side has only run in a model. With the switch on by default, a
+new compositor on a new kernel would use it at the first login.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/data/comp.toml |  4 ++--
+ comp/src/config.rs  | 14 +++-----------
+ 2 files changed, 5 insertions(+), 13 deletions(-)
+
+diff --git a/comp/data/comp.toml b/comp/data/comp.toml
+index 356c379..39b3c9b 100644
+--- a/comp/data/comp.toml
++++ b/comp/data/comp.toml
+@@ -41,8 +41,8 @@ min-fps-max-mhz = 0
+ [display]
+ # The built-in screen waits for the next picture instead of showing the old one again at the full refresh rate. That saves
+ # power while little moves. It needs a driver that says the screen can do it (the DRM property vrr_capable, on the TB375FC
+-# from 30 to 120 Hz). Set it to false if the brightness of a still picture is not even
+-variable-refresh = true
++# from 30 to 120 Hz). Off for now: a person has to look at it first (docs/issues/frames.md). It counts from the next login
++variable-refresh = false
+ 
+ [agent]
+ # AI 에이전트(bunt agent)와 사람이 함께 쓸 때 사람이 먼저다. 사람이 키, 포인터, 터치를 쓴 뒤 이만큼(ms) 지나기
+diff --git a/comp/src/config.rs b/comp/src/config.rs
+index f097d5a..56816be 100644
+--- a/comp/src/config.rs
++++ b/comp/src/config.rs
+@@ -37,23 +37,15 @@ pub struct Config {
+ }
+ 
+ /// The built-in screen
+-#[derive(Debug, Deserialize)]
++#[derive(Debug, Default, Deserialize)]
+ #[serde(rename_all = "kebab-case")]
+ pub struct Display {
+     /// Let the screen wait for the next picture instead of showing the old one again at the full rate. Only where the
+-    /// driver says that the screen can do it (the DRM property `vrr_capable`)
+-    #[serde(default = "enabled")]
++    /// driver says that the screen can do it (the DRM property `vrr_capable`). Off by default
++    #[serde(default)]
+     pub variable_refresh: bool,
+ }
+ 
+-impl Default for Display {
+-    fn default() -> Self {
+-        Self {
+-            variable_refresh: enabled(),
+-        }
+-    }
+-}
+-
+ /// GPU (frame_floor.rs)
+ #[derive(Debug, Deserialize)]
+ #[serde(rename_all = "kebab-case")]
+-- 
+2.54.0 (Apple Git-157)
+
