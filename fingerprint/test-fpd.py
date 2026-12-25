@@ -500,12 +500,19 @@ def sleep():
     """A match is not for after the sleep"""
     c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "a match")
     p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); eq(one("root", "claim ann"), "no", "no grant after the sleep")
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2); p.send_signal(signal.SIGUSR1); time.sleep(.1); touch("match 7"); eq(one("root", "claim ann"), "no", "a match after the sleep signal is none")
+    p.send_signal(signal.SIGUSR2); time.sleep(.3); eq(one("root", "claim ann"), "no", "also not when it is awake"); touch("match 7"); eq(c.r(), "match ann", "the scan goes on after the sleep")
 
 
 def screen():
     """Only the user in front of the screen gets the sensor"""
     write("seat", "IS_SEAT0=1\nACTIVE=c1\nACTIVE_UID=1001\n"); g = C("_greetd", "identify"); eq(g.r(), "scan", "the login screen scans"); time.sleep(.2)
     eq((one("bob", "verify bob"), one("bob", "add bob")), ("busy", "busy"), "a user who is not on the screen does not get the sensor")
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(50); s.setblocking(False)
+    eq(one("bob", "keyring bob on"), "busy", "also not for the keyring link")
+    write("seat", "ACTIVE_UID=1002\n"); c = C("bob", "keyring bob on"); c.r(); write("seat", "ACTIVE_UID=1001\n")
+    eq((one("root", "link bob"), one("root", "link ann")), ("busy", "scan"), "also not when the screen changes during the password"); c.close(); time.sleep(.3); os.unlink(d + "/k")
+    g = C("_greetd", "identify"); g.r(); time.sleep(.2)
     touch("match 12"); eq(g.r(), "match bob", "and the login screen keeps it")
     eq((one("ann", "verify ann"), one("ann", "add ann"), one("bob", "fingers bob")), ("scan", "password", "max 5"), "the user on the screen gets it, and lists are for all"); time.sleep(.2)
     write("seat", "IS_SEAT0=1\nACTIVE_UID=10011\n"); eq(one("ann", "verify ann"), "busy", "another number that begins the same")
@@ -518,16 +525,24 @@ def full_disk():
     def full(on):       # a folder in the place of the new file
         for name in ("tries.json.new", "fingers.json.new"):
             os.mkdir(f"{d}/{name}") if on else os.rmdir(f"{d}/{name}")
-    full(True)
-    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("nomatch"); eq(c.r(), "nomatch", "a strange finger")
-    touch("match 7"); eq((c.r(), one("root", "claim ann")), ("error", "no"), "nobody gets in while the count is not on the disk"); time.sleep(.2)
-    eq(one("ann", "delete ann 7"), "error", "and no password is checked"); eq(p.poll(), None, "the service goes on")
-    c = C("_greetd", "identify"); c.r(); time.sleep(.2)
-    for i in range(4):
-        touch("nomatch"); c.r()
-    eq(c.rest(), ["wait 2"], "it counts in memory meanwhile")
-    full(False); eq(one("ann", "delete ann 7"), "password", "the disk has space again"); eq(tries()["guesses"], {"ann": 5, "bob": 5}, "the count is stored"); time.sleep(2.2)
-    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "and the finger works")
+    def restart():
+        stop(); start()
+    for finger, what in (("nomatch", "a strange finger"), ("match 7", "a good finger"), ("match 9", "a finger of nobody")):
+        c = C("_greetd", "identify"); c.r(); time.sleep(.2); full(True); touch(finger); a = c.rest(); full(False)
+        if finger == "match 7":
+            eq((a, one("root", "claim ann")), (["match ann"], "yes"), "the count was on the disk when the scan started, so the own finger works")
+        else:
+            eq(a, ["error"], what + " that cannot be counted ends the scan")
+    c = begin("ann", "verify ann"); full(True); touch("nomatch"); eq(c.rest(), ["error"], "the same at the lock screen")
+    touch("match 7"); eq((one("ann", "verify ann"), one("_greetd", "identify"), one("root", "claim ann")), ("error", "error", "no"), "no scan while the disk is full")
+    for i in range(3):
+        restart(); eq((one("_greetd", "identify"), ask("ann", "delete ann 7", "guess"), os.path.exists(d + "/checked")), ("error", ["error"], False), "also not after a restart, and no password is checked")
+    eq(p.poll(), None, "the service goes on"); full(False)
+    c = C("ann", "delete ann 7"); eq((c.r(), tries()["passwords"]), ("password", {"1001": 1}), "a password counts before it is checked"); c.say("slow-guess"); time.sleep(.3); restart()
+    eq(tries()["passwords"], {"1001": 1}, "so a restart does not forget it"); eq(ask("ann", "name ann 7 x", ""), ["ok"], "the disk has space again")
+    c = C("ann", "delete ann 7"); c.r(); c.close(); time.sleep(.3); eq(tries()["passwords"], {"1001": 1}, "a question without an answer is taken back")
+    c = begin("ann", "add ann"); eq(tries()["passwords"], {}, "a right one clears the count"); c.close(); time.sleep(.2)
+    c = C("_greetd", "identify"); eq(c.r(), "scan", "the finger works again"); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "for its user")
     c = begin("ann", "add ann"); full(True); touch("enrolled 30"); eq(c.rest(), ["error"], "a new finger that cannot be stored"); full(False); one("ann", "delete ann 7"); time.sleep(.3)
     eq(("30" in fingers(), "remove 30" in cmds()), (False, True), "does not stay in the sensor")
 

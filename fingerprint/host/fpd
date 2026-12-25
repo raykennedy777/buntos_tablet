@@ -43,9 +43,11 @@ A scan has one number, and the number is for the sealed password of one user. Th
 not know our users: the token of ANY finger would open it. So the token goes on only if the finger
 belongs to that user. With "identify" the others log in without the keyring, and it asks.
 
-Each count is on the disk before it matters: while a file cannot be written (a full disk), the answer
-to a match or to a password is "error". A user of the tablet gets the sensor only in the session that
-is on the screen, otherwise "busy": a program that goes on after a logout must not hold up the others.
+Each count is on the disk before it matters. A password counts as wrong from the moment that somebody
+is asked for it, until it was right. Each scan starts with a write. If the disk is full, the answer to
+each of them is "error", the same for each finger and each password. A user of the tablet gets the
+sensor only in the session that is on the screen, otherwise "busy": a program that goes on after a
+logout must not hold up the others.
 
 SIGUSR1: the system goes to sleep, scan no more. SIGUSR2: it is awake.
 """
@@ -150,6 +152,12 @@ class Limit:
 
     def clear(self, key):
         return self.entries.pop(key, None)
+
+    def put(self, key, entry):
+        """Back to an earlier entry"""
+        self.clear(key)
+        if entry:
+            self.entries[key] = entry
 
     def counts(self):
         return {k: v[0] for k, v in self.entries.items()}
@@ -337,6 +345,8 @@ class Service:
             return self.discard(args[0])        # its client left at the last touch: not for the next client
         if c is None or word in ("ok", "removed", "list"):
             return
+        if word == "match" and self.asleep:
+            return      # the cancel came too late. After the sleep the scan starts again
         if word == "acquired":
             c.send("acquired " + args[0])
         elif c.op == "verify" and word == "match" and not self.stored():
@@ -511,15 +521,19 @@ class Service:
             for u in self.candidates():
                 self.guesses.failed(u)
             log("no match for anybody")
-            self.save_tries()
+            if not self.save_tries():
+                c.send("error")         # as for a match: it must not tell which finger is good
+                return self.release(c)
             c.send("nomatch")
             if self.pause() != 0:
                 self.end_identify(c)
             return
         n = self.failures[c.user] = self.failures.get(c.user, 0) + 1
-        self.save_tries()
         log(f"no match for {c.user} ({n})")
-        if n >= MAX_FAILURES:
+        if not self.save_tries():
+            c.send("error")
+            self.release(c)
+        elif n >= MAX_FAILURES:
             c.send("blocked")
             self.release(c)
         else:
@@ -614,9 +628,15 @@ class Service:
         if not self.stored():
             c.send("error")
             return self.drop(c)
-        wait = self.passwords.wait(c.uid)
+        wait = c.uid not in self.checks and self.passwords.wait(c.uid)
         if wait or c.uid in self.checks:
             c.send(f"wait {wait}" if wait else "busy")
+            return self.drop(c)
+        before = self.passwords.entries.get(c.uid)
+        self.passwords.failed(c.uid)    # taken back when it was no guess: a restart must not forget one
+        if not self.save_tries():
+            self.passwords.put(c.uid, before)
+            c.send("error")
             return self.drop(c)
         self.sel.unregister(c.conn)     # until the program ends
         c.send("password")
@@ -624,27 +644,29 @@ class Service:
             p = subprocess.Popen(program, stdin=c.conn, stdout=c.conn, cwd="/", env={"PATH": "/usr/sbin:/usr/bin"})
         except OSError as e:
             log(f"{program[0]}: {e}")
+            self.passwords.put(c.uid, before)
+            self.save_tries()
             c.send("error")
             return self.drop(c)
         self.checks.add(c.uid)
         fd = os.pidfd_open(p.pid)
-        self.sel.register(fd, selectors.EVENT_READ, lambda _: self.asked(fd, p, c))
+        self.sel.register(fd, selectors.EVENT_READ, lambda _: self.asked(fd, p, c, before))
 
-    def asked(self, fd, p, c):
+    def asked(self, fd, p, c, before):
         self.sel.unregister(fd)
         os.close(fd)
         code = p.wait()
         self.checks.discard(c.uid)
+        self.passwords.put(c.uid, None if code == 0 else before)
         if code not in (0, 2, 3):
-            self.passwords.failed(c.uid)
-            self.save_tries()
+            self.passwords.failed(c.uid)        # again, so that a pause starts now
             log(f"wrong password from user {c.uid}")
             c.send("wrong")
         elif code:
+            self.save_tries()
             c.send("error")
         else:
-            if self.passwords.clear(c.uid):
-                self.save_tries()
+            self.save_tries()
             if c.uid == c.owner:
                 self.knows(c.user)
             c.proved = True
@@ -684,11 +706,13 @@ class Service:
         elif c.op == "verify" and c.uid == self.greeter():
             c.key = "begin"
         c.key_user = c.user
-        if c.op in ("verify", "add") and c.uid not in (0, self.greeter()) and not on_screen(c.uid):
-            c.send("busy")
-            return self.drop(c)
         mine = self.of(c.user)
         rest = words[2:]
+        scans = c.op in ("verify", "add") or c.op == "keyring" and rest == ["on"]
+        relayed = c.key == "link" and owner in self.checks      # fpkey asks as root, for "keyring USER on"
+        if (scans and c.uid not in (0, self.greeter()) or relayed) and not on_screen(owner if relayed else c.uid):
+            c.send("busy")
+            return self.drop(c)
         if c.op == "verify":
             self.stop_enrolment()
             if not mine or not may_enter(c.user):
@@ -772,6 +796,9 @@ class Service:
 
     def scan(self, c):
         """The newest request gets the sensor."""
+        if c.op == "verify" and not (self.save_tries() and self.stored()):
+            c.send("error")             # a strange finger could not be counted
+            return self.drop(c)
         old = self.active
         if old:
             old.send("busy")

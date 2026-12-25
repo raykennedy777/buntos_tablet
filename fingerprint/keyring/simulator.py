@@ -81,12 +81,15 @@ class Tablet:
 
     def start_fpd(self):
         """The real service. Only its paths, its accounts and the sensor program differ."""
+        with open(self.dir + "/seat", "w") as f:    # the user of the test is in front of the screen
+            f.write(f"ACTIVE_UID={os.getuid()}\n")
         with open(HERE + "/../host/fpd") as f:
             src = f.read()
         i = src.index('            ["/usr/sbin/chroot"')
         src = src[:i] + f'            ["{self.dir}/sensor"],' + src[src.index("\n", i):]
         for old, new in (('BASE = "/var/lib/tb375fc-fp"', f'BASE = "{self.dir}"'),
                          ('"/run/tb375fc-fp/socket"', f'"{self.dir}/fpd-socket"'),
+                         ('"/run/systemd/seats/seat0"', f'"{self.dir}/seat"'),
                          ('"/run/tb375fc-fp-keyring/socket"', f'"{self.dir}/key-socket"'),
                          ('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{self.dir}/fpkey"'),
                          ('SHADOW = "/etc/shadow"', f'SHADOW = "{self.dir}/shadow"'),
