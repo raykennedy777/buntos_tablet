@@ -3,9 +3,18 @@
 P=/var/lib/tb375fc-fp
 [ ! -x /usr/local/libexec/tb375fc-fp/keyring-uninstall ] || /usr/local/libexec/tb375fc-fp/keyring-uninstall
 systemctl disable --now tb375fc-fp.service
+# the hooks go too, so an account could be deleted unseen. A later install then deletes these fingers from the sensor
+[ ! -e $P/fingers.json ] || python3 -I - $P/fingers.json <<'E'
+import json, os, sys
+p = sys.argv[1]
+f = {k: None for k in json.load(open(p))}
+with open(p + ".new", "w", opener=lambda p, m: os.open(p, m, 0o600)) as out:
+    json.dump(f, out)
+os.replace(p + ".new", p)
+E
 systemctl disable tb375fc-teei.service 2>/dev/null
 cp -a $P/original/greetd.pam /etc/pam.d/greetd
 for b in bunt-lock bunt-greeter; do cmp -s /usr/bin/$b $P/patched/$b && cp -a $P/original/$b /usr/bin/$b; done
 rm -rf /usr/local/libexec/tb375fc-fp /usr/local/bin/tb375fc-fp /usr/bin/tb375fc-fp /etc/systemd/system/tb375fc-fp.service /etc/systemd/system/tb375fc-teei.service /etc/sysusers.d/tb375fc-fp.conf /etc/pam.d/tb375fc-fp /etc/shadow-maint/user{del,add}-post.d/tb375fc-fp /usr/lib/systemd/system-sleep/tb375fc-fp
 systemctl daemon-reload
-echo "Restart the tablet, then delete $P (it also holds the stored fingers)."
+echo "Restart the tablet, then delete $P (it also holds the stored fingers; no account can use them any more)."

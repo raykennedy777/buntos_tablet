@@ -30,7 +30,8 @@ while read -r l; do echo "$l" >> /cmd; echo ok; done
 S
 chmod 755 /sensor
 sed 's|^            \["/usr/sbin/chroot".*|            ["/sensor"],|' host/fpd > /fpd; chmod 755 /fpd
-start() { rm -f /run/tb375fc-fp/socket; /fpd 2>> /log & fpd=$!; for i in $(seq 50); do [ -S /run/tb375fc-fp/socket ] && break; sleep .1; done; }
+mkdir -p /run/systemd/seats; screen() { echo "ACTIVE_UID=$(id -u $1)" > /run/systemd/seats/seat0; }
+start() { pkill sensor || :; pkill -x cat || :; rm -f /run/tb375fc-fp/socket; /fpd 2>> /log & fpd=$!; for i in $(seq 50); do [ -S /run/tb375fc-fp/socket ] && break; sleep .1; done; }
 cat > /ask <<'A'
 import socket, sys, time
 # ask 'request' [password [event...]]: all answers in one line
@@ -45,7 +46,7 @@ for l in lines():
     if l == "scan": time.sleep(.3); [open("/ev", "w").write(x + "\n") or time.sleep(.1) for x in more]
 print(", ".join(out))
 A
-ask() { local u=$1; shift; setpriv --reuid=$u --regid=$u --init-groups python3 -I /ask "$@"; }
+ask() { local u=$1; shift; screen $u; setpriv --reuid=$u --regid=$u --init-groups python3 -I /ask "$@"; }
 start
 is "right password" "$(ask bob 'add bob Thumb' pw-bob 'enrolled 11')" "password, scan, enrolled 11"
 is "wrong password" "$(ask bob 'add bob' pw-ann)" "password, wrong"
@@ -63,15 +64,34 @@ chage -E -1 bob
 # a finger or face module in common-auth must not count
 cp /etc/pam.d/common-auth /ca; echo 'auth sufficient pam_permit.so' > /etc/pam.d/common-auth
 is "common-auth is not used" "$(ask bob 'add bob' nonsense)" "password, wrong"
+mv /etc/pam.d/tb375fc-fp /pam; is "and not without our own file" "$(ask bob 'add bob' nonsense)" "password, error, reset"; mv /pam /etc/pam.d/tb375fc-fp
 cp /ca /etc/pam.d/common-auth
 rm -f /seen; (sleep .5; for p in $(pgrep fppass); do tr '\0' ' ' < /proc/$p/cmdline; grep -E 'VmLck' /proc/$p/status | tr -s '\t ' ' '; done > /seen) & w=$!
 python3 -I - <<'A' &
 import os, pwd, socket, time
 u = pwd.getpwnam("ann"); os.setgid(u.pw_gid); os.setuid(u.pw_uid)
-s = socket.socket(socket.AF_UNIX); s.connect("/run/tb375fc-fp/socket"); s.sendall(b"add ann\n"); s.recv(99); time.sleep(1.5)
+s = socket.socket(socket.AF_UNIX); s.connect("/run/tb375fc-fp/socket"); s.sendall(b"add ann\n"); s.recv(99); s.sendall(b"pw-an"); time.sleep(1.5)
 A
-wait $w; wait $! || :
-is "command line" "$(head -c 38 /seen)" "/usr/local/libexec/tb375fc-fp/fppass a"
+screen ann; wait $w; wait $! || :
+is "command line" "$(sed 's/ VmLck.*//' /seen)" "/usr/local/libexec/tb375fc-fp/fppass ann"
+is "the password does not go to the swap" "$(grep -c 'VmLck: [1-9]' /seen)" "1"
+# numbers without an account: one user can have thousands of them (newuidmap)
+is "strange numbers do not use up the files" "$(python3 -I - <<'A'
+import os, socket
+def crowd(uid):
+    r, w = os.pipe()
+    if not os.fork():
+        os.setgid(uid); os.setuid(uid)
+        keep = [socket.socket(socket.AF_UNIX) for _ in range(16)]
+        for s in keep: s.connect("/run/tb375fc-fp/socket")
+        os.write(w, b"."); import time; time.sleep(1); os._exit(0)
+    return r
+[os.read(r, 1) for r in [crowd(100000 + i) for i in range(80)]]
+import time; time.sleep(.3)
+pid = os.popen("pgrep -o -f /fpd").read().split()[0]
+print(len(os.listdir(f"/proc/{pid}/fd")) < 30)
+A
+)" "True"
 id=$(id -u bob)
 userdel -r bob 2>/dev/null
 is "userdel: the finger goes" "$(tail -1 /cmd)" "remove 11"; is "file" "$(cat $P/fingers.json)" "{}"
@@ -87,5 +107,10 @@ sleep .3; is "from the sensor too" "$(tail -1 /cmd)" "remove 13"
 is "marks are gone" "$(ls $P/forget)" ""
 is "folder" "$(stat -c %a $P/forget $P/fingers.json | xargs)" "700 600"
 is "no password in the log" "$(grep -cE 'pw-|nonsense|Traceback' /log)" "0"
+ask bob 'password bob' >/dev/null; ask bob 'add bob' pw-bob 'enrolled 14' >/dev/null; is "a finger before the uninstall" "$(cat $P/fingers.json | tr -d ' ' | cut -c1-20)" '{"14":{"user":"bob",'
+kill $fpd; wait $fpd 2>/dev/null || :
+# the part of uninstall that takes the fingers from their users
+sed -n '/^\[ ! -e .P.fingers.json/,/^E$/p' host/uninstall > /un; P=$P bash /un; is "uninstall" "$(cat $P/fingers.json)" '{"14": null}'
+start; is "a later install" "$(ask bob 'verify bob')" "none"; sleep .3; is "deletes the finger from the sensor" "$(tail -1 /cmd)" "remove 14"
 kill $fpd
 [ -z "$bad" ] && echo "$n checks passed" || { cat /log; exit 1; }

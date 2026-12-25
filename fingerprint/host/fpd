@@ -43,6 +43,10 @@ A scan has one number, and the number is for the sealed password of one user. Th
 not know our users: the token of ANY finger would open it. So the token goes on only if the finger
 belongs to that user. With "identify" the others log in without the keyring, and it asks.
 
+Each count is on the disk before it matters: while a file cannot be written (a full disk), the answer
+to a match or to a password is "error". A user of the tablet gets the sensor only in the session that
+is on the screen, otherwise "busy": a program that goes on after a logout must not hold up the others.
+
 SIGUSR1: the system goes to sleep, scan no more. SIGUSR2: it is awake.
 """
 import grp, json, math, os, pwd, selectors, signal, socket, struct, subprocess, sys, time
@@ -61,6 +65,7 @@ MAX_NAME = 40
 MAX_CLIENTS = 16        # for each user
 PASSWD = "/etc/passwd"
 SHADOW = "/etc/shadow"
+SEAT = "/run/systemd/seats/seat0"       # from systemd-logind
 PEOPLE = range(1000, 60000)     # the numbers of accounts for people
 ADMINISTRATORS = "sudo"
 FPPASS = "/usr/local/libexec/tb375fc-fp/fppass"
@@ -101,6 +106,24 @@ def may_enter(user):
         return line[1][:1] not in ("", "!", "*") and not (line[7] and int(line[7]) * 86400 <= time.time())
     except (OSError, ValueError, IndexError, StopIteration):
         return False
+
+
+def on_screen(uid):
+    """Is this the user of the session that the screen shows? Not a program of a user who logged out."""
+    try:
+        with open(SEAT) as f:
+            return f"ACTIVE_UID={uid}" in f.read().split()
+    except (OSError, ValueError):
+        return False
+
+
+def settle(folder):
+    """After a rename or unlink: a power cut must not bring the old file back."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 class Limit:
@@ -162,6 +185,7 @@ class Service:
         self.no_numbers = False # the sensor program is not the one from keyring/
         self.grants, self.checks = {}, set()    # checks: who is typing a password now
         self.path, self.tries = BASE + "/fingers.json", BASE + "/tries.json"
+        self.unsaved = set()    # what could not be written
         self.turn = 0           # goes up with each sleep and each scan for a lock or login screen
         self.settled = 0        # when the sensor program is ready after a cancel
         # finger id -> user, uid, name; or None: the sensor must still forget it
@@ -181,9 +205,12 @@ class Service:
         known = accounts()
         if known is None:
             sys.exit(f"cannot read {PASSWD}")   # to guess here would delete fingers
-        for f, v in self.fingers.items():
-            if isinstance(v, str):      # the first version stored only the user name
-                self.fingers[f] = {"user": v, "uid": known.get(v, -1), "name": ""}
+        old = [f for f, v in self.fingers.items() if isinstance(v, str)]
+        for f in old:                   # the first version stored only the user name
+            self.fingers[f] = {"user": self.fingers[f], "uid": known.get(self.fingers[f], -1), "name": ""}
+        if old:
+            self.save_tries()           # first: it is made from the old form of the other one
+            self.save()
         self.sync()
         user = pwd.getpwnam("tb375fc-fp")
         self.hal = subprocess.Popen(
@@ -252,6 +279,8 @@ class Service:
             self.no_number()
 
     def key_ready(self, sock):
+        if sock is not self.key:
+            return                  # its scan ended in this turn of the loop
         try:
             word, _, n = sock.recv(64).decode().strip().partition(" ")
         except (OSError, UnicodeDecodeError):
@@ -276,6 +305,7 @@ class Service:
         for sig in sock.recv(16):
             self.asleep = sig == signal.SIGUSR1
             self.turn += 1
+            self.grants.clear()         # who wakes the system is perhaps somebody else
             if not self.active:
                 continue
             if self.asleep and self.active.op == "enroll":
@@ -309,6 +339,9 @@ class Service:
             return
         if word == "acquired":
             c.send("acquired " + args[0])
+        elif c.op == "verify" and word == "match" and not self.stored():
+            c.send("error")             # for each finger: it tells nothing about this one
+            self.release(c)
         elif c.op == "verify" and word == "match":
             self.sync()
             user = c.user
@@ -324,7 +357,7 @@ class Service:
                 return self.drop(c)
             self.forgive(user, c.uid == self.greeter())
             if c.uid == self.greeter():
-                self.grants[user] = time.monotonic() + CLAIM_SECONDS
+                self.grants[user] = Limit.now() + CLAIM_SECONDS
             # before the client hears of the match. Never for the finger of another user: see above
             if self.keyed and len(args) == 2 and user == c.key_user:
                 try:
@@ -341,15 +374,17 @@ class Service:
         elif c.op == "enroll" and word == "progress":
             c.send("progress " + args[1])
         elif c.op == "enroll" and word == "enrolled":
+            self.sync()
+            if self.active is not c:    # the account was deleted in the meantime
+                return self.discard(args[0])
             self.tell("enroll-done")
             self.active = None
-            if (accounts() or {}).get(c.user) != c.owner:
-                self.discard(args[0])   # the account was deleted in the meantime
-                c.send("error")
-                return self.drop(c)
             self.keys_changed()
             self.fingers[args[0]] = {"user": c.user, "uid": c.owner, "name": c.name}
-            self.save()
+            if (accounts() or {}).get(c.user) != c.owner or not self.save():
+                self.discard(args[0])
+                c.send("error")
+                return self.drop(c)
             log(f"new finger for {c.user}")
             c.send("enrolled " + args[0])
             self.drop(c)
@@ -407,6 +442,12 @@ class Service:
         known = accounts()
         if known is None:
             return
+        a = self.active
+        if marks or a and a.op == "enroll" and known.get(a.user) != a.owner:
+            self.turn += 1              # also a password that is on its way was for the old account
+            if a and a.op == "enroll" and (a.user in marks or known.get(a.user) != a.owner):
+                a.send("cancelled")
+                self.release(a)
         gone = [f for f, v in self.fingers.items() if v and (v["user"] in marks or known.get(v["user"]) != v["uid"])]
         users = {u for u in (*self.failures, *self.guesses.entries, *self.grants, *self.known) if u in marks or u not in known}
         users |= {self.fingers[f]["user"] for f in gone}
@@ -423,7 +464,12 @@ class Service:
         if gone:
             self.forget(gone)
         for m in marks:
-            os.unlink(f"{BASE}/forget/{m}")
+            if self.unsaved:            # the mark is still necessary after a restart
+                break
+            try:
+                os.unlink(f"{BASE}/forget/{m}")
+            except OSError as e:        # until this works the account can have no finger
+                log(f"cannot delete the mark of {m}: {e.strerror}")
 
     # --- the sealed keyring password, see keyring/record.c
     @staticmethod
@@ -440,8 +486,11 @@ class Service:
     def keyring_off(uid):
         try:
             os.unlink(f"{BASE}/keyring/{uid}")
+            settle(BASE + "/keyring")
         except FileNotFoundError:
             pass
+        except OSError as e:
+            log(f"cannot delete the sealed password of {uid}: {e.strerror}")
 
     # --- wrong fingers
     def candidates(self):
@@ -507,9 +556,16 @@ class Service:
             return
         conn.setblocking(False)
         c = Client(conn)
+        if self.stranger(c.uid):
+            return conn.close()
         if c.uid and sum(isinstance(k.data, Client) and k.data.uid == c.uid for k in self.sel.get_map().values()) >= MAX_CLIENTS:
             return conn.close()
         self.sel.register(conn, selectors.EVENT_READ, c)
+
+    @staticmethod
+    def stranger(uid):
+        """A number without an account. One user can have thousands of them (newuidmap), and with them all our files."""
+        return uid != 0 and uid not in (accounts() or {}).values()
 
     def drop(self, c):
         try:
@@ -547,7 +603,6 @@ class Service:
                 c.send("error")
                 return self.drop(c)
             c.words = line.decode(errors="replace").split()
-            c.turn = self.turn
             self.request(c, c.words)
         elif len(c.buf) > 256:
             self.drop(c)
@@ -556,6 +611,9 @@ class Service:
     def ask(self, c, program):
         """PROGRAM reads the password from the connection. Its exit: 0 right, 2 none came, 3 cannot tell.
         All others count as a wrong one, also a signal: nobody may get a free try from a slow check."""
+        if not self.stored():
+            c.send("error")
+            return self.drop(c)
         wait = self.passwords.wait(c.uid)
         if wait or c.uid in self.checks:
             c.send(f"wait {wait}" if wait else "busy")
@@ -598,6 +656,8 @@ class Service:
     def request(self, c, words):
         c.op, c.user = (words + ["", ""])[:2]
         self.sync()
+        if not c.proved:
+            c.turn = self.turn
         if c.op == "sync" and c.uid == 0:
             c.send("ok")
             return self.drop(c)
@@ -624,6 +684,9 @@ class Service:
         elif c.op == "verify" and c.uid == self.greeter():
             c.key = "begin"
         c.key_user = c.user
+        if c.op in ("verify", "add") and c.uid not in (0, self.greeter()) and not on_screen(c.uid):
+            c.send("busy")
+            return self.drop(c)
         mine = self.of(c.user)
         rest = words[2:]
         if c.op == "verify":
@@ -669,7 +732,7 @@ class Service:
                 self.knows(c.user)
             c.send("ok")
         elif c.op == "claim":
-            c.send("yes" if self.grants.pop(c.user, 0) > time.monotonic() and may_enter(c.user) else "no")
+            c.send("yes" if self.grants.pop(c.user, 0) > Limit.now() and may_enter(c.user) else "no")
         elif c.op in ("list", "fingers"):
             if c.op == "fingers":
                 c.send(f"max {MAX_FINGERS}\nkeyring {self.keyring_state(owner)}")
@@ -718,20 +781,35 @@ class Service:
         self.rearm = max(time.monotonic(), self.settled)
 
     def save(self):
-        self.write(self.path, self.fingers)
+        return self.write(self.path, self.fingers)
 
     def save_tries(self):
-        self.write(self.tries, {"failures": self.failures, "guesses": self.guesses.counts(),
-                                "passwords": self.passwords.counts(), "known": sorted(self.known)})
+        return self.write(self.tries, {"failures": self.failures, "guesses": self.guesses.counts(),
+                                       "passwords": self.passwords.counts(), "known": sorted(self.known)})
 
-    @staticmethod
-    def write(path, what):
+    def stored(self):
+        """Everything is on the disk. If not, a restart would forget a wrong try: then nobody gets in."""
+        if self.path in self.unsaved:
+            self.save()
+        if self.tries in self.unsaved:
+            self.save_tries()
+        return not self.unsaved
+
+    def write(self, path, what):
         tmp = path + ".new"
-        with open(tmp, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
-            json.dump(what, f)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
+        try:
+            with open(tmp, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
+                json.dump(what, f)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+            settle(BASE)
+        except OSError as e:
+            log(f"cannot write {path}: {e.strerror}")
+            self.unsaved.add(path)
+            return False
+        self.unsaved.discard(path)
+        return True
 
     def run(self):
         while True:

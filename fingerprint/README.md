@@ -54,8 +54,10 @@ fingers, but it decides nothing: `fpd` runs as root and checks each request.
 | An administrator can do it for others, with their own password | The caller must be in the group `sudo`, and the target an account for people (1000 to 59999). Both are checked again after the password |
 | The login screen cannot add a finger | Its account `_greetd` can only ask for a scan |
 | Wrong passwords have a limit | 5, then a pause of 1 minute that doubles up to 1 hour. One check at a time for each caller. It counts when the client leaves early, and it stays after a restart |
+| A full disk or a power cut gives no free try | While a count cannot be written, `fpd` accepts no finger and no password. Each file is complete on the disk before the answer goes out |
+| Only the user on the screen gets the sensor | `fpd` asks `systemd-logind` who that is. A program that goes on after a logout, or an SSH session, gets `busy` |
 | Nobody finishes the work of another person | An enrolment ends when the sheet closes, the system sleeps, or a lock or login screen asks for a scan. A finger that arrives late belongs to nobody, and the sensor forgets it |
-| A deleted account leaves nothing | Name and number must both fit. The hooks also mark the name, so a new account with the same name and number gets no finger. The sealed keyring password goes too |
+| A deleted account leaves nothing | Name and number must both fit. The hooks also mark the name, so a new account with the same name and number gets no finger, also when an enrolment is on. `uninstall` takes the fingers from all accounts. The sealed keyring password goes too |
 
 Limits that stay:
 
@@ -79,4 +81,6 @@ screen sends `verify`: there only the fingers of the user of the session count.
 - **The keyring** opens with the touch only for the user that the login screen shows, or, if that user did not enable
   it, for the first user who did. One scan carries the number of one KeyMint operation, and the operation belongs to
   one sealed password. The others get their session, and the keyring asks for its password.
+- **A match is good for 10 seconds, one login, and not after a sleep.** The sensor is in the power button, so one touch
+  can be a match and also start a sleep.
 - **An open session:** the login screen starts a new session, as it does after a password.

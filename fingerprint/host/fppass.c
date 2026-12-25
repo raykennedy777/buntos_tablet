@@ -52,6 +52,10 @@ int main(int argc, char **argv)
 	alarm(ALL_SECONDS);
 	if (argc != 2 || setrlimit(RLIMIT_CORE, &none) || prctl(PR_SET_DUMPABLE, 0))
 		return 3;
+	if (access("/etc/pam.d/" SERVICE, R_OK)) {	/* PAM would use "other", with all of common-auth */
+		fprintf(stderr, "fppass: no /etc/pam.d/" SERVICE "\n");
+		return 3;
+	}
 	mlockall(MCL_CURRENT | MCL_FUTURE);
 	n = get_line(0, password, MAX_PASSWORD + 1, now_ms() + LINE_MS);
 	if (n < 0)

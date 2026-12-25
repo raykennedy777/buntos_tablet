@@ -84,12 +84,16 @@ def build():
     put('"/usr/local/libexec/tb375fc-fp/fppass"', f'"{d}/helper"')
     put('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{d}/helper"')
     put('SHADOW = "/etc/shadow"', f'SHADOW = "{d}/shadow"')
+    put('"/run/systemd/seats/seat0"', f'"{d}/seat"')
     put("\nPAUSE = 60 ", "\nPAUSE = 2 ")
     put("MAX_PAUSE = 3600", "MAX_PAUSE = 3")
     i = src.index('            ["/usr/sbin/chroot"')
     src = src[:i] + f'            ["{d}/sensor"],' + src[src.index("\n", i):]
     # the pretended accounts, and who the caller says it is
     put('if __name__ == "__main__":', f'''
+real_on_screen = on_screen
+def on_screen(uid):
+    return real_on_screen(uid) if os.path.exists("{d}/seat") else True
 class User:
     def __init__(self, name, uid):
         self.pw_name, self.pw_uid, self.pw_gid = name, uid, uid
@@ -105,6 +109,9 @@ class pwd:
 def administrator(uid):
     return str(uid) in open("{d}/admins").read().split()
 class TestService(Service):
+    @staticmethod
+    def stranger(uid):
+        return False                # the real caller is the user of the test. test-host.sh tests it
     def client_ready(self, c):
         if c.op is None and not hasattr(c, "says"):
             c.says = b""
@@ -240,6 +247,7 @@ def old_file():
     eq(fingers()["7"], {"user": "ann", "uid": 1001, "name": ""}, "the old file gets the new form")
     time.sleep(.2)
     eq((owners(), cmds()), ({"7": "ann"}, ["remove 3"]), "a finger of an account that is gone goes at the start")
+    stop(); start(); c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "after another start its users can still log in with a finger")
 
 
 def scan():
@@ -320,7 +328,7 @@ def stops():
     """The sheet closes, the system sleeps, the screen is locked"""
     c = begin("ann", "add ann"); k = len(cmds()); c.close(); time.sleep(.2); eq(cmds()[k:], ["cancel", "enroll-done"], "close stops the enrolment")
     touch("enrolled 13"); eq("13" in fingers(), False, "a finger that nobody waits for is not stored"); eq(cmds()[-1], "remove 13", "and the sensor forgets it")
-    c = begin("ann", "add ann"); c.close(); c = C("ann", "add bob"); c.r(); c.say("pw-ann"); c.r(); touch("enrolled 13"); time.sleep(.2); c.close(); time.sleep(.3)
+    c = begin("ann", "add ann"); c.close(); c = C("ann", "add bob"); c.r(); c.say("pw-ann"); c.r(); touch("enrolled 13"); time.sleep(.2); eq("13" in owners() and owners()["13"], None, "a late finger is not for the next enrolment"); touch("progress 14 5"); eq(c.r(), "progress 5", "which goes on"); c.close(); time.sleep(.3)
     c = begin("ann", "add ann"); k = len(cmds()); p.send_signal(signal.SIGUSR1); eq(c.rest(), ["cancelled"], "sleep ends the enrolment"); p.send_signal(signal.SIGUSR2); time.sleep(.3)
     eq(cmds()[k:], ["cancel", "enroll-done"], "and it does not start again after the sleep")
     c = C("ann", "add ann"); c.r(); p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); c.say("pw-ann"); eq(c.rest(), ["cancelled"], "a sleep during the password ends it too")
@@ -397,7 +405,9 @@ def deleted():
     c = begin("bob", "add bob"); touch("enrolled 17"); c.r(); os.mkdir(d + "/forget"); open(d + "/forget/bob", "w").close()
     eq(one("bob", "verify bob"), "none", "same name and number: the mark of userdel counts"); eq(os.listdir(d + "/forget"), [], "once")
     c = begin("bob", "add bob"); touch("enrolled 18"); c.r(); stop(); open(d + "/forget/bob", "w").close(); start(); eq(one("bob", "fingers bob"), "max 5", "after a restart"); eq(one("bob", "verify bob"), "none", "a mark from the time without the service counts too"); time.sleep(.2)
-    c = begin("ann", "add bob"); people(**{k: v for k, v in UID.items() if k != "bob"}); touch("enrolled 19"); eq(c.rest(), ["error"], "deleted during the enrolment"); time.sleep(.2); eq((fingers(), cmds()[-1]), ({}, "remove 19"), "nothing stays"); people(**UID)
+    c = begin("ann", "add bob"); people(**{k: v for k, v in UID.items() if k != "bob"}); touch("enrolled 19"); eq(c.rest(), ["cancelled"], "deleted during the enrolment"); time.sleep(.2); eq((fingers(), cmds()[-1]), ({}, "remove 19"), "nothing stays"); people(**UID)
+    c = begin("ann", "add bob"); open(d + "/forget/bob", "w").close(); one("root", "sync"); eq(c.rest(), ["cancelled"], "deleted and made again during the enrolment"); touch("enrolled 21"); time.sleep(.2); eq((fingers(), cmds()[-1]), ({}, "remove 21"), "the new account does not get the finger")
+    c = C("ann", "add bob"); c.r(); open(d + "/forget/bob", "w").close(); one("root", "sync"); c.say("pw-ann"); eq(c.rest(), ["cancelled"], "the same during the password")
     c = begin("bob", "add bob"); touch("enrolled 20"); c.r()
     for text in ("", "ann:x:1001:1001::/:/bin/sh\n", "root:x:zero:0::/:/bin/sh\n"):
         write("passwd", text); one("root", "sync")
@@ -486,6 +496,52 @@ def identify_keyring():
     seal(); eq(login(7), ("auth", "match ann", []), "nobody has the link: no number")
 
 
+def sleep():
+    """A match is not for after the sleep"""
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "a match")
+    p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); eq(one("root", "claim ann"), "no", "no grant after the sleep")
+
+
+def screen():
+    """Only the user in front of the screen gets the sensor"""
+    write("seat", "IS_SEAT0=1\nACTIVE=c1\nACTIVE_UID=1001\n"); g = C("_greetd", "identify"); eq(g.r(), "scan", "the login screen scans"); time.sleep(.2)
+    eq((one("bob", "verify bob"), one("bob", "add bob")), ("busy", "busy"), "a user who is not on the screen does not get the sensor")
+    touch("match 12"); eq(g.r(), "match bob", "and the login screen keeps it")
+    eq((one("ann", "verify ann"), one("ann", "add ann"), one("bob", "fingers bob")), ("scan", "password", "max 5"), "the user on the screen gets it, and lists are for all"); time.sleep(.2)
+    write("seat", "IS_SEAT0=1\nACTIVE_UID=10011\n"); eq(one("ann", "verify ann"), "busy", "another number that begins the same")
+    write("seat", "IS_SEAT0=1\n"); eq((one("ann", "verify ann"), one("root", "verify ann")), ("busy", "scan"), "nobody on the screen: only root")
+
+
+def full_disk():
+    """The files cannot be written"""
+    tries = lambda: json.load(open(d + "/tries.json"))
+    def full(on):       # a folder in the place of the new file
+        for name in ("tries.json.new", "fingers.json.new"):
+            os.mkdir(f"{d}/{name}") if on else os.rmdir(f"{d}/{name}")
+    full(True)
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("nomatch"); eq(c.r(), "nomatch", "a strange finger")
+    touch("match 7"); eq((c.r(), one("root", "claim ann")), ("error", "no"), "nobody gets in while the count is not on the disk"); time.sleep(.2)
+    eq(one("ann", "delete ann 7"), "error", "and no password is checked"); eq(p.poll(), None, "the service goes on")
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2)
+    for i in range(4):
+        touch("nomatch"); c.r()
+    eq(c.rest(), ["wait 2"], "it counts in memory meanwhile")
+    full(False); eq(one("ann", "delete ann 7"), "password", "the disk has space again"); eq(tries()["guesses"], {"ann": 5, "bob": 5}, "the count is stored"); time.sleep(2.2)
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "and the finger works")
+    c = begin("ann", "add ann"); full(True); touch("enrolled 30"); eq(c.rest(), ["error"], "a new finger that cannot be stored"); full(False); one("ann", "delete ann 7"); time.sleep(.3)
+    eq(("30" in fingers(), "remove 30" in cmds()), (False, True), "does not stay in the sensor")
+
+
+def stale_answer():
+    """The keyring service answers in the moment when the login screen leaves"""
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(5)
+    open(d + "/keyring/1001", "wb").write(b"TBFPKEY1\1")
+    for i in range(20):
+        c = C("_greetd", "identify ann"); c.r(); k, _ = s.accept(); k.recv(99)
+        os.kill(p.pid, signal.SIGSTOP); c.close(); k.sendall(b"challenge 5\n"); os.kill(p.pid, signal.SIGCONT); time.sleep(.12); k.close()
+    eq(p.poll(), None, "the service goes on")
+
+
 def first_start():
     """The accounts cannot be read"""
     stop(); fingers({"7": "ann"}); os.unlink(d + "/passwd"); start(); eq((p.poll() not in (None, 0), fingers()), (True, {"7": "ann"}), "the first start does not guess the accounts")
@@ -507,6 +563,10 @@ PARTS = {
     "identify": (identify, BOTH),
     "guessing": (guessing, BOTH),
     "identify_keyring": (identify_keyring, BOTH),
+    "sleep": (sleep, ANN),
+    "screen": (screen, BOTH),
+    "full_disk": (full_disk, BOTH),
+    "stale_answer": (stale_answer, ANN),
     "first_start": (first_start, ANN),
 }
 
