@@ -48,14 +48,14 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 ## Fingerprints in Settings, "Add User", login by finger for all users (ready, not installed)
 
 `docs/issues/fingerprint.md`, "No way to add a finger without a command line". The packages are upstream `1.0.5` with all our
-patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 7 commits on `up105b`. Tests: 803 workspace, 402 compositor and 92 package tests pass; install and undo were tested in a QEMU guest with the packages of the tablet.
+patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 7 commits on `up105b`. Tests: 804 workspace, 403 compositor and 92 package tests pass (without `a_client_that_reads_late…`, `docs/build.md`); install and undo were tested in a QEMU guest with the packages of the tablet.
 
 - [ ] Ask the user. Take the lock. On the Mac: `scp -r ~/Documents/buntos-fingerprint-gui/give ray@xiaoxin-pad:buntos-build/fpgui`.
 - [ ] Install, on the Mac in this repository (about 00:01:00, no restart). The script comes from the Mac and compares the files with the checksum, so
   no program of the user can change what runs as root:
 
   ```sh
-  { echo "set -- install ~ray/buntos-build/fpgui 9f56dc9aeb2ab50adc08c250352474bec54a66f6267a8d37e9bb0446325cf7d5"
+  { echo "set -- install ~ray/buntos-build/fpgui d9878311d189c2d37dfb48a6ec4bdbd758cacb66441538e5cc2c90e18fd81265"
     cat scripts/install-fingerprint-gui.sh; } | scripts/tablet-root.sh
   ```
 
@@ -67,6 +67,8 @@ patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac i
   ```
 
   The undo keeps the fingers of accounts that had one before the install. The reader forgets those of the others.
+  It also puts back the login screen that was changed by hand (18:22). The compositor that was changed by hand stays in both directions: these packages
+  hold a newer one with "keep the screens off while the device is up during a sleep". To get it, use `scripts/comp-swap.sh` after the install.
 - [ ] **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
   Touch the power button about 20 times without a push. Lock the screen and open it with the new finger.
 - [ ] The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
