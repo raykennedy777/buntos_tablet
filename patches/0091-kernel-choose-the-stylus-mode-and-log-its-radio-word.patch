@@ -1,0 +1,546 @@
+From 6d840d4220fee5eba07e28ffd618457446c2cc6c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:53:12 +1100
+Subject: [PATCH 91/91] kernel: choose the stylus mode and log its radio words
+
+Patch 0420. The pressure of the stylus is random over its whole range while it
+touches, so libinput breaks the lines. In the code of the firmware, the
+pressure is 12 bits of a radio word, taken even if its checksum is wrong. That
+the words are bad is not proven.
+
+pen_mode in sysfs changes the start command 0x7b without a restart, and pen_log
+gives the stylus report with the words, so one recording can compare the modes.
+novatek_nvt_spi.pen_fixed_pressure reports one fixed pressure instead, if there
+is no real one. Without a write to these files nothing changes.
+
+Compiled with W=1. Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-stylus-mode-and-log-its-radio-words.patch | 502 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 504 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch
+
+diff --git a/kernel/tb375fc/patches/0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch b/kernel/tb375fc/patches/0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch
+new file mode 100644
+index 0000000..0ae5ab7
+--- /dev/null
++++ b/kernel/tb375fc/patches/0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch
+@@ -0,0 +1,502 @@
++From: buntOS contributors
++Subject: [PATCH] Input: novatek-nvt-spi - choose the stylus mode and log its radio words
++
++The pressure of the stylus of a TB375FC is random over the whole range while
++it touches, in slow lines too. It changes with every second report. libinput
++takes a value under about 1 % as "pen up", so lines break. Position, tilt and
++BTN_TOUCH are good.
++
++What the firmware of the Tianma panel does, read from its code and not proven
++on the tablet:
++
++- The pen sends words of 24 bits by radio. The low 12 bits are the pressure,
++  the top 3 bits a checksum. The firmware leaves a word with a wrong checksum
++  out for the buttons and for the pen ID, but it takes its pressure, and only
++  counts the error.
++- 0x7b 0x00 does nothing. 0x7b 0x01 takes a second argument, 0 or 1, from the
++  next byte of the event buffer, which neither this driver nor the vendor one
++  writes. No code was found that treats the result, 0 or 1, in two ways. 0x7b
++  0x02 looks for a pen to pair, 0x7b 0x03 ends that.
++
++So add what one recording needs to find the cause, without a restart between
++two modes. In sysfs, below the SPI device:
++
++- pen_mode: default (0x7b 0x01, as before), none (no command, as Android does
++  without a paired pen), on-0, on-1, pair, pair-end. A write loads the firmware
++  again, so that no state of the mode before is left.
++- pen_probe: "on" or "off", or up to two ranges of the RAM of the controller,
++  to read after each stylus report.
++- pen_log: binary records with the time, the stylus report and those bytes.
++  The words and the error counter are in that RAM. The addresses change with
++  the firmware, so the reader brings them.
++
++And a way out, if the pressure cannot be made real:
++
++- The module parameter pen_fixed_pressure reports this one value while the
++  controller reports any pressure. Lines then hold as long as BTN_TOUCH, and
++  programs lose the pressure. A value under about 1 % of 4095 breaks all lines.
++
++Only root can use the files. As long as nobody writes to them, the driver
++sends the same bytes and reports the same events as before.
++
++Compiled with W=1. Not tested on the tablet.
++---
++--- a/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-25 18:51:43
+++++ b/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-25 18:52:33
++@@ -21,6 +21,8 @@
++ #include <linux/input/mt.h>
++ #include <linux/input/touchscreen.h>
++ #include <linux/interrupt.h>
+++#include <linux/kfifo.h>
+++#include <linux/ktime.h>
++ #include <linux/minmax.h>
++ #include <linux/mod_devicetable.h>
++ #include <linux/module.h>
++@@ -31,6 +33,7 @@
++ #include <linux/sizes.h>
++ #include <linux/slab.h>
++ #include <linux/spi/spi.h>
+++#include <linux/sysfs.h>
++ #include <linux/unaligned.h>
++ #include <linux/workqueue.h>
++ 
++@@ -82,6 +85,7 @@
++ #define NVT_EVENT_ID		30
++ #define NVT_CSUM_LEN		64
++ #define NVT_PEN_OFFSET		65
+++#define NVT_PEN_LEN		14
++ #define NVT_PEN_DATA		0x01
++ #define NVT_PEN_NONE		0xff
++ 
++@@ -99,6 +103,13 @@
++ #define NVT_FW_MAX_PARTS	32
++ #define NVT_FW_CHUNK		SZ_4K
++ 
+++/* RAM of the controller that a log record can carry: at most two ranges */
+++#define NVT_PEN_PROBES		2
+++#define NVT_PEN_PROBE_LEN	32
+++#define NVT_PEN_PROBE_START	0x100000
+++#define NVT_PEN_PROBE_END	0x130000
+++#define NVT_PEN_LOG_RECORDS	1024	/* about 4 s, a power of 2 */
+++
++ #define NVT_TX_LEN		(1 + NVT_FW_CHUNK)
++ #define NVT_RX_LEN		(NVT_SPI_READ_HDR + NVT_REPORT_LEN)
++ 
++@@ -123,8 +134,49 @@ struct nvt_fw_part {
++ 	u32 sram_addr;
++ 	u32 size;
++ 	u32 crc;
+++};
+++
+++/*
+++ * How the stylus function starts after the firmware is loaded. In the firmware
+++ * of the TB375FC, 0x7b 0x01 takes a second argument from the next byte, and
+++ * 0x7b 0x00 does nothing: only a new load of the firmware brings that state.
+++ */
+++enum nvt_pen_mode {
+++	NVT_PEN_MODE_DEFAULT,	/* 0x7b 0x01, the second argument is left alone */
+++	NVT_PEN_MODE_NONE,	/* no command, as Android without a paired pen */
+++	NVT_PEN_MODE_ON_0,	/* 0x7b 0x01 0x00 */
+++	NVT_PEN_MODE_ON_1,	/* 0x7b 0x01 0x01 */
+++	NVT_PEN_MODE_PAIR,	/* 0x7b 0x02, looks for a pen to pair */
+++	NVT_PEN_MODE_PAIR_END,	/* 0x7b 0x03 */
+++};
+++
+++static const struct {
+++	const char *name;
+++	u8 len;
+++	u8 cmd[3];
+++} nvt_pen_modes[] = {
+++	[NVT_PEN_MODE_DEFAULT]	= { "default", 2, { NVT_CMD_PEN, NVT_CMD_PEN_ON } },
+++	[NVT_PEN_MODE_NONE]	= { "none", 0 },
+++	[NVT_PEN_MODE_ON_0]	= { "on-0", 3, { NVT_CMD_PEN, NVT_CMD_PEN_ON, 0x00 } },
+++	[NVT_PEN_MODE_ON_1]	= { "on-1", 3, { NVT_CMD_PEN, NVT_CMD_PEN_ON, 0x01 } },
+++	[NVT_PEN_MODE_PAIR]	= { "pair", 2, { NVT_CMD_PEN, 0x02 } },
+++	[NVT_PEN_MODE_PAIR_END]	= { "pair-end", 2, { NVT_CMD_PEN, 0x03 } },
+++};
+++
+++struct nvt_pen_probe {
+++	u32 addr;
+++	u8 len;
++ };
++ 
+++/* One record of the pen_log file, in the byte order of the CPU */
+++struct nvt_pen_log {
+++	__s64 time_ns;			/* CLOCK_REALTIME, as evdev by default */
+++	__u8 mode;			/* enum nvt_pen_mode */
+++	__u8 probe_len;			/* 0 if the read failed */
+++	__u8 pen[NVT_PEN_LEN];		/* as the controller sent it */
+++	__u8 probe[NVT_PEN_PROBE_LEN];
+++};
+++
++ struct nvt_spi_ts {
++ 	struct spi_device *spi;
++ 	const struct nvt_spi_chip *chip;
++@@ -142,10 +194,21 @@ struct nvt_spi_ts {
++ 	bool running;
++ 	bool panel_off;
++ 	unsigned int wdt_reports;
+++	enum nvt_pen_mode pen_mode;
+++	/* Changes only with the IRQ off */
+++	struct nvt_pen_probe pen_probes[NVT_PEN_PROBES];
+++	bool pen_logging;
+++	struct mutex pen_log_lock;	/* readers of pen_log_fifo */
+++	DECLARE_KFIFO_PTR(pen_log_fifo, struct nvt_pen_log);
++ 	u8 report[NVT_REPORT_LEN];
++ 	u8 *tx;
++ 	u8 *rx;
++ };
+++
+++static ushort pen_fixed_pressure;
+++module_param(pen_fixed_pressure, ushort, 0644);
+++MODULE_PARM_DESC(pen_fixed_pressure,
+++		 "Report this pressure (1 to 4095) while the stylus touches, 0 for what the controller sends (default)");
++ 
++ static int nvt_spi_set_page(struct nvt_spi_ts *ts, u32 addr)
++ {
++@@ -578,15 +641,14 @@ static int nvt_spi_download(struct nvt_spi_ts *ts, con
++ 	return nvt_spi_wait_reset_state(ts, NVT_RESET_STATE_INIT, 10);
++ }
++ 
++-static int nvt_spi_send_cmd(struct nvt_spi_ts *ts, u8 cmd, u8 arg)
+++static int nvt_spi_send_cmd(struct nvt_spi_ts *ts, const u8 *cmd, size_t len)
++ {
++-	const u8 buf[] = { cmd, arg };
++ 	int i, error;
++ 	u8 status;
++ 
++ 	for (i = 0; i < 5; i++) {
++ 		error = nvt_spi_write(ts, ts->chip->event_buf + NVT_EVT_HOST_CMD,
++-				      buf, sizeof(buf));
+++				      cmd, len);
++ 		if (error)
++ 			return error;
++ 
++@@ -643,8 +705,9 @@ static int nvt_spi_boot(struct nvt_spi_ts *ts)
++ 		dev_dbg(dev, "firmware %#04x, PID %#06x\n",
++ 			info[0], get_unaligned_le16(&info[34]));
++ 
++-	if (ts->pen) {
++-		error = nvt_spi_send_cmd(ts, NVT_CMD_PEN, NVT_CMD_PEN_ON);
+++	if (ts->pen && nvt_pen_modes[ts->pen_mode].len) {
+++		error = nvt_spi_send_cmd(ts, nvt_pen_modes[ts->pen_mode].cmd,
+++					 nvt_pen_modes[ts->pen_mode].len);
++ 		if (error)
++ 			dev_warn(dev, "failed to enable the stylus: %d\n", error);
++ 	}
++@@ -690,7 +753,7 @@ static void nvt_spi_report_pen(struct nvt_spi_ts *ts, 
++ static void nvt_spi_report_pen(struct nvt_spi_ts *ts, const u8 *pen)
++ {
++ 	struct input_dev *input = ts->pen;
++-	unsigned int x, y, pressure, distance;
+++	unsigned int x, y, pressure, distance, fixed;
++ 	int tilt_x, tilt_y;
++ 
++ 	switch (pen[0]) {
++@@ -701,6 +764,9 @@ static void nvt_spi_report_pen(struct nvt_spi_ts *ts, 
++ 			return;
++ 
++ 		pressure = get_unaligned_be16(&pen[5]);
+++		fixed = READ_ONCE(pen_fixed_pressure);
+++		if (pressure && fixed)
+++			pressure = min(fixed, NVT_PEN_PRESSURE_MAX);
++ 		tilt_x = (s8)pen[7];
++ 		tilt_y = (s8)pen[8];
++ 		distance = get_unaligned_be16(&pen[9]);
++@@ -741,6 +807,34 @@ static void nvt_spi_report_pen(struct nvt_spi_ts *ts, 
++ 	input_sync(input);
++ }
++ 
+++/* Runs in the IRQ thread, the only writer of the FIFO. Drops the newest. */
+++static void nvt_spi_log_pen(struct nvt_spi_ts *ts, const u8 *pen)
+++{
+++	struct nvt_pen_log log = {
+++		.time_ns = ktime_get_real_ns(),
+++		.mode = ts->pen_mode,
+++	};
+++	unsigned int i, len = 0;
+++
+++	memcpy(log.pen, pen, sizeof(log.pen));
+++
+++	for (i = 0; i < NVT_PEN_PROBES; i++) {
+++		const struct nvt_pen_probe *probe = &ts->pen_probes[i];
+++
+++		if (!probe->len)
+++			break;
+++
+++		if (nvt_spi_read(ts, probe->addr, &log.probe[len], probe->len)) {
+++			len = 0;
+++			break;
+++		}
+++		len += probe->len;
+++	}
+++	log.probe_len = len;
+++
+++	kfifo_put(&ts->pen_log_fifo, log);
+++}
+++
++ static void nvt_spi_release_all(struct nvt_spi_ts *ts)
++ {
++ 	static const u8 no_pen[] = { NVT_PEN_NONE };
++@@ -812,6 +906,8 @@ static irqreturn_t nvt_spi_irq(int irq, void *dev_id)
++ 	nvt_spi_report_touches(ts, buf);
++ 	if (ts->pen)
++ 		nvt_spi_report_pen(ts, &buf[NVT_PEN_OFFSET]);
+++	if (ts->pen_logging && buf[NVT_PEN_OFFSET] != NVT_PEN_NONE)
+++		nvt_spi_log_pen(ts, &buf[NVT_PEN_OFFSET]);
++ 
++ 	return IRQ_HANDLED;
++ }
++@@ -848,18 +944,10 @@ static void nvt_spi_stop(struct nvt_spi_ts *ts)
++ 	nvt_spi_release_all(ts);
++ }
++ 
++-static void nvt_spi_recover_work(struct work_struct *work)
+++/* Loads the firmware again. Called with the lock held while it runs. */
+++static int nvt_spi_reload(struct nvt_spi_ts *ts)
++ {
++-	struct nvt_spi_ts *ts = container_of(work, struct nvt_spi_ts,
++-					     recover_work);
++ 	int error;
++-
++-	guard(mutex)(&ts->lock);
++-
++-	if (!ts->running)
++-		return;
++-
++-	dev_warn(&ts->spi->dev, "controller was reset, loading the firmware again\n");
++ 
++ 	disable_irq(ts->spi->irq);
++ 	nvt_spi_release_all(ts);
++@@ -868,12 +956,30 @@ static void nvt_spi_recover_work(struct work_struct *w
++ 	if (error) {
++ 		ts->running = false;
++ 		nvt_spi_power_off(ts);
++-		return;
+++		return error;
++ 	}
++ 
+++	ts->wdt_reports = 0;
++ 	enable_irq(ts->spi->irq);
+++
+++	return 0;
++ }
++ 
+++static void nvt_spi_recover_work(struct work_struct *work)
+++{
+++	struct nvt_spi_ts *ts = container_of(work, struct nvt_spi_ts,
+++					     recover_work);
+++
+++	guard(mutex)(&ts->lock);
+++
+++	if (!ts->running)
+++		return;
+++
+++	dev_warn(&ts->spi->dev, "controller was reset, loading the firmware again\n");
+++
+++	nvt_spi_reload(ts);
+++}
+++
++ static int nvt_spi_open(struct input_dev *dev)
++ {
++ 	struct nvt_spi_ts *ts = input_get_drvdata(dev);
++@@ -983,8 +1089,172 @@ static const struct drm_panel_follower_funcs nvt_spi_p
++ static const struct drm_panel_follower_funcs nvt_spi_panel_funcs = {
++ 	.panel_enabled = nvt_spi_panel_enabled,
++ 	.panel_disabling = nvt_spi_panel_disabling,
+++};
+++
+++/* The mode in use has brackets. A write loads the firmware again. */
+++static ssize_t pen_mode_show(struct device *dev, struct device_attribute *attr,
+++			     char *buf)
+++{
+++	struct nvt_spi_ts *ts = dev_get_drvdata(dev);
+++	unsigned int i;
+++	int len = 0;
+++
+++	guard(mutex)(&ts->lock);
+++
+++	for (i = 0; i < ARRAY_SIZE(nvt_pen_modes); i++)
+++		len += sysfs_emit_at(buf, len,
+++				     i == ts->pen_mode ? "%s[%s]" : "%s%s",
+++				     i ? " " : "", nvt_pen_modes[i].name);
+++
+++	return len + sysfs_emit_at(buf, len, "\n");
+++}
+++
+++static ssize_t pen_mode_store(struct device *dev, struct device_attribute *attr,
+++			      const char *buf, size_t count)
+++{
+++	struct nvt_spi_ts *ts = dev_get_drvdata(dev);
+++	unsigned int i;
+++	int error;
+++
+++	for (i = 0; i < ARRAY_SIZE(nvt_pen_modes); i++)
+++		if (sysfs_streq(buf, nvt_pen_modes[i].name))
+++			break;
+++	if (i == ARRAY_SIZE(nvt_pen_modes))
+++		return -EINVAL;
+++
+++	guard(mutex)(&ts->lock);
+++
+++	/* If the firmware does not run, the next start takes the new mode */
+++	ts->pen_mode = i;
+++	if (ts->running) {
+++		error = nvt_spi_reload(ts);
+++		if (error)
+++			return error;
+++	}
+++
+++	return count;
+++}
+++static DEVICE_ATTR_RW(pen_mode);
+++
+++/*
+++ * "0x120200:8 0x116408:16" adds these bytes of the controller's RAM to each
+++ * record of pen_log, "on" logs the stylus records alone, "off" stops. The
+++ * addresses belong to one build of the firmware, so the reader brings them.
+++ */
+++static ssize_t pen_probe_show(struct device *dev, struct device_attribute *attr,
+++			      char *buf)
+++{
+++	struct nvt_spi_ts *ts = dev_get_drvdata(dev);
+++	unsigned int i;
+++	int len;
+++
+++	guard(mutex)(&ts->lock);
+++
+++	len = sysfs_emit(buf, ts->pen_logging ? "on" : "off");
+++	for (i = 0; i < NVT_PEN_PROBES && ts->pen_probes[i].len; i++)
+++		len += sysfs_emit_at(buf, len, " %#x:%u",
+++				     ts->pen_probes[i].addr,
+++				     ts->pen_probes[i].len);
+++
+++	return len + sysfs_emit_at(buf, len, "\n");
+++}
+++
+++static ssize_t pen_probe_store(struct device *dev,
+++			       struct device_attribute *attr,
+++			       const char *buf, size_t count)
+++{
+++	struct nvt_spi_ts *ts = dev_get_drvdata(dev);
+++	struct nvt_pen_probe probes[NVT_PEN_PROBES] = { };
+++	unsigned int addr, len, total = 0;
+++	bool logging = !sysfs_streq(buf, "off");
+++	int i, used, error;
+++
+++	if (logging && !sysfs_streq(buf, "on")) {
+++		const char *pos = buf;
+++
+++		for (i = 0; *skip_spaces(pos); i++) {
+++			if (i == NVT_PEN_PROBES ||
+++			    sscanf(pos, " %x:%u%n", &addr, &len, &used) != 2)
+++				return -EINVAL;
+++			if (!len || len > NVT_PEN_PROBE_LEN - total ||
+++			    addr < NVT_PEN_PROBE_START ||
+++			    addr > NVT_PEN_PROBE_END - len)
+++				return -EINVAL;
+++
+++			probes[i].addr = addr;
+++			probes[i].len = len;
+++			total += len;
+++			pos += used;
+++		}
+++		if (!i)
+++			return -EINVAL;
+++	}
+++
+++	guard(mutex)(&ts->lock);
+++
+++	if (logging && !kfifo_initialized(&ts->pen_log_fifo)) {
+++		guard(mutex)(&ts->pen_log_lock);
+++
+++		error = kfifo_alloc(&ts->pen_log_fifo, NVT_PEN_LOG_RECORDS,
+++				    GFP_KERNEL);
+++		if (error)
+++			return error;
+++	}
+++
+++	if (ts->running)
+++		disable_irq(ts->spi->irq);
+++	memcpy(ts->pen_probes, probes, sizeof(probes));
+++	ts->pen_logging = logging;
+++	if (ts->running)
+++		enable_irq(ts->spi->irq);
+++
+++	return count;
+++}
+++static DEVICE_ATTR_RW(pen_probe);
+++
+++/* Takes whole records out of the log. No data means: nothing new. */
+++static ssize_t pen_log_read(struct file *file, struct kobject *kobj,
+++			    const struct bin_attribute *attr, char *buf,
+++			    loff_t off, size_t count)
+++{
+++	struct nvt_spi_ts *ts = dev_get_drvdata(kobj_to_dev(kobj));
+++
+++	guard(mutex)(&ts->pen_log_lock);
+++
+++	if (!kfifo_initialized(&ts->pen_log_fifo))
+++		return 0;
+++
+++	return sizeof(struct nvt_pen_log) *
+++	       kfifo_out(&ts->pen_log_fifo, (struct nvt_pen_log *)buf,
+++			 count / sizeof(struct nvt_pen_log));
+++}
+++
+++static const BIN_ATTR(pen_log, 0400, pen_log_read, NULL, 0);
+++
+++static struct attribute *nvt_spi_attrs[] = {
+++	&dev_attr_pen_mode.attr,
+++	&dev_attr_pen_probe.attr,
+++	NULL
+++};
+++
+++static const struct bin_attribute *const nvt_spi_bin_attrs[] = {
+++	&bin_attr_pen_log,
+++	NULL
+++};
+++
+++static const struct attribute_group nvt_spi_group = {
+++	.attrs = nvt_spi_attrs,
+++	.bin_attrs = nvt_spi_bin_attrs,
++ };
+++__ATTRIBUTE_GROUPS(nvt_spi);
++ 
+++static void nvt_spi_free_log(void *data)
+++{
+++	struct nvt_spi_ts *ts = data;
+++
+++	kfifo_free(&ts->pen_log_fifo);
+++}
+++
++ static DEFINE_SIMPLE_DEV_PM_OPS(nvt_spi_pm_ops, nvt_spi_suspend, nvt_spi_resume);
++ 
++ /* The panel ID straps pick the firmware for the panel */
++@@ -1151,9 +1421,18 @@ static int nvt_spi_probe(struct spi_device *spi)
++ 		return -ENOMEM;
++ 
++ 	error = devm_mutex_init(dev, &ts->lock);
+++	if (error)
+++		return error;
+++
+++	error = devm_mutex_init(dev, &ts->pen_log_lock);
++ 	if (error)
++ 		return error;
++ 
+++	INIT_KFIFO(ts->pen_log_fifo);
+++	error = devm_add_action_or_reset(dev, nvt_spi_free_log, ts);
+++	if (error)
+++		return error;
+++
++ 	error = devm_work_autocancel(dev, &ts->recover_work, nvt_spi_recover_work);
++ 	if (error)
++ 		return error;
++@@ -1255,6 +1534,7 @@ static struct spi_driver nvt_spi_driver = {
++ 	.driver = {
++ 		.name = "novatek-nvt-spi",
++ 		.of_match_table = nvt_spi_of_match,
+++		.dev_groups = nvt_spi_groups,
++ 		.pm = pm_sleep_ptr(&nvt_spi_pm_ops),
++ 	},
++ 	.id_table = nvt_spi_id,
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index cfabfbd..833cb9b 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -481,3 +481,5 @@
+ 0400-drm-mediatek-dp-bring-the-monitor-of-a-USB-C-port-back-after-a-system-sleep.patch
+ # 0410: mtk_dvfsrc.scale (0375) can leave the memory on its second bank; the tablet lost its power in a deep sleep after that once. Repairs the bank before a sleep, and allows stage 3 after use only with mtk_dvfsrc.scale_deep=1. Not tested on the tablet
+ 0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
++# 0420: finds out why the pen reports a random pressure: pen_mode, pen_probe and pen_log of the touch controller in sysfs, and novatek_nvt_spi.pen_fixed_pressure as a way out. All off by default. Test: scripts/pen-test in the root repo. Not tested on the tablet
++0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch
+-- 
+2.54.0 (Apple Git-157)
+

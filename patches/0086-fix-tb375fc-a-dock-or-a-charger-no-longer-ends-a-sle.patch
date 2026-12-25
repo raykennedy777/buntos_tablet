@@ -1,7 +1,7 @@
 From 4974242600bb1e620ede6720deba9426f67c3725 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:19 +1100
-Subject: [PATCH 86/89] fix(tb375fc): a dock or a charger no longer ends a
+Subject: [PATCH 86/91] fix(tb375fc): a dock or a charger no longer ends a
  sleep
 
 The power key with a dock and a monitor: the tablet slept for 10 ms, then

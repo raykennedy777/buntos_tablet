@@ -1,7 +1,7 @@
 From 88526bdca17e9911f44a72fa2004b5cd52ec1184 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:58:08 +1100
-Subject: [PATCH 83/89] fix(comp): draw every screen once the shell shows its
+Subject: [PATCH 83/91] fix(comp): draw every screen once the shell shows its
  wallpaper
 
 At the start of a session each screen keeps the last picture of the login

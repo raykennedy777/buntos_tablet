@@ -1,7 +1,7 @@
 From 465b7067d98cbf3c91f1c6ecdfb71de2041fcd70 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 16:54:54 +1100
-Subject: [PATCH 79/89] fix(tb375fc): fade the automatic brightness in one
+Subject: [PATCH 79/91] fix(tb375fc): fade the automatic brightness in one
  smooth movement
 
 The fade wrote 30 times a second and rose by up to 60 % a second, so a

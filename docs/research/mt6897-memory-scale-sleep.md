@@ -61,7 +61,7 @@ and up again, and a wrong order or level is a supply out of its range. A wrong P
   values of now. Voltages show only as "same" or "DIFFERENT". `MD_TURBO` is not compared: the firmware sets it at each sleep.
 - **The repair,** before each sleep, at `echo 0` and when the driver goes (not at shutdown, only the level comes back there): top level, read the bank on all 4 channels two times. If it is not the first one, change the
   level 8 to 7, to 6, to 8. It waits for each change until DVFSRC reports the level (2 ms at most) and the bank is the other one. A load can add a change of its own, so it reads
-  again and tries again, 10 times at most. While the video processor holds the top level it does not try, and stage 3 is then refused.
+  again and tries again, 10 times at most. **Since kernel `-20`: 8 to 7, 6, 5 and 8,** see "The first awake test". While the video processor holds the top level it does not try, and stage 3 is then refused.
 - **`mtk_dvfsrc.scale_deep`:** 0 (default) no stage 3 after scaling was used in this start; 1 stage 3 if all is as before. Never after an error or a second `INIT`. There is no value
   that goes to stage 3 from the wrong bank. Proposal: 0 for the first tests, 1 as the default after step 6 of the plan.
 - **Without stage 3** the CPUs use their normal idle state for this one sleep (`mt6897_sleep_no_deep()`), and UART3 holds its resources again. Each sleep after use logs
@@ -112,22 +112,36 @@ costs what two hours of scaling save. Not measured with the settings of now. Sca
 starts from the second bank. About half of all sleeps after use would start from it. Still not proven: that the sleep firmware cannot handle that bank. The rule that 0410 uses
 (each change swaps) is right.
 
+## The first awake test found two faults in 0410 (2026-12-25 18:54, kernel `-19`)
+
+`scale_test`: **40 of 40 rounds failed**, `repaired 0`. The memory stayed on its first bank, also in the rounds that must start on the wrong one. No sleep ran. Causes, measured with
+`sleep/dvfsstep` (it writes only the level request of Linux, levels 4 to 8):
+
+1. **The repair never changed the bank.** A direct change swaps the bank, 5 of 5 for each pair. But a change between level 8 and a level under 7 always goes through 7:
+
+   | Change | Swaps of the bank |
+   |---|---|
+   | Between two of the levels 4, 5, 6, 7 | 1 |
+   | 8 to 7, 7 to 8 | 1 |
+   | 8 to 6, 5 or 4, and back | 2: the bank stays |
+
+   So 8, 7, 6, 8 has 4 changes and ends on the same bank. **8, 7, 6, 5, 8 has 5 and ends on the other one,** 4 of 4 on the tablet. Level 7 reads `00904200` or `02100200`, level 5 `02200400` or `00a04400`.
+2. **The value for `SW_REQ_BOOT` (`0x10`) was read too early.** It is not only a request of the boot loader. The firmware writes it itself, about 0.38 ms after the init call and after each level change:
+   `0x7000` at the top, `0x3000` under it. The probe read `0`, so the way back wrote `0`. At the top level a written `0x7000` stays. The same effect gave `scale=1` no floor: it always worked as `scale=2`.
+
+Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-model` now has both rules, and the version of `-19` fails in it.
+
+**How a load leaves the wrong bank:** for example 8, 4, 6, 8. That is normal work of the scaling, so about half of all sleeps after use would start there.
+
 ## Test plan
 
-Kernel `-19` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-19`),
+Kernel `-20` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-20`),
 `V=/sys/module/mtk_dvfsrc/parameters`. **Outputs stay out of git if they have voltages.** Go on only after a pass.
 
 1. **Awake, about 00:02:00.** Charger in, no video open, `scale` never used in this start. As root:
 
    ```bash
-   V=/sys/module/mtk_dvfsrc/parameters; D=/sys/kernel/debug/dvfsstate
-   insmod ./dvfsstate.ko dram=1; echo 1 >$D/save
-   echo 0 >$V/scale_deep; echo 6 >$V/scale_dram; echo 2 >$V/scale; echo 0 >$V/scale_test
-   burst() { taskset -c 4-7 timeout 0.$((RANDOM % 6 + 1)) dd if=/dev/zero of=/dev/null bs=64M status=none; }
-   for t in 1 2; do for i in $(seq 20); do
-       burst & sleep 0.$((RANDOM % 8 + 1)); echo $t >$V/scale_test || echo "round $t/$i FAILED"; wait
-   done; cat $V/scale_test; done
-   echo 0 >$V/scale; cat $V/scale_state; cat $D/diff; rmmod dvfsstate; dmesg | grep -i dvfsrc | tail -40
+   sleep/scale-awake-test.sh <dvfsstate.ko of this kernel>
    ```
 
    Pass: `rounds 40 good 40`, `repaired` 20 or more, `most tries` below 10, both memory words `02080100`, 0 different in `scale_state` and in `diff`, and no fault on the screens.
@@ -158,7 +172,7 @@ Take back at any time: `echo 0 >$V/scale`. Stage 3 without the rule of `scale_de
 
 - That the second bank is the cause of the restart. A pass of step 6 makes it probable. Only a deep sleep from the second bank would prove it, and 0410 does not offer that.
 - Which supply failed.
-- The repair on the real hardware and under a real load, and the word of level 7.
+- The repair under a real load (the step order alone ran on the tablet).
 - The bank and the registers of the SPM after a wake-up from stage 3.
 - That the memory controller can be read safely in `resume_early`, directly after INFRA was off.
 

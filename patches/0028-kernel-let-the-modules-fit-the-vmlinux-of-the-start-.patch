@@ -1,7 +1,7 @@
 From a52bca42c869b46ecbbfd188eb49a9363f359ada Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 21:11:51 +1100
-Subject: [PATCH 28/89] kernel: let the modules fit the vmlinux of the start-up
+Subject: [PATCH 28/91] kernel: let the modules fit the vmlinux of the start-up
  image
 
 Kernel 7.2.12-tb375fc-4 did not start on the tablet: it refused btrfs, and

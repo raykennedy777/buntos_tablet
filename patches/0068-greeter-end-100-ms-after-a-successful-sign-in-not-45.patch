@@ -1,7 +1,7 @@
 From 46de8b5c40e9168ddb5eabf312e683ae15a01eae Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:04:10 +1100
-Subject: [PATCH 68/89] greeter: end 100 ms after a successful sign-in, not 450
+Subject: [PATCH 68/91] greeter: end 100 ms after a successful sign-in, not 450
  ms
 
 greetd starts the user session only after the login screen has ended, so

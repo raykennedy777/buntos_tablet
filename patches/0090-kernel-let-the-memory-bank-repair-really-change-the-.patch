@@ -1,0 +1,313 @@
+From ec9787cc796bbe24462d4b86df45c094f8cd7d50 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 19:01:52 +1100
+Subject: [PATCH 90/91] kernel: let the memory bank repair really change the
+ bank
+
+Patch 0410. On the tablet, scale_test failed in 40 of 40 rounds. The way from
+level 8 to 7, 6 and 8 has four changes, not three, because the hardware goes
+through level 7 on its way to the top. So it ended on the same bank. With one
+more step to level 5 there are five, and the bank is the other one each time.
+
+The firmware sets the request of the boot loader itself, 0.4 ms after the init
+call. The probe read it too early, so the way back wrote 0 instead of 0x7000.
+It is read at the first use now, and scale=1 asks for level 7 itself.
+
+The step order ran on the tablet with a test module. The patch itself did not.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ack-on-its-first-bank-before-a-sleep.patch | 120 ++++++++++++------
+ 1 file changed, 78 insertions(+), 42 deletions(-)
+
+diff --git a/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
+index 784fe21..f8035f9 100644
+--- a/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
++++ b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
+@@ -20,11 +20,18 @@ So:
+   the moment before the first start call. "scale_state" shows them and the
+   values of now, without the voltages.
+ - Before a sleep, and when scaling is switched off, go to the top level and
+-  read the bank. If it is the other one, make three changes: level 8 to 7, to
+-  6, to 8. Wait for each one until DVFSRC reports the level and the bank is
++  read the bank. If it is the other one, go from level 8 to 7, 6, 5 and back to
++  8. The hardware always goes through 7 on its way to 8, so these are five
++  changes. Wait for each step until DVFSRC reports the level and the bank is
+   the other one. A load can add a change of its own, so read again and repeat,
+-  ten times at most. 7 and 6 are the two highest levels under the top, and 6
+-  gives more than twice the bandwidth that the panel and a 4K monitor need.
++  ten times at most. Scaling uses these levels, and the lower level 4, with the
++  panel and a 4K monitor on.
++- The request of the boot loader (0x10) is a register that the firmware sets
++  itself: 0x7000 about 0.4 ms after the init call or after a change to the top,
++  0x3000 after a change to a lower level. The probe read it too early and kept
++  0, so the way back wrote 0 in place of 0x7000. Read it at the first use.
++- scale=1 wrote 0x7000 there, which the firmware replaced, so it had no floor.
++  Ask for level 7 with our own request.
+ - Allow stage 3 only as the new parameter "scale_deep" says: 0 never after
+   scaling was used (default), 1 if the bank and all compared registers are as
+   before. Never after an error or a second init call. Otherwise the sleep
+@@ -37,8 +44,9 @@ So:
+ 
+ If scaling was never used, nothing changes and no register is read or written.
+ 
+-Compiled with W=1, and the steps pass a model that has the measured values.
+-Not tested on the tablet yet.
++The first version of this patch had no step to level 5. On the tablet it never
++changed the bank, and scale_test showed that in 40 of 40 rounds. The steps now
++pass a model that has the measured rules, and the first version fails in it.
+ 
+ diff --git a/drivers/soc/mediatek/mt6897-sleep.c b/drivers/soc/mediatek/mt6897-sleep.c
+ --- a/drivers/soc/mediatek/mt6897-sleep.c
+@@ -228,7 +236,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  static unsigned int scale_vcore = DVFSRC_SCALE_VCORE_MIN;
+  module_param(scale_vcore, uint, 0644);
+  MODULE_PARM_DESC(scale_vcore, "MT6897: lowest voltage step while scaling, 4 (default) or 5");
+-@@ -776,6 +863,94 @@ static bool scale_cpu = true;
++@@ -776,6 +863,94 @@ MODULE_PARM_DESC(scale_cpu, "MT6897: ask for faster me
+  module_param(scale_cpu, bool, 0644);
+  MODULE_PARM_DESC(scale_cpu, "MT6897: ask for faster memory while a fast CPU runs at a high clock (default on)");
+  
+@@ -323,7 +331,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  /* What the CPUs need: the faster half of the clocks a middle level, the top a high one */
+  static u64 dvfsrc_scale_cpu_kbps(struct dvfsrc_scale *sc)
+  {
+-@@ -934,6 +1109,7 @@ static int dvfsrc_scale_give_back(struct dvfsrc_scale *sc)
++@@ -934,6 +1109,7 @@ static int dvfsrc_scale_give_back(struct dvfsrc_scale 
+  	dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT, sc->init.boot_req);
+  	dvfsrc_writel(dvfsrc, DVFSRC_SW_BW_INIT, sc->init.init_bw);
+  	if (!dvfsrc_scale_init_bw_holds(sc)) {
+@@ -331,10 +339,12 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  		arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_INIT,
+  			      0, 0, 0, 0, 0, 0, &ares);
+  		if (ares.a0 || !dvfsrc_scale_init_bw_holds(sc)) {
+-@@ -950,12 +1126,94 @@ static int dvfsrc_scale_give_back(struct dvfsrc_scale *sc)
++@@ -948,6 +1124,88 @@ static int dvfsrc_scale_give_back(struct dvfsrc_scale 
++ 	sc->ours = false;
++ 	dvfsrc_writel(dvfsrc, DVFSRC_SW_PEAK_BW, sc->init.peak);
+  	return 0;
+- }
+- 
+++}
+++
+ +static void dvfsrc_scale_peak(struct dvfsrc_scale *sc, u64 kbps)
+ +{
+ +	guard(spinlock_irqsave)(&sc->lock);
+@@ -362,18 +372,20 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +}
+ +
+ +/*
+-+ * From the top to level 7, to level 6 and to the top again. Three changes, so the
+-+ * memory runs from the other bank after them. These are the two highest levels
+-+ * under the top, far above what a 144 Hz panel and a 4K monitor need, and scaling
+-+ * uses both with the screens on. An error in between, for example because the load
+-+ * asks for more, is not a problem: the caller looks at the bank and tries again.
+++ * From the top to level 7, 6, 5 and to the top again. The hardware goes through
+++ * level 7 on its way to the top, so these are five changes, and the memory runs
+++ * from the other bank after them. Without level 5 there are four, and the bank is
+++ * the old one again. These are the three highest levels under the top, above what
+++ * a 144 Hz panel and a 4K monitor need, and scaling uses them with the screens on.
+++ * An error in between, for example because the load asks for more, is not a
+++ * problem: the caller looks at the bank and tries again.
+ + *
+ + * Return: 0 at the top level, or an error if it does not come back.
+ + */
+ +static int dvfsrc_scale_swap_bank(struct dvfsrc_scale *sc)
+ +{
+ +	struct mtk_dvfsrc *dvfsrc = sc->dvfsrc;
+-+	u32 word;
+++	u32 word, dram;
+ +	int ret;
+ +
+ +	ret = dvfsrc_state_dram(sc, &word);
+@@ -386,10 +398,9 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +	dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT, 0);
+ +	dvfsrc_set_dram_level_v4(dvfsrc, 7);
+ +	dvfsrc_scale_peak(sc, 0);
+-+	ret = dvfsrc_scale_wait_dram(sc, 7, &word);
+-+	if (!ret) {
+-+		dvfsrc_set_dram_level_v4(dvfsrc, 6);
+-+		ret = dvfsrc_scale_wait_dram(sc, 6, &word);
+++	for (dram = 7; dram >= 5 && !ret; dram--) {
+++		dvfsrc_set_dram_level_v4(dvfsrc, dram);
+++		ret = dvfsrc_scale_wait_dram(sc, dram, &word);
+ +	}
+ +	dvfsrc_scale_peak(sc, DVFSRC_PEAK_MAX_KBPS);
+ +	if (ret)
+@@ -414,11 +425,10 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +		if (dvfsrc_scale_swap_bank(sc))
+ +			break;
+ +	}
+-+}
+-+
++ }
++ 
+  /* Our own requests, with the peak request at its maximum, in place of the one of the init call */
+- static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
+- {
++@@ -956,6 +1214,7 @@ static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
+  	struct mtk_dvfsrc *dvfsrc = sc->dvfsrc;
+  	struct arm_smccc_res ares;
+  	unsigned int i;
+@@ -426,7 +436,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  
+  	/* The init call can be only a moment ago */
+  	usleep_range(2000, 3000);
+-@@ -968,6 +1226,18 @@ static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
++@@ -968,6 +1227,23 @@ static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
+  		return -EIO;
+  	}
+  
+@@ -437,6 +447,11 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +		return -EIO;
+ +	}
+ +	if (!sc->used) {
+++		/*
+++		 * The firmware sets this one itself, 0.4 ms after the init call and after
+++		 * each level change, so it was not there yet in the probe.
+++		 */
+++		sc->init.boot_req = dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ_BOOT);
+ +		dvfsrc_state_read(sc, &sc->unused);
+ +		sc->dram_unused = word;
+ +	}
+@@ -445,7 +460,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  	/* The voltages are those of this one chip, so show them before the first change */
+  	for (i = 0; !sc->voltages_shown && i <= DVFSRC_SCALE_VCORE_MAX; i++) {
+  		arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_GET_VCORE_UV,
+-@@ -994,6 +1264,29 @@ static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
++@@ -994,6 +1270,29 @@ static int dvfsrc_scale_take(struct dvfsrc_scale *sc)
+  	return 0;
+  }
+  
+@@ -475,7 +490,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  /* Called with dvfsrc_scale_mutex held. After an error the mode is DVFSRC_SCALE_OFF */
+  static int dvfsrc_scale_set(struct dvfsrc_scale *sc, enum dvfsrc_scale_mode mode)
+  {
+-@@ -1007,14 +1300,7 @@ static int dvfsrc_scale_set(struct dvfsrc_scale *sc, enum dvfsrc_scale_mode mode
++@@ -1007,14 +1306,7 @@ static int dvfsrc_scale_set(struct dvfsrc_scale *sc, e
+  	if (mode == DVFSRC_SCALE_OFF && !sc->ours)
+  		return 0;
+  
+@@ -491,10 +506,29 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  	if (mode == DVFSRC_SCALE_OFF)
+  		return dvfsrc_scale_give_back(sc);
+  
+-@@ -1071,6 +1357,122 @@ give_back:
+- 	return ret;
+- }
++@@ -1031,12 +1323,13 @@ static int dvfsrc_scale_set(struct dvfsrc_scale *sc, e
++ 
++ 	/* What stays the same while scaling. It must be there before the peak request goes down */
++ 	sc->vcore = clamp(scale_vcore, DVFSRC_SCALE_VCORE_MIN, DVFSRC_SCALE_VCORE_MAX);
++-	sc->dram = min(scale_dram, DVFSRC_SCALE_DRAM_MAX);
+++	sc->dram = min(mode == DVFSRC_SCALE_FULL ? scale_dram : max(scale_dram, 7U),
+++		       DVFSRC_SCALE_DRAM_MAX);
++ 	dvfsrc->dvd->set_vcore_level(dvfsrc, sc->vcore);
++ 	dvfsrc_set_dram_level_v4(dvfsrc, sc->dram);
++ 	dvfsrc->dvd->set_dram_hrt_bw(dvfsrc, scale_hrt * 1000ULL);
++-	dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT,
++-		      mode == DVFSRC_SCALE_FULL ? 0 : sc->init.boot_req);
+++	/* Only so that the level can go down. After that the firmware writes a low value here */
+++	dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT, 0);
+  
++ 	scoped_guard(spinlock_irqsave, &sc->lock) {
++ 		sc->mode = mode;
++@@ -1069,8 +1362,124 @@ give_back:
++ 	if (sc->ours)
++ 		dvfsrc_scale_give_back(sc);
++ 	return ret;
+++}
+++
+ +/*
+ + * At stage 3 of the system sleep the SPM switches off VCORE and the memory, and
+ + * brings both back by itself. That is known to work if the start call was never
+@@ -589,8 +623,8 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +	sc->test.good += good;
+ +	ret = dvfsrc_scale_wake(sc);
+ +	return ret ? ret : good ? 0 : -EIO;
+-+}
+-+
++ }
++ 
+ +static int dvfsrc_test_param_get(char *buf, const struct kernel_param *kp)
+ +{
+ +	struct dvfsrc_scale *sc;
+@@ -614,7 +648,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  static int dvfsrc_scale_param_set(const char *val, const struct kernel_param *kp)
+  {
+  	int mode, ret;
+-@@ -1084,7 +1486,8 @@ static int dvfsrc_scale_param_set(const char *val, const struct kernel_param *kp
++@@ -1084,7 +1493,8 @@ static int dvfsrc_scale_param_set(const char *val, con
+  	guard(mutex)(&dvfsrc_scale_mutex);
+  	/* Before the probe: only remember it */
+  	if (dvfsrc_scaler)
+@@ -624,10 +658,11 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  	dvfsrc_scale_mode = ret ? DVFSRC_SCALE_OFF : mode;
+  	return ret;
+  }
+-@@ -1118,9 +1521,49 @@ static const struct kernel_param_ops dvfsrc_level_param_ops = {
++@@ -1117,10 +1527,50 @@ MODULE_PARM_DESC(level, "MT6897: voltage step and memo
++ };
+  module_param_cb(level, &dvfsrc_level_param_ops, NULL, 0444);
+  MODULE_PARM_DESC(level, "MT6897: voltage step and memory level at this moment, and the requests");
+- 
+++
+ +static int dvfsrc_state_param_get(char *buf, const struct kernel_param *kp)
+ +{
+ +	struct dvfsrc_scale *sc;
+@@ -645,7 +680,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+ +	for (i = 0; i < DVFSRC_STATE_REGS; i++) {
+ +		const struct dvfsrc_state_reg *r = &dvfsrc_state_regs[i];
+ +		bool differs = sc->used && dvfsrc_state_differs(sc, &now, i);
+-+
++ 
+ +		if (r->flags & DVFSRC_STATE_VOLT)
+ +			len += sysfs_emit_at(buf, len, "%-18s %s\n", r->name,
+ +					     differs ? "DIFFERENT" : "same");
+@@ -674,20 +709,21 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  
+  	sc = devm_kzalloc(dvfsrc->dev, sizeof(*sc), GFP_KERNEL);
+  	if (!sc)
+-@@ -1130,6 +1573,12 @@ static int dvfsrc_scale_init(struct mtk_dvfsrc *dvfsrc)
++@@ -1130,7 +1580,12 @@ static int dvfsrc_scale_init(struct mtk_dvfsrc *dvfsrc
+  	spin_lock_init(&sc->lock);
+  	timer_setup(&sc->low_timer, dvfsrc_scale_low, TIMER_DEFERRABLE);
+  	timer_setup(&sc->high_timer, dvfsrc_scale_high, 0);
++-	sc->init.boot_req = dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ_BOOT);
+ +	sc->state_base[DVFSRC_STATE_DVFSRC] = dvfsrc->regs;
+ +	for (i = DVFSRC_STATE_SPM; i < DVFSRC_STATE_BLOCKS; i++) {
+ +		sc->state_base[i] = devm_ioremap(dvfsrc->dev, dvfsrc_state_phys[i], SZ_4K);
+ +		if (!sc->state_base[i])
+ +			return -ENOMEM;
+ +	}
+- 	sc->init.boot_req = dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ_BOOT);
+  	sc->init.sw_req = dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ);
+  	sc->init.hrt = dvfsrc_readl(dvfsrc, DVFSRC_SW_HRT_BW);
+-@@ -1150,13 +1599,20 @@ static int mtk_dvfsrc_suspend_late(struct device *dev)
++ 	sc->init.peak = dvfsrc_readl(dvfsrc, DVFSRC_SW_PEAK_BW);
++@@ -1150,13 +1605,20 @@ static int mtk_dvfsrc_suspend_late(struct device *dev)
+  {
+  	struct mtk_dvfsrc *dvfsrc = dev_get_drvdata(dev);
+  	struct dvfsrc_scale *sc = dvfsrc->scale;
+@@ -711,7 +747,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  	return 0;
+  }
+  
+-@@ -1168,18 +1624,7 @@ static int mtk_dvfsrc_resume_early(struct device *dev)
++@@ -1168,18 +1630,7 @@ static int mtk_dvfsrc_resume_early(struct device *dev)
+  	if (!sc)
+  		return 0;
+  	guard(mutex)(&dvfsrc_scale_mutex);
+@@ -731,7 +767,7 @@ diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc
+  	return 0;
+  }
+  
+-@@ -1205,7 +1650,8 @@ static void mtk_dvfsrc_remove(struct platform_device *pdev)
++@@ -1205,7 +1656,8 @@ static void mtk_dvfsrc_remove(struct platform_device *
+  	if (!dvfsrc->scale)
+  		return;
+  	guard(mutex)(&dvfsrc_scale_mutex);
+-- 
+2.54.0 (Apple Git-157)
+

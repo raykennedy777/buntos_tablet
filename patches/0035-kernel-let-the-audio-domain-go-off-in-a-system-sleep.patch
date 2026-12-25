@@ -1,7 +1,7 @@
 From b9f0373e21b65eaa6d6000b6148b97fec548093e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 08:15:40 +1100
-Subject: [PATCH 35/89] kernel: let the audio domain go off in a system sleep
+Subject: [PATCH 35/91] kernel: let the audio domain go off in a system sleep
 
 A sound stream that was open at the entry of a sleep kept the audio domain
 and its clocks on. Kernel patch 0290 suspends the sound driver. Compiled only.

@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-18`. Kernel `-17` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-19`. Kernel `-18` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -33,6 +33,8 @@ started since the install.
 | Package `buntos-tb375fc-kernel-14` (2026-12-25, runs since 09:46): `-13` with the sleep modules inside (patch 0360). Fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `lpmset.ko` and `restartlog.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-14/`, package and modules in `~/buntos-build/k14/`. `apt-guard` made the snapshot `apt-20261225-094603` and deleted `apt-20261224-163832` | Recovery menu, previous kernel (`-13`) |
 | Package `buntos-tb375fc-kernel-17` and the four desktop packages `0.1.0+r1051` (2026-12-25 16:40, runs since 16:40), by `scripts/install-17.sh`. Fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `lpmset.ko` and `restartlog.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-17/`. New switches are off: `mtk_dvfsrc.scale`, `mediatek_drm.afbc`, `mediatek_drm.idle_hz`, `mt7921soc.runtime_pm`, `variable-refresh` | Recovery menu, previous kernel (`-14`); `~/buntos-build/k17/install-17.sh undo-desktop ~ray/buntos-build/debs` |
 | Package `buntos-tb375fc-kernel-18` (2026-12-25 17:47, runs since 17:48): `-17` with the Wi-Fi fix (0395, 0396), by `scripts/install-kernel.sh 18`. Modules in the same folders as for `-17`, files in `~/buntos-build/k18/`. `apt-guard` made the snapshot `apt-20261225-174728` and deleted `apt-20261225-101025` | Recovery menu, previous kernel (`-17`) |
+| Package `buntos-tb375fc-kernel-19` with its programs `bunt-comp`, `bunt-greeter`, `bunt-lock` and `charge-sleep` (2026-12-25 18:53, runs since 18:54), by `scripts/install-19.sh`: monitor after a sleep (0400), memory bank (0410, faulty, see [screen-on-power.md](issues/screen-on-power.md)). Not tested yet with a sleep. Modules in the same folders as for `-17`, files in `~/buntos-build/k19/`. `apt-guard` made the snapshot `apt-20261225-185324` and deleted `apt-20261225-103743` | Programs: `install-19.sh undo`. Kernel: recovery menu, previous kernel (`-18`) |
+| `/etc/libinput/local-overrides.quirks` (2026-12-25 19:02): each pen pressure above 0 is contact, so a random pressure no longer cuts a line (`docs/issues/desktop.md`). Counts from the next login. Not tested | Delete the file, log out |
 | Quieter start-up sound (2026-12-25 17:48): `scripts/login-chime.sh`, 27.6 % at the speakers, only for the login screen. The user says that the volume is right | The `undo` line in the script |
 | `/usr/bin/bunt-comp` from the branch `tablet` with the fix for a login with a monitor (2026-12-25 17:59, sha256 `0954728b…`), also as `/var/lib/bunt-comp-patch/stock`. The packages stay at `r1051` | As root: copy `/var/lib/comp-old/bunt-comp-before-screens` to `/usr/bin/bunt-comp` and to the stock file, restart |
 | `/usr/bin/bunt-greeter` from the branch `tablet` (2026-12-25 18:22): the loading bar no longer shows through the password field. Counts from the next login | As root: copy `/var/lib/comp-old/bunt-greeter-r1051` over it |

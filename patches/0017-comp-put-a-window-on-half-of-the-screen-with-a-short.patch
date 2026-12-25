@@ -1,7 +1,7 @@
 From f7691dcec17d57ddf2c15f9dc5da3bbc45008d41 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:12:27 +0000
-Subject: [PATCH 17/89] comp: put a window on half of the screen with a
+Subject: [PATCH 17/91] comp: put a window on half of the screen with a
  shortcut
 
 There was no key to put two windows side by side or to maximize a window.
