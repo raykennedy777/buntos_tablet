@@ -155,7 +155,32 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 - **One light sleep after memory level 6:** `registers as before, 0 repairs, stage 3 not allowed`, stage 2, `released 0x0`, 43.5 s in one piece. Scaling was on again after it (level 6), and off
   brought back every register and voltage command.
 
-Next is step 4, with the user's yes: it can restart the tablet.
+## Step 4, first try (2026-12-25 21:09): a good sleep, and a stop rule that was too strict
+
+- **The first deep sleep with scaling on was good:** part 0, stage 3, `released 0x1c`, bank and registers as before. The script stopped, because 8 of the 32 voltage commands of the SPM (0 to 5, 21, 23)
+  were different in `resume_early`.
+- **The deep sleep does that, not the scaling** (`sleep/scale-commands-test.sh`, 21:11, scaling off, same start): the same 8 commands are different directly after the wake-up, and all 32 are as before 0.5 s later,
+  with no action of Linux. Step 2 missed it, because it read some seconds later. A light sleep does not do it. Not measured: a start in which scaling was never used.
+- **Who writes them:** not the EL3 firmware. It loads its set (commands 0 to 21) only at boot, and changes some in `INIT` (disassembly, `0x289e0`, `0x28978`). So probably the firmware of the SPM (inference).
+- **Rule now:** these 8 are allowed if at most 2 are different 3 s later (22 and 23 stay different while scaling is on). Any other one stops the test. The next sleep compares all 32 again.
+- **Open:** 0410 starts scaling in `resume_early`, so in the first 0.5 s level changes use these other commands. Whether their voltages are higher or lower was not read. A start of scaling 1 s after the wake-up would avoid the question.
+
+## Step 4 passed (2026-12-25 21:14 to 21:29, kernel `-21`, on battery)
+
+- **24 of 24 deep sleeps with scaling on were good** (18 s each, no restart, no failed sleep): 10 with memory floor 6, 14 with floor 4. Scaling came back after each, and at the end all compared registers and all
+  32 voltage commands were as before the first use.
+- **Floor 4, the run that counts:**
+
+  | Part | Off | Good sleeps | After a repair of the bank |
+  |---|---|---|---|
+  | 0 | memory, `released 0x1c` | 4 | 1 |
+  | 1 | and INFRA, `0x1e` | 3 | 1 |
+  | 2 | and VCORE, `0x1f`, the daily sleep | 7 | 1 |
+
+- **The repair is rare.** Awake with bursts of processor load: 0 of 12 rounds needed it with floor 6, 0 of 12 with floor 5, 5 of 12 with floor 4. Under load at the moment of the way back it also happens with floor 6
+  (second awake test). So the test now uses floor 4 (`DRAM=4`).
+- **What this does not show:** only 3 sleeps came after a repair, and one restart in 45 starts is a rare fault. The order with the dock (step 5), ten sleeps and a night (step 6) are open.
+  `scale=0` and `scale_deep=0` stay the default until then.
 
 ## Test plan
 
@@ -181,7 +206,7 @@ Kernel `-21` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all fi
    3. Part 2: VCORE goes off too, `released 0x1f`. This is the state of the restart.
 
    Pass for each part: three good sleeps, with `stage 3 allowed`, and at least one of them with 1 or more repairs. A sleep with 0 repairs says nothing about the repair. The script stops
-   at the first sleep that is not good, and has the watchdog on in each. Its own test: `sleep/deep/test-scale.sh`, 19 checks with a simulated tablet.
+   at the first sleep that is not good, and has the watchdog on in each. Its own test: `sleep/deep/test-scale.sh`, 23 checks with a simulated tablet.
 5. **The same order as at the restart,** with the service on again: monitor on, power key, a failed sleep, dock out, power key.
 6. **Ten sleeps (`NEED=10 scale-deep-test.sh 2`), then one night.** After that `scale_deep=1` can become the default.
 
