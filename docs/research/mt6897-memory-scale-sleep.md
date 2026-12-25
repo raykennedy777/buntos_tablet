@@ -69,7 +69,7 @@ and up again, and a wrong order or level is a supply out of its range. A wrong P
 **The fallback is not a daily setting.** A sleep at stage 1 took 136 mA on the old kernel `-2`, the deepest one takes 12 mA. If that is still so, one hour of light sleep
 costs what two hours of scaling save. Not measured with the settings of now. Scaling is worth it only when `scale_deep=1` has passed.
 
-## Results of steps 1, 2 and 4 (2026-12-25 18:14 to 18:19, kernel `-18`, awake, 4K monitor connected)
+## Results of steps 1, 2 and 4 (2026-12-25 18:13 to 18:16, kernel `-18`, awake, 4K monitor connected)
 
 - **Step 1:** no PMIC line in `expdb`. The supply stays unknown.
 - **Step 2:** 0 different in 18 s, also with `dram=1`. Only `DEBUG_STA` `0x2a4` moves.
