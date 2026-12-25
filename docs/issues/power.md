@@ -635,8 +635,8 @@ in `dmesg`, also when it voted again with success.
 
 ## A dock with a monitor: the sleep ends at once, and the monitor is lost
 
-- **State (2026-12-25):** both causes found, fixes written (`source` branch `job/dock-sleep-2`, kernel patch 0400 and three commits). Tested against
-  simulations only. They need kernel `-19` and new desktop packages, then the [hand test](#hand-test-for-the-dock-in-a-sleep).
+- **State (2026-12-25):** both causes found, fixes written (`source` branch `job/dock-sleep-2`, kernel patch 0400 and three commits: `2392d61`, `4974242`, `f4033e8`, `7666453`). Reviewed
+  two times, 0400 compiles without warnings. Tested against simulations only. They need kernel `-19` and new desktop packages, then the [hand test](#hand-test-for-the-dock-in-a-sleep).
 - **Seen (17:33, kernel `-17`):** dock and monitor good at 3840x2160 at 60 Hz. The power key: monitor dark, tablet off and on again after 1 s, monitor lost.
   A new plug cured it.
 
@@ -679,6 +679,7 @@ in `dmesg`, also when it voted again with success.
 ### Hand test for the dock in a sleep
 
 Kernel `-19` with 0400 and the new packages. Copy `charge-sleep` by hand, the packages do not bring it. About 00:05:00, open work saved.
+The mouse at the dock cannot wake the tablet (see below): use the power key.
 
 1. Dock and monitor on, picture good. Press the power key. **Good:** both screens off, still off after 60 s.
 2. Press the power key. **Good:** both screens on, the monitor with its own mode and place, the face check starts.
