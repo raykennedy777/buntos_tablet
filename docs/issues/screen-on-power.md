@@ -122,8 +122,9 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    first sleep in stage 3 on battery with `-17`. The journal ends at `PM: suspend entry`. The boot loader says `buntos.lk_bootreason=ocp` (over-current protection of a supply),
    the only one in 45 starts. Suspect, not proven: the `START` call of DVFSRC (0375) leaves the firmware in a state that the deepest sleep does not expect, also after the way back
    to the top level. Not excluded: kernel `-17` itself. Done: a fresh start of `-17`,
-   `scale` never used, no dock, on battery (17:43:27 to 17:44:20): good, 53 s in stage 3 on all 8 cores, 0 refused. One good sleep does not clear `-17`: before the restart a
-   sleep had also failed with the dock and the monitor connected. Next: that same order again with `scale` never used (monitor on, power key, dock out, power key).
+   `scale` never used, no dock, on battery (17:43:27 to 17:44:20): good, 53 s in stage 3 on all 8 cores, 0 refused. Then the same order as before
+   the restart (monitor on, power key, failed sleep of 0.5 s, dock out, power key), again without `scale`: good, 57 s in stage 3 (17:46:00 to 17:46:57). So the slower memory is the
+   probable cause; the way in which it does that is not known.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.

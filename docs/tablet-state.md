@@ -1,7 +1,7 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-17`. Kernel `-14` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-18`. Kernel `-17` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install.
 
 | Change | Undo |
@@ -32,10 +32,12 @@ started since the install.
 | Package `buntos-tb375fc-kernel-13` (2026-12-24, ran until 2026-12-25 09:46): `-12` with the rear camera on (OV13B10). Its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/7.2.12-tb375fc-13/`, package file and `~/buntos-build/modules-13/` | Recovery menu, previous kernel (`-12`) |
 | Package `buntos-tb375fc-kernel-14` (2026-12-25, runs since 09:46): `-13` with the sleep modules inside (patch 0360). Fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `lpmset.ko` and `restartlog.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-14/`, package and modules in `~/buntos-build/k14/`. `apt-guard` made the snapshot `apt-20261225-094603` and deleted `apt-20261224-163832` | Recovery menu, previous kernel (`-13`) |
 | Package `buntos-tb375fc-kernel-17` and the four desktop packages `0.1.0+r1051` (2026-12-25 16:40, runs since 16:40), by `scripts/install-17.sh`. Fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `lpmset.ko` and `restartlog.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-17/`. New switches are off: `mtk_dvfsrc.scale`, `mediatek_drm.afbc`, `mediatek_drm.idle_hz`, `mt7921soc.runtime_pm`, `variable-refresh` | Recovery menu, previous kernel (`-14`); `~/buntos-build/k17/install-17.sh undo-desktop ~ray/buntos-build/debs` |
+| Package `buntos-tb375fc-kernel-18` (2026-12-25 17:47, runs since 17:48): `-17` with the Wi-Fi fix (0395, 0396), by `scripts/install-kernel.sh 18`. Modules in the same folders as for `-17`, files in `~/buntos-build/k18/`. `apt-guard` made the snapshot `apt-20261225-174728` and deleted `apt-20261225-101025` | Recovery menu, previous kernel (`-17`) |
+| Quieter start-up sound (2026-12-25 17:48): `scripts/login-chime.sh`, 27.6 % at the speakers, only for the login screen. It counts from the next start | The `undo` line in the script |
 | Faster start (2026-12-25 16:40): `speed/start/install.sh`, parts `sensors`, `partitions`, `flatpak`, `readahead`, `rcu` | `speed/start/install.sh undo`, restart |
 | `/etc/apt/preferences.d/20-buntos-own-builds.pref` (2026-12-25 16:38): no `buntos-*` package from upstream | Delete the file |
 | Variable refresh rate (2026-12-25 17:07): `[display]` with `variable-refresh = true` at the end of `/etc/buntos/comp.toml`. It counts from a login | Copy `/var/lib/power-test/comp.toml.before-vrr` over it, log out |
-| Trial of the slower memory (2026-12-25 17:26 to 17:37), ended by a restart by itself at a deep sleep (`docs/issues/screen-on-power.md`). It is off. Files of kernel `-18` in `~/buntos-build/k18/`, not installed | None |
+| Trial of the slower memory (2026-12-25 17:26 to 17:37), ended by a restart by itself at a deep sleep (`docs/issues/screen-on-power.md`). It is off. | None |
 | Automatic brightness (2026-12-25 16:38): new `/usr/libexec/buntos/auto-brightness`, `poll_ms=1000` in `/usr/lib/modprobe.d/tb375fc-scp.conf`, two more tiles in the control centre. The user turned the switch on. Smoother version (md5 `1bf25405`) since 17:00 | `~/buntos-build/auto-brightness/ready/install.sh undo` as root |
 | `saver-rate` (2026-12-25 16:38), service of the user: 60 Hz in the power mode "saver" | `scripts/saver-rate/install.sh undo` as the user |
 | New `/usr/local/libexec/tb375fc-deep-sleep` (2026-12-25 09:46): a restart soon after a start no longer turns the deepest part off | Copy `/var/lib/deep-sleep/deep-sleep-23c9c05` over it |

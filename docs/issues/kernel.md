@@ -156,7 +156,7 @@
 
 ## Wi-Fi stops sending (`TX stalled`)
 
-- **State:** cause proven and cure tested by hand on the tablet (2026-12-25 17:28). Kernel patch `0395` is **fixed, not installed**: `source/` branch `job/wifi-stall-2`, with `0396`.
+- **State:** **fixed** in kernel `-18` (patches `0395` and `0396`), installed on 2026-12-25 17:48. Test on the tablet: 600 voice frames (`wifi-pages.sh voice 600`), Wi-Fi answers, all page counts stay 0. Before, 512 stopped it. To do: a day of normal use with 0 `TX stalled` lines.
 - **Seen:** 24 times from 2026-12-22 to 2026-12-25, with kernels `-1` (2), `-13` (3), `-14` (18) and `-17` (1): `mt7921soc … TX stalled: none back in 10136 ms, 36 tokens`. The watch restarts the
   firmware, and Wi-Fi is back 4.3 to 9.9 s later.
 - **Cause: a wrong page count in the DMA scheduler of the chip, from our driver** (patch 0061 has the queue map of the vendor, but the vendor has three data rings and we have one).
