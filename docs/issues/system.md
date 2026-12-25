@@ -14,6 +14,39 @@
 - **Go back:** `apt-guard list`, then `apt-guard rollback <snapshot>`. `/home` is
   not part of the snapshot.
 
+## Start and login take long
+
+Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 starts to about ±0.1 s.
+
+- **State:** nothing is installed yet. Prepared: `speed/start/install.sh` (services, each part alone), `source/` branch
+  `job/system-speed` (login screen, shell, start-up image, [kernel](kernel.md#the-kernel-start-has-06-s-of-tests)).
+- **Before Linux: 13.1 s.** That is the bootloader (processor counter against the clock of Linux). It holds the text of a 5 s
+  warning for an unlocked tablet, so about 5 s are probably that. It is signed vendor code: it stays as it is.
+- **Linux until the login screen: 7.3 s.** Where the time goes:
+
+  | Time | Cause | Prepared | Expected gain |
+  |---|---|---|---|
+  | 0.42–1.03 s | The kernel tests RAID6 routines for btrfs, which has no RAID here | kernel option | 0.55 s |
+  | 1.08–1.42 s | One `grep` for each of 90 partitions; each input device that is closed costs 10–43 ms | `initramfs/init`, `recovery` | about 0.25 s |
+  | 3.4–4.65 s | All services wait for the sensor hub driver | part `sensors` | about 1.25 s |
+  | 4.7–5.2 s | Display and GPU driver load one after the other | part `display` | 0.2–0.3 s |
+  | 5.6–7.3 s | Login screen: 1.77 s after a restart, 1.24 s when its files are in memory (2 cases). 0.72 s is its user manager | parts `readahead`, `manager` | 0.5–0.9 s |
+
+  The gains are estimates from the log. They overlap, and only a restart can prove them.
+- **"Startup finished in 1 min 20 s" is harmless:** only the Wi-Fi watch and the boot check still wait then.
+- **Login: 1.3 to 2.3 s** from the accepted finger or password to the first line of the shell:
+  - **450 ms were a fixed wait** for the loading bar. Now 100 ms, or 300 ms with the on-screen keyboard open.
+  - **The user manager takes 0.55–0.7 s** before the desktop may start. Two logins came within 10 s of a logout, while it still ran:
+    0.67 and 0.73 s in all. Part `manager` starts it 10 s after the kernel, with its sockets only. The login starts the rest.
+  - **It reads 80 Android partitions with all their names,** 173,000 system calls. Without them 621 ms in place of 721 ms (median of 5).
+  - **The shell waits about 180 ms for the desktop portal,** which starts at the same moment. The lock screen already avoided that.
+- **After a wake-up** Wi-Fi is back after 5.8–6.9 s (4 wake-ups): 3.3 s driver and firmware, 1.6 s search, the rest login and address.
+  `wifi.scan-rand-mac-address=no` could save about 0.7 s of the search, at a cost in privacy. Not tested.
+- **Memory and background services: nothing to gain now.** 4.2 GB are free with two browsers open, no swap is used, and no large service runs
+  without need.
+- **To check after the next restart:** `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`. Before: 7.34 s and 4.7 s.
+- **Take it back:** `sudo speed/start/install.sh undo [part]`, then a restart. In the recovery menu, an older snapshot does the same.
+
 ## Tailscale cannot set its firewall rules
 
 - **State:** solved on 2026-12-23 with kernel `-5`: `NetfilterMode` is on, no warning, `xt_connmark` is loaded, and a

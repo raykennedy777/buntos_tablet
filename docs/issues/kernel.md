@@ -351,6 +351,13 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).
 
+## The kernel start has 0.6 s of tests
+
+- **State:** prepared on 2026-12-25 in `source/` branch `job/system-speed` (`76e6dfb`), compiled, not started. It needs a new kernel.
+- **Cause:** btrfs brings the RAID6 code, which times 8 routines for 68 ms each before the root is mounted (0.42 to 1.03 s in each start).
+- **Fix:** `RAID6_PQ_BENCHMARK` off. The kernel then takes the last NEON routine. btrfs has one disk here and never uses it.
+- **Same commit: multi-gen LRU on.** It helps when memory is short. It is not now, so expect no gain that you can feel. Not measured.
+
 ## Kernel options for memory, scheduling and Tailscale
 
 - **State:** `patches/0010` and `0011` run on the tablet since 2026-12-23, in kernel `7.2.12-tb375fc-5`.
