@@ -13,6 +13,8 @@ State and next steps: [`docs/issues/power.md`](../docs/issues/power.md).
   and firmware counters, in `/sys/kernel/debug/spmlog/`. Pass `extra=1` (or write `1` to
   `/sys/module/spmlog/parameters/extra`) to also read `SRCLKEN_RC` (`0x1c00d114..0x148`,
   including UFS sub-ID 13) and `DVFSRC` (`+0x18`, `+0x80`, `+0x5f0`).
+- `dvfsstate/` is a module that only reads: what a change of the memory level leaves behind (DVFSRC, power controller, with `dram=1` also the
+  memory PLL). Write to `/sys/kernel/debug/dvfsstate/save`, then read `diff`. Plan: [`mt6897-memory-scale-sleep.md`](../docs/research/mt6897-memory-scale-sleep.md).
 - `stocksleep/` is a test module: system sleep in the way of the stock kernel, in 3 stages.
   See the comment at the top of the source. It has no unload; a restart removes it.
   (Superseded on kernel `-9`+ by the built-in `mt6897_sleep` driver, patch `0294`.)

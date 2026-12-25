@@ -6,7 +6,11 @@
 #include <string.h>
 #include <errno.h>
 #include <assert.h>
-typedef uint64_t u64; typedef uint32_t u32; typedef uint8_t u8;
+typedef uint64_t u64; typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef uint64_t phys_addr_t;
+#define __iomem
+#define SZ_4K 4096
+#define GENMASK(h,l) (((2u<<(h))-1)&~((1u<<(l))-1))
+#define ARRAY_SIZE(a) (sizeof(a)/sizeof(*(a)))
 #define U64_MAX UINT64_MAX
 #define NR_CPUS 8
 #define BIT(n) (1u<<(n))
@@ -64,7 +68,7 @@ extern int errs,quiet;
 struct mtk_dvfsrc; struct dvfsrc_opp{u32 vcore_opp,dram_opp,emi_opp;};
 struct ops{void(*set_dram_peak_bw)(struct mtk_dvfsrc*,u64);void(*set_vcore_level)(struct mtk_dvfsrc*,u32);void(*set_dram_hrt_bw)(struct mtk_dvfsrc*,u64);};
 struct dvfsrc_scale;
-struct mtk_dvfsrc{struct device*dev;const struct ops*dvd;struct dvfsrc_scale*scale;};
+struct mtk_dvfsrc{struct device*dev;void*regs;const struct ops*dvd;struct dvfsrc_scale*scale;};
 enum{DVFSRC_SW_REQ_BOOT=0x10,DVFSRC_SW_REQ=0x18,DVFSRC_SW_PEAK_BW=0x1f4,DVFSRC_SW_BW_INIT=0x200,DVFSRC_SW_HRT_BW=0x20c};
 #define dvfsrc_readl(d,r) rd(r)
 #define dvfsrc_writel(d,r,v) wr(r,v)
@@ -80,6 +84,12 @@ static struct device D; static void*drv;
 #define devm_kzalloc(d,s,g) calloc(1,s)
 #define kstrtoint(v,b,m) (*(m)=atoi(v),0)
 #define sysfs_emit sprintf
+#define sysfs_emit_at(b,l,...) sprintf((b)+(l),__VA_ARGS__)
+/* Registers of the other blocks: the model gives the address back, and reads it with xrd() */
+u32 xrd(uint64_t a); extern int no_deep;
+#define devm_ioremap(d,p,n) ((void*)(uintptr_t)(p))
+#define readl(a) xrd((uint64_t)(uintptr_t)(a))
+static void mt6897_sleep_no_deep(void){no_deep++;}
 extern int cpukhz;
 #define for_each_online_cpu(c) for(c=0;c<8;c++)
 #define arch_scale_cpu_capacity(c) ((c)<4?300:900)
