@@ -73,7 +73,8 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
   only when the user is there to log in, once with the password and once with a finger. Watch for a question of the keyring.
 - **With a monitor connected, the tablet screen kept the loading bar for 5 s after each login** (exact in the log: 50.68 to 55.69 s; the monitor had the desktop
   after about 1 s). Cause: the compositor holds the first picture of each screen until the shell shows a wallpaper there, for 5 s at most, and the shell
-  has only one wallpaper window, on the main screen. **Fixed, not installed:** `source/` commit "draw every screen once the shell shows its wallpaper".
+  has only one wallpaper window, on the main screen. **Fix installed on 2026-12-25 18:02** (`source/` commit "draw every screen once
+  the shell shows its wallpaper", 400 tests pass). To do: one login with the monitor connected.
 - **Take it back:** `sudo speed/start/install.sh undo [part]`, then a restart. In the recovery menu, an older snapshot does the same.
 
 ## Tailscale cannot set its firewall rules
