@@ -131,7 +131,10 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## The Wi-Fi chip never goes to its low-power state
 
-- **State:** open. The thread "Wi-Fi: low-power state while connected and quiet" prepares the driver patch.
+- **State:** patches `0390` to `0392` are ready in `source`, branch `job/wifi-pm`, off by default (`mt7921soc.runtime_pm`). Reviewed, and
+  they pass a model of the chip. Never run on a tablet: a fault can stop it until a long press of the power button.
+- **Next:** ask the user, then the test plan in [tb375fc-wifi-runtime-pm.md](../research/tb375fc-wifi-runtime-pm.md). Its step 1 needs no
+  new kernel. The saving is not known, and 70 mA is the upper limit.
 - **Seen:** only the power saving of 802.11 is on. In `/sys/kernel/debug/ieee80211/phy*/mt76`, `runtime-pm` and `deep-sleep` are 0, the
   doze time is 0 and there were 0 low-power wake-ups.
 - **Split** (2026-12-25, browsers stopped, no SSH): radio off saves 86 +-3 mA against connected and quiet. Interface up but not connected
