@@ -10,6 +10,7 @@ and its state.
 | [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
 | [power.md](power.md) | Sleep and battery |
 | [screen-on-power.md](screen-on-power.md) | Power with the screen on: costs, cuts, how to measure |
+| [kernel-tuning.md](kernel-tuning.md) | Speed and efficiency of the kernel: memory clock, CPU, options, what gives no gain |
 | [apps.md](apps.md) | Problems in one app |
 | [system.md](system.md) | Packages, updates, network, start-up |
 | [untested.md](untested.md) | Parts that nobody has checked on this tablet |
