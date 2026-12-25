@@ -1,5 +1,7 @@
-# analyse.py <results folder>: says for each round and task if the pressure is real, how often libinput breaks the line, and if the radio words are good
+# analyse.py <results folder>: says for each round and task if the pressure is real, how often libinput breaks the line and where the pressure is in the RAM of the controller
 import json, os, statistics, struct, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import scan
 
 def tips(ps, hi, lo):  # detect_tool_contact() of libinput 1.33.1
     n, tip = 0, False
@@ -7,10 +9,6 @@ def tips(ps, hi, lo):  # detect_tool_contact() of libinput 1.33.1
         if tip and p <= lo: tip = False
         elif not tip and p >= hi: n, tip = n + 1, True
     return n
-
-def word_ok(w, second):  # the check of the firmware (0x133e8 in the code of the Tianma image)
-    x = (w >> 12 ^ w >> 6 ^ w ^ (w >> 18 & 7)) & 0x3f
-    return (x & 7) ^ (x >> 3) ^ (7 if second else 0) == w >> 21 & 7
 
 def pressure(ps):  # one value per change; steps of 7/8 are the fade of the firmware
     v = [p for i, p in enumerate(ps) if p and (not i or p != ps[i - 1]) and not (i and p == max(ps[i - 1] * 7 // 8, 1))]
@@ -28,7 +26,7 @@ def report(out):
     if os.path.exists(out + '/pen_log.bin'):
         b = open(out + '/pen_log.bin', 'rb').read()
         logs = [(t / 1e9, mode, n, pen, probe) for t, mode, n, pen, probe in struct.iter_unpack('<qBB14s32s', b[:len(b) // 56 * 56])]
-    info = json.load(open(out + '/info.json')); start, lines = {}, ['kernel %s, probe %s' % (info['kernel'], info['probe'])]
+    info = json.load(open(out + '/info.json')); start, lines = {}, ['kernel ' + info['kernel']]
     for l in open(out + '/marks.jsonl'):
         m = json.loads(l)
         if m['what'] == 'error': lines.append('ERROR: ' + m['error'])
@@ -45,18 +43,7 @@ def report(out):
         if not g: continue
         data = [r for r in g if r[3][0] == 1]
         lines.append('  pen log: %d records, %d with a good checksum of the report' % (len(g), sum(1 for r in data if sum(r[3]) & 255 == 0)))
-        if not info['probe']: continue
-        touch = [r for r in data if r[2] == 22 and r[3][5] | r[3][6]]
-        for i, name in enumerate(('first', 'second')):
-            seen, last = [], None
-            for r in touch:
-                x = struct.unpack_from('<I', r[4], 4 * i)[0] & 0xffffff
-                if x != last: seen.append(x)
-                last = x
-            if len(seen) > 7: lines.append('  %s radio word while the pen touches: %d different in a row, checksum good in %d %% (random bits give 12 %%)' % (name, len(seen), 100 * sum(word_ok(x, i) for x in seen) // len(seen)))
-        if touch:
-            same = sum(1 for r in touch if struct.unpack_from('<H', r[4], 8)[0] == r[3][5] << 8 | r[3][6])
-            lines.append('  pressure of the report equals the one in the RAM in %d of %d; error counter up to %d' % (same, len(touch), max(struct.unpack_from('<H', r[4], 20)[0] for r in touch)))
+    if logs and os.path.exists(out + '/windows.jsonl'): lines += [''] + scan.report(out)
     return '\n'.join(lines) + '\n'
 
 if __name__ == '__main__': print(report(sys.argv[1]), end='')

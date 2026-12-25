@@ -15,10 +15,10 @@ c.onpointermove=e=>{if(!last||e.pointerType!=='pen')return;const l=e.getCoalesce
 for(const p of l.length?l:[e]){x.lineWidth=1+7*p.pressure;x.beginPath();x.moveTo(...last);x.lineTo(p.offsetX,p.offsetY);x.stroke();last=[p.offsetX,p.offsetY]}};
 c.onpointerup=c.onpointercancel=()=>{last=null};
 async function main(){const plan=await(await fetch('/plan')).json();
-for(const[i,round]of plan.rounds.entries()){left.style.width='100%';info.textContent=`Round ${i+1} of ${plan.rounds.length} (${round}). Lift the pen.`;
+for(const[i,[round,tasks]]of plan.entries()){left.style.width='100%';info.textContent=`Round ${i+1} of ${plan.length} (${round}). Lift the pen.`;
 const r=await post({what:'round',round});await wait(r.error?3000:1000);if(r.error)continue;
-for(const[task,text,secs]of plan.tasks){x.clearRect(0,0,innerWidth,innerHeight);last=null;left.style.width='100%';
-info.textContent=`Round ${i+1} of ${plan.rounds.length} (${round}).\n${text}. ${secs} seconds${task==='hover'?'.':', from your first touch.'}`;
+for(const[task,text,secs]of tasks){x.clearRect(0,0,innerWidth,innerHeight);last=null;left.style.width='100%';
+info.textContent=`Round ${i+1} of ${plan.length} (${round}).\n${text}. ${secs} seconds${task==='hover'?'.':', from your first touch.'}`;
 const first=new Promise(r=>down=r);await Promise.race([task==='hover'?wait(1500):first,wait(15000)]);down=null;contacts=task==='hover'?0:contacts&&1;
 await post({what:'start',round,task});const t=performance.now();
 for(let n;(n=performance.now()-t)<secs*1000;await wait(50))left.style.width=100-n/secs/10+'%';

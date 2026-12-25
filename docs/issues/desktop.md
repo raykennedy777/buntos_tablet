@@ -521,39 +521,56 @@ hardware bring-up and sleep are done:
 ## Fast pen lines have gaps
 
 - **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.
-  Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
+  The next step is the RAM scan below. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
   less is "pen up", 5 % or more is "pen down". The recording with exactly these limits gives 119 contacts. It is as random in slow lines; there a
   gap of one or two reports is too short to see.
 - **Where the pressure comes from** (read from the code of our Tianma firmware, not proven on the tablet): the pen sends words of 24 bits by radio. The low 12 bits
-  are the pressure, the top 3 a checksum. If the checksum is wrong, the firmware leaves out buttons and pen ID, but **it still takes the pressure**. Most probable
-  cause: the words arrive wrong while the pen touches. The values fit that (`111111`, `100000`, `110000` are too frequent in both halves). The other
-  possibility: the pen sends something else in these bits until it is paired over Bluetooth. Our pen is not paired.
+  are the pressure, the top 3 a checksum. If the checksum is wrong, the firmware leaves out buttons and pen ID, but **it still takes the pressure**. Either
+  the words arrive wrong while the pen touches, or the pen sends something else in these bits. Our pen is not paired over Bluetooth.
 - **`0x7b` (`/proc/support_pen`) is a weak lead:** the vendor driver names 0 no pen, 1 pen, 2 pairing, 3 end of pairing. Android sends 1 and then 3 when a Lenovo pen
   connects over Bluetooth, else 0. In this firmware 0 does nothing; 1 stores the next byte (0 or 1), which neither driver writes; no code was found that
   treats 0 and 1 in two ways. Our driver sends only `0x7b 0x01`, not `0x03` (that was wrong here before).
 - **Not the cause:** the place of the bytes in the report (the same in all vendor drivers), the refresh rate (the same with a steady 120 Hz: 46 false pairs, 54 without), lost
-  reports (61 of 5578, mostly one report), the browser. No simple code (Gray, XOR of bits) makes the values smooth, so a filter cannot repair them.
+  reports (61 of 5578, mostly one report), the browser.
 - **Patch 0420** (`source`, branch `job/pen-pressure-2`): `pen_mode` in `/sys/bus/spi/drivers/novatek-nvt-spi/spi*/` changes the start command without a restart,
-  `pen_log` gives the radio words, and `novatek_nvt_spi.pen_fixed_pressure` reports one fixed pressure. Compiled, not tested. All off by default.
-- **Test (about 00:01:30, after a kernel with 0420):** on the tablet, `scripts/pen-test/run.sh` in a terminal, sudo password once, then follow the page. Four rounds: `default`, `none` (as
-  Android), `on-1`, `fixed`. Result: `~/pen-test/results/<time>/summary.txt`. The files there hold parts of the ID of the pen: not for git.
-  - `REAL` in one mode: make that mode the default.
-  - `RANDOM`, checksum good in about 12 %: the words arrive wrong. Look at the reception (pen scan, frequency, panel timing).
-  - `RANDOM`, checksum good in about 100 %: the pen sends it so. Pair the pen over Bluetooth and run the test again.
+  `pen_log` gives the radio words, and `novatek_nvt_spi.pen_fixed_pressure` reports one fixed pressure. All off by default.
+  They work on `-21`.
+- **Test of the modes (about 00:01:30, needs 0420):** on the tablet, `scripts/pen-test/run.sh default none on-1 fixed` in a terminal, sudo password once, then follow the page.
+  It says `REAL` or `RANDOM` for each mode. Result: `~/pen-test/results/<time>/summary.txt`. The files there hold parts of the ID of the pen: not for git.
 - **Fallback, no kernel needed:** `scripts/pen-test/tb375fc-pen.quirks` (`AttrPressureRange=1:0`): each pressure above 0 is contact. The recording gives 18 contacts with it, one for each
   stroke. Calculated with the rule of libinput 1.33.1, and its parser takes the file; not tried on the tablet. Install, then log out and in (ask the user, open apps close):
   `sudo install -Dm644 scripts/pen-test/tb375fc-pen.quirks /etc/libinput/local-overrides.quirks`. Undo: delete that file.
   - Loss: the line width still jumps at random in an app that uses pressure. With `pen_fixed_pressure=2048` too, the width is steady, but no app gets a pressure.
 - **The user with the fallback, kernel `-21` (2026-12-25 20:10):** "fast lines look better now". By eye, not recorded. Left: the pressure itself is still
-  random, so the line width jumps in apps that use it. The four-round test above finds the cause.
+  random, so the line width jumps in apps that use it.
 - **Four rounds on `-21` (2026-12-25 20:15, pen not paired):** `RANDOM` in `default`, `none` and `on-1`, so the start command is not the cause. In hover the
   pressure is 0 in each report, as it should be. Strokes of `BTN_TOUCH` = contacts with the fallback in each of the 12 tasks; the default limits give up to 38 for 1.
   `fixed` gives one steady value and no gap.
-- **The probe read the wrong RAM:** the 22 bytes at `0x120200` and `0x11640a` stay the same in 16639 of 16643 records, also during strokes. So the radio words and
-  their checksum are still not seen, and "taken with a wrong checksum" is still only read from the code.
-- **The random values have a pattern** (5659 values): the high 6 bits are `000000`, `101010`, `000101`, `010000`, `010101` 3 to 5 times more often than chance,
-  the low 6 bits `010000`, `000000`, `100000`, `110000` 2 to 3 times.
-- **Next:** find the right RAM addresses, and the same test with the pen paired over Bluetooth.
+- **Why the first probe saw nothing** (read from the code, confidence about 75 %): the tablet loads the same file that was read, and the base register and the load address
+  are right. But the controller is two chips, and the driver most probably reads only the first one. The second chip decodes the pen. It sends the first chip its pen structure
+  (`0x117b94`, 176 bytes) and the finished report, but not the raw radio words at `0x120200` nor the counters at `0x11640a`.
+  - Still possible: the driver does not see the memory of the processor at these addresses at all. `0x116410` to `0x116417` held values that the code never writes there. The scan below decides.
+  - The structure is enough: `+0x58` (`0x117bec`) takes each pressure, `+0x5a` and `+0x9e` only a pressure with a good checksum, as `(new + 3 * old) / 4`.
+- **The values are not a pressure in another coding** (5262 values of the four rounds, without the fade; confidence about 85 %):
+  - Bits 9 to 6 are not random. In every second word they stay the same in 59 % (chance: 14 %), and even and odd words have different values. 72 % are `0000`, `0101`, `1010`
+    or `1111`. Bits 11, 10 and 5 to 0 are new in each word.
+  - These four bits follow the speed of the pen, not the force: they stay in 72 to 88 % while the pen moves slowly, also when the force rises, and in 29 to 37 % in fast circles.
+  - So it is not a wrong bit order or a shifted word: there the highest bits of a slow pressure would be the steady ones. It is not a strong encryption: that has no steady bits.
+  - What fits best (about 60 %): each 6 bits are the best match of the receiver in a list of 64 patterns, for a signal that has no pressure in a form that the firmware knows.
+  - No filter in the driver can get a pressure from these values.
+- **Next: the RAM scan, one test of about 00:01:30** (no new kernel; tried only with a simulated controller): `scripts/pen-test/run.sh` on the tablet, then draw slow circles for
+  00:01:12 without a stop. It reads 5824 windows of 32 bytes, one with each report, and finds each place that holds the pressure of the report. Then it follows the
+  checksum in the pen structure. It does not read `0x123000` to `0x1257ff` (hardware registers). The last line of `summary.txt`:
+  - `the checksum is good`: the pen sends these values. Pair the pen over Bluetooth, and run the test again.
+  - `the checksum is bad`: the words arrive wrong, or the format is unknown to this firmware. Look at the reception: pen scan, frequency, panel timing. Pairing is then a weak hope.
+  - `part of the words is good`: the driver can use `+0x9e` in place of the pressure of the report. That is a real repair.
+  - `no answer`, control found: the pen structure is not in the RAM of the first chip. Look at the offset of the firmware parts in the summary, then at a way to read the second chip.
+  - Control `NOT found`: the scan is wrong, not the pen. Do not use the result.
+- **Pairing over Bluetooth: probably not the cause (a change is about 20 % likely).** Read from the Android code for this tablet and for sister models:
+  - On this tablet Android only writes `/proc/support_pen`, 1 and then 3. The firmware does not treat that in a new way. The touch driver only sends the address of the pen to Android.
+  - Sister models send the pen data of the touch panel (`TOUCH_INFORMATION`), screen on or off, sleep, and gesture switches. No command for the pressure, a key or a
+    frequency was found. The touch driver of this tablet has no `TOUCH_INFORMATION`.
+  - Not known: what the pen itself changes when it is connected. Only a test with a paired pen can show that.
 - **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
