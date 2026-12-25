@@ -11,7 +11,9 @@ start)
 	echo 0 >"$P/scale" && echo "$FLOOR" >"$P/scale_dram" && echo 2 >"$P/scale" || { echo 0 >"$P/scale"; rm -f "$D/on"; exit 1; }
 	echo "on, lowest level $FLOOR" ;;
 stop)
-	[ -w "$P/scale" ] && echo 0 >"$P/scale"
+	# If it stayed off after a hang, the mark stays too
+	[ "$(cat "$P/scale" 2>/dev/null)" != 0 ] || exit 0
+	[ ! -w "$P/scale" ] || echo 0 >"$P/scale"
 	rm -f "$D/on" ;;
 *) sed -n 3,4p "$0"; exit 2 ;;
 esac
