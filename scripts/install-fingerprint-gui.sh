@@ -5,12 +5,14 @@
 #                          | undo <folder with the desktop packages of before> <sha256 of the 4 files in one stream> | status
 # Start it from the Mac, so that no program of the user can change it (docs/tablet-jobs.md). It works on a copy that only root can change.
 # No restart: the service of the reader restarts at once (about 5 s without a finger), the desktop parts count from the next login.
-# The compositor and the line in greeter-session stay as they are now. The undo also puts back a login screen that was changed by hand.
+# The compositor and the line in greeter-session stay as they are now. The undo also puts back the other
+# files of the packages that were changed by hand (login screen, lock screen).
 set -euo pipefail
-P=/var/lib/tb375fc-fp L=/usr/local/libexec/tb375fc-fp OLD=$P/before-gui SES=/usr/libexec/buntos/greeter-session COMP=/usr/bin/bunt-comp GREET=/usr/bin/bunt-greeter
+P=/var/lib/tb375fc-fp L=/usr/local/libexec/tb375fc-fp OLD=$P/before-gui SES=/usr/libexec/buntos/greeter-session COMP=/usr/bin/bunt-comp
 PK=(buntos-agent buntos-desktop buntos-face buntos-foot)
 LINE='[ -e /dev/dri/renderD128 ] && export GSK_RENDERER=gl'
 stop() { echo "$*" >&2; exit 1; }
+by_hand() { { dpkg -V "${PK[@]}" 2>/dev/null || true; } | awk '$1 ~ /5/ {print $NF}' | { grep -vxF -e $COMP -e $SES || true; }; }
 versions() { dpkg-query -W -f '${Package} ${Version}\n' "${PK[@]}"; }
 restart_reader() { # never tb375fc-teei: the secure world accepts it one time in each boot
 	systemctl restart tb375fc-fp
@@ -44,7 +46,7 @@ install)
 	if [ ! -e $OLD/versions ]; then
 		rm -rf $OLD.new; install -d -m700 $OLD.new; versions >$OLD.new/versions
 		for f in $L/fpd $L/uninstall $L/fpkey /usr/local/bin/tb375fc-fp $P/fingers.json; do [ ! -e $f ] || cp -a $f $OLD.new/; done
-		v=$(dpkg -V buntos-desktop 2>/dev/null || true); ! grep -q " $GREET\$" <<<"$v" || cp -a $GREET $OLD.new/
+		mkdir $OLD.new/hand; by_hand | while read -r f; do cp -a --parents "$f" $OLD.new/hand/; echo "kept for the undo: $f"; done
 		sync; rm -rf $OLD; mv $OLD.new $OLD
 	fi
 	packages "$t/debs"
@@ -61,7 +63,7 @@ undo)
 	while read -r p v; do cp -L "${2:?folder}/${p}_${v}"_*.deb "$t/debs/" || stop "missing in $2: $p $v"; done <$OLD/versions
 	cat "$t"/debs/buntos-{agent,desktop,face,foot}_*.deb | is "${3:?sha256}"
 	packages "$t/debs"
-	[ ! -e $OLD/bunt-greeter ] || { cp -a $OLD/bunt-greeter $GREET.new; mv $GREET.new $GREET; echo "ok: the login screen of before"; }
+	(cd $OLD/hand; find . -type f -printf '/%P\n') | while read -r f; do cp -a "$OLD/hand$f" "$f.new"; mv "$f.new" "$f"; echo "ok: $f of before"; done
 	systemctl stop tb375fc-fp
 	# The old service knows only "finger: user", no numbers and no deleted accounts. So a finger stays only if its account is the same one
 	# as when it was stored, and had a finger before the install. The new service makes the reader forget the others

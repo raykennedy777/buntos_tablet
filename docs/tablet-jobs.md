@@ -67,8 +67,8 @@ patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac i
   ```
 
   The undo keeps the fingers of accounts that had one before the install. The reader forgets those of the others.
-  It also puts back the login screen that was changed by hand (18:22). The compositor that was changed by hand stays in both directions: these packages
-  hold a newer one with "keep the screens off while the device is up during a sleep". To get it, use `scripts/comp-swap.sh` after the install.
+  Files of the packages that were changed by hand (login and lock screen of `scripts/install-19.sh`): the packages hold the same changes, and the
+  undo puts the files of before back. The compositor that was changed by hand and `charge-sleep` stay in both directions.
 - [ ] **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
   Touch the power button about 20 times without a push. Lock the screen and open it with the new finger.
 - [ ] The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
