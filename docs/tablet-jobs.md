@@ -45,13 +45,13 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 - [ ] `speed/start/install.sh install manager`. Login once with the password, once with a finger. Watch for a question of the keyring.
 - [ ] Then `install display` alone.
 
-## Fingerprints in Settings, "Add User", login by finger for all users (ready, not installed)
+## Fingerprints in Settings, "Add User", login by finger for all users (installed 2026-12-25 19:54, hand test open)
 
 `docs/issues/fingerprint.md`, "No way to add a finger without a command line". The packages are upstream `1.0.5` with all our
 patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 7 commits on `up105b`. Tests: 804 workspace, 403 compositor and 92 package tests pass (without `a_client_that_reads_late…`, `docs/build.md`); install and undo were tested in a QEMU guest with the packages of the tablet.
 
-- [ ] Ask the user. Take the lock. On the Mac: `scp -r ~/Documents/buntos-fingerprint-gui/give ray@xiaoxin-pad:buntos-build/fpgui`.
-- [ ] Install, on the Mac in this repository (about 00:01:00, no restart). The script comes from the Mac and compares the files with the checksum, so
+- [x] Ask the user. Take the lock. On the Mac: `scp -r ~/Documents/buntos-fingerprint-gui/give ray@xiaoxin-pad:buntos-build/fpgui`.
+- [x] Install, on the Mac in this repository (about 00:01:00, no restart). The script comes from the Mac and compares the files with the checksum, so
   no program of the user can change what runs as root:
 
   ```sh

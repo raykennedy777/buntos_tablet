@@ -141,6 +141,10 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 - **The voltage itself is right** each time: the regulators `vcore`, `vmm`, `vbuck4` and `vbuck5` read lower at levels 6 and 7, and as at the start after the way back, with right and with wrong notes.
 - That the notes matter for a sleep is not known. Kernel `-21` brings them back too, so that all compared registers are as before the first use: 8, 7, 6, 8 if only the notes are wrong (the bank stays), 8, 7, 6, 5, 8 if the bank is wrong.
 
+## The third awake test passed (2026-12-25 19:54, kernel `-21`)
+
+`rounds 40 good 40`, 27 with a repair, one try each, 0 registers different in `scale_state` and `diff`. Only the panel, no monitor. **Step 1 is done** but for the round with a 4K monitor. Next is step 2, on battery.
+
 ## Test plan
 
 Kernel `-21` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-21`),

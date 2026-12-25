@@ -251,8 +251,8 @@ simulated upgrade.
   9 minutes, one time (2026-12-23). 120 runs after that passed. Give `cargo test` a `timeout`, and run it again.
   On 2026-12-25 at 18:40 it hung in 9 of 9 runs, also with a build that passed at 17:59: the state of the VM, not the code (a loop in the test reads a closed
   socket for ever). Skip it with `-- --skip a_client_that_reads_late` then, and run the rest.
-- **QEMU start tests that time out with an almost empty log** (2026-12-25): another guest with KVM that uses much processor time runs in the same VM. Two tests at once then need more than 9 minutes; without
-  that guest, 25 s. Test an older good kernel too: if it fails as well, the kernel is not the cause. Wait for the other guest; no restart of the VM is needed. Emulation (`-accel tcg`) is no way out: the good `-18` fails there too.
+- **QEMU start tests that time out** (2026-12-25): the guests are about 15 times slower in some phases. It came with a second busy guest in the VM, and one time without one. No cause is proven. Test an older good kernel too: if it
+  fails as well, the kernel is not the cause. Repeat a few minutes later: a normal test takes 30 s. No restart of the VM was needed. Emulation (`-accel tcg`) is no way out: the good `-18` fails there too.
 - **`prepare` resets the kernel tree.** Edits made there are lost; use a patch.
 - **QEMU cannot open a disk file that `root` owns.** `chown` it after `sudo cp`.
 - **greetd logs the test user in once per start.** Remove `/run/greetd.run`
