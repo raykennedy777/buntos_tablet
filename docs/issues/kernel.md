@@ -308,8 +308,10 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   video that stays on the page kept it. A new player that opens before the old one closes was not the cause. Now a video at rest for 0.5 s gives its session away, and the driver
   reads its stream since the last key frame once more when it goes on (0.2 to 0.6 s in 4K). If another video plays then, the driver decodes in software up to the next key
   frame that finds the decoder free.
-  - Tested: 125 mock cases; on the tablet all pairs of codecs, 4K pairs, a size change while another video plays, seeks and quality changes, in Chromium, Helium and Firefox.
-  - Open: a paused video in one program still blocks the decoder for another program (Firefox and Chromium together). The other one then plays in software.
+  - Tested: 149 mock cases; on the tablet all pairs of codecs, 4K pairs, a size change while another video plays, seeks and quality changes, in Chromium, Helium and Firefox.
+  - **Since 13:12 (commit 95a7327):** after 10 s without a picture a video gives the decoder back by itself. A paused video cost 25 to 40 mA and kept other programs
+    from the decoder; now the decoder is `suspended` 10 s after the pause. The driver also looks at the built-in screen before each start: if it is off, the video plays in
+    software, because a decoder that gets power then can reset the tablet. That covers a video on an external screen with a closed cover (tested only with a file that says "off").
   - Limit: with more than 400 pictures or 64 MB since the last key frame, a paused video keeps its session.
   - Trap: `dlopen` with `RTLD_DEEPBIND` in a driver crashes Chromium, because Chromium brings its own `malloc()`.
 - **Test of the driver with the review fixes, on the tablet, before the install:** all four codecs in hardware up to 2160p, with seeks, at most 1 dropped frame at 2160p.

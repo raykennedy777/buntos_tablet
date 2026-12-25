@@ -1,0 +1,717 @@
+From f68a8c70103381445c17f801a50a684afe2ce01e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:28:42 +1100
+Subject: [PATCH 60/73] kernel: memory scaling for the TB375FC, MGLRU and the
+ TEO governor
+
+Since the video driver loads, the firmware holds VCORE and memory at the
+top level, also on an idle desktop. Patch 0375 adds a switch that lets
+them scale, off by default, with a way back that needs no restart.
+
+Turn on the multi-gen LRU, because the tablet reclaims memory on a
+normal desktop with two browsers. Build the TEO governor for a
+comparison; menu stays the default. Turn off NUMA balancing: there is
+one node.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/config/tb375fc.config          |  10 +
+ ...c-let-the-memory-of-the-MT6897-scale.patch | 656 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 3 files changed, 668 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index a26dac1..6a8f20e 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -255,3 +255,13 @@ CONFIG_DEBUG_INFO_BTF=y
+ # module, and with btrfs refused the tablet has no root
+ CONFIG_MODULE_ALLOW_BTF_MISMATCH=y
+ CONFIG_SCHED_CLASS_EXT=y
++
++# Multi-gen LRU: chooses better which pages leave the memory. The tablet has 8 GB, and a desktop with 2 browsers already makes
++# programs wait for free memory. Off again without a restart: echo 0 >/sys/kernel/mm/lru_gen/enabled
++CONFIG_LRU_GEN=y
++CONFIG_LRU_GEN_ENABLED=y
++# A second governor for the CPU sleep states, to compare. "menu" stays the default:
++# echo teo >/sys/devices/system/cpu/cpuidle/current_governor
++CONFIG_CPU_IDLE_GOV_TEO=y
++# There is one memory node, so there is nothing to balance
++# CONFIG_NUMA_BALANCING is not set
+diff --git a/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+new file mode 100644
+index 0000000..f6614e4
+--- /dev/null
++++ b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+@@ -0,0 +1,656 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mtk-dvfsrc: let the memory of the MT6897 scale
++
++After the init call the firmware holds the top level: VCORE step 5 and
++memory step 8, at all times, also on an idle desktop. The registers show
++that no other part asks for it. Only the start call takes the hold away,
++and patch 0220 left it out, because nothing asks for a level here.
++
++Add the parameter "scale":
++
++  0  the top level, always (default, as before)
++  1  start, but keep the memory level that the boot loader asked for.
++     This is the state of the tablet before the driver loads
++  2  start, and go down to what the requests need
++
++In mode 1 and 2 the driver asks for VCORE step 4 (the display clocks run
++at 687.5 MHz, and the stock table wants step 4 for more than 624 MHz),
++if set for a lowest memory level ("scale_dram"), for 8 GB/s for the display, and for more
++memory speed while a fast CPU works at a high clock, as the CPU memory
++manager of the vendor kernel does. The bandwidth monitor of the hardware
++does the rest. Its thresholds are set by the firmware and are equal to
++the ones in the stock device tree. The decoder and the camera hold the
++top level while they work, because nothing asks for their bandwidth.
++
++The way back needs no restart: a peak request for the largest bandwidth
++gives the top level again. The driver uses it for mode 0, before a system
++sleep, before a restart, and when the level is under the requests. The parameter "level" shows the state. The
++first start logs the voltage of each step, which is different per chip.
++
++Compile-tested. Not tested on the tablet yet.
++---
++diff --git a/drivers/media/platform/mediatek/mt6897-camsv/mt6897-camsv.c b/drivers/media/platform/mediatek/mt6897-camsv/mt6897-camsv.c
++--- a/drivers/media/platform/mediatek/mt6897-camsv/mt6897-camsv.c
+++++ b/drivers/media/platform/mediatek/mt6897-camsv/mt6897-camsv.c
++@@ -46,6 +46,7 @@
++ #include <linux/pm_runtime.h>
++ #include <linux/property.h>
++ #include <linux/regmap.h>
+++#include <linux/soc/mediatek/dvfsrc.h>
++ #include <linux/soc/mediatek/mt6897-vcp.h>
++ #include <linux/spinlock.h>
++ 
++@@ -853,6 +854,7 @@
++ 	while (i--)
++ 		pm_runtime_put_sync(sv->pds->pd_devs[i]);
++ 	mt6897_vcp_stop(sv->vcp);
+++	mtk_dvfsrc_hold(false);
++ 	return 0;
++ }
++ 
++@@ -867,9 +869,11 @@
++ 	unsigned int i;
++ 	int ret;
++ 
+++	/* Nothing asks for the memory bandwidth of the camera */
+++	mtk_dvfsrc_hold(true);
++ 	ret = mt6897_vcp_start(sv->vcp);
++ 	if (ret)
++-		return ret;
+++		goto err_hold;
++ 
++ 	for (i = 0; i < sv->pds->num_pds; i++) {
++ 		ret = pm_runtime_resume_and_get(sv->pds->pd_devs[i]);
++@@ -886,6 +890,8 @@
++ 	while (i--)
++ 		pm_runtime_put_sync(sv->pds->pd_devs[i]);
++ 	mt6897_vcp_stop(sv->vcp);
+++err_hold:
+++	mtk_dvfsrc_hold(false);
++ 	return ret;
++ }
++ 
++diff --git a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++--- a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
+++++ b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++@@ -30,6 +30,7 @@
++ #include <linux/pm_runtime.h>
++ #include <linux/regmap.h>
++ #include <linux/sched.h>
+++#include <linux/soc/mediatek/dvfsrc.h>
++ #include <linux/soc/mediatek/mt6897-vcp.h>
++ #include <linux/workqueue.h>
++ #include <media/v4l2-device.h>
++@@ -682,9 +683,11 @@
++ 	/* The decoder device brings larb4 up, the front-end child larb5 */
++ 	if (!vdec->lat)
++ 		return -ENODEV;
+++	/* Nothing asks for the memory bandwidth of the decoder */
+++	mtk_dvfsrc_hold(true);
++ 	ret = pm_runtime_resume_and_get(vdec->dev);
++ 	if (ret)
++-		return ret;
+++		goto put_hold;
++ 	ret = pm_runtime_resume_and_get(vdec->lat);
++ 	if (ret)
++ 		goto put_dev;
++@@ -709,6 +712,8 @@
++ 	pm_runtime_put_sync(vdec->lat);
++ put_dev:
++ 	pm_runtime_put_sync(vdec->dev);
+++put_hold:
+++	mtk_dvfsrc_hold(false);
++ 	return ret;
++ }
++ 
++@@ -721,6 +726,7 @@
++ 	pm_runtime_put_sync(vdec->lat);
++ 	pm_runtime_put_sync(vdec->dev);
++ 	clk_disable_unprepare(vdec->pll);
+++	mtk_dvfsrc_hold(false);
++ }
++ 
++ /* The session */
++diff --git a/drivers/soc/mediatek/mtk-dvfsrc.c b/drivers/soc/mediatek/mtk-dvfsrc.c
++--- a/drivers/soc/mediatek/mtk-dvfsrc.c
+++++ b/drivers/soc/mediatek/mtk-dvfsrc.c
++@@ -8,13 +8,20 @@
++ #include <linux/arm-smccc.h>
++ #include <linux/bitfield.h>
++ #include <linux/clk.h>
+++#include <linux/cpufreq.h>
++ #include <linux/iopoll.h>
+++#include <linux/kernel_stat.h>
++ #include <linux/module.h>
+++#include <linux/mutex.h>
++ #include <linux/of.h>
++ #include <linux/of_platform.h>
++ #include <linux/platform_device.h>
+++#include <linux/pm.h>
++ #include <linux/soc/mediatek/dvfsrc.h>
++ #include <linux/soc/mediatek/mtk_sip_svc.h>
+++#include <linux/spinlock.h>
+++#include <linux/timer.h>
+++#include <linux/topology.h>
++ 
++ /* DVFSRC_BASIC_CONTROL */
++ #define DVFSRC_V4_BASIC_CTRL_OPP_COUNT	GENMASK(26, 20)
++@@ -58,6 +65,7 @@
++ 
++ #define MTK_SIP_DVFSRC_INIT		0x0
++ #define MTK_SIP_DVFSRC_START		0x1
+++#define MTK_SIP_DVFSRC_GET_VCORE_UV	0x4
++ 
++ enum mtk_dvfsrc_bw_type {
++ 	DVFSRC_BW_AVG,
++@@ -87,6 +95,7 @@
++ 	const struct dvfsrc_opp_desc *curr_opps;
++ 	void __iomem *regs;
++ 	int dram_type;
+++	struct dvfsrc_scale *scale;
++ };
++ 
++ struct dvfsrc_soc_data {
++@@ -153,6 +162,8 @@
++ 	DVFSRC_TARGET_GEAR,
++ 	DVFSRC_GEAR_INFO_L,
++ 	DVFSRC_GEAR_INFO_H,
+++	DVFSRC_SW_REQ_BOOT,
+++	DVFSRC_SW_BW_INIT,
++ 	DVFSRC_REGS_MAX,
++ };
++ 
++@@ -191,10 +202,12 @@
++ 
++ static const int dvfsrc_mt6897_regs[] = {
++ 	[DVFSRC_BASIC_CONTROL] = 0x0,
+++	[DVFSRC_SW_REQ_BOOT] = 0x10,
++ 	[DVFSRC_SW_REQ] = 0x18,
++ 	[DVFSRC_VCORE] = 0x80,
++ 	[DVFSRC_SW_BW] = 0x1e8,
++ 	[DVFSRC_SW_PEAK_BW] = 0x1f4,
+++	[DVFSRC_SW_BW_INIT] = 0x200,
++ 	[DVFSRC_SW_HRT_BW] = 0x20c,
++ 	[DVFSRC_LEVEL] = 0x5f0,
++ 	[DVFSRC_TARGET_LEVEL] = 0x5f0,
++@@ -675,6 +688,434 @@
++ }
++ EXPORT_SYMBOL(mtk_dvfsrc_query_info);
++ 
+++/*
+++ * MT6897: let the level follow the load.
+++ *
+++ * The init call holds the top level with a bandwidth request of its own, and
+++ * the start call takes that request away. After it the level is the highest of
+++ * all requests: the bandwidth monitor of the hardware, one memory level that
+++ * the boot loader asked for, and the requests below. The vendor system has more
+++ * parts that ask (display, camera, the CPU memory manager). Fixed requests and
+++ * a look at the CPU clocks stand in for them here.
+++ *
+++ * A peak request for the largest bandwidth gives the top level again. So this
+++ * can be taken back at any time without a restart.
+++ */
+++#define DVFSRC_SCALE_PERIOD		msecs_to_jiffies(10)
+++#define DVFSRC_SCALE_HOLD		4	/* periods */
+++#define DVFSRC_PEAK_MAX_KBPS		(1023ULL * 100 * 1000)
+++
+++enum dvfsrc_scale_mode {
+++	DVFSRC_SCALE_OFF,	/* the top level, always */
+++	DVFSRC_SCALE_BOOT,	/* not below the memory level of the boot loader */
+++	DVFSRC_SCALE_FULL,	/* down to what the requests below need */
+++};
+++
+++struct dvfsrc_scale {
+++	struct mtk_dvfsrc *dvfsrc;
+++	/* While low, the timer must not wake an idle CPU. While high, it must run to get down */
+++	struct timer_list low_timer;
+++	struct timer_list high_timer;
+++	spinlock_t lock;	/* protects the fields below and the peak request */
+++	enum dvfsrc_scale_mode mode;
+++	bool sleeping;
+++	bool started;
+++	unsigned int holds;
+++	unsigned int high_left;
+++	unsigned int vcore;
+++	unsigned int dram;
+++	u64 hrt_kbps;
+++	u64 cpu_kbps;
+++	u64 peak_kbps;
+++	bool peak_ours;		/* the peak request decides, not the init call */
+++	u32 boot_req;
+++	u64 idle_us[NR_CPUS];
+++	u64 wall_us[NR_CPUS];
+++};
+++
+++static DEFINE_MUTEX(dvfsrc_scale_mutex);	/* the mode, and dvfsrc_scaler */
+++static struct dvfsrc_scale *dvfsrc_scaler;
+++static int dvfsrc_scale_mode;
+++
+++/*
+++ * The display, MDP and MMINFRA clocks run at 687.5 MHz. The vendor table wants step 4 for
+++ * more than 624 MHz, so a lower step is not allowed as long as nothing lowers the clocks.
+++ */
+++#define DVFSRC_SCALE_VCORE_MIN		4
+++#define DVFSRC_SCALE_VCORE_MAX		5
+++#define DVFSRC_SCALE_DRAM_MAX		9
+++
+++static unsigned int scale_vcore = DVFSRC_SCALE_VCORE_MIN;
+++module_param(scale_vcore, uint, 0644);
+++MODULE_PARM_DESC(scale_vcore, "MT6897: lowest voltage step while scaling, 4 (default) or 5");
+++
+++static unsigned int scale_dram;
+++module_param(scale_dram, uint, 0644);
+++MODULE_PARM_DESC(scale_dram, "MT6897: lowest memory level while scaling, 0 to 9 (default 0: only the other requests count)");
+++
+++static unsigned int scale_hrt = 8000;
+++module_param(scale_hrt, uint, 0644);
+++MODULE_PARM_DESC(scale_hrt, "MT6897: bandwidth for the display while scaling, in MB/s (default 8000)");
+++
+++static bool scale_cpu = true;
+++module_param(scale_cpu, bool, 0644);
+++MODULE_PARM_DESC(scale_cpu, "MT6897: ask for faster memory while a fast CPU runs at a high clock (default on)");
+++
+++/* What the CPUs need: the faster half of the clocks a middle level, the top a high one */
+++static u64 dvfsrc_scale_cpu_kbps(struct dvfsrc_scale *sc)
+++{
+++	u64 want = 0;
+++	int cpu;
+++
+++	if (!READ_ONCE(scale_cpu))
+++		return 0;
+++
+++	for_each_online_cpu(cpu) {
+++		u64 idle, wall, busy, span;
+++		unsigned int cur, max;
+++
+++		if (arch_scale_cpu_capacity(cpu) <= SCHED_CAPACITY_SCALE / 2)
+++			continue;
+++
+++		idle = get_cpu_idle_time_us(cpu, &wall);
+++		if (idle == -1ULL)
+++			continue;
+++		span = wall - sc->wall_us[cpu];
+++		busy = span - min(span, idle - sc->idle_us[cpu]);
+++		sc->wall_us[cpu] = wall;
+++		sc->idle_us[cpu] = idle;
+++		/* The clock of an idle CPU says nothing */
+++		if (busy * 4 < span)
+++			continue;
+++
+++		cur = cpufreq_quick_get(cpu);
+++		max = cpufreq_get_hw_max_freq(cpu);
+++		if (cur >= max / 100 * 85)
+++			want = max(want, 35000000ULL);
+++		else if (cur >= max / 100 * 55)
+++			want = max(want, 19800000ULL);
+++	}
+++	return want;
+++}
+++
+++static void dvfsrc_scale_update(struct dvfsrc_scale *sc)
+++{
+++	struct mtk_dvfsrc *dvfsrc = sc->dvfsrc;
+++	u64 peak = sc->cpu_kbps;
+++
+++	lockdep_assert_held(&sc->lock);
+++
+++	if (sc->mode == DVFSRC_SCALE_OFF || sc->sleeping || sc->holds)
+++		peak = DVFSRC_PEAK_MAX_KBPS;
+++	if (peak == sc->peak_kbps)
+++		return;
+++	sc->peak_kbps = peak;
+++	sc->peak_ours = true;
+++	dvfsrc->dvd->set_dram_peak_bw(dvfsrc, peak);
+++}
+++
+++/* The requests that stay the same while scaling. They must be there before the peak request goes down */
+++static void dvfsrc_scale_fixed(struct dvfsrc_scale *sc)
+++{
+++	struct mtk_dvfsrc *dvfsrc = sc->dvfsrc;
+++
+++	dvfsrc->dvd->set_vcore_level(dvfsrc, sc->vcore);
+++	dvfsrc_set_dram_level_v4(dvfsrc, sc->dram);
+++	dvfsrc->dvd->set_dram_hrt_bw(dvfsrc, sc->hrt_kbps);
+++}
+++
+++static void dvfsrc_scale_tick(struct dvfsrc_scale *sc)
+++{
+++	struct timer_list *next;
+++	unsigned long flags;
+++	u64 want;
+++
+++	spin_lock_irqsave(&sc->lock, flags);
+++	if (sc->mode == DVFSRC_SCALE_OFF || sc->sleeping)
+++		goto unlock;
+++
+++	want = dvfsrc_scale_cpu_kbps(sc);
+++	if (want >= sc->cpu_kbps) {
+++		sc->cpu_kbps = want;
+++		sc->high_left = DVFSRC_SCALE_HOLD;
+++	} else if (!sc->high_left || !--sc->high_left) {
+++		sc->cpu_kbps = want;
+++	}
+++	dvfsrc_scale_update(sc);
+++	next = sc->cpu_kbps ? &sc->high_timer : &sc->low_timer;
+++	mod_timer(next, jiffies + DVFSRC_SCALE_PERIOD);
+++unlock:
+++	spin_unlock_irqrestore(&sc->lock, flags);
+++}
+++
+++static void dvfsrc_scale_low(struct timer_list *t)
+++{
+++	dvfsrc_scale_tick(container_of(t, struct dvfsrc_scale, low_timer));
+++}
+++
+++static void dvfsrc_scale_high(struct timer_list *t)
+++{
+++	dvfsrc_scale_tick(container_of(t, struct dvfsrc_scale, high_timer));
+++}
+++
+++/**
+++ * mtk_dvfsrc_hold() - keep the top level while a block works that has no request
+++ * @on: true to take the hold, false to give it back
+++ *
+++ * For the video decoder and the camera. Does nothing on a SoC that does not
+++ * scale this way. Every call with true needs one with false.
+++ */
+++void mtk_dvfsrc_hold(bool on)
+++{
+++	struct dvfsrc_scale *sc = READ_ONCE(dvfsrc_scaler);
+++	unsigned long flags;
+++	bool scaling;
+++
+++	if (!sc)
+++		return;
+++
+++	spin_lock_irqsave(&sc->lock, flags);
+++	if (on)
+++		sc->holds++;
+++	else if (!WARN_ON_ONCE(!sc->holds))
+++		sc->holds--;
+++	/* Without scaling the top level is in force already */
+++	scaling = sc->mode != DVFSRC_SCALE_OFF;
+++	if (scaling)
+++		dvfsrc_scale_update(sc);
+++	spin_unlock_irqrestore(&sc->lock, flags);
+++	/* Voltage and memory clock need to be there before the block starts */
+++	if (on && scaling)
+++		usleep_range(200, 400);
+++}
+++EXPORT_SYMBOL_GPL(mtk_dvfsrc_hold);
+++
+++/* Called with dvfsrc_scale_mutex held */
+++static int dvfsrc_scale_set(struct dvfsrc_scale *sc, enum dvfsrc_scale_mode mode)
+++{
+++	unsigned int vcore = clamp(scale_vcore, DVFSRC_SCALE_VCORE_MIN, DVFSRC_SCALE_VCORE_MAX);
+++	unsigned int dram = min(scale_dram, DVFSRC_SCALE_DRAM_MAX);
+++	struct mtk_dvfsrc *dvfsrc = sc->dvfsrc;
+++	const struct dvfsrc_opp *opp;
+++	struct arm_smccc_res ares;
+++	unsigned long flags;
+++	unsigned int i;
+++	int ret;
+++
+++	/* The top level first, by our own request. So the start call below changes nothing yet */
+++	spin_lock_irqsave(&sc->lock, flags);
+++	sc->mode = DVFSRC_SCALE_OFF;
+++	dvfsrc_scale_update(sc);
+++	spin_unlock_irqrestore(&sc->lock, flags);
+++	timer_delete_sync(&sc->low_timer);
+++	timer_delete_sync(&sc->high_timer);
+++	usleep_range(200, 400);
+++
+++	if (mode == DVFSRC_SCALE_OFF) {
+++		dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT, sc->boot_req);
+++		return 0;
+++	}
+++
+++	/* The voltages are those of this one chip, so show them before the first change */
+++	for (i = 0; !sc->started && i <= DVFSRC_SCALE_VCORE_MAX; i++) {
+++		arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_GET_VCORE_UV,
+++			      i, 0, 0, 0, 0, 0, &ares);
+++		if (!ares.a0)
+++			dev_info(dvfsrc->dev, "voltage step %u: %lu uV\n", i, ares.a1);
+++	}
+++	sc->started = true;
+++
+++	sc->vcore = vcore;
+++	sc->dram = dram;
+++	sc->hrt_kbps = scale_hrt * 1000ULL;
+++	dvfsrc_scale_fixed(sc);
+++
+++	if (dvfsrc_readl(dvfsrc, DVFSRC_SW_BW_INIT)) {
+++		arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_START,
+++			      0, 0, 0, 0, 0, 0, &ares);
+++		if (ares.a0 & BIT(0)) {
+++			dev_err(dvfsrc->dev, "the start call failed: %lu\n", ares.a0);
+++			return -EIO;
+++		}
+++		if (dvfsrc_readl(dvfsrc, DVFSRC_SW_BW_INIT)) {
+++			dev_err(dvfsrc->dev, "the start call left the top level in force\n");
+++			return -EIO;
+++		}
+++	}
+++
+++	dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT,
+++		      mode == DVFSRC_SCALE_FULL ? 0 : sc->boot_req);
+++
+++	spin_lock_irqsave(&sc->lock, flags);
+++	sc->mode = mode;
+++	sc->cpu_kbps = 0;
+++	sc->high_left = 0;
+++	dvfsrc_scale_update(sc);
+++	spin_unlock_irqrestore(&sc->lock, flags);
+++
+++	/* Do the requests count at all? If not, go back to the top */
+++	usleep_range(2000, 3000);
+++	ret = readx_poll_timeout(dvfsrc_get_current_opp, dvfsrc, opp,
+++				 opp->vcore_opp >= vcore && opp->dram_opp >= dram,
+++				 100, 10 * DVFSRC_POLL_TIMEOUT_US);
+++	if (ret) {
+++		spin_lock_irqsave(&sc->lock, flags);
+++		sc->mode = DVFSRC_SCALE_OFF;
+++		dvfsrc_scale_update(sc);
+++		spin_unlock_irqrestore(&sc->lock, flags);
+++		dvfsrc_writel(dvfsrc, DVFSRC_SW_REQ_BOOT, sc->boot_req);
+++		dev_err(dvfsrc->dev, "level %u %u is under the request %u %u, holding the top\n",
+++			opp->vcore_opp, opp->dram_opp, vcore, dram);
+++		return ret;
+++	}
+++
+++	mod_timer(&sc->high_timer, jiffies + DVFSRC_SCALE_PERIOD);
+++	dev_info(dvfsrc->dev, "scaling mode %d, voltage step %u, memory level %u, display %u MB/s\n",
+++		 mode, vcore, dram, scale_hrt);
+++	return 0;
+++}
+++
+++static int dvfsrc_scale_param_set(const char *val, const struct kernel_param *kp)
+++{
+++	int mode, ret;
+++
+++	ret = kstrtoint(val, 0, &mode);
+++	if (ret)
+++		return ret;
+++	if (mode < DVFSRC_SCALE_OFF || mode > DVFSRC_SCALE_FULL)
+++		return -EINVAL;
+++
+++	guard(mutex)(&dvfsrc_scale_mutex);
+++	/* Before the probe: only remember it */
+++	if (dvfsrc_scaler)
+++		ret = dvfsrc_scale_set(dvfsrc_scaler, mode);
+++	dvfsrc_scale_mode = ret ? DVFSRC_SCALE_OFF : mode;
+++	return ret;
+++}
+++
+++static const struct kernel_param_ops dvfsrc_scale_param_ops = {
+++	.set = dvfsrc_scale_param_set,
+++	.get = param_get_int,
+++};
+++module_param_cb(scale, &dvfsrc_scale_param_ops, &dvfsrc_scale_mode, 0644);
+++MODULE_PARM_DESC(scale, "MT6897: 0 always the top level (default), 1 down to the memory level of the boot loader, 2 further down");
+++
+++static int dvfsrc_level_param_get(char *buf, const struct kernel_param *kp)
+++{
+++	const struct dvfsrc_opp *opp;
+++	struct mtk_dvfsrc *dvfsrc;
+++
+++	guard(mutex)(&dvfsrc_scale_mutex);
+++	if (!dvfsrc_scaler)
+++		return -ENODEV;
+++	dvfsrc = dvfsrc_scaler->dvfsrc;
+++	opp = dvfsrc_get_current_opp(dvfsrc);
+++	return sysfs_emit(buf, "vcore %u dram %u peak %llu holds %u boot %#x init %#x\n",
+++			  opp->vcore_opp, opp->dram_opp, dvfsrc_scaler->peak_kbps,
+++			  dvfsrc_scaler->holds, dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ_BOOT),
+++			  dvfsrc_readl(dvfsrc, DVFSRC_SW_BW_INIT));
+++}
+++
+++static const struct kernel_param_ops dvfsrc_level_param_ops = {
+++	.get = dvfsrc_level_param_get,
+++};
+++module_param_cb(level, &dvfsrc_level_param_ops, NULL, 0444);
+++MODULE_PARM_DESC(level, "MT6897: voltage step and memory level at this moment, and the requests");
+++
+++static int dvfsrc_scale_init(struct mtk_dvfsrc *dvfsrc)
+++{
+++	struct dvfsrc_scale *sc;
+++
+++	sc = devm_kzalloc(dvfsrc->dev, sizeof(*sc), GFP_KERNEL);
+++	if (!sc)
+++		return -ENOMEM;
+++
+++	sc->dvfsrc = dvfsrc;
+++	spin_lock_init(&sc->lock);
+++	timer_setup(&sc->low_timer, dvfsrc_scale_low, TIMER_DEFERRABLE);
+++	timer_setup(&sc->high_timer, dvfsrc_scale_high, 0);
+++	sc->boot_req = dvfsrc_readl(dvfsrc, DVFSRC_SW_REQ_BOOT);
+++	dvfsrc->scale = sc;
+++
+++	guard(mutex)(&dvfsrc_scale_mutex);
+++	WRITE_ONCE(dvfsrc_scaler, sc);
+++	/* A failure leaves the top level, which is not a reason to fail the probe */
+++	if (dvfsrc_scale_mode && dvfsrc_scale_set(sc, dvfsrc_scale_mode))
+++		dvfsrc_scale_mode = DVFSRC_SCALE_OFF;
+++	return 0;
+++}
+++
+++static void dvfsrc_scale_sleep(struct dvfsrc_scale *sc, bool sleeping)
+++{
+++	unsigned long flags;
+++
+++	spin_lock_irqsave(&sc->lock, flags);
+++	sc->sleeping = sleeping;
+++	sc->cpu_kbps = 0;
+++	/* Nothing to do as long as the hold of the init call is in force */
+++	if (sc->peak_ours) {
+++		/* Write all of them again after a sleep, in which the registers can change */
+++		if (!sleeping) {
+++			if (sc->mode != DVFSRC_SCALE_OFF)
+++				dvfsrc_scale_fixed(sc);
+++			sc->peak_kbps = U64_MAX;
+++		}
+++		dvfsrc_scale_update(sc);
+++	}
+++	if (sc->mode != DVFSRC_SCALE_OFF && !sleeping)
+++		mod_timer(&sc->high_timer, jiffies + DVFSRC_SCALE_PERIOD);
+++	spin_unlock_irqrestore(&sc->lock, flags);
+++
+++	if (sleeping) {
+++		timer_delete_sync(&sc->low_timer);
+++		timer_delete_sync(&sc->high_timer);
+++	}
+++}
+++
+++static int mtk_dvfsrc_suspend_late(struct device *dev)
+++{
+++	struct mtk_dvfsrc *dvfsrc = dev_get_drvdata(dev);
+++
+++	if (dvfsrc->scale)
+++		dvfsrc_scale_sleep(dvfsrc->scale, true);
+++	return 0;
+++}
+++
+++static int mtk_dvfsrc_resume_early(struct device *dev)
+++{
+++	struct mtk_dvfsrc *dvfsrc = dev_get_drvdata(dev);
+++
+++	if (dvfsrc->scale)
+++		dvfsrc_scale_sleep(dvfsrc->scale, false);
+++	return 0;
+++}
+++
+++static const struct dev_pm_ops mtk_dvfsrc_pm_ops = {
+++	LATE_SYSTEM_SLEEP_PM_OPS(mtk_dvfsrc_suspend_late, mtk_dvfsrc_resume_early)
+++};
+++
+++/* The next kernel, or the boot loader, finds the level that it knows */
+++static void mtk_dvfsrc_shutdown(struct platform_device *pdev)
+++{
+++	struct mtk_dvfsrc *dvfsrc = platform_get_drvdata(pdev);
+++
+++	if (!dvfsrc->scale)
+++		return;
+++	guard(mutex)(&dvfsrc_scale_mutex);
+++	dvfsrc_scale_set(dvfsrc->scale, DVFSRC_SCALE_OFF);
+++}
+++
+++static void mtk_dvfsrc_remove(struct platform_device *pdev)
+++{
+++	struct mtk_dvfsrc *dvfsrc = platform_get_drvdata(pdev);
+++
+++	if (!dvfsrc->scale)
+++		return;
+++	guard(mutex)(&dvfsrc_scale_mutex);
+++	WRITE_ONCE(dvfsrc_scaler, NULL);
+++	dvfsrc_scale_set(dvfsrc->scale, DVFSRC_SCALE_OFF);
+++}
+++
++ static int mtk_dvfsrc_probe(struct platform_device *pdev)
++ {
++ 	struct arm_smccc_res ares;
++@@ -722,10 +1163,10 @@
++ 	/*
++ 	 * The init call leaves the top level in force until the start call.
++ 	 * With nobody to ask for a level, the start call would send voltage
++-	 * and memory clock to the bottom.
+++	 * and memory clock to the bottom. The parameter "scale" makes it.
++ 	 */
++ 	if (dvfsrc->dvd->keep_boot_level)
++-		return 0;
+++		return dvfsrc_scale_init(dvfsrc);
++ 
++ 	/* Everything is set up - make it run! */
++ 	arm_smccc_smc(MTK_SIP_DVFSRC_VCOREFS_CONTROL, MTK_SIP_DVFSRC_START,
++@@ -974,8 +1415,11 @@
++ 
++ static struct platform_driver mtk_dvfsrc_driver = {
++ 	.probe	= mtk_dvfsrc_probe,
+++	.remove	= mtk_dvfsrc_remove,
+++	.shutdown = mtk_dvfsrc_shutdown,
++ 	.driver = {
++ 		.name = "mtk-dvfsrc",
+++		.pm = pm_sleep_ptr(&mtk_dvfsrc_pm_ops),
++ 		.of_match_table = mtk_dvfsrc_of_match,
++ 	},
++ };
++diff --git a/include/linux/soc/mediatek/dvfsrc.h b/include/linux/soc/mediatek/dvfsrc.h
++--- a/include/linux/soc/mediatek/dvfsrc.h
+++++ b/include/linux/soc/mediatek/dvfsrc.h
++@@ -22,6 +22,7 @@
++ 
++ int mtk_dvfsrc_send_request(const struct device *dev, u32 cmd, u64 data);
++ int mtk_dvfsrc_query_info(const struct device *dev, u32 cmd, int *data);
+++void mtk_dvfsrc_hold(bool on);
++ 
++ #else
++ 
++@@ -31,6 +32,9 @@
++ static inline int mtk_dvfsrc_query_info(const struct device *dev, u32 cmd, int *data)
++ { return -ENODEV; }
++ 
+++static inline void mtk_dvfsrc_hold(bool on)
+++{ }
+++
++ #endif /* CONFIG_MTK_DVFSRC */
++ 
++ #endif
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index bb43edd..8bf9582 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -458,3 +458,5 @@
+ 0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
+ # 0360: spmlog, clkoff, apuboot and usbback as modules of the kernel. Nothing loads them by itself. The deep-sleep service does
+ 0360-soc-mediatek-add-the-helpers-for-the-deepest-sleep-of-the-TB375FC.patch
++# 0375: DVFSRC of the MT6897 with less than the top level of voltage and memory speed. Off by default (mtk_dvfsrc.scale)
++0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+-- 
+2.54.0 (Apple Git-157)
+

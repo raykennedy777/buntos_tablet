@@ -1,0 +1,825 @@
+From 3de3ffb5672b82ed6f7abe50e3cba3b077e7b054 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:02:08 +1100
+Subject: [PATCH 63/73] fix(tb375fc): auto-brightness that is calm, learns a
+ curve and keeps it
+
+The service read the light each second, but the driver fetches it from the
+sensor hub only every 5 s. So it saw one value five times, and a shadow of a
+moment counted as a lasting change. poll_ms=1000 gives it real readings.
+
+New rules in the service:
+
+- Brighter after 2 readings and fast, darker after 5 readings and slowly.
+- Light on a scale that is flat near 0. From 0 to 1 lux is one digit of the
+  sensor, and it moved the screen from 5 to 12 %.
+- A wish of the user bends the curve near that light, not at all light. It is
+  kept in auto-brightness-curve, because the switch deletes its own file. An
+  offset in the old file is taken over.
+- The whole range from 1 to 100 %, not 5 to 90 %.
+- An even fade in raw levels: they are lightness already, and the gamma on top
+  made the bright end jump.
+- Nothing while the panel is off (bl_power). It looked only for brightness 0,
+  which a panel that is off does not have.
+- After a pause it waits for light from after the pause, so a tablet that
+  comes out of its cover does not get dark first.
+- One connection to logind through libsystemd, not one busctl for each write.
+
+The rules have no clock, file or bus in them. test.py runs them with simulated
+light.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ bsp/lenovo-tb375fc/auto-brightness/test.py    | 275 +++++++++++
+ .../usr/lib/modprobe.d/tb375fc-scp.conf       |   4 +-
+ .../usr/libexec/buntos/auto-brightness        | 462 ++++++++++++------
+ 3 files changed, 580 insertions(+), 161 deletions(-)
+ create mode 100644 bsp/lenovo-tb375fc/auto-brightness/test.py
+
+diff --git a/bsp/lenovo-tb375fc/auto-brightness/test.py b/bsp/lenovo-tb375fc/auto-brightness/test.py
+new file mode 100644
+index 0000000..e8e42a6
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/auto-brightness/test.py
+@@ -0,0 +1,275 @@
++#!/usr/bin/python3
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Test of ../mkosi.extra/usr/libexec/buntos/auto-brightness with simulated light, clock and backlight.
++
++Needs no device: python3 test.py. Each test runs in simulated time, so all of them take about a second.
++"""
++import importlib.machinery, importlib.util, json, math, os, random, sys, tempfile, unittest
++
++sys.dont_write_bytecode = True
++HERE = os.path.dirname(os.path.abspath(__file__))
++SCRIPT = os.path.join(HERE, "../mkosi.extra/usr/libexec/buntos/auto-brightness")
++loader = importlib.machinery.SourceFileLoader("auto_brightness", SCRIPT)
++ab = importlib.util.module_from_spec(importlib.util.spec_from_loader("auto_brightness", loader))
++loader.exec_module(ab)
++
++
++class Room:
++    """A tablet in a room: the same loop as main(), with a simulated clock. The sensor has a new value every
++    `period` seconds. `glow` is the light of the screen itself that comes back to the sensor, in lux at 100 %."""
++
++    def __init__(self, lux=30, raw=41, top=100, period=1.0, curve=None, glow=0):
++        self.lux, self.raw, self.top, self.period, self.glow = lux, raw, top, period, glow
++        self.auto = ab.Auto(curve or ab.Curve(), top, fresh=period + 1)
++        self.now, self.seen, self.sampled, self.sample = 0.0, -99.0, -99.0, 0
++        self.writes = []    # (time, level)
++
++    def light(self):
++        lux = self.lux(self.now) if callable(self.lux) else self.lux
++        return int(lux + self.glow * (self.raw / self.top) ** 2.2)
++
++    def run(self, seconds):
++        end = self.now + seconds
++        while self.now < end:
++            if self.now - self.sampled >= self.period:
++                self.sampled, self.sample = self.now, self.light()
++            if not self.raw:
++                self.auto.pause()
++                self.now += ab.IDLE
++                continue
++            lux = None
++            if self.now - self.seen >= ab.CHECK - ab.TICK / 2:
++                lux, self.seen = self.sample, self.now
++            level = self.auto.step(self.now, self.raw, lux)
++            if level is not None:
++                self.raw = level
++                self.writes.append((self.now, level))
++            self.now += ab.TICK if self.auto.busy else ab.CHECK
++        return self
++
++    def settle(self):
++        return self.run(20)
++
++
++def reach(room, level):
++    """Seconds until the backlight has this level"""
++    start = room.now
++    while room.raw != level:
++        room.run(0.03)
++        if room.now - start > 60:
++            raise AssertionError(f"stays at {room.raw}, not {level}")
++    return room.now - start
++
++
++class CurveTest(unittest.TestCase):
++    def test_default(self):
++        curve = ab.Curve()
++        for lux, level in ab.DEFAULT:
++            self.assertAlmostEqual(curve.at(ab.decades(lux)), level)
++        self.assertEqual(curve.at(ab.decades(100000)), 100)
++
++    def test_any_corrections_keep_the_order_and_the_point(self):
++        rand = random.Random(1)
++        for _ in range(300):
++            curve = ab.Curve()
++            for _ in range(rand.randint(1, 12)):
++                x, level = ab.decades(rand.choice((0, 1, 2, 8, 30, 90, 700, 5000, 60000))), rand.uniform(0, 110)
++                curve.correct(x, level)
++                self.assertAlmostEqual(curve.at(x), min(100, max(1, level)), delta=0.02)
++                self.assertEqual(curve.levels, sorted(curve.levels))
++                self.assertGreaterEqual(curve.levels[0], 1)
++                self.assertLessEqual(curve.levels[-1], 100)
++
++    def test_a_wish_at_night_does_not_change_the_day(self):
++        curve = ab.Curve()
++        curve.correct(ab.decades(0), 1)
++        self.assertEqual(curve.at(ab.decades(0)), 1)
++        self.assertEqual(curve.at(ab.decades(1000)), 78)
++        self.assertGreater(curve.at(ab.decades(10)), 25)
++
++    def test_a_wish_in_a_room_leaves_the_night_readable(self):
++        curve = ab.Curve()
++        curve.correct(ab.decades(100), 30)
++        self.assertGreater(curve.at(ab.decades(0)), 4)
++        curve = ab.Curve()
++        curve.correct(ab.decades(30), 80)
++        self.assertLess(curve.at(ab.decades(0)), 9)
++
++
++class RulesTest(unittest.TestCase):
++    def test_steady_light_is_quiet(self):
++        room = Room().settle()
++        self.assertEqual(room.raw, 41)
++        self.assertEqual(room.writes, [])
++
++    def test_noise_is_quiet(self):
++        rand = random.Random(2)
++        for middle in (0, 1, 2, 5, 30, 400, 3000):
++            room = Room(lambda _, m=middle: m * rand.uniform(0.8, 1.25) + rand.choice((0, 0, 1))).settle()
++            room.writes.clear()
++            room.run(1800)
++            self.assertEqual(room.writes, [], f"{middle} lux")
++
++    def test_brighter_soon_and_darker_late(self):
++        room = Room().settle()
++        room.lux = 1000
++        up = reach(room, 78)
++        room.settle()
++        room.lux = 30
++        down = reach(room, 41)
++        self.assertLess(up, 4)
++        self.assertGreater(down, 6)
++        self.assertLess(down, 11)
++
++    def test_fades_go_one_way_in_small_steps(self):
++        for top in (100, 1000, 4095):
++            room = Room(raw=round(0.41 * top), top=top).settle()
++            for lux in (3000, 0, 300, 5, 20000):
++                room.writes.clear()
++                start = room.raw
++                room.lux = lux
++                room.settle()
++                levels = [start] + [level for _, level in room.writes]
++                steps = [b - a for a, b in zip(levels, levels[1:])]
++                self.assertTrue(steps and (all(s > 0 for s in steps) or all(s < 0 for s in steps)), steps)
++                self.assertLessEqual(max(map(abs, steps)), 0.041 * top, (top, lux))
++
++    def test_a_short_shadow_or_flash_does_nothing(self):
++        room = Room(lambda t: 1 if 30 <= t < 33.5 else 2000 if 50 <= t < 50.9 else 30).run(80)
++        self.assertEqual(room.writes, [])
++
++    def test_a_lamp_that_goes_on_and_off_does_not_pump(self):
++        room = Room(lambda t: 30 if int(t / 3) % 2 else 200).settle()
++        room.writes.clear()
++        room.run(600)
++        self.assertEqual(room.writes, [])
++
++    def test_the_light_of_the_screen_does_not_drive_it(self):
++        for lux in (0, 1, 3, 10, 30):
++            for raw in (1, 41, 100):
++                for glow in (2, 10):
++                    room = Room(lux, raw, glow=glow).run(120)
++                    room.writes.clear()
++                    room.run(1800)
++                    self.assertEqual(room.writes, [], f"{lux} lux, from {raw}, glow {glow}")
++
++
++class UserTest(unittest.TestCase):
++    def test_the_slider_wins_and_is_remembered(self):
++        room = Room().settle()
++        room.raw = 25
++        room.settle()
++        self.assertEqual((room.raw, room.auto.learned, room.writes), (25, True, []))
++        room.lux = 1000
++        room.settle()
++        self.assertGreater(room.raw, 60)
++        room.lux = 30
++        room.settle()
++        self.assertAlmostEqual(room.raw, 25, delta=1)
++
++    def test_one_step_counts(self):
++        room = Room().settle()
++        room.lux = 1000
++        room.settle()
++        room.raw -= 1
++        room.settle()
++        self.assertTrue(room.auto.learned)
++
++    def test_a_drag_is_learned_once_at_its_end(self):
++        room = Room().settle()
++        for level in (45, 52, 60, 71, 66):
++            room.raw = level
++            room.run(0.7)
++            self.assertFalse(room.auto.learned)
++        room.settle()
++        self.assertEqual(room.raw, 66)
++        self.assertAlmostEqual(room.auto.curve.at(ab.decades(30)), 66)
++
++    def test_the_slider_stops_a_fade(self):
++        room = Room().settle()
++        room.lux = 0
++        while len(room.writes) < 5:
++            room.run(0.03)
++        room.writes.clear()
++        room.raw = 70
++        room.settle()
++        self.assertEqual((room.raw, room.writes), (70, []))
++
++    def test_slider_to_both_ends(self):
++        for raw in (1, 100):
++            room = Room().settle()
++            room.raw = raw
++            room.run(120)
++            self.assertEqual(room.raw, raw)
++
++
++class PauseTest(unittest.TestCase):
++    def test_a_dark_screen_stays_dark(self):
++        room = Room().settle()
++        room.lux = 3000
++        while len(room.writes) < 5:
++            room.run(0.03)
++        before = room.raw
++        room.raw = 0
++        room.writes.clear()
++        room.run(600)
++        self.assertEqual((room.raw, room.writes), (0, []))
++        room.raw = before
++        self.assertLess(reach(room, 90), 6)
++        self.assertFalse(room.auto.learned)
++
++    def test_an_opened_cover_does_not_make_it_dark_first(self):
++        for period in (1.0, 5.0):
++            room = Room(period=period).settle()
++            room.lux, room.raw = 0, 0
++            room.run(60)
++            room.lux, room.raw = 30, 41
++            room.sampled, room.sample = room.now, 0     # the last value from under the cover
++            room.writes.clear()
++            room.settle()
++            self.assertEqual(room.writes, [], period)
++
++    def test_first_start_takes_the_level_of_the_light(self):
++        room = Room(raw=90)
++        self.assertLess(reach(room, 41), 8)
++        self.assertFalse(room.auto.learned)
++
++
++class FileTest(unittest.TestCase):
++    def setUp(self):
++        self.dir = tempfile.TemporaryDirectory()
++        self.old = ab.CONF, ab.CURVE
++        ab.CONF = os.path.join(self.dir.name, "auto-brightness")
++        ab.CURVE = ab.CONF + "-curve"
++
++    def tearDown(self):
++        ab.CONF, ab.CURVE = self.old
++        self.dir.cleanup()
++
++    def put(self, path, text):
++        with open(path, "w") as f:
++            f.write(text)
++
++    def test_round_trip(self):
++        curve = ab.Curve()
++        curve.correct(ab.decades(28), 20.123)
++        ab.save(curve)
++        for a, b in zip(ab.load().levels, curve.levels):
++            self.assertAlmostEqual(a, b, places=2)
++
++    def test_nothing_or_nonsense_is_the_default(self):
++        self.assertEqual(ab.load().levels, ab.Curve().levels)
++        self.put(ab.CONF, "0\n")
++        for text in ("", "{", "[]", '{"levels": 3}', '{"levels": [1, 2]}', '{"levels": [NaN,1,2,3,4,5,6,7,8,9]}',
++                     json.dumps({"levels": [9] * 9 + [5]}), json.dumps({"levels": [0] * 10})):
++            self.put(ab.CURVE, text)
++            self.assertEqual(ab.load().levels, ab.Curve().levels, text)
++
++    def test_an_old_offset_is_taken_over(self):
++        self.put(ab.CONF, "-0.2\n")
++        self.assertAlmostEqual(ab.load().at(ab.decades(100)), 54 - 17)
++
++
++if __name__ == "__main__":
++    unittest.main()
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
+index 757279d..0ab3929 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
+@@ -1,4 +1,6 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ # 3단계: 빛 센서를 켜고 IIO 장치 tb375fc-als를 낸다
+-options tb375fc_scp stage=3
++# poll_ms: how often the driver fetches the light from the sensor hub, which has a new value each second. The default of
++# 5 s is too slow for auto-brightness: it saw one value five times and took a passing shadow for a change
++options tb375fc_scp stage=3 poll_ms=1000
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
+index 24b35ae..4b6550a 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
+@@ -3,183 +3,325 @@
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ """Auto-brightness from the SCP light sensor (tb375fc-als).
+ 
+-Runs as a user service while ~/.config/buntos/auto-brightness exists. Every second it reads lux, maps it
+-to 5-90 % of the backlight maximum (never fully dark, never full) and fades the backlight there.
+-Small changes in light are ignored. A change it did not make is the user's preference: once it holds
+-still it becomes a lasting offset on the curve (saved in ~/.config/buntos/auto-brightness).
+-Nothing is done while the backlight is 0 (screen off) or the session is not the active one (another
+-session in front): then a change of brightness is not taken as the user's either.
+-
+-Changed (2026-12-14, tested on the TB375FC): it read the light every 5 s and wanted two readings in a
+-row, so the screen followed 10-15 s late, and a fade was at most 12 even steps of raw level in 1.4 s,
+-which looked like jumps, most of all when dimming. Now it reads every second and follows a change of
+-about 1.6x after 2 readings when it gets brighter and 3 when it gets darker (a hand or a shadow passes),
+-and fades in perceived lightness (gamma) with an ease in and out, writing about every TICK seconds
+-through logind (which keeps the check that only the session in front sets it). The brightness sliders
+-of the control centre and System Settings follow what it writes.
++Runs as a user service while ~/.config/buntos/auto-brightness exists (the switch in System Settings and
++in the control centre). Each second it reads lux, maps it to a level with a curve, and fades the
++backlight there: brighter soon and fast, darker late and slowly. Small or short changes of the light
++do nothing.
++
++A change of brightness that it did not make is the user's. Once it holds still, the curve goes through
++that point from then on: most near that light, less far away from it. The curve is kept in
++~/.config/buntos/auto-brightness-curve, also while the switch is off. Delete that file to forget it.
++
++It writes nothing, and learns nothing, while
++- the backlight is 0 (the compositor makes the screen dark for music, or before a sleep),
++- the panel is off (bl_power), or
++- another session is in front (login screen, another user).
++After each of these the first light must be a new one: the sensor may have been under a cover.
++
++The levels of the backlight are already even steps of lightness (CIE 1931, see the device tree), so a
++fade is even in raw levels. Writes go through logind, which lets only the session in front set them.
++
++Test: bsp/lenovo-tb375fc/auto-brightness/test.py. LIGHT_SENSOR=<folder> takes the light from another
++folder with in_illuminance_raw.
+ """
+-import glob, math, os, subprocess, time
++import ctypes, glob, json, math, os, time
+ 
+ CONF = os.path.expanduser("~/.config/buntos/auto-brightness")
+-FLOOR, CEIL = 0.05, 0.90
+-CHECK = 1.0     # seconds between light readings
+-IDLE = 5.0      # ... while the backlight is 0 (screen off)
+-STEP_LOG = 0.2  # a change of about 1.6x in light before the screen follows
+-SETTLE_UP = 2   # ... seen on this many readings in a row when it gets brighter
+-SETTLE_DOWN = 3  # ... and this many when it gets darker
+-HOLD = 1        # a brightness we did not write must read the same this many more times before it is learned
+-FADE = 1.5      # the longest fade, seconds: a change of FADE_SPAN or more in perceived lightness
+-FADE_MIN = 0.5  # the shortest fade
+-FADE_SPAN = 0.3
+-TICK = 0.03     # aim for one write this often during a fade (each write starts busctl)
+-GAMMA = 2.2     # fade evenly in perceived lightness, not in raw backlight levels
+-LOG_TOP = math.log10(3001)
++CURVE = CONF + "-curve"
++
++# Light in lux, level in percent of the maximum
++DEFAULT = ((0, 5), (1, 10), (3, 18), (10, 29), (30, 41), (100, 54), (300, 66), (1000, 78), (3000, 90), (10000, 100))
++MIN, MAX = 1.0, 100.0
++REACH = 1.5         # a correction by the user fades out over this distance, in decades of light
++
++CHECK = 1.0         # seconds between light readings, as often as the sensor hub makes one
++IDLE = 2.0          # ... between looks at the backlight while the screen is off or dark
++TICK = 1 / 30       # ... between writes in a fade
++UP, DOWN = 0.2, 0.25        # decades of light that count as a change: about 1.6x and 1.8x
++WAIT_UP, WAIT_DOWN = 0.9, 3.9   # seconds that a change must last, so 2 and 5 readings
++RATE_UP, RATE_DOWN = 60.0, 15.0     # percent per second in a fade
++FADE_UP, FADE_DOWN = (0.4, 1.5), (0.8, 4.0)     # shortest and longest fade, seconds
++DEAD = 2.0          # percent: a smaller move is not worth a fade
++HOLD = 0.9          # seconds that a level of the user must hold still before it is learned
++GAP = 5.0           # seconds without a look at the light: the system slept
++
++
++def decades(lux):
++    """Light on a log scale that is flat near 0: from 0 to 1 lux is one digit of the sensor, not a change"""
++    return math.log10(max(lux, 0) + 3) - math.log10(3)
++
++
++KNOTS = [decades(lux) for lux, _ in DEFAULT]
++
++
++class Curve:
++    def __init__(self, levels=None):
++        self.levels = list(levels or (level for _, level in DEFAULT))
++
++    def at(self, x):
++        for i in range(1, len(KNOTS)):
++            if x <= KNOTS[i]:
++                part = max(0.0, (x - KNOTS[i - 1]) / (KNOTS[i] - KNOTS[i - 1]))
++                return self.levels[i - 1] + part * (self.levels[i] - self.levels[i - 1])
++        return self.levels[-1]
++
++    def correct(self, x, level):
++        """Bend the curve through (x, level). It never falls when the light rises.
++
++        Another point moves by the same percents or by the same factor, what is less: 54 to 30 % in a room must not
++        take the 5 % of the night to nothing, and 5 to 1 % at night must not take four fifths of the day"""
++        x, level = min(x, KNOTS[-1]), min(MAX, max(MIN, level))
++        old = self.at(x)
++        less = min if level > old else max
++        right = next(i for i in range(1, len(KNOTS)) if x <= KNOTS[i])
++        left = right - 1
++        for i, knot in enumerate(KNOTS):
++            far = max(0.0, KNOTS[left] - knot, knot - KNOTS[right])
++            part, now = max(0.0, 1 - far / REACH), self.levels[i]
++            self.levels[i] = less(now + (level - old) * part, now * (level / old) ** part)
++        rest = level - self.at(x)
++        for i in (left, right):
++            self.levels[i] += rest
++        self.levels = [min(MAX, max(MIN, now)) for now in self.levels]
++        # At the ends of the scale one neighbour cannot move far enough
++        if abs(self.at(x) - level) > 0.01:
++            self.levels[left] = self.levels[right] = level
++        for i in range(left - 1, -1, -1):
++            self.levels[i] = min(self.levels[i], self.levels[i + 1])
++        for i in range(right + 1, len(KNOTS)):
++            self.levels[i] = max(self.levels[i], self.levels[i - 1])
++
++
++class Auto:
++    """The rules, without clock, files and bus. step() gets the time, the raw level that the backlight has now
++    and a new light reading or None, and gives the raw level to write or None."""
++
++    def __init__(self, curve, top, fresh=2.0):
++        self.curve, self.top = curve, top
++        self.fresh = fresh      # seconds until the sensor surely gives light from after a pause
++        self.learned = False    # the curve changed and must be saved
++        self.pause()
++
++    def pause(self):
++        """The screen is off or dark, or not ours: forget what it had"""
++        self.mine = None        # the levels that count as ours: the last write, and the one before until it is done
++        self.anchor = None      # the light that the level was last set for
++        self.run = []           # (time, light) of the readings on one side of it
++        self.fading = None      # start, end, from, to
++        self.foreign = None     # a level of somebody else, and since when
++        self.since = None       # the end of the pause
++
++    @property
++    def busy(self):
++        return self.fading is not None
++
++    def step(self, now, raw, lux=None):
++        if self.since is None:
++            self.since, self.mine = now, (raw,)
++        if raw not in self.mine:
++            self.fading = None
++            if self.foreign is None or self.foreign[0] != raw:
++                self.foreign = (raw, now)
++        else:
++            self.foreign = None
++            if raw == self.mine[0]:
++                self.mine = (raw,)
++        if lux is not None and now - self.since >= self.fresh:
++            self.light(now, raw, decades(lux))
++        return None if self.foreign else self.write(now)
++
++    def light(self, now, raw, x):
++        if self.foreign:
++            if now - self.foreign[1] >= HOLD:
++                self.curve.correct(x, 100 * raw / self.top)
++                self.learned = True
++                self.mine, self.foreign, self.anchor, self.run = (raw,), None, x, []
++            return
++        if self.anchor is None:
++            self.follow(now, raw, x)
++            return
++        up = x - self.anchor >= UP
++        if not up and self.anchor - x < DOWN:
++            self.run = []
++            return
++        if self.run and (self.run[-1][1] > self.anchor) != up:
++            self.run = []
++        self.run.append((now, x))
++        if now - self.run[0][0] >= (WAIT_UP if up else WAIT_DOWN):
++            # The middle one: a lamp that flickers or a shadow in between does not decide
++            self.follow(now, raw, sorted(x for _, x in self.run)[len(self.run) // 2])
++
++    def follow(self, now, raw, x):
++        self.anchor, self.run = x, []
++        want = max(1, min(self.top, round(self.curve.at(x) * self.top / 100)))
++        diff = 100 * (want - raw) / self.top
++        if abs(diff) < DEAD:
++            self.fading = None
++            return
++        rate, (least, most) = (RATE_UP, FADE_UP) if diff > 0 else (RATE_DOWN, FADE_DOWN)
++        self.fading = (now, now + min(most, max(least, abs(diff) / rate)), raw, want)
++
++    def write(self, now):
++        if not self.fading:
++            return None
++        start, end, a, b = self.fading
++        part = min(1.0, (now - start) / (end - start))
++        if part >= 1:
++            self.fading = None
++        level = round(a + (b - a) * part * part * (3 - 2 * part))
++        if level == self.mine[0]:
++            return None
++        self.mine = (level, self.mine[0])
++        return level
++
++
++class Login:
++    """The session in front, from logind. One connection of libsystemd: a program for each write is too much"""
++
++    BUS, SESSION = b"org.freedesktop.login1", b"org.freedesktop.login1.Session"
++
++    def __init__(self):
++        self.lib, self.bus, self.path = ctypes.CDLL("libsystemd.so.0"), None, None
++
++    def check(self, ret):
++        if ret < 0:
++            raise OSError(-ret, os.strerror(-ret))
++
++    def open(self):
++        if self.path:
++            return
++        self.close()
++        bus, reply = ctypes.c_void_p(), ctypes.c_void_p()
++        self.check(self.lib.sd_bus_open_system(ctypes.byref(bus)))
++        self.bus = bus
++        self.check(self.lib.sd_bus_get_property(
++            bus, self.BUS, b"/org/freedesktop/login1/user/self", b"org.freedesktop.login1.User", b"Display",
++            None, ctypes.byref(reply), b"(so)"))
++        name, path = ctypes.c_char_p(), ctypes.c_char_p()
++        ret = self.lib.sd_bus_message_read(reply, b"(so)", ctypes.byref(name), ctypes.byref(path))
++        self.path = path.value if ret > 0 and name.value else None
++        self.lib.sd_bus_message_unref(reply)
++        if not self.path:
++            raise OSError("no graphical session")
++
++    def close(self):
++        if self.bus:
++            self.lib.sd_bus_flush_close_unref(self.bus)
++        self.bus = self.path = None
++
++    def active(self):
++        """Our session is the one in front"""
++        value = ctypes.c_int()
++        try:
++            self.open()
++            self.check(self.lib.sd_bus_get_property_trivial(
++                self.bus, self.BUS, self.path, self.SESSION, b"Active", None, ctypes.c_char(b"b"), ctypes.byref(value)))
++        except OSError:
++            self.close()
++        return bool(value.value)
++
++    def set(self, device, level):
++        try:
++            self.open()
++            self.check(self.lib.sd_bus_call_method(
++                self.bus, self.BUS, self.path, self.SESSION, b"SetBrightness", None, None,
++                b"ssu", b"backlight", device.encode(), ctypes.c_uint32(level)))
++            return True
++        except OSError:
++            self.close()
++            return False
++
++
++def number(path):
++    try:
++        with open(path) as f:
++            return int(f.read())
++    except (OSError, ValueError):
++        return None
++
+ 
+ def sensor():
++    if "LIGHT_SENSOR" in os.environ:
++        return os.environ["LIGHT_SENSOR"]
+     for name in glob.glob("/sys/bus/iio/devices/*/name"):
+-        if open(name).read().strip() == "tb375fc-als":
+-            return os.path.dirname(name)
++        with open(name) as f:
++            if f.read().strip() == "tb375fc-als":
++                return os.path.dirname(name)
+     return None
+ 
+-def backlight():
+-    devs = sorted(glob.glob("/sys/class/backlight/*"))
+-    if not devs:
+-        return None
+-    dev = devs[0]
+-    return dev, os.path.basename(dev), int(open(dev + "/max_brightness").read())
+-
+-def session():
+-    out = subprocess.run(["busctl", "get-property", "org.freedesktop.login1",
+-                          "/org/freedesktop/login1/user/self", "org.freedesktop.login1.User",
+-                          "Display"], capture_output=True, text=True).stdout.split()
+-    out = out[-1].strip('"') if len(out) >= 3 else ""
+-    return out if out.startswith("/") else None
+-
+-def active(path):
+-    """The session is the one in front (logind Session.Active)"""
+-    out = subprocess.run(["busctl", "get-property", "org.freedesktop.login1", path,
+-                          "org.freedesktop.login1.Session", "Active"],
+-                         capture_output=True, text=True).stdout.split()
+-    return out[-1:] == ["true"]
+-
+-def curve(level, offset):
+-    # level is log10(lux + 1). Log scale: ~1 lux dark room -> low end, ~3000 lux bright indoor/window -> top
+-    return min(1.0, max(0.0, level / LOG_TOP + offset))
+-
+-def read_offset():
++
++def load():
++    curve = Curve()
++    try:
++        with open(CURVE) as f:
++            levels = [float(level) for level in json.load(f)["levels"]]
++        if len(levels) == len(KNOTS) and levels == sorted(levels) and MIN <= levels[0] and levels[-1] <= MAX:
++            return Curve(levels)
++    except (OSError, ValueError, TypeError, KeyError):
++        pass
++    # Before there was a curve, the switch file held one offset for all light, as a part of 85 %
+     try:
+-        return float(open(CONF).read().strip() or 0)
++        with open(CONF) as f:
++            offset = 85 * float(f.read())
++        if math.isfinite(offset):
++            curve.levels = [min(MAX, max(MIN, level + offset)) for level in curve.levels]
+     except (OSError, ValueError):
+-        return 0.0
+-
+-def set_level(path, name, value):
+-    return subprocess.run(["busctl", "call", "org.freedesktop.login1", path,
+-                           "org.freedesktop.login1.Session", "SetBrightness", "ssu",
+-                           "backlight", name, str(value)], capture_output=True).returncode == 0
+-
+-def fade(dev, name, mx, path, cur, want):
+-    """Fade from cur to want in perceived lightness with an ease in and out. Returns the last level
+-    written, or None if logind refused. Stops early when someone else moves the brightness."""
+-    a, b = (cur / mx) ** (1 / GAMMA), (want / mx) ** (1 / GAMMA)
+-    length = FADE_MIN + (FADE - FADE_MIN) * min(1.0, abs(b - a) / FADE_SPAN)
+-    steps = max(1, min(abs(want - cur), round(length / TICK)))
+-    start, last = time.monotonic(), cur
+-    for i in range(1, steps + 1):
+-        t = i / steps
+-        t = t * t * (3 - 2 * t)
+-        new = want if i == steps else max(1, round(mx * (a + (b - a) * t) ** GAMMA))
+-        if new != last:
+-            if not set_level(path, name, new):
+-                return None
+-            last = new
+-        delay = start + length * i / steps - time.monotonic()
+-        if delay > 0:
+-            time.sleep(delay)
+-        # the user took over during the fade
+-        try:
+-            if abs(int(open(dev + "/brightness").read()) - last) >= 2:
+-                break
+-        except (OSError, ValueError):
+-            break
+-    return last
++        pass
++    return curve
++
++
++def save(curve):
++    try:
++        with open(CURVE + ".new", "w") as f:
++            json.dump({"lux": [lux for lux, _ in DEFAULT], "levels": [round(level, 2) for level in curve.levels]}, f)
++            f.write("\n")
++        os.replace(CURVE + ".new", CURVE)
++    except OSError as err:
++        print(f"the curve is not saved: {err}", flush=True)
++
+ 
+ def main():
+-    found = backlight()
+-    if not found:
++    lights = sorted(glob.glob("/sys/class/backlight/*"))
++    if not lights:
+         return
+-    dev, name, mx = found
+-    offset, anchor, ours, path = read_offset(), None, None, None
+-    recent = []          # light readings (log) that differ from the anchor, all on one side
+-    foreign, held = None, 0
+-    cur = None
++    light = lights[0]
++    name, login = os.path.basename(light), Login()
++    # The driver looks for new samples only this often
++    late = number("/sys/module/tb375fc_scp/parameters/poll_ms") or 5000
++    auto = Auto(load(), number(light + "/max_brightness") or 100, fresh=late / 1000 + 1)
++    als, seen = None, 0.0
+     while os.path.exists(CONF):
+-        time.sleep(IDLE if cur == 0 else CHECK)
+-        als = sensor()
+-        if not als:
++        now = time.clock_gettime(time.CLOCK_BOOTTIME)
++        raw = number(light + "/brightness")
++        if not raw or number(light + "/bl_power"):
++            auto.pause()
++            time.sleep(IDLE)
+             continue
+-        try:
+-            lux = int(open(als + "/in_illuminance_raw").read())
+-            cur = int(open(dev + "/brightness").read())
+-        except (OSError, ValueError):
+-            continue
+-        level = math.log10(max(lux, 0) + 1)
+-        if cur == 0:
+-            ours, foreign = None, None
++        lux = None
++        if now - seen >= CHECK - TICK / 2:
++            if now - seen > GAP:
++                auto.pause()
++            als = als or sensor()
++            lux = number(als + "/in_illuminance_raw") if als else None
++            if lux is None:
++                als = None
++            seen = now
++        # Another session in front moves the brightness too: that is no wish of our user. logind refuses our writes then
++        if auto.foreign and lux is not None and not login.active():
++            auto.pause()
++            time.sleep(IDLE)
+             continue
+-        if ours is not None and abs(cur - ours) >= 2:
+-            # Someone else changed it (a slider being dragged writes many levels). Wait until it holds
+-            # still, then only the user of the session in front counts: while another session is in
+-            # front, forget ours so its brightness is not learned on the way back
+-            if foreign is None or abs(cur - foreign) >= 2:
+-                foreign, held = cur, 0
+-                continue
+-            held += 1
+-            if held < HOLD:
+-                continue
+-            foreign = None
+-            path = path or session()
+-            if not path or not active(path):
+-                ours = None
+-                continue
+-            # the user moved the slider: keep that as the new offset at this light level
+-            frac = (cur / mx - FLOOR) / (CEIL - FLOOR)
+-            offset = max(-0.6, min(0.6, frac - curve(level, 0)))
+-            with open(CONF, "w") as f:
+-                f.write(f"{offset:.3f}\n")
+-            ours, anchor, recent = cur, level, []
+-            continue
+-        foreign = None
+-        # Hysteresis: the screen's own light, a hand or a passing shadow moves the reading a lot for a
+-        # short while. Follow only a change of about 1.6x from the light the brightness was last set for,
+-        # seen on SETTLE_UP (brighter) or SETTLE_DOWN (darker) readings in a row on the same side; then
+-        # aim at the middle of those readings
+-        if anchor is None:
+-            anchor = level
+-        elif abs(level - anchor) >= STEP_LOG:
+-            if recent and (recent[-1] > anchor) != (level > anchor):
+-                recent = []
+-            recent.append(level)
+-            if len(recent) < (SETTLE_UP if level > anchor else SETTLE_DOWN):
+-                continue
+-            anchor, recent = sorted(recent)[len(recent) // 2], []
+-        else:
+-            recent = []
+-            if ours is not None:
+-                continue
+-        want = max(1, round((FLOOR + curve(anchor, offset) * (CEIL - FLOOR)) * mx))
+-        # a dead band so small changes in light never move the screen
+-        if abs(want - cur) < 3 and ours is not None:
++        level = auto.step(now, raw, lux)
++        if auto.learned:
++            auto.learned = False
++            save(auto.curve)
++        # The compositor can make the screen dark at any time: look again just before the write
++        if level is not None and (not number(light + "/brightness") or not login.set(name, level)):
++            auto.pause()
+             continue
+-        path = path or session()
+-        if not path or not active(path):
+-            continue
+-        # Already there (after a resume the first reading can land on the same level): take it as ours
+-        if want == cur:
+-            ours = cur
+-            continue
+-        ours = fade(dev, name, mx, path, cur, want)
+-        if ours is None:
+-            path = None
++        spent = time.clock_gettime(time.CLOCK_BOOTTIME) - now
++        time.sleep(max(0.005, (TICK if auto.busy else CHECK) - spent))
++
+ 
+ if __name__ == "__main__":
+     main()
+-- 
+2.54.0 (Apple Git-157)
+

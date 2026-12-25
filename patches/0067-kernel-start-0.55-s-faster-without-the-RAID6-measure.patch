@@ -1,0 +1,32 @@
+From 51ca4f6595bf40863b54a4bd8e7d19bfd1df6b33 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 10:57:27 +1100
+Subject: [PATCH 67/73] kernel: start 0.55 s faster without the RAID6
+ measurement
+
+btrfs pulls in raid6_pq, which measures eight ways to compute RAID6 for
+68 ms each, before the root file system. The log of the tablet shows it
+from 0.42 to 1.03 s after the start of the kernel. Nothing here uses
+RAID6, so turn the measurement off.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ kernel/tb375fc/config/tb375fc.config | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
+index 6a8f20e..1020afb 100644
+--- a/kernel/tb375fc/config/tb375fc.config
++++ b/kernel/tb375fc/config/tb375fc.config
+@@ -265,3 +265,7 @@ CONFIG_LRU_GEN_ENABLED=y
+ CONFIG_CPU_IDLE_GOV_TEO=y
+ # There is one memory node, so there is nothing to balance
+ # CONFIG_NUMA_BALANCING is not set
++
++# btrfs needs raid6_pq, and at each start that module measured eight ways to compute RAID6, 68 ms each: 0.55 s before the root file
++# system. Nothing here uses RAID6. Without the measurement the kernel takes the last way in its list (NEON)
++# CONFIG_RAID6_PQ_BENCHMARK is not set
+-- 
+2.54.0 (Apple Git-157)
+

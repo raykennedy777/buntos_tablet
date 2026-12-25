@@ -1,0 +1,74 @@
+From df34283daf15a46d02529b01ce178d87f227be74 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:08:55 +1100
+Subject: [PATCH 69/73] shell: start without waiting for the desktop portal
+
+GTK asks xdg-desktop-portal for its settings while it starts. Right after
+a sign-in that service is itself still starting, so the first picture of
+the desktop waits for it, and a portal that hangs costs 25 s for each
+call. The portal reads the same values from GSettings, so GTK can read
+them directly. The login and lock screens do this already. Apps that the
+shell starts get the GDK_DEBUG of the session, not this one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ shell/src/main.rs | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 031c784..a94805a 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -105,10 +105,13 @@ const INTERFACE_SCHEMA: &str = "org.gnome.desktop.interface";
+ const SHELL_SCHEMA: &str = "org.buntos.shell";
+ 
+ fn main() -> glib::ExitCode {
++    let gdk_debug = without_portals();
+     let app = gtk::Application::builder()
+         .application_id(APP_ID)
+         .flags(gio::ApplicationFlags::NON_UNIQUE)
+         .build();
++    // GTK는 이 신호보다 먼저 뜬다. 셸이 띄우는 앱은 원래 값을 물려받는다
++    app.connect_startup(move |_| restore_gdk_debug(gdk_debug.as_deref()));
+     app.connect_activate(|app| {
+         let config = Config::load();
+         let tr = Rc::new(Translations::load(TRANSLATIONS));
+@@ -304,6 +307,34 @@ pub fn shell_settings() -> Option<gio::Settings> {
+     Some(gio::Settings::new(SHELL_SCHEMA))
+ }
+ 
++/// 셸은 데스크톱 포털(xdg-desktop-portal)을 기다리지 않고 뜬다. GTK는 뜨면서 포털에 글꼴과 밝게·어둡게 같은 설정을
++/// 묻는데, 로그인 직후에는 그 포털이 막 뜨는 중이라 첫 화면이 그만큼 늦고, 포털이 멈추면 25초씩 기다린다(잠금 화면의
++/// without_portals 참고). 포털은 같은 값을 GSettings에서 읽어 주므로 GTK가 직접 읽어도 화면은 같다.
++/// 돌려주는 값은 원래의 GDK_DEBUG다
++fn without_portals() -> Option<std::ffi::OsString> {
++    let old = std::env::var_os("GDK_DEBUG");
++    let mut flags = old.clone().filter(|flags| !flags.is_empty());
++    match &mut flags {
++        Some(flags) => flags.push(",no-portals"),
++        None => flags = Some("no-portals".into()),
++    }
++    // 안전: main의 첫머리라 환경을 읽거나 쓰는 다른 스레드가 아직 없다
++    unsafe { std::env::set_var("GDK_DEBUG", flags.unwrap_or_default()) };
++    old
++}
++
++/// GTK가 뜬 뒤 [`without_portals`]가 바꾼 GDK_DEBUG를 되돌린다. GTK는 이 값을 뜰 때 한 번만 읽는다
++fn restore_gdk_debug(old: Option<&std::ffi::OsStr>) {
++    // 안전: 셸의 Rust 스레드는 아직 없고, GTK가 띄운 스레드(D-Bus, dconf)는 환경을 쓰지 않는다. glibc는 환경에서
++    // 뺀 문자열을 해제하지 않으므로 그때 읽던 스레드도 풀린 메모리를 보지 않는다
++    unsafe {
++        match old {
++            Some(old) => std::env::set_var("GDK_DEBUG", old),
++            None => std::env::remove_var("GDK_DEBUG"),
++        }
++    }
++}
++
+ /// 시스템 설정에서 고른 밝게·어둡게(color-scheme)를 Dock, 알림 카드, 메뉴에 적용한다.
+ /// 메뉴바 자체는 macOS처럼 늘 흰 글씨를 쓴다.
+ pub(crate) fn follow_color_scheme(windows: Vec<gtk::ApplicationWindow>) {
+-- 
+2.54.0 (Apple Git-157)
+

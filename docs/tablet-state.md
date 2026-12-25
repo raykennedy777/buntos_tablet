@@ -39,6 +39,7 @@ started since the install.
 | `/usr/bin/bunt-comp` with "chromium" in `DECODES_LATER` (2026-12-25 09:56), on top of the 30 Hz version | Copy `/var/lib/comp-old/bunt-comp-30hz` over it, then log out |
 | VA-API driver with the Chromium support, over `mt6897_vdec_drv_video.so` (2026-12-25 10:10) | Copy `/var/lib/vaapi-old/before-chromium.so` over it, restart the browsers |
 | VA-API driver that shares the decoder between videos (md5 `ab666e43`), over `mt6897_vdec_drv_video.so` (2026-12-25 11:35) | Copy `/var/lib/vaapi-old/before-turns.so` over it, restart the browsers |
+| VA-API driver that gives the decoder back after 10 s and starts none in the dark (md5 `cd635e31`), over the same file (2026-12-25 13:10) | Copy `/var/lib/vaapi-old/before-idle.so` over it, restart the browsers |
 | `helium-bin` 0.23.4.1 from the local file, and `~/.local/share/applications/helium.desktop` with `--render-node-override=/dev/dri/renderD128` (2026-12-25). Its apt source is not there, so it gets no updates | `apt remove helium-bin`, delete the file |
 | Debian package `chromium` 156 with 14 dependencies, and `/etc/chromium.d/buntos-video` (2026-12-25 10:10). `apt-guard` made the snapshot `apt-20261225-101025` and deleted `apt-20261224-181207` | `apt remove chromium`, delete the file. Delete only the file for software decode |
 | Test files only (2026-12-25): `~/buntos-build/chromium/` (1.5 GB) | Delete it |

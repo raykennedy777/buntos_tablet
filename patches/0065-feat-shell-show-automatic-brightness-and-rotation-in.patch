@@ -1,0 +1,77 @@
+From 123c6509ad6b064ac7f17913d6f644990144c3e8 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:02:08 +1100
+Subject: [PATCH 65/73] feat(shell): show automatic brightness and rotation in
+ the control center
+
+Both items existed, but only the editor could add them. They fill one row
+together and stay hidden without the sensors, so other devices see no change.
+
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ docs/design/DESIGN-SPEC.md              | 4 +++-
+ shell/data/org.buntos.shell.gschema.xml | 2 +-
+ shell/src/controls.rs                   | 4 +++-
+ 3 files changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 51af1c6..468fb4a 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -369,6 +369,8 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ ( ● Bluetooth    ) ( ● 깨어 있기    )
+ (   켬           ) (   끔           )
+ ( 다크 ) ( 저전력 ) ( 스크린샷 ) ( 잠금 )
++( ● 자동 밝기    ) ( ● 자동 회전    )  (센서가 있을 때)
++(   켬           ) (   켬           )
+ ( 디스플레이                         )  (내장 화면이 있을 때)
+ ( (해) ━━━━━━━━━○                    )
+ ( 사운드                             )  (출력 기기가 있을 때)
+@@ -381,7 +383,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ | Wi-Fi | 연결 | 소·중·대 | 켜고 끈다. 상태 줄은 연결된 네트워크. 유선만 있으면 이더넷 |
+ | Bluetooth | 연결 | 소·중·대 | 켜고 끈다 |
+ | 다크 모드 | 디스플레이 | 소·중·대 | `org.gnome.desktop.interface color-scheme` |
+-| 자동 밝기 | 디스플레이 | 소·중·대 | 조도 센서와 내장 화면이 있을 때. 시스템 설정 > 디스플레이와 같은 설정 |
++| 자동 밝기 | 디스플레이 | 소·중·대 | 조도 센서와 내장 화면이 있을 때. 시스템 설정 > 디스플레이와 같은 설정. 사람이 막대로 맞춘 밝기는 그 밝기의 빛 근처에서 곡선에 남고, 스위치를 꺼도 잊지 않는다 |
+ | 자동 회전 | 디스플레이 | 소·중·대 | 컴포지터의 `SetAutoRotate`. 가속도 센서와 내장 화면이 있을 때만 보인다. 끄면 지금 방향에 머문다. 시스템 설정 > 디스플레이의 스위치와 같다 |
+ | 디스플레이 | 디스플레이 | 막대 | 밝기 막대 (`/sys/class/backlight`, logind `SetBrightness`). 열려 있는 동안 0.1초마다 밝기를 다시 읽어 자동 밝기나 다른 곳에서 바꾼 값을 따라간다(움직인 뒤 0.5초는 손가락을 따른다). 시스템 설정 > 디스플레이의 막대도 같다 |
+ | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 9ff6401..87ca49d 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -39,7 +39,7 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <summary>앱이 넣는 메뉴 막대 항목(StatusNotifierItem) 보기</summary>
+     </key>
+     <key name="control-center-layout" type="as">
+-      <default>['wifi:medium', 'focus:medium', 'bluetooth:medium', 'stay-awake:medium', 'dark-mode:small', 'low-power:small', 'screenshot:small', 'lock-screen:small', 'display:wide', 'sound:wide']</default>
++      <default>['wifi:medium', 'focus:medium', 'bluetooth:medium', 'stay-awake:medium', 'dark-mode:small', 'low-power:small', 'screenshot:small', 'lock-screen:small', 'auto-brightness:medium', 'auto-rotate:medium', 'display:wide', 'sound:wide']</default>
+       <summary>제어 센터에 놓은 항목과 크기</summary>
+       <description>"이름:크기"를 보이는 차례로 적는다. 이름은 셸의 제어 항목 목록(shell/src/controls.rs)에 있고, 크기는 small, medium, large, wide(디스플레이와 사운드의 막대)다. 이 컴퓨터에 장치가 없는 항목은 적혀 있어도 보이지 않는다</description>
+     </key>
+diff --git a/shell/src/controls.rs b/shell/src/controls.rs
+index 14eec77..6d6a127 100644
+--- a/shell/src/controls.rs
++++ b/shell/src/controls.rs
+@@ -20,7 +20,7 @@ use crate::{
+ /// 놓은 항목과 차례, 크기를 적는 셸 설정 키 (data/org.buntos.shell.gschema.xml)
+ const LAYOUT_KEY: &str = "control-center-layout";
+ /// 셸 설정이 없을 때(개발 중 이미지 밖에서 실행)의 배치. 스키마의 기본값과 같다
+-const DEFAULT_LAYOUT: [&str; 10] = [
++const DEFAULT_LAYOUT: [&str; 12] = [
+     "wifi:medium",
+     "focus:medium",
+     "bluetooth:medium",
+@@ -29,6 +29,8 @@ const DEFAULT_LAYOUT: [&str; 10] = [
+     "low-power:small",
+     "screenshot:small",
+     "lock-screen:small",
++    "auto-brightness:medium",
++    "auto-rotate:medium",
+     "display:wide",
+     "sound:wide",
+ ];
+-- 
+2.54.0 (Apple Git-157)
+

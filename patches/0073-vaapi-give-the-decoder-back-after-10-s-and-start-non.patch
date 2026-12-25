@@ -1,0 +1,375 @@
+From 95a7327233d6e0d4f8f93a2ff89dce2270a910de Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:09:23 +1100
+Subject: [PATCH 73/73] vaapi: give the decoder back after 10 s, and start none
+ in the dark
+
+A paused video kept the decoder powered (25 to 40 mA on the TB375FC) and
+away from other programs. A context without a picture for 10 s now gives
+its session away by itself, and goes on like one that another took it from.
+
+A decoder that gets its power while the built-in screen is off can reset
+the tablet. So look at the screen before each session, and leave the work
+to software while it is off. The file is opened when the driver starts,
+because the sandbox of a browser may forbid it later.
+
+Tested with the mock decoder (149 cases) and on the tablet in Chromium,
+Helium and Firefox.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/mock/take-turns.c |  31 +++++-
+ bsp/lenovo-tb375fc/vaapi/mock/test.sh      |  13 ++-
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c       | 115 ++++++++++++++++++++-
+ bsp/lenovo-tb375fc/vaapi/session-test.py   |   1 +
+ 4 files changed, 148 insertions(+), 12 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
+index 50cc350..2c8f20f 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
++++ b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
+@@ -5,12 +5,14 @@
+  * as a second video in a browser does while the first is paused. The program must not notice anything: test.sh
+  * compares its frames. Loaded with LD_PRELOAD. With TURNS_KEEP=<n> the other context keeps the session for n pictures,
+  * as a second video that plays on: the driver then has to decode the first one in software. With TURNS_FIRST=1 the other
+- * context is there before the program's one, and plays until picture 9.
++ * context is there before the program's one, and plays until picture 9. With TURNS_IDLE=1 there is no other context: the
++ * program rests for 40 ms, and with TURNS_KEEP=<n> the built-in screen (MT6897_VA_PANEL) is off for the next n pictures.
+  */
+ #define _GNU_SOURCE
+ #include <dlfcn.h>
+ #include <stdio.h>
+ #include <stdlib.h>
++#include <unistd.h>
+ #include <va/va.h>
+ 
+ #define REAL(name) ({ static __typeof__(name) *p_; if (!p_) p_ = dlsym(RTLD_NEXT, #name); p_; })
+@@ -54,6 +56,16 @@ VAStatus vaBeginPicture(VADisplay dpy, VAContextID ctx, VASurfaceID s)
+ 	return REAL(vaBeginPicture)(dpy, ctx, s);
+ }
+ 
++static void panel(const char *state)
++{
++	FILE *f = fopen(getenv("MT6897_VA_PANEL"), "r+");
++
++	if (!f)
++		abort();
++	fputs(state, f);
++	fclose(f);
++}
++
+ VAStatus vaEndPicture(VADisplay dpy, VAContextID ctx)
+ {
+ 	VAStatus st = REAL(vaEndPicture)(dpy, ctx);
+@@ -62,7 +74,20 @@ VAStatus vaEndPicture(VADisplay dpy, VAContextID ctx)
+ 		return st;
+ 	inside = 1;
+ 	pictures++;
+-	if (back && pictures >= back) {
++	if (number("TURNS_IDLE", 0)) {
++		if (back && pictures >= back) {
++			panel("enabled\n");
++			back = 0;
++		} else if (!back && !(pictures % number("TURNS", 17))) {
++			vaSyncSurface(dpy, target);
++			usleep(40000);
++			turns++;
++			if (number("TURNS_KEEP", 0)) {
++				panel("disabled\n");
++				back = pictures + number("TURNS_KEEP", 0);
++			}
++		}
++	} else if (back && pictures >= back) {
+ 		REAL(vaDestroyContext)(dpy, other);
+ 		back = 0;
+ 	} else if (!back && !(pictures % number("TURNS", 17))) {
+@@ -87,7 +112,7 @@ VAStatus vaEndPicture(VADisplay dpy, VAContextID ctx)
+ 
+ VAStatus vaDestroyContext(VADisplay dpy, VAContextID ctx)
+ {
+-	if (back && !inside) {
++	if (back && !inside && !number("TURNS_IDLE", 0)) {
+ 		REAL(vaDestroyContext)(dpy, other);
+ 		back = 0;
+ 	}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+index 2b8591f..4fa3117 100755
+--- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
++++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+@@ -14,6 +14,8 @@
+ #   soft    the other context keeps the decoder for some pictures: the driver goes on in software and comes back
+ #   ownsft  the same with exported memory
+ #   other   as turns, and another program has the decoder at some of the starts
++#   idle    the program rests, and the driver gives its session back by itself
++#   dark    the same, and then the built-in screen is off for some pictures: no session may begin
+ #   late    only HEVC: the other context has the decoder already when the program starts
+ # usage: mock/test.sh [folder for streams]	needs ffmpeg with encoders, libavcodec-dev, libdrm-dev, libva-dev
+ # With REAL=1 it uses the real decoder: the streams have to be there, and "copy" is forced in the driver.
+@@ -54,8 +56,8 @@ fi
+ one() {	# <file> <way>
+ 	local f=$1 way=$2 pre=() env=() log="$t/$2-${1##*/}"
+ 	[ -z "${REAL:-}" ] && pre=("$here/mock-vdec.so")
+-	case $way in plain|turns|soft|other|late) ;; *) pre+=("$here/export-first.so");; esac
+-	case $way in turns|owntrn) pre+=("$here/take-turns.so");; soft|ownsft) pre+=("$here/take-turns.so"); env=(TURNS_KEEP=9);; other) pre+=("$here/take-turns.so"); env=(MOCK_OTHER=,3,4,6,8,9,);; late) pre+=("$here/take-turns.so"); env=(TURNS_FIRST=1 TURNS=100000);; esac
++	case $way in plain|turns|soft|other|idle|dark|late) ;; *) pre+=("$here/export-first.so");; esac
++	case $way in turns|owntrn) pre+=("$here/take-turns.so");; soft|ownsft) pre+=("$here/take-turns.so"); env=(TURNS_KEEP=9);; other) pre+=("$here/take-turns.so"); env=(MOCK_OTHER=,3,4,6,8,9,);; idle|dark) pre+=("$here/take-turns.so"); echo enabled >"$log.panel"; env=(TURNS_IDLE=1 MT6897_VA_REST=0 MT6897_VA_IDLE=15 MT6897_VA_PANEL="$log.panel"); [ "$way" = idle ] || env+=(TURNS_KEEP=9);; late) pre+=("$here/take-turns.so"); env=(TURNS_FIRST=1 TURNS=100000);; esac
+ 	case $way in
+ 	copy) [ -n "${REAL:-}" ] && env=(MT6897_VA_COPY=1) || env=(MOCK_ALIGN=192,96);;
+ 	again) env=(EXPORT_AGAIN=1);;
+@@ -67,9 +69,10 @@ one() {	# <file> <way>
+ 		echo "ffmpeg failed" >>"$log.err"
+ 	fi
+ 	if grep -q '^0' "$log.hw" 2>/dev/null && cmp -s <(grep -v '^#' "$log.hw") <(grep -v '^#' "$t/${f##*/}.sw") &&
+-		{ [[ ! $way =~ ^(turns|owntrn|soft|ownsft|other|late)$ ]] || grep -qE 'take-turns: [0-9]+ pictures, [1-9]' "$log.err"; } &&
++		{ [[ ! $way =~ ^(turns|owntrn|soft|ownsft|other|idle|dark|late)$ ]] || grep -qE 'take-turns: [0-9]+ pictures, [1-9]' "$log.err"; } &&
++		{ [[ ! $way =~ ^(idle|dark)$ ]] || grep -qE 'mock: sessions ([2-9]|[1-9][0-9])' "$log.err"; } &&
+ 		{ [[ ! $way =~ ^(turns|owntrn|soft|ownsft)$ ]] || grep -q ' 0 refused' "$log.err"; } &&
+-		{ [[ $way =~ ^(plain|turns|soft|other|late)$ ]] || grep -qE 'export-first: [1-9][0-9]* pictures, 0 late, 0 moved, 0 errors' "$log.err"; } && ! grep -q "ffmpeg failed" "$log.err"; then
++		{ [[ $way =~ ^(plain|turns|soft|other|idle|dark|late)$ ]] || grep -qE 'export-first: [1-9][0-9]* pictures, 0 late, 0 moved, 0 errors' "$log.err"; } && ! grep -q "ffmpeg failed" "$log.err"; then
+ 		echo "ok   $way ${f##*/} $(grep -oE 'memory [0-9]+, into own [0-9]+' "$log.err" || true) $(grep -oE '[0-9]+ turns, [0-9]+ refused' "$log.err" || true)"
+ 	else
+ 		echo "FAIL $way ${f##*/}: $(grep -c '^0' "$log.hw" 2>/dev/null) of $(grep -c '^0' "$t/${f##*/}.sw") frames"
+@@ -83,7 +86,7 @@ for f in "$v"/*; do
+ done
+ wait
+ for f in "${files[@]}"; do
+-	for way in plain own again copy turns owntrn soft ownsft late ${REAL:-other small}; do
++	for way in plain own again copy turns owntrn soft ownsft late ${REAL:-other idle dark small}; do
+ 		[[ $way != late || ${f##*/} =~ ^(hevc|h265) ]] || continue
+ 		[ "$way" != "${REAL:-}" ] || continue
+ 		if [ -z "${REAL:-}" ]; then one "$f" $way & else one "$f" $way; fi	# the real decoder takes one at a time
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index e50c59d..e389912 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -49,10 +49,19 @@
+  * the application has a better software decoder. Not so for HEVC, where Chromium
+  * has none, and for a video that only changes its size: those begin in software here.
+  *
++ * After 10 s without a picture a context gives its session away also if nobody asks.
++ * The decoder then has no power, and another program can use it.
++ *
++ * On the TB375FC a decoder that gets its power while the built-in screen is off can
++ * reset the tablet (docs/tb375fc/video-decode.md 7.4). So no session begins then:
++ * the application or the software decoder here does the work.
++ *
+  * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device,
+  * MT6897_VA_REORDER the reorder depth in the parameter sets (0), and
+  * MT6897_VA_COPY=1 copies every frame of a surface that owns its memory, and
+  * MT6897_VA_REST the milliseconds after which a context is at rest (500).
++ * MT6897_VA_IDLE does the same for the 10 s, and MT6897_VA_PANEL names a file that
++ * holds "enabled" while the built-in screen is on.
+  *
+  * The structure follows vaapi-mtk-vcp of the MT6895-Mainline project (MIT),
+  * which does the same for the sibling SoC and its own kernel driver.
+@@ -60,6 +69,7 @@
+ #define _GNU_SOURCE
+ #include <errno.h>
+ #include <fcntl.h>
++#include <glob.h>
+ #include <poll.h>
+ #include <pthread.h>
+ #include <stdarg.h>
+@@ -120,6 +130,7 @@
+ #define CLOSE_WAIT_MS	100
+ #define FENCE_WAIT_MS	1000
+ #define MAX_UNIT	(8u << 20)	/* the largest picture that the decoder takes */
++#define IDLE_MS		10000	/* no picture for this long: the session goes away by itself */
+ #define REST_MS		500	/* no picture for this long: the session is free for others */
+ #define HISTORY_MAX	(64u << 20)	/* what a context keeps of its stream */
+ #define HISTORY_UNITS	400	/* to decode them again takes 1 to 3 s in 4K */
+@@ -287,6 +298,10 @@ struct driver {
+ 	unsigned int gen;
+ 	uint64_t owns;
+ 	uint64_t ended;		/* when a context that had decoded something went away */
++	int panel;		/* tells whether the built-in screen is on, or -1 */
++	pthread_t idle;		/* takes the session from a context without work */
++	pthread_cond_t opened;
++	bool idle_runs, stop;
+ 	struct config configs[N_CONFIG];
+ 	struct context contexts[N_CONTEXT];
+ 	struct surface surfaces[N_SURFACE];
+@@ -1359,17 +1374,39 @@ static int context_lost(struct context *c)
+ 	return -1;
+ }
+ 
+-static unsigned int rest_ms(void)
++static unsigned int env_ms(const char *name, unsigned int otherwise)
++{
++	const char *e = getenv(name);
++
++	return e && *e ? strtoul(e, NULL, 10) : otherwise;
++}
++
++/* The file stays open from the start: later the sandbox of a browser may forbid to open it */
++static int open_panel(void)
++{
++	const char *e = getenv("MT6897_VA_PANEL");
++	glob_t g;
++	int fd = -1;
++
++	if (e && *e)
++		return open(e, O_RDONLY | O_CLOEXEC);
++	if (!glob("/sys/class/drm/card*-DSI-*/enabled", 0, NULL, &g) && g.gl_pathc)
++		fd = open(g.gl_pathv[0], O_RDONLY | O_CLOEXEC);
++	globfree(&g);
++	return fd;
++}
++
++static bool panel_on(const struct driver *d)
+ {
+-	const char *e = getenv("MT6897_VA_REST");
++	char b[8];
+ 
+-	return e && *e ? strtoul(e, NULL, 10) : REST_MS;
++	return d->panel < 0 || pread(d->panel, b, sizeof(b), 0) < 7 || !memcmp(b, "enabled", 7);
+ }
+ 
+ /* Take the session from @c, if it is at rest and can go on later as if nothing had been */
+ static bool context_park(struct driver *d, struct context *c)
+ {
+-	if (c->target >= 0 || now_ms() < c->last_use + rest_ms())
++	if (c->target >= 0 || now_ms() < c->last_use + env_ms("MT6897_VA_REST", REST_MS))
+ 		return false;
+ 	if (c->failed) {	/* it only waits for its end */
+ 		context_detach(d, c);
+@@ -1387,11 +1424,60 @@ static bool context_park(struct driver *d, struct context *c)
+ 	return true;
+ }
+ 
++/* Gives the session of a context without work away, so that the decoder has no power for it */
++static void *idle_thread(void *arg)
++{
++	struct driver *d = arg;
++	unsigned int idle = env_ms("MT6897_VA_IDLE", IDLE_MS);
++
++	pthread_mutex_lock(&d->lock);
++	while (!d->stop) {
++		uint64_t next = 0, due;
++		int i;
++
++		for (i = 0; i < N_CONTEXT; i++) {
++			struct context *c = &d->contexts[i];
++
++			if (!c->used || c->fd < 0)
++				continue;
++			due = c->last_use + idle;
++			if (now_ms() >= due) {
++				if (context_park(d, c))
++					continue;
++				due = now_ms() + idle + 1;	/* not now: look again later */
++			}
++			if (!next || due < next)
++				next = due;
++		}
++		if (next) {
++			struct timespec ts = { .tv_sec = next / 1000, .tv_nsec = next % 1000 * 1000000 };
++
++			pthread_cond_timedwait(&d->opened, &d->lock, &ts);
++		} else {
++			pthread_cond_wait(&d->opened, &d->lock);
++		}
++	}
++	pthread_mutex_unlock(&d->lock);
++	return NULL;
++}
++
++/* A context has a session: from now on somebody has to look whether it uses it */
++static void idle_watch(struct driver *d)
++{
++	if (!d->idle_runs)
++		d->idle_runs = !pthread_create(&d->idle, NULL, idle_thread, d);
++	pthread_cond_signal(&d->opened);
++}
++
+ /* Whether the one session is free for @want, as far as this driver has it */
+ static bool make_room(struct driver *d, struct context *want)
+ {
+ 	int i;
+ 
++	if (!panel_on(d)) {
++		dbg("the built-in screen is off: no session now");
++		return false;
++	}
+ 	for (i = 0; i < N_CONTEXT; i++) {
+ 		struct context *c = &d->contexts[i];
+ 
+@@ -1453,6 +1539,10 @@ static int context_again(struct driver *d, struct context *c)
+ {
+ 	VAStatus st = make_room(d, c) ? context_open(d, c) : VA_STATUS_ERROR_HW_BUSY;
+ 
++	if (st == VA_STATUS_SUCCESS) {
++		c->last_use = now_ms();
++		idle_watch(d);
++	}
+ 	if (st == VA_STATUS_SUCCESS || context_soft(d, c))
+ 		return 0;
+ 	return context_lost(c);
+@@ -2017,6 +2107,8 @@ static VAStatus va_CreateContext(VADriverContextP ctx, VAConfigID config, int wi
+ 		c->last_use = now_ms();
+ 		c->gen = ++d->gen;
+ 		*id = ID_CONTEXT + i;
++		if (c->fd >= 0)
++			idle_watch(d);
+ 		dbg("context %d: %dx%d, profile %d", i, width, height, cfg->profile);
+ 		break;
+ 	}
+@@ -2963,6 +3055,12 @@ static VAStatus va_Terminate(VADriverContextP ctx)
+ 	struct driver *d = drv(ctx);
+ 	int i;
+ 
++	pthread_mutex_lock(&d->lock);
++	d->stop = true;
++	pthread_cond_signal(&d->opened);
++	pthread_mutex_unlock(&d->lock);
++	if (d->idle_runs)
++		pthread_join(d->idle, NULL);
+ 	pthread_mutex_lock(&d->lock);
+ 	for (i = 0; i < N_CONTEXT; i++)
+ 		if (d->contexts[i].used)
+@@ -2974,6 +3072,9 @@ static VAStatus va_Terminate(VADriverContextP ctx)
+ 		free(d->buffers[i].data);
+ 	pthread_mutex_unlock(&d->lock);
+ 	pthread_mutex_destroy(&d->lock);
++	pthread_cond_destroy(&d->opened);
++	if (d->panel >= 0)
++		close(d->panel);
+ 	free(d);
+ 	ctx->pDriverData = NULL;
+ 	return VA_STATUS_SUCCESS;
+@@ -2983,6 +3084,7 @@ static VAStatus driver_init(VADriverContextP ctx)
+ {
+ 	struct VADriverVTable *vt = ctx->vtable;
+ 	struct driver *d = calloc(1, sizeof(*d));
++	pthread_condattr_t monotonic;
+ 
+ 	if (!d)
+ 		return VA_STATUS_ERROR_ALLOCATION_FAILED;
+@@ -2992,6 +3094,11 @@ static VAStatus driver_init(VADriverContextP ctx)
+ 		return VA_STATUS_ERROR_UNKNOWN;
+ 	}
+ 	pthread_mutex_init(&d->lock, NULL);
++	pthread_condattr_init(&monotonic);
++	pthread_condattr_setclock(&monotonic, CLOCK_MONOTONIC);
++	pthread_cond_init(&d->opened, &monotonic);
++	pthread_condattr_destroy(&monotonic);
++	d->panel = open_panel();
+ 	d->va = ctx;
+ 
+ 	vt->vaTerminate = va_Terminate;
+diff --git a/bsp/lenovo-tb375fc/vaapi/session-test.py b/bsp/lenovo-tb375fc/vaapi/session-test.py
+index bc8c110..db15056 100644
+--- a/bsp/lenovo-tb375fc/vaapi/session-test.py
++++ b/bsp/lenovo-tb375fc/vaapi/session-test.py
+@@ -29,6 +29,7 @@ CASES = {
+                 "el('b').play();0", 3],
+     "resumed-both": ["add('a',A)", 3, "el('a').pause()", 1, "add('b',B)", 3, "el('a').play();0", 3],
+     "long": ["add('a',A)", 10, "el('a').pause()", 1, "add('b',B)", 3, "el('b').pause()", 1, "el('a').play();0", 3],
++    "idle": ["add('a',A)", 3, "el('a').pause()", 13, "el('a').play();0", 3],
+     "preview": ["add('a',A)", 3, "add('b',B)", 3, "gone('b')", 3],
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

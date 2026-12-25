@@ -1,0 +1,99 @@
+From 46de8b5c40e9168ddb5eabf312e683ae15a01eae Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:04:10 +1100
+Subject: [PATCH 68/73] greeter: end 100 ms after a successful sign-in, not 450
+ ms
+
+greetd starts the user session only after the login screen has ended, so
+the time that the loading bar gets is added to each sign-in. The last
+picture stays until the session draws, so it only needs to be drawn once.
+With the on-screen keyboard open the wait is 300 ms: the keyboard slides
+down in 200 ms and must not stay half open in that picture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/main.rs | 36 +++++++++++++++++++++++-------------
+ 1 file changed, 23 insertions(+), 13 deletions(-)
+
+diff --git a/greeter/src/main.rs b/greeter/src/main.rs
+index 9554eb1..11ea078 100644
+--- a/greeter/src/main.rs
++++ b/greeter/src/main.rs
+@@ -63,14 +63,17 @@ pub enum View {
+     SigningIn,
+ }
+ 
+-/// 로그인에 성공한 뒤 로딩 막대를 채우며 기다리는 시간. 사용자 세션은 로그인 화면이 끝나야 뜬다(greetd)
+-const LOADING_TIME: Duration = Duration::from_millis(450);
++/// 로그인에 성공한 뒤 로딩 막대를 채우며 기다리는 시간. 사용자 세션은 로그인 화면이 끝나야 뜨므로(greetd) 이만큼
++/// 로그인이 늦어진다. 마지막 화면이 그려질 만큼만 짧게 둔다
++const LOADING_TIME: Duration = Duration::from_millis(100);
++/// 화면 키보드가 나와 있으면 다 내려갈 때까지 기다린다. 덜 내려간 키보드가 마지막 화면에 남지 않게 한다
++const LOADING_TIME_WITH_KEYBOARD: Duration = Duration::from_millis(300);
+ /// 로그인 화면이 끝날 때 로딩 막대가 찬 비율. 마지막 화면은 세션이 뜰 때까지 그대로 남는다
+ const LOADING_FILL: f64 = 0.6;
+ 
+-/// 로딩 막대가 `elapsed` 뒤에 찬 비율. 처음에 빠르고 끝에서 느려진다
+-fn loading_fraction(elapsed: Duration) -> f64 {
+-    let progress = (elapsed.as_secs_f64() / LOADING_TIME.as_secs_f64()).min(1.0);
++/// 로딩 막대가 `elapsed` 뒤에 찬 비율. `total`이 지나면 [`LOADING_FILL`]이다. 처음에 빠르고 끝에서 느려진다
++fn loading_fraction(elapsed: Duration, total: Duration) -> f64 {
++    let progress = (elapsed.as_secs_f64() / total.as_secs_f64()).min(1.0);
+     LOADING_FILL * (1.0 - (1.0 - progress).powi(2))
+ }
+ 
+@@ -128,6 +131,11 @@ impl Shared {
+     /// 컴포지터도 끝나고(greeter.toml의 exit-with-shell), greetd가 예약한 사용자 세션을 연다. 세션이 첫
+     /// 화면을 낼 때까지 이 마지막 화면이 남는다
+     pub fn finish(&self, loading: &gtk::ProgressBar) {
++        let total = if self.keyboard.is_revealed() {
++            LOADING_TIME_WITH_KEYBOARD
++        } else {
++            LOADING_TIME
++        };
+         self.keyboard.conceal();
+         let start = std::cell::Cell::new(None);
+         loading.add_tick_callback(move |bar, clock| {
+@@ -135,8 +143,8 @@ impl Shared {
+             let begun = start.get().unwrap_or(now);
+             start.set(Some(begun));
+             let elapsed = Duration::from_micros((now - begun).max(0) as u64);
+-            bar.set_fraction(loading_fraction(elapsed));
+-            if elapsed < LOADING_TIME {
++            bar.set_fraction(loading_fraction(elapsed, total));
++            if elapsed < total {
+                 glib::ControlFlow::Continue
+             } else {
+                 glib::ControlFlow::Break
+@@ -146,7 +154,7 @@ impl Shared {
+             return;
+         }
+         let app = self.window.application();
+-        glib::timeout_add_local_once(LOADING_TIME, move || {
++        glib::timeout_add_local_once(total, move || {
+             eprintln!("bunt-greeter: session scheduled, exiting");
+             if let Some(app) = app {
+                 app.quit();
+@@ -340,11 +348,13 @@ mod tests {
+ 
+     #[test]
+     fn the_loading_bar_fills_quickly_and_stops_at_its_end() {
+-        assert_eq!(loading_fraction(Duration::ZERO), 0.0);
+-        let half = loading_fraction(LOADING_TIME / 2);
+-        assert!(half > LOADING_FILL / 2.0 && half < LOADING_FILL);
+-        assert_eq!(loading_fraction(LOADING_TIME), LOADING_FILL);
+-        assert_eq!(loading_fraction(LOADING_TIME * 3), LOADING_FILL);
++        for total in [LOADING_TIME, LOADING_TIME_WITH_KEYBOARD] {
++            assert_eq!(loading_fraction(Duration::ZERO, total), 0.0);
++            let half = loading_fraction(total / 2, total);
++            assert!(half > LOADING_FILL / 2.0 && half < LOADING_FILL);
++            assert_eq!(loading_fraction(total, total), LOADING_FILL);
++            assert_eq!(loading_fraction(total * 3, total), LOADING_FILL);
++        }
+     }
+ 
+     #[test]
+-- 
+2.54.0 (Apple Git-157)
+

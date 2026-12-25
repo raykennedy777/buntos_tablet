@@ -1,0 +1,474 @@
+From dba58232b0694a998a4339297e6ab1cc69e6abfd Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 12:24:24 +1100
+Subject: [PATCH 71/73] kernel: fixes for the rate of a still picture and the
+ count of late frames
+
+- 0370: a new idle_hz or idle_ms works at once, not with the next commit.
+  The text says how the vblank count behaves at the lower rate.
+- 0372: off by default with count_underruns. It arms the bit in the host
+  while it counts, and the driver clears the status bits without a read,
+  so a late frame cannot get lost.
+
+Both compile without warnings. 0370 passes its model, now with changes of
+the value during a still picture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...till-picture-at-a-lower-refresh-rate.patch |  97 ++++++++----
+ ...rames-that-come-too-late-from-memory.patch | 144 +++++++++++++++---
+ kernel/tb375fc/patches/series                 |   2 +-
+ 3 files changed, 188 insertions(+), 55 deletions(-)
+
+diff --git a/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch b/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
+index d12de89..d4a90e9 100644
+--- a/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
++++ b/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
+@@ -3,8 +3,8 @@ Subject: [PATCH] drm/mediatek: show a still picture at a lower refresh rate
+ 
+ The built-in screen of the TB375FC runs in video mode: the overlays read
+ the whole picture from memory for each frame, also when nothing changes.
+-Without a desktop, 120 Hz takes 546 mA from the battery, 60 Hz 435 mA and
+-30 Hz 377 to 399 mA.
++On a still desktop, 60 Hz takes 133 mA less from the battery than 120 Hz,
++and 30 Hz 187 mA less (both +-8 mA).
+ 
+ The panel has these three rates in one table, and they differ in the
+ vertical front porch only. So the porch can grow while the video runs,
+@@ -15,17 +15,20 @@ With idle_hz set to 60 or 30, the CRTC of the two pipes makes the porch
+ longer after idle_ms without a commit, and short again with the next one.
+ A timer writes it in the middle of a picture, so that both DSI hosts load
+ it with the same frame. The vendor waits for a start of frame for the same
+-reason before it makes a porch shorter.
++reason before it makes a porch shorter. A new value of idle_hz or idle_ms
++does what a commit does, so it also reaches a picture that stays still.
+ 
+-144 Hz has another table in the panel and stays as it is. The vblank count
+-goes on in steps of the mode, as DRM computes it from the time.
++144 Hz has another table in the panel and stays as it is.
++
++The vblank count goes up by one with each interrupt, because this driver
++has no get_vblank_timestamp. So it counts slower while the rate is low, and
++a client that waits for vblanks without a commit gets 60 or 30 of them in a
++second. A compositor that commits when something changes does not see this.
+ 
+ Off by default (idle_hz=0). idle_changes and idle_retries count.
+ 
+ Tested with a model of the two hosts only, not on the tablet yet.
+ ---
+-diff --git a/drivers/gpu/drm/mediatek/mtk_crtc.c b/drivers/gpu/drm/mediatek/mtk_crtc.c
+-index 2c90938..c0cc519 100644
+ --- a/drivers/gpu/drm/mediatek/mtk_crtc.c
+ +++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
+ @@ -5,6 +5,7 @@
+@@ -61,7 +64,7 @@ index 2c90938..c0cc519 100644
+   * @ddp_comp_nr: number of components in ddp_comp
+   * @ddp_comp: array of pointers the mtk_ddp_comp structures used by this crtc
+   *
+-@@ -87,6 +99,18 @@ struct mtk_crtc {
++@@ -87,6 +99,18 @@
+  	bool				boot_power;
+  	bool				write_at_commit;
+  	unsigned int			latch_vblanks;
+@@ -80,11 +83,10 @@ index 2c90938..c0cc519 100644
+  	unsigned int			ddp_comp_nr;
+  	unsigned int			num_conn_routes;
+  	const struct mtk_drm_route	*conn_routes;
+-@@ -867,6 +891,187 @@ static void mtk_crtc_ddp_config(struct drm_crtc *crtc,
+- 	}
++@@ -868,6 +892,223 @@
+  }
+  
+-+/*
++ /*
+ + * A panel in video mode gets the same picture again and again while nothing changes, and
+ + * each time the display reads it from memory. The modes of the TB375FC at 120, 60 and
+ + * 30 Hz differ in the vertical front porch only, with the same tables in the panel. So a
+@@ -97,12 +99,7 @@ index 2c90938..c0cc519 100644
+ + * read one. If not, it waits for the next picture.
+ + */
+ +static unsigned int idle_hz;
+-+module_param(idle_hz, uint, 0644);
+-+MODULE_PARM_DESC(idle_hz, "Refresh rate of a still picture on the built-in screen: 60 or 30, 0 keeps the rate of the mode (default)");
+-+
+ +static unsigned int idle_ms = 100;
+-+module_param(idle_ms, uint, 0644);
+-+MODULE_PARM_DESC(idle_ms, "Time without a commit before a picture counts as still");
+ +
+ +static unsigned int idle_changes;
+ +module_param(idle_changes, uint, 0444);
+@@ -171,6 +168,38 @@ index 2c90938..c0cc519 100644
+ +	spin_unlock_irqrestore(&mtk_crtc->idle_lock, flags);
+ +}
+ +
+++/* The running CRTC of the built-in screen, for a change of the parameters */
+++static DEFINE_SPINLOCK(idle_crtc_lock);
+++static struct mtk_crtc *idle_crtc;
+++
+++/* A still picture has no commits, so a new value has to do what a commit does */
+++static int mtk_crtc_idle_param_set(const char *val, const struct kernel_param *kp)
+++{
+++	unsigned long flags;
+++	int ret;
+++
+++	ret = param_set_uint(val, kp);
+++	if (ret)
+++		return ret;
+++
+++	spin_lock_irqsave(&idle_crtc_lock, flags);
+++	if (idle_crtc)
+++		mtk_crtc_idle_kick(idle_crtc);
+++	spin_unlock_irqrestore(&idle_crtc_lock, flags);
+++
+++	return 0;
+++}
+++
+++static const struct kernel_param_ops mtk_crtc_idle_param_ops = {
+++	.set = mtk_crtc_idle_param_set,
+++	.get = param_get_uint,
+++};
+++
+++module_param_cb(idle_hz, &mtk_crtc_idle_param_ops, &idle_hz, 0644);
+++MODULE_PARM_DESC(idle_hz, "Refresh rate of a still picture on the built-in screen: 60 or 30, 0 keeps the rate of the mode (default)");
+++module_param_cb(idle_ms, &mtk_crtc_idle_param_ops, &idle_ms, 0644);
+++MODULE_PARM_DESC(idle_ms, "Time without a commit before a picture counts as still");
+++
+ +/* Time from the end of a picture to a part of the next one, in 1/8 */
+ +static u64 mtk_crtc_idle_time(struct mtk_crtc *mtk_crtc, unsigned int eighths)
+ +{
+@@ -242,6 +271,10 @@ index 2c90938..c0cc519 100644
+ +	mtk_crtc->idle_porch_now = mtk_crtc->idle_porch;
+ +	mtk_crtc->idle_on = true;
+ +	spin_unlock_irqrestore(&mtk_crtc->idle_lock, flags);
+++
+++	spin_lock_irqsave(&idle_crtc_lock, flags);
+++	idle_crtc = mtk_crtc;
+++	spin_unlock_irqrestore(&idle_crtc_lock, flags);
+ +}
+ +
+ +/* Nothing writes to the DSI hosts after this. They still have their clocks here */
+@@ -253,6 +286,11 @@ index 2c90938..c0cc519 100644
+ +	if (!mtk_crtc->second_pipe)
+ +		return;
+ +
+++	spin_lock_irqsave(&idle_crtc_lock, flags);
+++	if (idle_crtc == mtk_crtc)
+++		idle_crtc = NULL;
+++	spin_unlock_irqrestore(&idle_crtc_lock, flags);
+++
+ +	spin_lock_irqsave(&mtk_crtc->idle_lock, flags);
+ +	mtk_crtc->idle_on = false;
+ +	vblank = mtk_crtc->idle_vblank;
+@@ -265,10 +303,11 @@ index 2c90938..c0cc519 100644
+ +		drm_crtc_vblank_put(&mtk_crtc->base);
+ +}
+ +
+- /*
+++/*
+   * Without CMDQ, overlays that keep each layer register in a shadow copy that takes the
+   * writes, and load it into the working copy at the start of the next frame, get the
+-@@ -907,6 +1112,8 @@ static void mtk_crtc_commit_update(struct mtk_crtc *mtk_crtc, bool needs_vblank)
++  * registers at once, from the commit. Writing them from the vblank interrupt instead
++@@ -907,6 +1148,8 @@
+  	}
+  
+  	spin_unlock_irqrestore(&mtk_crtc->config_lock, flags);
+@@ -277,7 +316,7 @@ index 2c90938..c0cc519 100644
+  }
+  
+  static void mtk_crtc_update_config(struct mtk_crtc *mtk_crtc, bool needs_vblank)
+-@@ -1022,6 +1229,7 @@ static void mtk_crtc_latched_irq(struct mtk_crtc *mtk_crtc)
++@@ -1022,6 +1265,7 @@
+  				      mtk_crtc->ddp_comp[mtk_crtc->second_pipe] : NULL;
+  	struct drm_crtc *crtc = &mtk_crtc->base;
+  
+@@ -285,7 +324,7 @@ index 2c90938..c0cc519 100644
+  	drm_crtc_handle_vblank(crtc);
+  
+  	spin_lock(&mtk_crtc->config_lock);
+-@@ -1205,6 +1413,7 @@ static void mtk_crtc_atomic_enable(struct drm_crtc *crtc,
++@@ -1205,6 +1449,7 @@
+  
+  	drm_crtc_vblank_on(crtc);
+  	mtk_crtc->enabled = true;
+@@ -293,7 +332,7 @@ index 2c90938..c0cc519 100644
+  }
+  
+  static void mtk_crtc_forget_pending(struct mtk_crtc *mtk_crtc)
+-@@ -1240,6 +1449,8 @@ static void mtk_crtc_atomic_disable(struct drm_crtc *crtc,
++@@ -1240,6 +1485,8 @@
+  	if (!mtk_crtc->enabled)
+  		return;
+  
+@@ -302,7 +341,7 @@ index 2c90938..c0cc519 100644
+  	/* Set all pending plane state to disabled */
+  	for (i = 0; i < mtk_crtc->layer_nr; i++) {
+  		struct drm_plane *plane = &mtk_crtc->planes[i];
+-@@ -1602,6 +1813,10 @@ int mtk_crtc_create(struct drm_device *drm_dev, const unsigned int *path,
++@@ -1602,6 +1849,10 @@
+  	drm_crtc_enable_color_mgmt(&mtk_crtc->base, 0, has_ctm, gamma_lut_size);
+  	mutex_init(&mtk_crtc->hw_lock);
+  	spin_lock_init(&mtk_crtc->config_lock);
+@@ -313,11 +352,9 @@ index 2c90938..c0cc519 100644
+  
+  #if IS_REACHABLE(CONFIG_MTK_CMDQ)
+  	i = priv->mbox_index++;
+-diff --git a/drivers/gpu/drm/mediatek/mtk_disp_drv.h b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+-index 9d83ce0..0abcd2f 100644
+ --- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+ +++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+-@@ -59,6 +59,7 @@ void mtk_dsi_ddp_stop(struct device *dev);
++@@ -59,6 +59,7 @@
+  unsigned int mtk_dsi_encoder_index(struct device *dev);
+  struct drm_dsc_config *mtk_dsi_get_dsc_config(struct device *dev);
+  void mtk_dsi_set_second_link(struct device *dev, struct device *second);
+@@ -325,7 +362,7 @@ index 9d83ce0..0abcd2f 100644
+  
+  int mtk_gamma_clk_enable(struct device *dev);
+  void mtk_gamma_clk_disable(struct device *dev);
+-@@ -113,6 +114,7 @@ void mtk_ovl_unregister_vblank_cb(struct device *dev);
++@@ -113,6 +114,7 @@
+  void mtk_ovl_enable_vblank(struct device *dev);
+  void mtk_ovl_disable_vblank(struct device *dev);
+  bool mtk_ovl_layers_latched(struct device *dev);
+@@ -333,11 +370,9 @@ index 9d83ce0..0abcd2f 100644
+  bool mtk_ovl_layers_double_buffered(struct device *dev);
+  u32 mtk_ovl_get_blend_modes(struct device *dev);
+  const u32 *mtk_ovl_get_formats(struct device *dev);
+-diff --git a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+-index e5009dc..eff6c00 100644
+ --- a/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+ +++ b/drivers/gpu/drm/mediatek/mtk_disp_ovl.c
+-@@ -275,6 +275,15 @@ void mtk_ovl_disable_vblank(struct device *dev)
++@@ -275,6 +275,15 @@
+   *
+   * The caller keeps the layer registers from changing while this runs.
+   */
+@@ -353,11 +388,9 @@ index e5009dc..eff6c00 100644
+  bool mtk_ovl_layers_latched(struct device *dev)
+  {
+  	struct mtk_disp_ovl *ovl = dev_get_drvdata(dev);
+-diff --git a/drivers/gpu/drm/mediatek/mtk_dsi.c b/drivers/gpu/drm/mediatek/mtk_dsi.c
+-index 1041e8d..0409a79 100644
+ --- a/drivers/gpu/drm/mediatek/mtk_dsi.c
+ +++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+-@@ -1532,6 +1532,20 @@ void mtk_dsi_set_second_link(struct device *dev, struct device *second)
++@@ -1532,6 +1532,20 @@
+  	dsi->second_link = dev_get_drvdata(second);
+  }
+  
+diff --git a/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch b/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
+index 091ce6e..d5c436f 100644
+--- a/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
++++ b/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
+@@ -5,17 +5,26 @@ A DSI host sets bit 12 of its status register when the overlays do not
+ deliver the picture in time. A lower memory clock or core voltage can cause
+ that, and a person sees it as a short flicker, or not at all.
+ 
+-Look at the bit of both links in the interrupt of each frame and count in
+-the parameter "underruns" of mediatek_drm. The other bits of the register
+-are polled for this chip, so only this one is cleared, and the interrupt of
+-the hosts stays off.
++With count_underruns=1, look at the bit of both links in the interrupt of
++each frame and count in the parameter "underruns". Off by default: then no
++register is read. While it counts, the interrupt of the bit is on in the
++host, as in the vendor's driver, in case the host keeps the bit only then.
++The interrupt line of these hosts is never enabled, so nothing comes from it.
+ 
+-With a still picture there are no frame interrupts. The bit waits for the
+-next one then, so many late frames in a row count as one.
++The other bits of the register are polled. A clear of one of them read the
++register first and wrote it back, and could so take away a bit that came in
++between. Write only a 0 for the bit to clear, as the vendor does: a written
++1 leaves a bit as it is.
++
++A count of 0 proves nothing until the count was seen to go up on this
++chip. With a still picture there are no frame interrupts. The bit waits for
++the next one then, so many late frames in a row count as one.
++
++Not tested on the tablet yet.
+ ---
+---- a/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-25 10:51:53.914443209 +1100
+-+++ b/drivers/gpu/drm/mediatek/mtk_crtc.c	2026-12-25 10:57:36.580984271 +1100
+-@@ -1249,6 +1249,9 @@
++--- a/drivers/gpu/drm/mediatek/mtk_crtc.c
+++++ b/drivers/gpu/drm/mediatek/mtk_crtc.c
++@@ -1285,6 +1285,9 @@
+  	struct mtk_crtc *mtk_crtc = to_mtk_crtc(crtc);
+  	struct mtk_drm_private *priv = crtc->dev->dev_private;
+  
+@@ -25,8 +34,8 @@ next one then, so many late frames in a row count as one.
+  	if (mtk_crtc->write_at_commit) {
+  		mtk_crtc_latched_irq(mtk_crtc);
+  		return;
+---- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-25 10:51:53.914443209 +1100
+-+++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h	2026-12-25 10:57:36.580984271 +1100
++--- a/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+++++ b/drivers/gpu/drm/mediatek/mtk_disp_drv.h
+ @@ -60,6 +60,7 @@
+  struct drm_dsc_config *mtk_dsi_get_dsc_config(struct device *dev);
+  void mtk_dsi_set_second_link(struct device *dev, struct device *second);
+@@ -35,8 +44,8 @@ next one then, so many late frames in a row count as one.
+  
+  int mtk_gamma_clk_enable(struct device *dev);
+  void mtk_gamma_clk_disable(struct device *dev);
+---- a/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-25 10:51:53.918443242 +1100
+-+++ b/drivers/gpu/drm/mediatek/mtk_dsi.c	2026-12-25 10:57:36.580984271 +1100
++--- a/drivers/gpu/drm/mediatek/mtk_dsi.c
+++++ b/drivers/gpu/drm/mediatek/mtk_dsi.c
+ @@ -48,6 +48,7 @@
+  #define EXT_TE_RDY_INT_FLAG		BIT(4)
+  #define FRAME_DONE_INT_FLAG		BIT(4)
+@@ -45,35 +54,126 @@ next one then, so many late frames in a row count as one.
+  #define DSI_BUSY			BIT(31)
+  
+  #define DSI_CON_CTRL		0x10
+-@@ -1546,6 +1547,31 @@
++@@ -305,6 +306,7 @@
++ 	bool lanes_ready;
++ 	/* The bridge has both links on: it only turns them off then */
++ 	bool links_up;
+++	bool underruns_on;
++ 	int irq;
++ 	u32 irq_data;
++ 	wait_queue_head_t irq_wait_queue;
++@@ -329,6 +331,15 @@
++ }
++ 
++ /*
+++ * For the hosts whose status is polled. A written 0 clears a bit and a written 1 leaves
+++ * it as it is, so no other bit gets lost, also not one that comes at this moment.
+++ */
+++static void mtk_dsi_clear_status(struct mtk_dsi *dsi, u32 flag)
+++{
+++	writel(~flag, dsi->regs + DSI_INTSTA);
+++}
+++
+++/*
++  * The way the vendor gets the timing of the N4 and N5 hosts. It takes the rate
++  * its panel asks for, 1004 Mbps, not the one the PLL gets, so this has the cycle
++  * of that rate instead of the real one. The upper limit of hs_prep is then off
++@@ -931,6 +942,7 @@
++ 
++ 	if (dsi->driver_data->polled) {
++ 		inten = 0;
+++		dsi->underruns_on = false;
++ 		writel(0, dsi->regs + DSI_INTSTA);
++ 	}
++ 
++@@ -1065,7 +1077,7 @@
++ 	int ret, ret2 = 0;
++ 	u32 val;
++ 
++-	mtk_dsi_mask(dsi, DSI_INTSTA, FRAME_DONE_INT_FLAG, 0);
+++	mtk_dsi_clear_status(dsi, FRAME_DONE_INT_FLAG);
++ 	readl_poll_timeout(dsi->regs + DSI_INTSTA, val, val & FRAME_DONE_INT_FLAG,
++ 			   100, 70 * USEC_PER_MSEC);
++ 
++@@ -1546,6 +1558,50 @@
+  		writel(lines, dsi->second_link->regs + DSI_VFP_NL);
+  }
+  
+++static bool count_underruns;
+++module_param(count_underruns, bool, 0644);
+++MODULE_PARM_DESC(count_underruns, "Look with each frame if the built-in screen got its data too late (default off)");
+++
+ +static unsigned int underruns;
+ +module_param(underruns, uint, 0444);
+-+MODULE_PARM_DESC(underruns, "Frames for which the built-in screen got its data too late");
+++MODULE_PARM_DESC(underruns, "Frames with data that came too late, while count_underruns is on");
+ +
+-+/* The bit stays set until a 0 is written. A written 1 leaves the polled ones as they are */
+-+static bool mtk_dsi_clear_underrun(struct mtk_dsi *dsi)
+++static bool mtk_dsi_late(struct mtk_dsi *dsi, bool on)
+ +{
+-+	if (!(readl(dsi->regs + DSI_INTSTA) & BUFFER_UNDERRUN_INT_FLAG))
+++	bool late = readl(dsi->regs + DSI_INTSTA) & BUFFER_UNDERRUN_INT_FLAG;
+++
+++	/*
+++	 * Like the vendor, in case the host only keeps the bit with its interrupt on. The
+++	 * interrupt line of a polled host is never enabled, so no interrupt comes.
+++	 */
+++	if (on != dsi->underruns_on) {
+++		writel(on ? BUFFER_UNDERRUN_INT_FLAG : 0, dsi->regs + DSI_INTEN);
+++		dsi->underruns_on = on;
+++		/* It can be from a time without the count */
+++		mtk_dsi_clear_status(dsi, BUFFER_UNDERRUN_INT_FLAG);
+ +		return false;
+-+	writel(~(u32)BUFFER_UNDERRUN_INT_FLAG, dsi->regs + DSI_INTSTA);
+++	}
+++	if (late)
+++		mtk_dsi_clear_status(dsi, BUFFER_UNDERRUN_INT_FLAG);
+ +
+-+	return true;
+++	return late;
+ +}
+ +
+ +/* From the interrupt of a frame, so the hosts have power */
+ +void mtk_dsi_count_underrun(struct device *dev)
+ +{
+ +	struct mtk_dsi *dsi = dev_get_drvdata(dev);
+-+	bool late = mtk_dsi_clear_underrun(dsi);
+++	bool on = READ_ONCE(count_underruns), late;
+ +
+++	if (!dsi->driver_data->polled || (!on && !dsi->underruns_on))
+++		return;
+++
+++	late = mtk_dsi_late(dsi, on);
+ +	if (dsi->second_link)
+-+		late |= mtk_dsi_clear_underrun(dsi->second_link);
+++		late |= mtk_dsi_late(dsi->second_link, on);
+ +	underruns += late;
+ +}
+ +
+  static int mtk_dsi_encoder_init(struct drm_device *drm, struct mtk_dsi *dsi)
+  {
+  	int ret;
++@@ -1797,7 +1853,7 @@
++ 	}
++ 
++ 	writel(con, dsi->regs + reg_vm_cmd);
++-	mtk_dsi_mask(dsi, DSI_INTSTA, VM_CMD_DONE_INT_FLAG, 0);
+++	mtk_dsi_clear_status(dsi, VM_CMD_DONE_INT_FLAG);
++ 	mtk_dsi_mask(dsi, DSI_START, VM_CMD_START, 0);
++ }
++ 
++@@ -1827,10 +1883,10 @@
++ 		ret = readl_poll_timeout(second->regs + DSI_INTSTA, val,
++ 					 val & VM_CMD_DONE_INT_FLAG, 100, 70000);
++ 
++-	mtk_dsi_mask(dsi, DSI_INTSTA, VM_CMD_DONE_INT_FLAG, 0);
+++	mtk_dsi_clear_status(dsi, VM_CMD_DONE_INT_FLAG);
++ 	mtk_dsi_mask(dsi, DSI_START, VM_CMD_START, 0);
++ 	if (second) {
++-		mtk_dsi_mask(second, DSI_INTSTA, VM_CMD_DONE_INT_FLAG, 0);
+++		mtk_dsi_clear_status(second, VM_CMD_DONE_INT_FLAG);
++ 		mtk_dsi_mask(second, DSI_START, VM_CMD_START, 0);
++ 	}
++ 
++@@ -1866,7 +1922,7 @@
++ 	if (is_read) {
++ 		ret = readl_poll_timeout(dsi->regs + DSI_INTSTA, val,
++ 					 val & LPRX_RD_RDY_INT_FLAG, 100, USEC_PER_SEC);
++-		mtk_dsi_mask(dsi, DSI_INTSTA, LPRX_RD_RDY_INT_FLAG, 0);
+++		mtk_dsi_clear_status(dsi, LPRX_RD_RDY_INT_FLAG);
++ 		mtk_dsi_mask(dsi, DSI_RACK, RACK, RACK);
++ 		if (ret)
++ 			return ret;
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index c95ee6e..8b0f846 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -460,7 +460,7 @@
+ 0360-soc-mediatek-add-the-helpers-for-the-deepest-sleep-of-the-TB375FC.patch
+ # 0370: a still picture on the built-in screen goes out at 60 or 30 Hz (mediatek_drm.idle_hz). Off by default. Test: scripts/kernel-test/still-picture in the root repo
+ 0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
+-# 0372: mediatek_drm.underruns counts late frames of the built-in screen, to test a lower memory clock (0375)
++# 0372: mediatek_drm.underruns counts late frames of the built-in screen while mediatek_drm.count_underruns is on, to test a lower memory clock (0375). Off by default
+ 0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
+ # 0375: DVFSRC of the MT6897 with less than the top level of voltage and memory speed. Off by default (mtk_dvfsrc.scale)
+ 0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
+-- 
+2.54.0 (Apple Git-157)
+
