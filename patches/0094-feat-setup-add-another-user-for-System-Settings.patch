@@ -1,7 +1,7 @@
 From 1c2369169051bb3bd173da5ada4733f3fd019c60 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:08:52 +1100
-Subject: [PATCH 94/99] feat(setup): add another user, for System Settings
+Subject: [PATCH 094/100] feat(setup): add another user, for System Settings
 
 AddUser creates an account with the rules of the first one. It is the only
 method that every user can call; polkit asks for an administrator with the action

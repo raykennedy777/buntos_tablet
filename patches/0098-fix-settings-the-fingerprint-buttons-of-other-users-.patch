@@ -1,7 +1,7 @@
 From f91802034b286bb1dbafff11c267b2338cd376f4 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:50:57 +1100
-Subject: [PATCH 98/99] fix(settings): the fingerprint buttons of other users
+Subject: [PATCH 098/100] fix(settings): the fingerprint buttons of other users
  go when the reader goes
 
 The page kept them until the next start of the program.

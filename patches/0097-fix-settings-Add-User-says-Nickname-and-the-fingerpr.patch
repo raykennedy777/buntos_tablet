@@ -1,7 +1,7 @@
 From 1450aa13b6e8c9b7dd46b76fe1c3007bea0ce441 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:42:37 +1100
-Subject: [PATCH 97/99] fix(settings): Add User says Nickname, and the
+Subject: [PATCH 097/100] fix(settings): Add User says Nickname, and the
  fingerprint group stays fresh
 
 The own page has the name Nickname for the same thing. The labels of a sheet now

@@ -694,9 +694,12 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### Cover closed, screens dark for no use: a monitor that reports itself anew comes on and stays on
 
-- **State:** found in the code by the re-check, not seen on the tablet, not changed. It was so before these fixes and is outside a system sleep.
-- **Cause:** with a closed cover a new monitor comes on, because it can make a clamshell (`plug_stays_dark` in `idle.rs`). `blanked` stays true, so the idle clock does not turn it off
-  again. Input cures it.
+- **State (2026-12-25 20:57):** fixed in `source` (`tablet`, `up105b`), 405 compositor tests pass, **not installed**. The binary for the tablet is in the VM: `~/buntos-build/jobs/up-comp/bunt-comp.new`
+  (sha256 `93cac26b…`). Found in the code, never seen on the tablet. It is outside a system sleep.
+- **Cause:** with a closed cover a new monitor comes on, because it can make a clamshell (`plug_stays_dark` in `idle.rs`). `blanked` stayed true, so the idle clock did not turn it off
+  again. Input cured it.
+- **Fix:** a monitor at the same connector again within 30 s stays dark. A new one is a normal wake-up, so the clock runs again.
+- **Hand test:** cover closed, monitor and keyboard at the dock, wait until the screens go dark, switch the monitor off and on: it stays dark, and a key turns it on.
 
 ### A USB mouse or keyboard at the dock cannot wake the tablet
 

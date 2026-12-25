@@ -1,7 +1,8 @@
 From 2ac62412c228a3365dc47ce703332b9835f739fc Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:42:45 +0000
-Subject: [PATCH 39/99] kernel: add built-in opt-in MT6897 s2idle sleep driver
+Subject: [PATCH 039/100] kernel: add built-in opt-in MT6897 s2idle sleep
+ driver
 
 Add kernel patch 0294 (drivers/soc/mediatek/mt6897-sleep.c) implementing
 the stock MT6897 s2idle entry protocol in-tree (calling

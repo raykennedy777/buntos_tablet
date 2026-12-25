@@ -1,8 +1,8 @@
 From 2cabce50231309f7d853d05104a25231b9f24f60 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:11:30 +1100
-Subject: [PATCH 89/99] kernel: put the memory back on its first bank before a
- sleep
+Subject: [PATCH 089/100] kernel: put the memory back on its first bank before
+ a sleep
 
 Patch 0410. The tablet lost its power once at the start of a sleep at stage 3
 after mtk_dvfsrc.scale was used. Measured since, awake: each level change takes

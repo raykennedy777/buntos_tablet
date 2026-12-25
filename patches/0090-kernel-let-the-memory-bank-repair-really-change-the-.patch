@@ -1,7 +1,7 @@
 From ec9787cc796bbe24462d4b86df45c094f8cd7d50 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 19:01:52 +1100
-Subject: [PATCH 90/99] kernel: let the memory bank repair really change the
+Subject: [PATCH 090/100] kernel: let the memory bank repair really change the
  bank
 
 Patch 0410. On the tablet, scale_test failed in 40 of 40 rounds. The way from

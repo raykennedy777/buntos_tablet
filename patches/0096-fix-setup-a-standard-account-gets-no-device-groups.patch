@@ -1,7 +1,7 @@
 From d3189034f50136db722c10e8d308ad25b6d09050 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:26:35 +1100
-Subject: [PATCH 96/99] fix(setup): a standard account gets no device groups
+Subject: [PATCH 096/100] fix(setup): a standard account gets no device groups
 
 The group input can read every key press, also those of the next user: a
 program that goes on after a logout could read the password of an

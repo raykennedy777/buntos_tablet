@@ -1,7 +1,7 @@
 From 76c1dfb53282869b12906a5917564c2e40480ae9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:45:26 +0000
-Subject: [PATCH 08/99] shell: open the app drawer immediately and reset on
+Subject: [PATCH 008/100] shell: open the app drawer immediately and reset on
  close
 
 Opening the app drawer presented an invisible frame, waited 16 ms, then

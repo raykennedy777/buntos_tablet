@@ -1,7 +1,7 @@
 From 1a9a5edfcfab8520bd26776b5ae20fedb9a3137b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:08:52 +1100
-Subject: [PATCH 93/99] feat(greeter): log in the user whose finger is on the
+Subject: [PATCH 093/100] feat(greeter): log in the user whose finger is on the
  reader
 
 With several users the login window asks the fingerprint service whose finger it
