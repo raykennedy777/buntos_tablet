@@ -18,9 +18,36 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   Both `tb375fc-fp` and `bunt-lock` logged the match at 06:07:38.
 - **After a sleep:** a finger unlocked the screen 1 s after a sleep of 30 minutes, on
   2026-12-23 at 06:53:22.
-- **Not tested:** more than one finger.
+- **Not tested on the tablet:** more than one finger, and more than one user.
 - **Stops the sleep five times:** see [power.md](power.md#the-first-five-attempts-to-sleep-fail).
 - **After 5 rejected scans** only the password works, until a correct password.
+
+## No way to add a finger without a command line
+
+- **State:** built and tested on 2026-12-25 in the build VM with a simulated reader, not installed. Install, undo and hand test:
+  [tablet-jobs.md](../tablet-jobs.md), "Fingerprints in Settings".
+- **Wish of the user:** fingers in the first setup, for a new user, and for any user at any time, always optional. And the login
+  screen logs in the user whose finger is on the reader.
+- **Settings › Users & Groups:** a group "Fingerprint" for the own account (list, add, name, remove, and the switch for the
+  keyring), the button "Fingerprints…" for each other user (only for an administrator), and "Add User".
+- **First setup and new user:** a card at the first login, like the face card, with "Set Up Later". After "Add User" the same step
+  comes at once, for the administrator. *Why not a step in the login screen:* the setup ends with the automatic login, so
+  the card is the next thing that the user sees. In the session, the caller is the new account and proves its own password.
+  The login screen has no such proof: it would need a request that lets `_greetd` add a finger to an existing account, and
+  that request would open each account.
+- **Rules of the service and the attacks behind them:** [`fingerprint/README.md`](../../fingerprint/README.md), "Who can add a
+  finger" and "Whose finger is it".
+- **Several users and one touch:** the login works for each user. The keyring opens only for the shown user, or for the first
+  one who turned the link on: a scan carries the number of one KeyMint operation. The others type the keyring password.
+- **A new finger for any user turns off the keyring link of all users:** the secure world has one key for all fingers.
+  Settings says so, and the switch turns it on again (password and two touches).
+- **"Add User" gives a standard account no device groups** (`video`, `render`, `input`). With `input`, a program that goes on
+  after a logout could read the next password. `systemd-logind` opens the screen and the camera for the user at the tablet.
+  *Cost:* a standard account has no power menu by the long press of the power button.
+- **Without the reader or its service** nothing of this shows.
+- **Review:** an independent one found 1 high, 4 medium and 5 low points, all fixed with a test (commit `360ef7c`, and in
+  `source/` "a standard account gets no device groups").
+- **Left:** a test with the real reader, with two fingers and with two users.
 
 ## Five rejected scans at the login screen
 
@@ -115,7 +142,7 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 - The modules fit one kernel version. After a kernel update the services do not
   start, and the password works as before. Build again and run `install.sh`.
-- An update of `buntos-desktop` puts the stock screens back.
+- An update of `buntos-desktop` from upstream puts the stock screens back. Our own packages have the finger.
 - The secure world accepts `teei_daemon` one time in each boot. Do not restart
   `tb375fc-teei.service`; restart the tablet.
 - The TEE writes its counters to the replay-protected memory (RPMB) of the

@@ -45,6 +45,27 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 - [ ] `speed/start/install.sh install manager`. Login once with the password, once with a finger. Watch for a question of the keyring.
 - [ ] Then `install display` alone.
 
+## Fingerprints in Settings, "Add User", login by finger for all users (ready, not installed)
+
+`docs/issues/fingerprint.md`, "No way to add a finger without a command line". The packages are upstream `1.0.5` with all our
+patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 6 commits on `up105b`. Tests: 803 workspace, 402 compositor and 92 package tests pass; install and undo were tested in a QEMU guest with the packages of the tablet.
+
+- [ ] Ask the user. Copy `give/` and `install-fingerprint-gui.sh` to `~ray/buntos-build/fpgui/` on the tablet. Take the lock.
+- [ ] As root: `install-fingerprint-gui.sh install ~ray/buntos-build/fpgui/give` (about 00:01:00). No restart. Then log out and log in: open apps close.
+  Back: `install-fingerprint-gui.sh undo ~ray/buntos-build/k17/debs-16`, log out and log in. Fingers that were added stay valid.
+- [ ] **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
+  Touch the power button about 20 times without a push. Lock the screen and open it with the new finger.
+- [ ] The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
+- [ ] **Hand test, second user** (about 00:05:00): Add User, standard. Add another finger for them, or choose "Set Up Later". Log out.
+  Touch with that finger: "The first time, log in with your password". Log in with the password, log out, touch again: the name of the
+  second user shows, then their desktop. Log out, touch with the own finger: the own desktop.
+- [ ] In the session of the second user: lock the screen, touch with the finger of the first user. It must say "not recognized".
+- [ ] Remove the test account: `sudo userdel -r <name>`. `sudo journalctl -u tb375fc-fp | tail -1` says `finger removed for <name>`.
+- [ ] Add what is installed to `docs/tablet-state.md`.
+
+**First setup in the VM** (no tablet needed): done on 2026-12-25. Again: a QEMU guest from the image of the build VM with these packages and the
+simulated reader (`fingerprint/keyring/mock_tee.py`, `python3 fingerprint/test-fpd.py`). Set up the account, and the card comes at the first login.
+
 ## 0. Upstream `v1.0.5` (ready, not installed)
 
 - [x] (2026-12-25) All 73 patches rebased on `9fc7615` without a conflict: local branch `up105` in `source/`. Builds, and
