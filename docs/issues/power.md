@@ -633,6 +633,62 @@ in `dmesg`, also when it voted again with success.
 6. All of these with `clkoff`, `stocksleep` stage 3 and the radios off. Read `[last]` in the
    newest `state-*` file.
 
+## A dock with a monitor: the sleep ends at once, and the monitor is lost
+
+- **State (2026-12-25):** both causes found, fixes written (`source` branch `job/dock-sleep-2`, kernel patch 0400 and three commits). Tested against
+  simulations only. They need kernel `-19` and new desktop packages, then the [hand test](#hand-test-for-the-dock-in-a-sleep).
+- **Seen (17:33, kernel `-17`):** dock and monitor good at 3840x2160 at 60 Hz. The power key: monitor dark, tablet off and on again after 1 s, monitor lost.
+  A new plug cured it.
+
+### The sleep ends at once: the dock reports the lost link (about 95 % sure)
+
+- The suspend switches the DisplayPort link off. 10 ms after the CPUs slept, the dock sent a message over USB-C: DisplayPort "attention" with an interrupt pulse (Type-C log; the
+  count `irq_hpd` was 1 after it, and 0 after a fresh plug). The interrupt of the Type-C chip may wake the tablet, for chargers and docks.
+- Not the cause: the power key (one press, before the sleep), the RTC, USB devices, the cover. Their counters did not change.
+- `charge-sleep` ended the job for each unknown wake-up. The compositor turns all screens on at each end of the job, also without the face check.
+- **Fix, kernel:** the driver powers the monitor down before it cuts the link, so that the dock has nothing to report.
+- **Fix, `charge-sleep`:** a wake-up by the USB-C port alone stays in the job. The screens stay off, the job waits until the port is quiet (1.5 s to 10 s) and sleeps again.
+  Three such wake-ups in a row, each within a minute, mute the port for 10 s, then 20 s, up to 10 minutes. The power key and the cover always work.
+  - Also new: a charger that is plugged in or pulled out in a sleep no longer turns the screen on.
+  - As before: a timer, the fingerprint sensor and the charger's complaints end the job. A new dock ends it when the cover is closed (clamshell).
+  - `/run/buntos/woke` says `person` or `other`. `bunt-lock` starts the face check only for `person`.
+- **Fix, compositor:** input, a closing cover or a monitor cannot turn screens on while the tablet is up for a moment in a sleep. Before, a mouse that moved in such a
+  moment turned them on, and the tablet slept again with the screens on, which can reset it.
+
+### The monitor is lost: the hot-plug level is gone after the sleep (proven)
+
+- The transmitter sends on its AUX channel only while its hot-plug level is set (`0x11e13414`, bits 0 and 1). On USB-C the driver sets the level by software, once per plug. The sleep
+  switches the power domain off, the level is lost, and the resume did not set it again.
+- **Proof** (kernel `-18`, 17:51, [`scripts/dock-sleep/hpd-test.py`](../../scripts/dock-sleep/hpd-test.py)): `3414` was 3 before the sleep and 0 after it. 211 AUX failures in 2 s. The two bits
+  set by hand: "Link trained" after 60 ms, and the picture came back.
+- It came back with 640x480: the EDID was read while AUX failed, and nobody read it again.
+- **Fix (0400):** the resume sets the level from what USB-C says then: 0 if the dock is out. The link is trained for the first picture, not in each resume, so the monitor stays dark when
+  the tablet looks at its charger every 10 s. After a failed EDID read the driver tries again each second, 10 times at most, and tells the compositor when the monitor answers.
+- The DRM resume comes after the resume of all devices (`complete`), and programs are frozen until then. So nothing reads the EDID before the level is set.
+- **Tests without the tablet:** [`scripts/dock-sleep/model/run.py`](../../scripts/dock-sleep/model/run.py) runs the real functions of the driver against a simulated transmitter and dock. It shows the
+  fault without 0400 and none in 24 checks with it. `source/tests/unit/charge-sleep-test.py`: 26 cases with a simulated tablet and clock. A dock with 5 messages a second for 2 h:
+  awake for 1.3 % of the time on battery, 4.0 % with a charger (3 % without the messages).
+
+### Hand test for the dock in a sleep
+
+Kernel `-19` with 0400 and the new packages. Copy `charge-sleep` by hand, the packages do not bring it. About 00:05:00, open work saved.
+
+1. Dock and monitor on, picture good. Press the power key. **Good:** both screens off, still off after 60 s.
+2. Press the power key. **Good:** both screens on, the monitor with its own mode and place, the face check starts.
+3. Sleep again. Pull the dock out, wait 10 s, plug it in, wait 10 s. **Good:** all screens stay off. Power key: both come on.
+4. Sleep again. Switch the monitor off and on. **Good:** screens stay off. Power key: both come on.
+5. Close the cover with the monitor on. **Good:** clamshell as before. Open it.
+6. Sleep without the dock, then plug the charger in. **Good:** the screen stays off, the battery charges.
+
+If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log/buntos-charge/sleep.log`.
+
+### A USB mouse or keyboard at the dock cannot wake the tablet
+
+- **State:** not built, a separate item. It works only in a moment when the tablet is up in its sleep.
+- **Cause:** the USB controller has no wake-up source. The stock kernel sets one up in `pericfg_ao` (`0x200`) with a layout of its own (vendor version 103), so the device tree leaves
+  `mediatek,syscon-wakeup` and `wakeup-source` out. And in the deep sleep INFRA is off and the USB controller loses its state.
+- **Next:** read the register layout from the stock USB driver, then see if INFRA must stay on while a dock is plugged in, and what that costs.
+
 ## The first five attempts to sleep fail
 
 - **State:** solved. The fixed driver is active since the restart on 2026-12-23 at 07:32.
