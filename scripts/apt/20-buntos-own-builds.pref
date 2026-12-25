@@ -1,0 +1,5 @@
+# The desktop and the kernel of this tablet are our own builds, with patches that upstream does not have.
+# Do not take these packages from the apt source of upstream. Our own .deb files still install.
+Package: buntos-*
+Pin: release o=buntOS,l=buntOS-TB375FC
+Pin-Priority: -1

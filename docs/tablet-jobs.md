@@ -11,6 +11,14 @@ and the matching `docs/issues/*.md` file after each change.
 
 ---
 
+## 0. Upstream `v1.0.5` (ready, not installed)
+
+- [x] (2026-12-25) All 73 patches rebased on `9fc7615` without a conflict: local branch `up105` in `source/`. Builds, and
+  92 package, 788 other and 400 compositor tests pass. Packages: build VM, `~/buntos-build/desktop/debs-u105`.
+- [ ] Ask the user. It brings a Software Update page with a daily check, a way back to an earlier state, and a desktop that
+  survives a restart of the session bus.
+- [ ] First the pin file: `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
+
 ## 1. Sync upstream (`v1.0.4`) & apply local patches (Mac VM + Tablet)
 
 - [x] (2026-12-23) Pull `buntos_tablet`, then rebase `source/` branch `tablet` onto upstream

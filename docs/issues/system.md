@@ -14,6 +14,18 @@
 - **Go back:** `apt-guard list`, then `apt-guard rollback <snapshot>`. `/home` is
   not part of the snapshot.
 
+## An upstream release will replace our desktop and kernel
+
+- **State:** fix ready, not installed (found 2026-12-25). No harm yet: upstream publishes `r851`, the tablet has `r1030`.
+- **Cause, desktop:** the version holds the number of commits (`0.1.0+r1030.g…`), and the apt source of upstream has priority 500.
+  Upstream `v1.0.5` is at 1004 commits. The first release with more commits than ours counts as newer, so `apt upgrade`, or the button
+  on the Software Update page of 1.0.5, puts it over ours, without our patches.
+- **Cause, kernel:** upstream numbers its kernel packages near 395, ours are at 15. The page of 1.0.5 can offer theirs as an update.
+  Deep sleep and the video decoder would then be gone.
+- **Fix:** `sudo cp scripts/apt/20-buntos-own-builds.pref /etc/apt/preferences.d/`. It gives `buntos-*` from upstream priority -1. Our own
+  `.deb` files still install. Checked with a temporary apt setting: the priority of `r851` goes from 500 to -1. Undo: delete the file.
+- **Cost:** new upstream versions come only through a rebase of `source/` (branch `up105` is the example).
+
 ## Start and login take long
 
 Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 starts to about ±0.1 s.
