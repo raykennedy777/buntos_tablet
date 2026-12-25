@@ -635,8 +635,10 @@ in `dmesg`, also when it voted again with success.
 
 ## A dock with a monitor: the sleep ends at once, and the monitor is lost
 
-- **State (2026-12-25):** both causes found, fixes written (`source` branch `job/dock-sleep-2`, kernel patch 0400 and three commits: `2392d61`, `4974242`, `f4033e8`, `7666453`). Reviewed
-  two times, 0400 compiles without warnings. Tested against simulations only. They need kernel `-19` and new desktop packages, then the [hand test](#hand-test-for-the-dock-in-a-sleep).
+- **State (2026-12-25 20:26):** solved, on kernel `-21` with the packages `r1100`. The user did steps 1 to 3 of the [hand test](#hand-test-for-the-dock-in-a-sleep)
+  with a 3440x1440 monitor: all good, the monitor came back at its own resolution. Not tested by hand: steps 4 to 6 and the 4K monitor.
+  Log: in the 60 s the tablet was up 5 times, for 0.4 to 0.9 s, to look at the charger (every 10 s with power, planned), with both screens off. Pulling out
+  the dock and plugging it in ended two suspends, and the job slept again. Only the power key turned the screens on.
 - **Seen (17:33, kernel `-17`):** dock and monitor good at 3840x2160 at 60 Hz. The power key: monitor dark, tablet off and on again after 1 s, monitor lost.
   A new plug cured it.
 
