@@ -1,15 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # screen-power-test.sh memory|still: as root on the tablet, on a kernel with patches 0370, 0372 and 0375 (docs/issues/screen-on-power.md).
-#   memory  lowers the memory clock step by step (scale 2), loads the memory, stops at the first late frame, then measures level 7 and the lowest good one
+#   memory  first starves the screen on purpose for 6 s (faults on the screen are right then) and stops if the counter of late frames
+#           does not go up. Then it lowers the memory clock step by step under load, stops at the first late frame, and measures
+#           level 7 and the lowest good one
 #   still   measures a still picture at 60 and at 30 Hz
 # Needs measure-power.sh in the same folder and scripts/tablet-lock.sh. No video may play. All switches go back to "off" at the end.
 cd "$(dirname "$0")" || exit 1
 F=/sys/module/mtk_dvfsrc/parameters P=/sys/module/mediatek_drm/parameters
-[ -w $F/scale ] && [ -r $P/underruns ] && [ -x measure-power.sh ] || { echo "this kernel or folder does not have what the test needs"; exit 2; }
+[ -w $F/scale ] && [ -w $P/count_underruns ] && [ -x measure-power.sh ] || { echo "this kernel or folder does not have what the test needs"; exit 2; }
 fuser /dev/video0 >/dev/null 2>&1 && { echo "a program decodes video: stop"; exit 1; }
-cpu=$(<$F/scale_cpu) dram=$(<$F/scale_dram)
-trap 'echo 0 >$F/scale; echo $dram >$F/scale_dram; echo $cpu >$F/scale_cpu; echo 0 >$P/idle_hz; echo "scale $(<$F/scale), $(<$F/level), idle_hz $(<$P/idle_hz), late frames $(<$P/underruns)"' EXIT
+cpu=$(<$F/scale_cpu) dram=$(<$F/scale_dram) hrt=$(<$F/scale_hrt)
+trap 'echo 0 >$F/scale; echo $dram >$F/scale_dram; echo $cpu >$F/scale_cpu; echo $hrt >$F/scale_hrt; echo 0 >$P/idle_hz; echo 0 >$P/count_underruns; echo "scale $(<$F/scale), $(<$F/level), idle_hz $(<$P/idle_hz), late frames $(<$P/underruns)"' EXIT
 trap 'exit 130' INT TERM HUP
 # The count is made in the interrupt of a frame, and a still picture has none: wait for 3 frames of the built-in screen
 frames() { python3 -c 'import fcntl,glob,os,struct
@@ -19,6 +21,13 @@ late() { frames || exit 1; cat $P/underruns; }
 case $1 in
 memory)
 	good=
+	echo 1 >$P/count_underruns; frames; u=$(late) || exit 1
+	# No request of the display, the lowest memory level, and eight programs that write memory
+	echo 0 >$F/scale_cpu; echo 0 >$F/scale_hrt; echo 0 >$F/scale_dram; echo 2 >$F/scale || exit 1
+	for i in 1 2 3 4 5 6 7 8; do timeout 6 dd if=/dev/zero of=/dev/null bs=32M status=none & done
+	for i in $(seq 20); do frames; sleep .2; done; low=$(<$F/level); wait
+	echo 0 >$F/scale; echo $hrt >$F/scale_hrt; n=$(($(late) - u)); echo "starved on purpose: \"$low\", $n late frames"
+	[ $n -gt 0 ] || { echo "the counter did not go up. So a 0 proves nothing, and the test stops here"; exit 1; }
 	# Without the request that follows the CPU clocks, or the load below would lift the level out of the test
 	echo 0 >$F/scale_cpu
 	for d in 7 6 5 4 3; do

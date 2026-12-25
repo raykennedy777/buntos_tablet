@@ -35,6 +35,11 @@ User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order 
 |---|---|---|
 | 60 Hz instead of 120 Hz | **133 mA** | 8 |
 | 30 Hz instead of 120 Hz | **187 mA** | 8 |
+| All browsers stopped (24 processes, no video) | 16 mA | 7 |
+| All helper programs stopped too: shell, Tailscale, USB watcher, sensors, file services | 4 mA: no gain | 4 |
+
+**Programs are not the cost.** With all of them stopped, about 820 mA stay: the CPUs are 99 % idle, the GPU is off, and the
+screen still shows a still picture at 120 Hz.
 
 ## Cuts, best first
 
@@ -59,14 +64,17 @@ Follows when all blocks are measured. The first one: a lower rate for a still pi
   30 Hz pause in the model.
 - **Default:** the variable refresh rate of the thread "frames" (patch 0380) does the same and starts a new frame at once. While it
   is on, `idle_hz` does nothing. 0370 is the way for a compositor without it, and stays off by default.
+- **A client that waits for vblanks without a commit** gets only 60 or 30 of them in a second while the rate is low.
 - **Not known:** if the panel changes its brightness a little when the rate changes. Only a person can see that.
 
 ## Test after the next kernel
 
 Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` into one folder on the tablet, close all videos, then as root:
 
-1. `screen-power-test.sh memory`: about 00:12:00. It lowers one memory level at a time under load and stops at the first late frame.
-   `mediatek_drm.underruns` (patch 0372) counts them. Then it measures what level 7 and the lowest good level save.
+1. `screen-power-test.sh memory`: about 00:12:00. It first starves the screen on purpose for 6 s: faults on the screen are right then.
+   `mediatek_drm.underruns` (patch 0372, on with `count_underruns`) must go up, or the test stops, because nobody has seen this
+   counter work on the chip. Then it lowers one memory level at a time under load, stops at the first late frame, and measures
+   what level 7 and the lowest good level save.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.
 4. Take back: `echo 0` into `scale` and into `idle_hz`. A restart does it too.

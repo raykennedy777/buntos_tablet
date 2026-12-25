@@ -3,7 +3,8 @@
  * A model of the two DSI hosts around the code for idle_hz in mtk_crtc.c. idle.inc is that code, cut out of the driver.
  * Time runs in steps of a quarter line. Commits come at random, and each interrupt, timer and pair of writes comes late at random.
  * It checks: both hosts always take the same porch in the same frame, no write in the porch, the vblank reference comes back,
- * a still picture gets the low rate, and a commit brings the full rate back in time.
+ * a still picture gets the low rate, and a commit brings the full rate back in time. The parameter changes at random too, also
+ * without a commit after it: 300 ms later the porch must be the one of the new value.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -20,6 +21,11 @@ struct drm_crtc { struct drm_crtc_state *state; };
 struct mtk_crtc { struct drm_crtc base; unsigned second_pipe; spinlock_t idle_lock; bool idle_on, idle_vblank; unsigned idle_porch, idle_porch_now;
 	unsigned long idle_at; ktime_t idle_irq_at; struct drm_display_mode idle_mode; struct delayed_work idle_work; struct hrtimer idle_timer; struct mtk_ddp_comp *ddp_comp[8]; };
 #define module_param(a, b, c)
+#define module_param_cb(a, b, c, d)
+#define DEFINE_SPINLOCK(x) spinlock_t x
+struct kernel_param { unsigned *arg; }; struct kernel_param_ops { int (*set)(const char *, const struct kernel_param *); int (*get)(char *, const struct kernel_param *); };
+static int param_set_uint(const char *v, const struct kernel_param *p) { *p->arg = atoi(v); return 0; }
+static int param_get_uint(char *v, const struct kernel_param *p) { return 0; }
 #define MODULE_PARM_DESC(a, b)
 #define READ_ONCE(x) (x)
 #define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
@@ -58,7 +64,7 @@ static void mtk_dsi_set_vfront_porch(struct device *d, u32 v) { if (!in_active) 
 int main(int argc, char **argv)
 {
 	struct drm_crtc_state st = { { 2944, 3320, 1840, 1866, 2050, 816720 } }; struct device dev; struct mtk_ddp_comp comp = { &dev }; struct mtk_crtc c = { .second_pipe = 3 };
-	long slow_time = 0, still_time = 0, frames = 0; ktime_t last_commit = 0, next_commit = 0, irq_at = -1, back_max = 0; double line = 3320e6 / 816720; int i, seed = atoi(argv[2]);
+	long sets = 0, slow_time = 0, still_time = 0, frames = 0; ktime_t last_commit = 0, next_commit = 0, last_set = 0, next_set = 2000000000, irq_at = -1, back_max = 0; double line = 3320e6 / 816720; int i, seed = atoi(argv[2]);
 	unsigned pos = 0; /* quarter lines since the start of the frame: sync and back porch, picture, front porch */
 	for (i = 0; i < 8; i++) c.ddp_comp[i] = &comp;
 	c.base.state = &st; idle_hz = atoi(argv[1]); shadow = seed & 1; srand(seed);
@@ -75,13 +81,17 @@ int main(int argc, char **argv)
 		if (c.idle_timer.on && now >= c.idle_timer.at) { c.idle_timer.on = false; mtk_crtc_idle_timer(&c.idle_timer); }
 		if (c.idle_work.on && jiffies >= c.idle_work.at) { c.idle_work.on = false; mtk_crtc_idle_work(&c.idle_work.work); }
 		if (now >= next_commit) { last_commit = now; mtk_crtc_idle_kick(&c); next_commit = now + (rand() % 4 ? rand() % 20000000 : rand() % 1500000000LL); }
-		if (now - last_commit > 300000000) { still_time++; slow_time += used[0] != 26; }
+		if (now >= next_set) {
+			const char *v[] = { "0", argv[1], argv[1], atoi(argv[1]) == 30 ? "60" : atoi(argv[1]) ? "30" : "0" }; struct kernel_param kp = { &idle_hz };
+			last_set = now; next_set = now + rand() % 3000000000LL; mtk_crtc_idle_param_ops.set(v[rand() % 4], &kp); sets++;
+		}
+		if (now - last_commit > 300000000 && now - last_set > 300000000) { still_time++; slow_time += used[0] == (idle_hz ? 26 + 2050 * (120 / idle_hz - 1) : 26); }
 		if (now - last_commit < 90000000 && used[0] != 26 && now - last_commit > back_max) back_max = now - last_commit;
 		if (++pos >= act + used[0] * 4) pos = 0;
 	}
 	mtk_crtc_idle_stop(&c);
-	bool ok = !bad && !writes_porch && !refs && (idle_hz ? slow_time > still_time * 0.99 : !slow_time) && back_max < 90000000;
-	printf("%s idle_hz %d seed %d shadow %d: %ld frames, %u changes, %u retries, still and slow %.1f %%, full rate back after at most %.0f ms, different %d, writes in the porch %ld, references %d\n",
-		ok ? "ok  " : "FAIL", idle_hz, seed, shadow, frames, idle_changes, idle_retries, still_time ? 100.0 * slow_time / still_time : 0, back_max / 1e6, bad, writes_porch, refs);
+	bool ok = !bad && !writes_porch && !refs && slow_time > still_time * 0.99 && back_max < 90000000;
+	printf("%s idle_hz %d seed %d shadow %d: %ld frames, %u changes, %u retries, %ld sets, still picture at the right rate %.1f %%, full rate back after at most %.0f ms, different %d, writes in the porch %ld, references %d\n",
+		ok ? "ok  " : "FAIL", atoi(argv[1]), seed, shadow, frames, idle_changes, idle_retries, sets, still_time ? 100.0 * slow_time / still_time : 0, back_max / 1e6, bad, writes_porch, refs);
 	return !ok;
 }
