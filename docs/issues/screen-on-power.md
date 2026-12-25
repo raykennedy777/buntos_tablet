@@ -146,5 +146,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## Looked at, no gain
 
+- **Deep sleep of the Wi-Fi firmware alone** (`echo 1` into `deep-sleep` of the mt76 debugfs, kernel `-14`, 2026-12-25 14:00): 9 mA less, error 11. The chip needs the
+  driver patch (0390 to 0392) to give up the ownership.
 - **GPU:** it powers off by itself after 50 ms. It was off for 80 % of the first 72 minutes. Awake it stays at 265 MHz, the lowest clock.
 - **Display voltage (VMM):** already 0.6 V, the lowest level.

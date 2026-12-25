@@ -143,6 +143,8 @@ already sent in the test of `0356`, with no harm.
 measure-power.sh ab 25 2 "firmware deep sleep" "echo 1 >$W/deep-sleep" "echo 0 >$W/deep-sleep"
 ```
 
+**Result of step 1** (2026-12-25 14:00, kernel `-14`): no gain, 9 mA less with an error of 11. No fault, Wi-Fi stayed connected.
+
 **2. The kernel with the patches,** `runtime_pm` off. Wi-Fi connects, `cat $D/runtime_report` says "off" and 0 sleeps, `cat $P` says `N`.
 
 **3. First sleep, ends by itself.** Close all work, then:
