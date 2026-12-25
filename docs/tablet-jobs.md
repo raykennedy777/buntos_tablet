@@ -19,7 +19,7 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 - [x] Pin file against packages of upstream: `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
 - [x] Automatic brightness: installed, works. The user likes the smoother fade. `docs/issues/desktop.md`, "Automatic brightness". The user tests it by hand for 2 minutes.
 - [x] 60 Hz in the power mode "saver": `scripts/saver-rate/install.sh install` as the user.
-- [ ] Start-up sound as soft as before the speakers were raised: `scripts/tablet-root.sh <scripts/login-chime.sh` on the Mac. It counts from the next start: listen then.
+- [x] Installed, the user says that it is right: Start-up sound as soft as before the speakers were raised: `scripts/tablet-root.sh <scripts/login-chime.sh` on the Mac. It counts from the next start: listen then.
   Add it to `docs/tablet-state.md`. `docs/issues/desktop.md`, "The start-up sound is too loud".
 
 **Step 2: one restart, the user is there to log in** (about 00:05:00)

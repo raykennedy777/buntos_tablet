@@ -281,7 +281,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The start-up sound is too loud
 
-- **State:** ready, not installed (2026-12-25). `source` branch `job/chime-2`, one commit, applies to `tablet` and `up105b`.
+- **State:** installed on 2026-12-25 17:48 by `scripts/login-chime.sh`. The user says that the volume is right. In `source` on `tablet` and `up105b`.
 - **Cause:** the amplifiers were raised by 18 dB, and the volume of the login screen stayed at 55%.
 - **Fix:** 18 dB less for the built-in speakers, only for the user of the login screen (`_greetd`):
 
