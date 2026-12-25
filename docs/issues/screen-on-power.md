@@ -80,7 +80,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 
 ## Memory clock and core voltage never go down
 
-- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix. In kernel `-17`, off, not measured. My own patch
+- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix. In kernel `-17`, off. **Measured on 2026-12-25: 76 mA less (error 3), and 57 mA with the floor at memory level 6.** My own patch
   0371 for the same is gone.
 - **Seen:** the level register of DVFSRC (the block that sets both) gave the top level in 500 of 500 readings in 2 s:
   memory 8533 Mbit/s, core 0.775 V, also with a still picture.
@@ -108,6 +108,17 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    `mediatek_drm.underruns` (patch 0372, on with `count_underruns`) must go up, or the test stops, because nobody has seen this
    counter work on the chip. Then it lowers one memory level at a time under load, stops at the first late frame, and measures
    what level 7 and the lowest good level save.
+   **Result (2026-12-25 17:08, kernel `-17`):** the counter stayed at 0, also at memory level 0 with eight programs that write memory. So nobody knows if it works, and the
+   test stopped by itself. Nothing hung. Then by hand, still desktop, variable refresh, light 41 %:
+
+   | Setting | Still level | Power | Read delay, small core / mid core | Copy, small / mid | Program start (mean of 3) |
+   |---|---|---|---|---|---|
+   | `scale=0` | core 5, memory 8 | 499 mA + 119 | 163 / 107 ns | 13.1 / 10.0 GB/s | 88.8 ms |
+   | `scale=2` | core 4, memory 4 | 76 ± 3 mA less | 229 / 155 ns | 9.8 / 11.4 GB/s | 89.5 ms |
+   | `scale=2 scale_dram=6` | core 4, memory 6 | 57 mA less (19 ± 3 more than memory 4) | 166 / 118 ns | 11.5 / 12.6 GB/s | 88.8 ms |
+
+   Program starts spread by 3 %, so they show no difference. **Choice: floor 6,** far from the level where the screen could suffer, and with almost the normal delay.
+   Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.
 4. Take back: `echo 0` into `scale` and into `idle_hz`. A restart does it too.

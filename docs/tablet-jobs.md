@@ -29,7 +29,8 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
   (before: 7.34 s and 4.7 s; first start with it: 4.98 s and 2.5 s).
 
 **Step 3: new switches, one at a time** (all off after step 2, so the screen and the memory work as before)
-- [ ] Memory: first `P=/sys/module/mtk_dvfsrc/parameters; echo 1 >$P/scale; cat $P/level; echo 0 >$P/scale; dmesg | tail` with the user there, then
+- [ ] Memory: measured on 2026-12-25, 57 mA less with `scale_dram=6` (`docs/issues/screen-on-power.md`). Left: a day of use with it on (video, camera, dock, sleep), then for good.
+  The driver loads in the start-up image, so `/etc/modprobe.d` may not count: check. Done: first `P=/sys/module/mtk_dvfsrc/parameters; echo 1 >$P/scale; cat $P/level; echo 0 >$P/scale; dmesg | tail` with the user there, then
   `screen-power-test.sh memory` (00:12:00, also with the user away). If good: `options mtk_dvfsrc scale=2 scale_dram=<lowest good level>`.
 - [x] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". **Good in one login (2026-12-25 16:56), about 170 to 185 mA less.** A sleep and music are good, on for good since 17:07. Left: the pen. A new login, and a person who looks and touches.
 - [ ] Only if that fails: `idle_hz` (`docs/issues/screen-on-power.md`), `screen-power-test.sh still`.
