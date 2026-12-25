@@ -32,7 +32,7 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
 
 - **State:** 5 parts of `speed/start/install.sh` and kernel `-17` run since 2026-12-25 16:40. **The login screen is ready 4.98 s after the start of Linux,
   before 7.34 s** (one start). Part `manager` is on since 2026-12-25 17:53. Part `display` ran in one start and brought
-  nothing (login screen ready at 5.08 s, five starts without it: 4.98 to 5.13 s), so it is off again. The value of `manager` is not measured: an SSH login
+  nothing (login screen ready at 5.08 s, four starts without it: 4.98 to 5.13 s), so it is off again. The value of `manager` is not measured: an SSH login
   as the user before the login at the screen ends the prepared session at its logout, and that happened in the only test. Use root for checks then. Sources: `source/` branch
   `job/system-speed` (login screen, shell, start-up image, [kernel](kernel.md#the-kernel-start-has-06-s-of-tests)).
 - **Before Linux: 13.1 s.** That is the bootloader (processor counter against the clock of Linux). It holds the text of a 5 s
