@@ -2,15 +2,15 @@
 
 Work of 2026-12-25 on kernel `-14`. Power numbers: [screen-on-power.md](screen-on-power.md).
 
-**Ready to merge:** `source/` branch `job/frames`, on top of `next15`: `aa92a8a` (compositor), `e17a950` (patch 0380), `4559b0b` (patch 0381).
-Taken over in `source/` branch `next16`, with one change: `variable-refresh` is **off** by default until a person has tested it. An independent review runs (2026-12-25).
+**Ready to merge:** `source/` branch `job/frames-2`, on top of `next16`: `a69c382` (compositor), `2857b23` (patch 0380), `b16e2c2` (patch 0381). These are fixups after an
+independent review with 9 findings (2026-12-25). All 9 are fixed. `variable-refresh` is **off** by default until a person has tested it.
 Nothing is installed. The method of 0380 is proven on the panel with a test program. The kernel code itself has not run on the tablet.
 
 ## Ranked
 
 | | What | Gain | Risk | State |
 |---|---|---|---|---|
-| 1 | Variable refresh rate, 30 to 120 Hz: patch 0380 and the compositor | Still picture 187 mA, like `idle_hz` 30, and the next picture comes in 8.7 ms at most instead of up to 90. Video of 50 or 60 pictures per second: 50 or 60 frames | Medium: the touch controller restarts if a frame leaves the grid | Ready, needs a kernel and `bunt-comp` |
+| 1 | Variable refresh rate, 30 to 120 Hz: patch 0380 and the compositor | Still picture 187 mA, like `idle_hz` 30, and the next picture comes in 8.7 ms at most (model, timer in time) instead of up to 90. Video of 50 or 60 pictures per second: 50 or 60 frames | Medium: the touch controller restarts if a frame leaves the grid | Ready, needs a kernel and `bunt-comp` |
 | 2 | `idle_hz` (patch 0370) | Still picture 133 mA (60 Hz) or 187 mA (30 Hz) | Low | In `next15`. The default until 1 has run on the tablet |
 | 3 | Compressed pictures for the overlays (patch 0381, `mediatek_drm.afbc`) | At most 110 mA at 120 Hz and 21 to 43 mA at 30 Hz, from a test with a small picture | Medium: a wrong picture | Off by default, never run on the tablet |
 | 4 | Video on its own plane | Not measured | High | Not started: too much work, see below |
@@ -41,8 +41,15 @@ wrong pauses and two restarts.
 
 **The compositor with a kernel without 0380** (console 3, kernel `-14`): fixed 120 Hz, no error.
 
-`speed/measure/porch/vrr-model.py <mtk_crtc.c>` runs the code of the patch against a model of the DSI, with late interrupts, late timers and a clock from 0.8 % fast to 2 % slow:
-no frame off the grid. Frames per second there: still picture 30, video 50 and 60 the same, film with 30 pictures 30, film with 24 pictures 47, scrolling 119.5.
+`speed/measure/porch/vrr-model.py <mtk_crtc.c>` runs the code of the patch against a model of the DSI: no frame off the grid, with a clock from 0.8 % fast to 2 % slow and with timers up
+to 1.2 s late. Its first version said the same about late timers, but it never made one late. The review found that. Five faults put into the code on purpose now each fail a test.
+
+- Frames per second there: still picture 30, video 50 and 60 the same, film with 30 pictures 30, film with 24 pictures 47, scrolling 119.5.
+- A still picture costs 30 timer calls and 30 vblank interrupts a second. `idle_hz` has none of the two. The difference in mA is not measured.
+- A very late timer makes one picture late (up to 33 ms), not a frame off the grid.
+- **No picture on the DSI:** after 100 ms the rate stays fixed until the screen goes off and on, with one line in `dmesg`.
+- **No command goes to the panel while the video runs,** so none meets an early end of the pause: the backlight is a PWM, and the panel driver sends its commands only before the
+  start and after the end of the video.
 
 ## What an idle desktop draws
 
@@ -56,9 +63,11 @@ scaler of the display (MML), so it is not worth it now.
 
 ## Test after the installation
 
-Kernel with 0380 and the `bunt-comp` of `job/frames`. Set `variable-refresh = true` in `[display]` of `comp.toml` and log in again. A person has to look and touch:
+Kernel with 0380 and the `bunt-comp` of `job/frames-2`. Set `variable-refresh = true` in `[display]` of `comp.toml` and log in again. A person has to look and touch:
 
-1. Still desktop: `scripts/measure-power.sh run 30 vrr`. It must be about 187 mA under the value with `variable-refresh = false`.
+1. Still desktop: the `ovl` line in `/proc/interrupts` must go up by about 30 a second, not 120. If it stays at 120, the overlay does not give back the place or size of a layer as
+   the driver expects (new after the review, not checked on the chip).
+   Then `scripts/measure-power.sh run 30 vrr`: about 187 mA under the value with `variable-refresh = false`. Compare with `idle_hz` 30 too.
 2. Touch, pen and scrolling directly after a pause of some seconds. The pen must still be seen when it comes near.
 3. Look for flicker or a change of brightness when the picture starts to move, also with a dark grey picture.
 4. `dmesg | grep -E "controller was reset|links are at lines"` must stay empty. One line of either kind: turn it off and report it.
