@@ -179,8 +179,16 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 
 - **The repair is rare.** Awake with bursts of processor load: 0 of 12 rounds needed it with floor 6, 0 of 12 with floor 5, 5 of 12 with floor 4. Under load at the moment of the way back it also happens with floor 6
   (second awake test). So the test now uses floor 4 (`DRAM=4`).
-- **What this does not show:** only 3 sleeps came after a repair, and one restart in 45 starts is a rare fault. The order with the dock (step 5), ten sleeps and a night (step 6) are open.
+- **What this does not show:** only 3 sleeps came after a repair, and one restart in 45 starts is a rare fault. Step 5 follows below, ten sleeps and a night (step 6) are open.
   `scale=0` and `scale_deep=0` stay the default until then.
+
+## Step 5 passed (2026-12-25 21:57 to 21:59, kernel `-21`, floor 6 as at the restart, the user at the tablet)
+
+Dock with a monitor and power in, power key, dock out, power key. No restart, the user saw no fault.
+
+- **Three light sleeps at the dock** (stage 1, 8.8, 8.8 and 6.6 s, awake between them for the check of the charger), then the dock went out.
+- **2 s later one deep sleep on battery:** stage 3, `released 0x1f`, 50.8 s in one piece. That is the moment of the restart at 17:37.
+- **Not the same as then:** the sleep at the dock did not fail this time (fixed since then), and the bank needed no repair in any of the four sleeps. One run only.
 
 ## Test plan
 
