@@ -154,6 +154,36 @@
   (`long-press-mode = <2>`). The switch-off with Power alone is done by Linux, so it needs a running Linux.
 - **Second opinions:** Astra and Neon both named the storage. The tests by Neon led to the cause.
 
+## Wi-Fi stops sending (`TX stalled`)
+
+- **State:** cause proven and cure tested by hand on the tablet (2026-12-25 17:28). Kernel patch `0395` is **fixed, not installed**: `source/` branch `job/wifi-stall-2`, with `0396`.
+- **Seen:** 24 times from 2026-12-22 to 2026-12-25, with kernels `-1` (2), `-13` (3), `-14` (18) and `-17` (1): `mt7921soc … TX stalled: none back in 10136 ms, 36 tokens`. The watch restarts the
+  firmware, and Wi-Fi is back 4.3 to 9.9 s later.
+- **Cause: a wrong page count in the DMA scheduler of the chip, from our driver** (patch 0061 has the queue map of the vendor, but the vendor has three data rings and we have one).
+  Each frame of the voice class takes a page from group 0 and gives it back to group 2. Group 0 has 512 pages. After 512 voice frames nothing is sent any more. Only a new
+  start of the firmware (watch, sleep, restart) sets the count back.
+- **Who sends voice frames:** `sshd` on the tablet (`IPQoS ef cs0`), about 16 for each short session; calls with marked sound (50 a second: 10 s); DHCP and the key exchange, a few an
+  hour. Going by the code, also **every** frame of a second interface, for example a hotspot. Not touched: video, normal traffic, SSH through Tailscale, Bluetooth.
+- **Evidence:**
+
+  | Source | Result |
+  |---|---|
+  | 77 register dumps of the firmware in the journal | Pages of group 0 and group 2 are always opposite: 491 and -491 at 16:30, the stall came at 16:38 |
+  | Direct SSH logins between the start of the firmware and the stall, `-14` | 28 to 33, in 18 of 18. Never more than 33 |
+  | Test 17:28, old map, 30 voice frames | Group 0 from 428 to 458, group 2 from -428 to -458 |
+  | The same, all queues in group 0, 650 voice frames | 458 and -458, no change. Wi-Fi went on with 54 pages left |
+
+- **Not the cause:** a scan, a change of the access point, a lost interrupt, the unload of the drivers in a sleep (that one *helps*), patch 0391. The many cases on 2026-12-25 came from our
+  own scripts, which logged in every 8.4 s: 31 logins are 4.4 minutes.
+- **`0396`:** a scan no longer starts the 10 s of the watch again (on 2026-12-25 17:15 it took 30 s), and the log line has the pages in use. Many pages and few tokens = pages were lost.
+  The limit of 10 s stays: nobody has measured how long a healthy firmware can hold frames, and the cause is gone.
+- **There is no second fault of "5 minutes".** Wi-Fi worked in that time (24 SSH logins from 10:46:32 to 10:51:36). After the restart `wpa_supplicant` ignores the first access point for 10 s and takes the
+  second one. 300 s later its background search (`bgscan simple:30:-65:300`, from NetworkManager) finds the better one and changes back, in less than 1 s.
+- **Look at the pages:** `scripts/wifi-pages.sh show` as root on the tablet.
+- **Until a kernel with 0395 runs:** `scripts/wifi-pages.sh map one` after each start of the firmware, or `IPQoS none` in the `sshd_config` of the tablet (not tested). The option of the SSH client does not help: the
+  tablet's own packets count. For scripts, one open session (`ControlMaster`) is better than many logins.
+- **Test of the kernel with 0395:** `scripts/wifi-pages.sh voice 600`. Good: group 0 stays near 0, `Wi-Fi answers`, no `TX stalled` in `dmesg`. The old kernel stops in this test.
+
 ## Wi-Fi connects late after a start
 
 - **State:** cause found and prevented (2026-12-25), `scripts/bt-after-wifi/`. `patches/0012` stays as the second line.

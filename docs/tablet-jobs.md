@@ -35,6 +35,8 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 - [x] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". **Good in one login (2026-12-25 16:56), about 170 to 185 mA less.** A sleep and music are good, on for good since 17:07. Left: the pen. A new login, and a person who looks and touches.
 - [ ] Only if that fails: `idle_hz` (`docs/issues/screen-on-power.md`), `screen-power-test.sh still`.
 - [ ] Wi-Fi low-power state (0390 to 0392): `docs/research/tb375fc-wifi-runtime-pm.md`, step 2 onwards, over USB. It can stop the tablet, so save all work first.
+- [ ] Next kernel: take 0395 and 0396 from `source/` branch `job/wifi-stall-2` (cure for `TX stalled`). After the restart, as root: `scripts/wifi-pages.sh voice 600` (00:00:10).
+  Good: group 0 stays near 0 and `Wi-Fi answers`. `docs/issues/kernel.md`, "Wi-Fi stops sending".
 - [ ] Later and alone: compressed pictures (0381).
 
 **Step 4: a second restart, the user is there**
