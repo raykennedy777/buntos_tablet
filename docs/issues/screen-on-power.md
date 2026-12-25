@@ -73,6 +73,15 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.
 4. Take back: `echo hold` into `floor` and `echo 0` into `idle_hz`. A restart does it too.
 
+## 60 Hz while the power mode is "saver"
+
+- **State:** ready in `scripts/saver-rate/`, not installed. 8 of 8 checks pass with simulated bus tools.
+- **Seen:** the "saver" mode in the menu bar only keeps the compositor from raising the GPU clock.
+- **Fix:** a user service that sets 60 Hz when the mode changes to "saver" and brings the old rate back after it. A rate that the user
+  picks meanwhile stays. It waits for a signal, so it costs nothing between the changes.
+- **Install:** `scripts/saver-rate/install.sh install` as the user on the tablet, no logout. Take back: `install.sh undo`.
+- **Without it:** Settings, screen, 60 Hz saves the same, all the time.
+
 ## Looked at, no gain
 
 - **GPU:** it powers off by itself after 50 ms. It was off for 80 % of the first 72 minutes. Awake it stays at 265 MHz, the lowest clock.

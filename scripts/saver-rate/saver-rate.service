@@ -1,0 +1,11 @@
+[Unit]
+Description=60 Hz on the built-in screen while the power mode is saver
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%h/.local/bin/saver-rate
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

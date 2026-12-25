@@ -1,0 +1,33 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# saver-rate: user service. While the power mode is "saver", the built-in screen runs at 60 Hz, which saves about 133 mA
+# (docs/issues/screen-on-power.md). After it the old rate comes back. A rate that the user picks meanwhile stays.
+OUT=DSI-1 RATE=${RATE:-60000}
+S=${XDG_STATE_HOME:-$HOME/.local/state}/saver-rate	# "<width> <height> <rate>" from before, only while the saver is on
+P=(net.hadess.PowerProfiles /net/hadess/PowerProfiles) C=(org.buntos.Compositor /org/buntos/Compositor)
+now() { # "<width> <height> <rate>" of the built-in screen
+	busctl --user --json=short call "${C[@]}" org.buntos.Compositor1 GetOutputs | python3 -c '
+import json, sys
+for o in json.load(sys.stdin)["data"][0]:
+    if o["name"]["data"] == sys.argv[1] and o["active"]["data"]:
+        print(o["width"]["data"], o["height"]["data"], o["refresh"]["data"])' $OUT
+}
+set_rate() { busctl --user call "${C[@]}" org.buntos.Compositor1 SetOutputMode siii $OUT "$@"; }
+follow() {
+	local mode w h r
+	mode=$(busctl --system get-property "${P[@]}" "${P[0]}" ActiveProfile) || return
+	read -r w h r <<<"$(now)"; [ -n "$r" ] || return
+	if [ "$mode" = 's "power-saver"' ]; then
+		[ ! -e "$S" ] && [ "$r" -gt "$RATE" ] || return
+		mkdir -p "${S%/*}" && echo "$w $h $r" >"$S" && set_rate "$w" "$h" "$RATE" || rm -f "$S"
+	elif [ -e "$S" ]; then
+		# shellcheck disable=SC2046 # three words
+		[ "$r" != "$RATE" ] || set_rate $(<"$S") || return
+		rm -f "$S"
+	fi
+}
+gdbus wait --session --timeout 120 "${C[0]}" || exit 1
+follow
+# One line for each change of a property of the power modes. Nothing runs between the changes
+while read -r line; do [[ $line != *ActiveProfile* ]] || follow; done < <(gdbus monitor --system --dest "${P[0]}" --object-path "${P[1]}")
+exit 1	# the monitor ended: systemd starts this again
