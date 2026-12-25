@@ -11,9 +11,11 @@ register names in `spm_reg.h`; public Arm TF-A for MT8196, which has the same st
 
 - **The cause is not proven.** One restart in 45 starts, and no record of the steps in the sleep.
 - **It is not the `START` call itself** (proven). `START` clears one request register of DVFSRC and does not talk to the SPM, SSPM or PMIC.
-- **Most probable, not proven:** the level changes after `START` leave the SPM or the memory controller in a state that patch 0375 does not put back.
-- **Patch 0410** (`source`, branch `job/memory-sleep-2`) makes that state visible, repairs the part that Linux can repair, and does not allow stage 3 after
-  scaling, unless `mtk_dvfsrc.scale_deep` says so. Compiled and run against a model. **Not tested on the tablet.**
+- **Measured, awake:** each level change swaps the clock and the register bank of the memory. After an uneven number of changes the top level runs from the second bank,
+  and patch 0375 went to sleep with that. A sleep without scaling never starts from it. Nothing else in the compared registers is different.
+- **Most probable, not proven:** the sleep firmware cannot handle the second bank.
+- **Patch 0410** (`source`, branch `job/memory-sleep-2`) repairs the bank before each sleep and has a test of that without a sleep. After use it allows stage 3 only with
+  `mtk_dvfsrc.scale_deep=1`, and only if the bank and all compared registers are as before. Compiled and run against a model. **Not tested on the tablet.**
 
 ## What `ocp` says
 
@@ -45,36 +47,57 @@ scaling was never used (proven in the code). It does not switch the SPM part off
 
 | # | Candidate | For it | Against it | Test |
 |---|---|---|---|---|
-| 1 | The SPM and the memory controller are in another state after level changes: level notes (SPM `0x398` to `0x3ac`), PLL and register bank of the memory (`0x10238e98`, bits 21 and 15:14) | At stage 3 the SPM switches off VCORE and the memory and brings both back by itself. Without scaling there is not one level change after `INIT`, so our good sleeps never tested this | The stock kernel changes levels all the time and sleeps. But it sleeps with DVFSRC running, not with the hold of `INIT` on top | Steps 2 to 4, awake |
+| 1 | The SPM and the memory controller are in another state after level changes: level notes (SPM `0x398` to `0x3ac`), PLL and register bank of the memory (`0x10238e98`, bits 21 and 15:14) | At stage 3 the SPM switches off VCORE and the memory and brings both back by itself. Without scaling there is not one level change after `INIT`, so our good sleeps never tested this | The stock kernel changes levels all the time and sleeps. But it sleeps with DVFSRC running, not with the hold of `INIT` on top | Measured, see below |
 | 2 | `suspend_late` failed. 0375 then repeats `INIT` or goes on after the error, and the sleep starts | The code allows it (`dvfsrc_scale_give_back()`, `mtk_dvfsrc_suspend_late()`). The journal could not show it: its last line is older | The way back worked each time by hand | `dmesg` of 0410 |
 | 3 | A change of the level was still on its way when the supplies went down | The driver sees the level register, not the voltage | There is much time between `suspend_late` and stage 3 | The same as 1 |
-| 4 | Not the scaling: the dock went out some seconds before | One event only. A second run without scaling was good, which shows little for a rare fault | 44 other starts without `ocp` | Repeat of step 7 |
+| 4 | Not the scaling: the dock went out some seconds before | One event only. A second run without scaling was good, which shows little for a rare fault | 44 other starts without `ocp` | Step 6 |
 
 **Is a PMIC switch-off plausible from candidate 1?** Yes, more as a power-good failure than as an over-current: the SPM sends VCORE and the memory supplies down
 and up again, and a wrong order or level is a supply out of its range. A wrong PLL alone would more likely hang the tablet, and the watchdog would say `wdt`.
 
 ## Patch 0410
 
-- **Before the first `START`** it keeps 24 registers and the 32 voltage commands. **`mtk_dvfsrc.scale_state`** (root) shows them and the values of now. Voltages show only
-  as "same" or "DIFFERENT".
-- **On the way back** (`echo 0`, and before each sleep) it compares the PLL and the bank of the memory. If they are different, it makes three level changes: 8 to 7, to 6, to 8.
-  That works only if each change takes the other PLL, which is not proven. Three tries, then it gives up.
-- **`mtk_dvfsrc.scale_deep`:** 0 (default) no stage 3 after scaling was used in this start; 1 stage 3 if all registers are as before; 2 always (test). Never after an
-  error, and never after a second `INIT`.
-- **Without stage 3** the CPUs use their normal idle state for this one sleep (`mt6897_sleep_no_deep()`), and UART3 holds its resources again. `dmesg` says
-  `memory scaling was used, no stage 3 in this sleep`.
+- **Before the first `START`** it keeps the registers of DVFSRC, of the SPM and of the memory, and the 32 voltage commands. **`mtk_dvfsrc.scale_state`** (root) shows them and the
+  values of now. Voltages show only as "same" or "DIFFERENT". `MD_TURBO` is not compared: the firmware sets it at each sleep.
+- **The repair,** before each sleep, at `echo 0` and when the driver goes (not at shutdown, only the level comes back there): top level, read the bank on all 4 channels two times. If it is not the first one, change the
+  level 8 to 7, to 6, to 8. It waits for each change until DVFSRC reports the level (2 ms at most) and the bank is the other one. A load can add a change of its own, so it reads
+  again and tries again, 10 times at most. While the video processor holds the top level it does not try, and stage 3 is then refused.
+- **`mtk_dvfsrc.scale_deep`:** 0 (default) no stage 3 after scaling was used in this start; 1 stage 3 if all is as before. Never after an error or a second `INIT`. There is no value
+  that goes to stage 3 from the wrong bank. Proposal: 0 for the first tests, 1 as the default after step 6 of the plan.
+- **Without stage 3** the CPUs use their normal idle state for this one sleep (`mt6897_sleep_no_deep()`), and UART3 holds its resources again. Each sleep after use logs
+  `memory scaling was used, registers as before, 1 repairs, stage 3 allowed` or `NOT as before … not allowed`, with the names of the registers.
+- **`mtk_dvfsrc.scale_test`** (root, `scale` on) runs the same function as a sleep, then the same function as a wake-up: 1 as the memory is, 2 with the memory put on the wrong bank
+  first, 0 clears the counts. An error is `-EIO`. Reading it gives rounds, good, repaired, most tries and the memory word.
 - **It writes no register of the SPM or of the memory controller.** If a register of the SPM is different, the patch refuses stage 3 and names it.
 - **If `scale` was never used, nothing changes.**
+
+**Which levels are safe for the extra steps:** 7 and 6, the two highest under the top.
+
+| Memory level | Bandwidth (stock table) | Compared with the need of 9.7 GB/s |
+|---|---|---|
+| 7 | about 35 GB/s | 3.6 times |
+| 6 | about 26.9 GB/s | 2.8 times |
+| 4 | about 13.2 GB/s | 1.4 times, so not used for the repair |
+
+The need is 7.3 GB/s for the panel at 144 Hz and 2.4 GB/s for a monitor with 4K at 60 Hz. Level 6 and level 4 ran with a 4K monitor connected. Before a sleep the screens are already off;
+at `echo 0` and in `scale_test` they are on. Level 7 was in use for short times only and its word was not read.
+
+**The memory word** `0x10238e98` (+ `0x10000` for each channel), from the measured values: bank 1 = bit 25 set, bits 23 and 14 clear; bank 2 = bit 25 clear, bits 23 and 14 set.
+Bits 22:19 and 11:8 both hold 9 minus the level (level 7 follows from that, it was not measured).
+
+**Does the wake-up from stage 3 leave the memory on the first bank?** Not known: the sources do not say it, and no register was read after such a sleep. 0410 does not depend on it:
+it reads all registers in `resume_early` and logs `after the sleep: … is not as before`, scaling starts again from either bank (only from the top level), and the next sleep repairs the
+bank again. Step 2 of the plan gives the answer. **If a good sleep without scaling ends on the second bank and the next one is good too, the theory of the bank is wrong.**
 
 **The fallback is not a daily setting.** A sleep at stage 1 took 136 mA on the old kernel `-2`, the deepest one takes 12 mA. If that is still so, one hour of light sleep
 costs what two hours of scaling save. Not measured with the settings of now. Scaling is worth it only when `scale_deep=1` has passed.
 
-## Results of steps 1, 2 and 4 (2026-12-25 18:13 to 18:16, kernel `-18`, awake, 4K monitor connected)
+## Results of the first awake measurements (2026-12-25 18:13 to 18:16, kernel `-18`, awake, 4K monitor connected)
 
-- **Step 1:** no PMIC line in `expdb`. The supply stays unknown.
-- **Step 2:** 0 different in 18 s, also with `dram=1`. Only `DEBUG_STA` `0x2a4` moves.
-- **Step 4, no load:** ten times `scale` 2 and 0, five with memory level 4 and five with 6: 0 different each time. On and off is an even number of level changes.
-- **Step 4 with short processor load while it is on:** 6 runs, and in 3 of them the memory stayed on the other clock after the way back to the top level:
+- **The supply:** no PMIC line in `expdb`. It stays unknown.
+- **Never used:** 0 different in 18 s, also with `dram=1`. Only `DEBUG_STA` `0x2a4` moves.
+- **On and off, no load:** ten times `scale` 2 and 0, five with memory level 4 and five with 6: 0 different each time. On and off is an even number of level changes.
+- **On and off with short processor load:** 6 runs, and in 3 of them the memory stayed on the other clock after the way back to the top level:
 
   | State | `DRAM_PLL`, all 4 channels |
   |---|---|
@@ -86,52 +109,64 @@ costs what two hours of scaling save. Not measured with the settings of now. Sca
   Nothing else is different: all registers of the SPM and of DVFSRC are the same as before.
 
 **So candidate 1 has its evidence:** each level change swaps the clock and the register bank, `suspend_late` brings back the level and not the bank, and a sleep without `scale` never
-starts from the second bank. About half of all sleeps after use would start from it. Still not proven: that the sleep firmware cannot handle that bank. The assumption of 0410 (each
-change swaps) is right.
+starts from the second bank. About half of all sleeps after use would start from it. Still not proven: that the sleep firmware cannot handle that bank. The rule that 0410 uses
+(each change swaps) is right.
 
 ## Test plan
 
-Lowest risk first. Steps 1 to 5 are with the tablet awake and find a difference before any sleep. Ask the user, take `scripts/tablet-lock.sh`, save all files.
-`D=/sys/kernel/debug/dvfsstate`, `V=/sys/module/mtk_dvfsrc/parameters`, `P=/sys/module/mt6897_sleep/parameters`. **Outputs stay out of git if they have voltages.**
+Kernel `-19` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-19`),
+`V=/sys/module/mtk_dvfsrc/parameters`. **Outputs stay out of git if they have voltages.** Go on only after a pass.
 
-1. **The supply that failed** (reads only, any kernel):
-   `grep -aoE '\[(PMIC|SECOND_PMIC|MT6319)\][^][]{0,16}(POFFSTS|PG_SDN|OC_SDN)[^=]{0,40}=0x[0-9a-f]+|[A-Z0-9_]+_(OC|PG),' /dev/disk/by-partlabel/expdb`.
-   Expected: perhaps nothing. The copy of 2026-12-22 has no PMIC status line, so the log can lack this part. A name such as `VBUCK6_PG` settles the supply.
-2. **What moves by itself** (kernel `-18`, fresh start, `scale` never used, charger in): load `dvfsstate.ko`, `echo 1 >$D/save`, `cat $D/diff` three times in a minute. Then unload it, and
-   the same with `dram=1`. Pass: 0 different, or the same few names. A new risk is only the read of the memory controller; the stock kernel does it too.
-3. **What a good deep sleep changes** (same start, `scale` never used): `echo 1 >$D/save`, one normal sleep on battery, `cat $D/diff`. These names are harmless, and 0410 must not
-   compare them.
-4. **What scaling leaves** (new start, charger in): `echo 1 >$D/save`; ten times `echo 2 >$V/scale; sleep 5; echo 0 >$V/scale; sleep 1; cat $D/diff`.
-   **After this no stage 3 in this start:** `echo 1 >$P/stage`, leave the charger in, and restart at the end (the user agrees first).
+1. **Awake, about 00:02:00.** Charger in, no video open, `scale` never used in this start. As root:
 
-   | Seen | Meaning | Next |
-   |---|---|---|
-   | `DRAM_PLL` is different in about half of the runs | Candidate 1, and the assumption of 0410 is right | Step 5 |
-   | `DRAM_PLL` stays different or never changes | The assumption is wrong | Correct `dvfsrc_scale_match_dram()` |
-   | A register of the SPM is different and was not in step 3 | Candidate 1, not repaired by 0410 | No deep sleep. A new study of that register |
-   | 0 different in all runs | The state is not in these registers | Step 5, more care in step 7 |
+   ```bash
+   V=/sys/module/mtk_dvfsrc/parameters; D=/sys/kernel/debug/dvfsstate
+   insmod ./dvfsstate.ko dram=1; echo 1 >$D/save
+   echo 0 >$V/scale_deep; echo 6 >$V/scale_dram; echo 2 >$V/scale; echo 0 >$V/scale_test
+   burst() { taskset -c 4-7 timeout 0.$((RANDOM % 6 + 1)) dd if=/dev/zero of=/dev/null bs=64M status=none; }
+   for t in 1 2; do for i in $(seq 20); do
+       burst & sleep 0.$((RANDOM % 8 + 1)); echo $t >$V/scale_test || echo "round $t/$i FAILED"; wait
+   done; cat $V/scale_test; done
+   echo 0 >$V/scale; cat $V/scale_state; cat $D/diff; rmmod dvfsstate; dmesg | grep -i dvfsrc | tail -40
+   ```
 
-5. **Kernel with 0410, awake:** step 4 again, with `cat $V/scale_state` and `dmesg`. Pass: 0 different after each `echo 0`, and the screen shows no fault in the three level changes.
-6. **Light sleep** with `scale=2 scale_dram=6`, `scale_deep=0`, on battery, 30 s. Pass: `no stage 3 in this sleep`, `stage 2`, awake by the power key, `scale` works again.
-7. **Deep sleep,** only after 5 and 6: `scale=2 scale_dram=6 scale_deep=1`, then one more part of the chip off at a time with `sleep/infra-step.sh -d <label> wake_timer=8 …`. The service
-   `tb375fc-deep-sleep` must be off for it, because its hook sets the same switches. Three passes before the next line:
+   Pass: `rounds 40 good 40`, `repaired` 20 or more, `most tries` below 10, both memory words `02080100`, 0 different in `scale_state` and in `diff`, and no fault on the screens.
+   Do it once with only the panel and once with the 4K monitor. **Any failed round: stop, no sleep with `scale`.**
+2. **What a good deep sleep changes.** New start, `scale` never used, `echo 1 >$D/save`, one normal sleep on battery, `cat $D/diff`, two times. It answers the question of the bank after
+   the wake-up. If a compared register of the SPM changes here, `scale_deep=1` would refuse each later sleep: take that register out of the list of 0410 first.
+3. **Light sleep,** same start: `scale_dram=6 scale=2 scale_deep=0`, on battery, 30 s. Pass: `stage 3 not allowed` in `dmesg`, stage 2, awake by the power key, `scale` works again.
+4. **Deep sleep, one part of the chip at a time.** Switch off the service `tb375fc-deep-sleep` and restart, because its hook sets the same switches. Then `scale=2 scale_dram=6 scale_deep=1` and
+   `sleep/infra-step.sh -d <label> wake_timer=8 infra_sleep=<n>`:
    1. `infra_sleep=0`: the memory goes off, VCORE stays on.
    2. `infra_sleep=1`: INFRA goes off too.
    3. `infra_sleep=2`: VCORE goes off too, `released 0x1f`. This is the state of the restart.
-8. **The same order as at the restart:** monitor on, power key, a failed sleep, dock out, power key. Then ten sleeps with the service on, then one night.
 
-If step 7 restarts the tablet, the last line that passed names the part, and step 1 names the supply. The marks of `crumbs` survive a watchdog, not a switch-off by the PMIC.
-Take back at any time: `echo 0 >$V/scale` and a restart.
+   Pass for each line: three good sleeps, with `stage 3 allowed`, and at least one of them with 1 or more repairs. A sleep with 0 repairs says nothing about the repair.
+5. **The same order as at the restart,** with the service on again: monitor on, power key, a failed sleep, dock out, power key.
+6. **Ten sleeps with the service on, then one night.** After that `scale_deep=1` can become the default.
+
+If step 4 restarts the tablet, the last line that passed names the part. The marks of `crumbs` survive a watchdog, not a switch-off by the PMIC.
+Take back at any time: `echo 0 >$V/scale`. Stage 3 without the rule of `scale_deep` comes back with a restart.
 
 ## Risk
 
-- **Steps 1 to 6:** low. No sleep in the state of the restart. Step 4 does only what the measurement of 17:08 did.
-- **Step 7:** a restart, and data that is not saved is lost. A PMIC switch-off is a protection and the tablet started again after it. That it never does harm is not proven.
+- **Steps 1 to 3:** low. No deep sleep after scaling. Step 1 does level changes that scaling does too, but 7 to 6 directly after each other is new.
+- **Step 4 and later:** a restart, and data that is not saved is lost. A PMIC switch-off is a protection and the tablet started again after it. That it never does harm is not proven.
 - **0410 on, scaling never used:** no change of a register, so the risk is a fault in the code only.
+
+## Not proven
+
+- That the second bank is the cause of the restart. A pass of step 6 makes it probable. Only a deep sleep from the second bank would prove it, and 0410 does not offer that.
+- Which supply failed.
+- The repair on the real hardware and under a real load, and the word of level 7.
+- The bank and the registers of the SPM after a wake-up from stage 3.
+- That the memory controller can be read safely in `resume_early`, directly after INFRA was off.
 
 ## Checks that ran
 
 - Kernel tree `-18`: `mtk-dvfsrc.ko` and `mt6897-sleep.o` with `W=1`, no compiler warning. `modpost` does not know the new symbol `mt6897_sleep_no_deep` until `vmlinux` is built with it.
-- `scripts/kernel-test/dvfsrc-model/run.sh`: 0 failed. **The model has the assumption about the PLL built in,** so it proves the steps, not the hardware.
-- `sleep/dvfsstate`: compiled for `-18` with `W=1`, never loaded. Build: `sleep/build.sh`, or in a job of `scripts/vm-job.sh`.
-- Not run: `sparse`, a full kernel build, anything on the tablet.
+  `checkpatch --strict`: 0 errors, 0 warnings.
+- `scripts/kernel-test/dvfsrc-model/run.sh`: 0 failed. The model has the measured words, 400 runs with a random load (most tries 3) and `scale_test` (40 of 40 good, 20 repaired). Seven
+  faults put into the driver on purpose are all seen. It proves the steps, not the hardware.
+- `sleep/dvfsstate`: ran on `-18`.
+- Not run: `sparse`, a full kernel build, anything of 0410 on the tablet.

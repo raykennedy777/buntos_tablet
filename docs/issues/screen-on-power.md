@@ -126,8 +126,9 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    the restart (monitor on, power key, failed sleep of 0.5 s, dock out, power key), again without `scale`: good, 57 s in stage 3 (17:46:00 to 17:46:57). So the slower memory is the
    probable cause; the way in which it does that is not known.
    **Study of 2026-12-25:** [mt6897-memory-scale-sleep.md](../research/mt6897-memory-scale-sleep.md). `ocp` also stands for a supply that is too low. The `START` call itself is not the
-   cause; what the level changes leave behind is the first suspect, not proven. Patch 0410 (`source`, branch `job/memory-sleep-2`, not in a kernel, not tested) allows
-   no deep sleep after scaling, unless `mtk_dvfsrc.scale_deep` says so. **Next:** steps 1 to 4 of its test plan, with the tablet awake and kernel `-18`.
+   cause. Measured awake: an uneven number of level changes leaves the memory on its second bank, and no sleep without `scale` starts from it. That this is the cause is not proven.
+   Patch 0410 for kernel `-19` (`source`, branch `job/memory-sleep-2`, not tested) repairs the bank before each sleep, and allows a deep sleep after use only with
+   `mtk_dvfsrc.scale_deep=1`. **Next:** step 1 of the test plan there, awake, with `scale_test`.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.

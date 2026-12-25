@@ -5,6 +5,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
+#ifndef EPROTO
+#define EPROTO 71
+#endif
 #include <assert.h>
 typedef uint64_t u64; typedef uint32_t u32; typedef uint16_t u16; typedef uint8_t u8; typedef uint64_t phys_addr_t;
 #define __iomem
@@ -63,6 +66,7 @@ void smc(int cmd,struct arm_smccc_res*r); u32 rd(int reg); void wr(int reg,u32 v
 #define usleep_range(a,b) do{assert(!spin);us(a);}while(0)
 #define readx_poll_timeout(op,arg,val,cond,sl,to) ({int _t=0,_r=0;assert(!spin);for(;;){val=op(arg);if(cond)break;if(_t>(to)){_r=-ETIMEDOUT;break;}us(sl);_t+=sl;}_r;})
 #define dev_info(d,...) ((void)0)
+#define dev_dbg(d,...) ((void)0)
 #define dev_err(d,...) (errs++,quiet?0:printf("    log: " __VA_ARGS__))
 extern int errs,quiet;
 struct mtk_dvfsrc; struct dvfsrc_opp{u32 vcore_opp,dram_opp,emi_opp;};
