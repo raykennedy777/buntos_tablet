@@ -1,7 +1,7 @@
 From b5545a5fbee0f879a2de3c35fb88e3ee1117060b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:48:46 +1100
-Subject: [PATCH 58/82] vaapi: close the gaps that a review found
+Subject: [PATCH 58/83] vaapi: close the gaps that a review found
 
 Do not give the decoder memory that the GPU still reads: fail the picture
 after 1 s. Refuse imported memory with an odd layout, because reading it

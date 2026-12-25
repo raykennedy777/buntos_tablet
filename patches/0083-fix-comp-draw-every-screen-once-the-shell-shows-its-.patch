@@ -1,0 +1,70 @@
+From 88526bdca17e9911f44a72fa2004b5cd52ec1184 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:58:08 +1100
+Subject: [PATCH 83/83] fix(comp): draw every screen once the shell shows its
+ wallpaper
+
+At the start of a session each screen keeps the last picture of the login
+screen until the shell shows something, for 5 s at most. The shell has one
+wallpaper window, on the primary screen. So with a monitor connected, the
+other screen always waited the full 5 s: on the Lenovo TB375FC the desktop
+was on the monitor while the tablet still showed the loading bar of the
+login screen.
+
+Let a wallpaper on any screen count for all of them. A commit already
+redraws every screen, so they all start at the same time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/udev.rs | 23 +++++++++--------------
+ 1 file changed, 9 insertions(+), 14 deletions(-)
+
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index e3c9359..5de71e7 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -3360,15 +3360,18 @@ impl BuntState {
+         feedback
+     }
+ 
+-    /// 셸의 배경화면(Background 레이어)이나 창이 버퍼를 올렸는지, 또는 화면이 잠겼는지
+-    fn output_has_content(&self, output: &Output) -> bool {
++    /// 셸의 배경화면(Background 레이어)이나 창이 버퍼를 올렸는지, 또는 화면이 잠겼는지. The shell has one wallpaper window,
++    /// on the primary screen. So a wallpaper on any screen counts: another screen would wait for one that never comes
++    fn session_has_content(&self) -> bool {
+         let drawn = |surface: &WlSurface| {
+             with_renderer_surface_state(surface, |state| state.buffer().is_some()).unwrap_or(false)
+         };
+         self.session_lock.is_locked()
+-            || layer_map_for_output(output)
+-                .layers()
+-                .any(|layer| layer.layer() == Layer::Background && drawn(layer.wl_surface()))
++            || self.space.outputs().any(|output| {
++                layer_map_for_output(output)
++                    .layers()
++                    .any(|layer| layer.layer() == Layer::Background && drawn(layer.wl_surface()))
++            })
+             || self.space.elements().any(|window| {
+                 window
+                     .toplevel()
+@@ -3378,15 +3381,7 @@ impl BuntState {
+ 
+     /// 이 화면을 지금 그릴지 정한다. 기다리는 동안 앞 세션이 남긴 화면이나 부팅 화면이 그대로 있다
+     fn hold_decision(&mut self, crtc: CrtcId) -> Hold {
+-        let Some(output) = self
+-            .backend
+-            .outputs
+-            .get(&crtc)
+-            .map(|surface| surface.output.clone())
+-        else {
+-            return Hold::Draw;
+-        };
+-        let has_content = self.output_has_content(&output);
++        let has_content = self.session_has_content();
+         let exit_with_shell = self.config.session.exit_with_shell;
+         let Some(surface) = self.backend.outputs.get_mut(&crtc) else {
+             return Hold::Draw;
+-- 
+2.54.0 (Apple Git-157)
+

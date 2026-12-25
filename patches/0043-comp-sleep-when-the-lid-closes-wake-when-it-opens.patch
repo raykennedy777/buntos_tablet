@@ -1,7 +1,7 @@
 From 609a93397ffaa6a707381456d45d8627aaf70b5d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 16:21:13 +1100
-Subject: [PATCH 43/82] comp: sleep when the lid closes, wake when it opens
+Subject: [PATCH 43/83] comp: sleep when the lid closes, wake when it opens
 
 A closed lid without an external screen now puts the device to sleep two
 seconds later, also with a charger. After a wake-up with the lid closed it
