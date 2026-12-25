@@ -276,8 +276,32 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Fix:** `0` (0 dB), the level of Lenovo's tuning file and the maximum. The protection of the speakers stays on.
 - **Test (user, music, slider at 100%):** `96`, `72` and `48` were clean but too quiet, `0` is clean and loud enough. After
   `alsaucm -c hw:0 set _verb HiFi`, all four amplifiers have the value of the file.
-- **Side effect:** the same slider position is 18 dB louder. The start-up sound (slider 55%) is louder too.
+- **Side effect:** the same slider position is 18 dB louder. The start-up sound (slider 55%) is louder too: see the next section.
 - **Still to check:** the level after a restart, long playback at 100%, and the limit on a low battery.
+
+## The start-up sound is too loud
+
+- **State:** ready, not installed (2026-12-25). `source` branch `job/chime-2`, one commit, applies to `tablet` and `up105b`.
+- **Cause:** the amplifiers were raised by 18 dB, and the volume of the login screen stayed at 55%.
+- **Fix:** 18 dB less for the built-in speakers, only for the user of the login screen (`_greetd`):
+
+  | | Amplifiers | Slider | Linear value | Total |
+  |---|---|---|---|---|
+  | Before the speakers were raised | -18 dB | 55% | 0.166375 (-15.6 dB) | -33.6 dB |
+  | Now | 0 dB | 55% | 0.166375 (-15.6 dB) | -15.6 dB |
+  | With the fix | 0 dB | 27.6% | 0.020945 (-33.6 dB) | -33.6 dB |
+
+- **How:** one file, `/usr/lib/tmpfiles.d/buntos-tb375fc-startup-sound.conf`. At each start it writes a WirePlumber setting into the
+  configuration of `_greetd`: a default volume for the card `alsa_card.platform-sound`. No change of a program, no package.
+- **What else uses that volume:** nothing. The login screen has no screen reader, no key sounds and no alarm, and the volume keys do nothing there.
+  The saved state of its WirePlumber has only the start-up sound, and no volume of the card, so the default counts at each start.
+- **Not changed:** USB, Bluetooth and the screen of a dock (other cards, 55%), and the volume after the login: each user has an own
+  PipeWire and an own saved volume. A new user still starts at 55%.
+- **Test (virtual machine, Debian forky, WirePlumber 0.5.21, a built-in and a USB card, two starts of the login user):** `_greetd` 0.28 and 0.55,
+  a normal user 0.55 and 0.55. The script and its undo work in a container.
+- **Still to check:** by ear at the next start of the tablet.
+- **Install, from the Mac (no restart, closes nothing):** `scripts/tablet-root.sh <scripts/login-chime.sh`
+- **Way back:** `{ echo 'set -- undo'; cat scripts/login-chime.sh; } | scripts/tablet-root.sh`
 
 ## Automatic brightness
 
