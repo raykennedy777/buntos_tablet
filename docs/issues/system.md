@@ -31,7 +31,9 @@
 Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 starts to about ±0.1 s.
 
 - **State:** 5 parts of `speed/start/install.sh` and kernel `-17` run since 2026-12-25 16:40. **The login screen is ready 4.98 s after the start of Linux,
-  before 7.34 s** (one start). Not installed: parts `manager` and `display`. Sources: `source/` branch
+  before 7.34 s** (one start). Part `manager` is on since 2026-12-25 17:53. Part `display` ran in one start and brought
+  nothing (login screen ready at 5.08 s, five starts without it: 4.98 to 5.13 s), so it is off again. The value of `manager` is not measured: an SSH login
+  as the user before the login at the screen ends the prepared session at its logout, and that happened in the only test. Use root for checks then. Sources: `source/` branch
   `job/system-speed` (login screen, shell, start-up image, [kernel](kernel.md#the-kernel-start-has-06-s-of-tests)).
 - **Before Linux: 13.1 s.** That is the bootloader (processor counter against the clock of Linux). It holds the text of a 5 s
   warning for an unlocked tablet, so about 5 s are probably that. It is signed vendor code: it stays as it is.
@@ -69,6 +71,9 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
 - **To check after the next restart:** `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`. Before: 7.34 s and 4.7 s.
 - **Order:** first `install`, then `install readahead rcu`, with the new kernel. `install manager`, `install display` and the new login screen
   only when the user is there to log in, once with the password and once with a finger. Watch for a question of the keyring.
+- **With a monitor connected, the tablet screen kept the loading bar for 5 s after each login** (exact in the log: 50.68 to 55.69 s; the monitor had the desktop
+  after about 1 s). Cause: the compositor holds the first picture of each screen until the shell shows a wallpaper there, for 5 s at most, and the shell
+  has only one wallpaper window, on the main screen. **Fixed, not installed:** `source/` commit "draw every screen once the shell shows its wallpaper".
 - **Take it back:** `sudo speed/start/install.sh undo [part]`, then a restart. In the recovery menu, an older snapshot does the same.
 
 ## Tailscale cannot set its firewall rules
