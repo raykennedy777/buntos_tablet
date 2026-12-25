@@ -35,6 +35,7 @@ started since the install.
 | Faster start (2026-12-25 16:40): `speed/start/install.sh`, parts `sensors`, `partitions`, `flatpak`, `readahead`, `rcu` | `speed/start/install.sh undo`, restart |
 | `/etc/apt/preferences.d/20-buntos-own-builds.pref` (2026-12-25 16:38): no `buntos-*` package from upstream | Delete the file |
 | Variable refresh rate (2026-12-25 17:07): `[display]` with `variable-refresh = true` at the end of `/etc/buntos/comp.toml`. It counts from a login | Copy `/var/lib/power-test/comp.toml.before-vrr` over it, log out |
+| Until the next restart (2026-12-25 17:26): `scale=2 scale_dram=6` in `/sys/module/mtk_dvfsrc/parameters`, trial of the slower memory | `echo 0 >/sys/module/mtk_dvfsrc/parameters/scale`, or a restart |
 | Automatic brightness (2026-12-25 16:38): new `/usr/libexec/buntos/auto-brightness`, `poll_ms=1000` in `/usr/lib/modprobe.d/tb375fc-scp.conf`, two more tiles in the control centre. The user turned the switch on. Smoother version (md5 `1bf25405`) since 17:00 | `~/buntos-build/auto-brightness/ready/install.sh undo` as root |
 | `saver-rate` (2026-12-25 16:38), service of the user: 60 Hz in the power mode "saver" | `scripts/saver-rate/install.sh undo` as the user |
 | New `/usr/local/libexec/tb375fc-deep-sleep` (2026-12-25 09:46): a restart soon after a start no longer turns the deepest part off | Copy `/var/lib/deep-sleep/deep-sleep-23c9c05` over it |
