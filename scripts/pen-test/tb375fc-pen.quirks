@@ -1,0 +1,5 @@
+# Fallback for "Fast pen lines have gaps": libinput takes each pressure above 0 as contact, as BTN_TOUCH does. For /etc/libinput/local-overrides.quirks
+[Lenovo TB375FC pen]
+MatchUdevType=tablet
+MatchName=Novatek NT36532 Stylus
+AttrPressureRange=1:0

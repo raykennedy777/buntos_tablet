@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Pen test</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#fdfcf8;font:22px system-ui;color:#222}
+canvas{position:fixed;inset:0;touch-action:none;cursor:crosshair}
+#bar{position:fixed;top:12px;left:12px;right:12px;padding:14px 18px;background:#fffd;border:1px solid #bbb;border-radius:12px;pointer-events:none;white-space:pre-wrap}
+#left{height:8px;background:#2a6;border-radius:4px;margin-top:10px;width:100%}</style>
+<canvas id="c"></canvas><div id="bar"><div id="info">Start…</div><div id="left"></div></div><script>
+const c=document.getElementById('c'),x=c.getContext('2d'),info=document.getElementById('info'),left=document.getElementById('left');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+const post=async m=>{const r=await(await fetch('/',{method:'POST',headers:{'X-Pen-Test':'1'},body:JSON.stringify(m)})).json();if(r.error)info.textContent='Error: '+r.error;return r};
+let last=null,contacts=0,down=null;
+function size(){const d=devicePixelRatio||1;c.width=innerWidth*d;c.height=innerHeight*d;c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';x.scale(d,d);x.lineCap='round';x.strokeStyle='#1b3a8a'}
+size();addEventListener('resize',size);
+c.onpointerdown=e=>{if(e.pointerType!=='pen')return;contacts++;last=[e.offsetX,e.offsetY];down?.()};
+c.onpointermove=e=>{if(!last||e.pointerType!=='pen')return;const l=e.getCoalescedEvents?.()??[];
+for(const p of l.length?l:[e]){x.lineWidth=1+7*p.pressure;x.beginPath();x.moveTo(...last);x.lineTo(p.offsetX,p.offsetY);x.stroke();last=[p.offsetX,p.offsetY]}};
+c.onpointerup=c.onpointercancel=()=>{last=null};
+async function main(){const plan=await(await fetch('/plan')).json();
+for(const[i,round]of plan.rounds.entries()){left.style.width='100%';info.textContent=`Round ${i+1} of ${plan.rounds.length} (${round}). Lift the pen.`;
+const r=await post({what:'round',round});await wait(r.error?3000:1000);if(r.error)continue;
+for(const[task,text,secs]of plan.tasks){x.clearRect(0,0,innerWidth,innerHeight);last=null;left.style.width='100%';
+info.textContent=`Round ${i+1} of ${plan.rounds.length} (${round}).\n${text}. ${secs} seconds${task==='hover'?'.':', from your first touch.'}`;
+const first=new Promise(r=>down=r);await Promise.race([task==='hover'?wait(1500):first,wait(15000)]);down=null;contacts=task==='hover'?0:contacts&&1;
+await post({what:'start',round,task});const t=performance.now();
+for(let n;(n=performance.now()-t)<secs*1000;await wait(50))left.style.width=100-n/secs/10+'%';
+await post({what:'end',round,task,contacts});contacts=0;info.textContent='Good. Lift the pen.';await wait(500)}}
+x.clearRect(0,0,innerWidth,innerHeight);c.remove();const r=await post({what:'done'});info.style.font='14px monospace';document.body.style.overflow='auto';
+info.textContent='Finished. Thank you, you can close this window.\n\n'+(r.summary??'')}
+main().catch(e=>info.textContent='Error: '+e)
+</script></html>

@@ -520,11 +520,30 @@ hardware bring-up and sleep are done:
 
 ## Fast pen lines have gaps
 
-- **State:** open (2026-12-25), a thread works on it. Slow writing is good, and there is no flicker with the variable refresh rate.
+- **State:** open (2026-12-25). The mechanism is known, the reason for the bad pressure is not proven. Patch 0420, a test and a fallback are ready;
+  nothing of it is on the tablet. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
-- **Cause of the gaps:** the pressure that the kernel reports is not real while the pen moves fast. It changes at random every 8.3 ms (3441, 27, 3117) over the
-  whole range. libinput ignores `BTN_TOUCH` and takes a pressure below about 1 % as "pen up", so each low value cuts the line for one or two reports.
-- **Not the cause:** the refresh rate (the same with a steady 120 Hz: 46 false pairs, 54 without), lost reports (61 of 5578, mostly one report), the browser.
-- **Lead:** `source/docs/tb375fc/pen-investigation.md`, section 2: our driver sends `0x7b 0x01` and `0x7b 0x03` at the start ("pen-link" mode, where the force does not
-  follow the pressure). Android leaves that at 0.
+- **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
+  less is "pen up", 5 % or more is "pen down". The recording with exactly these limits gives 119 contacts. It is as random in slow lines; there a
+  gap of one or two reports is too short to see.
+- **Where the pressure comes from** (read from the code of our Tianma firmware, not proven on the tablet): the pen sends words of 24 bits by radio. The low 12 bits
+  are the pressure, the top 3 a checksum. If the checksum is wrong, the firmware leaves out buttons and pen ID, but **it still takes the pressure**. Most probable
+  cause: the words arrive wrong while the pen touches. The values fit that (`111111`, `100000`, `110000` are too frequent in both halves). The other
+  possibility: the pen sends something else in these bits until it is paired over Bluetooth. Our pen is not paired.
+- **`0x7b` (`/proc/support_pen`) is a weak lead:** the vendor driver names 0 no pen, 1 pen, 2 pairing, 3 end of pairing. Android sends 1 and then 3 when a Lenovo pen
+  connects over Bluetooth, else 0. In this firmware 0 does nothing; 1 stores the next byte (0 or 1), which neither driver writes; no code was found that
+  treats 0 and 1 in two ways. Our driver sends only `0x7b 0x01`, not `0x03` (that was wrong here before).
+- **Not the cause:** the place of the bytes in the report (the same in all vendor drivers), the refresh rate (the same with a steady 120 Hz: 46 false pairs, 54 without), lost
+  reports (61 of 5578, mostly one report), the browser. No simple code (Gray, XOR of bits) makes the values smooth, so a filter cannot repair them.
+- **Patch 0420** (`source`, branch `job/pen-pressure-2`): `pen_mode` in `/sys/bus/spi/drivers/novatek-nvt-spi/spi*/` changes the start command without a restart,
+  `pen_log` gives the radio words, and `novatek_nvt_spi.pen_fixed_pressure` reports one fixed pressure. Compiled, not tested. All off by default.
+- **Test (about 00:01:30, after a kernel with 0420):** on the tablet, `scripts/pen-test/run.sh` in a terminal, sudo password once, then follow the page. Four rounds: `default`, `none` (as
+  Android), `on-1`, `fixed`. Result: `~/pen-test/results/<time>/summary.txt`. The files there hold parts of the ID of the pen: not for git.
+  - `REAL` in one mode: make that mode the default.
+  - `RANDOM`, checksum good in about 12 %: the words arrive wrong. Look at the reception (pen scan, frequency, panel timing).
+  - `RANDOM`, checksum good in about 100 %: the pen sends it so. Pair the pen over Bluetooth and run the test again.
+- **Fallback, no kernel needed:** `scripts/pen-test/tb375fc-pen.quirks` (`AttrPressureRange=1:0`): each pressure above 0 is contact. The recording gives 18 contacts with it, one for each
+  stroke. Calculated with the rule of libinput 1.33.1, and its parser takes the file; not tried on the tablet. Install, then log out and in (ask the user, open apps close):
+  `sudo install -Dm644 scripts/pen-test/tb375fc-pen.quirks /etc/libinput/local-overrides.quirks`. Undo: delete that file.
+  - Loss: the line width still jumps at random in an app that uses pressure. With `pen_fixed_pressure=2048` too, the width is steady, but no app gets a pressure.
 - **Data:** `~/buntos-pen-0/` on the Mac, not in git.
