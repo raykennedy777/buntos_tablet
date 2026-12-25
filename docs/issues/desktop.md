@@ -546,4 +546,6 @@ hardware bring-up and sleep are done:
   stroke. Calculated with the rule of libinput 1.33.1, and its parser takes the file; not tried on the tablet. Install, then log out and in (ask the user, open apps close):
   `sudo install -Dm644 scripts/pen-test/tb375fc-pen.quirks /etc/libinput/local-overrides.quirks`. Undo: delete that file.
   - Loss: the line width still jumps at random in an app that uses pressure. With `pen_fixed_pressure=2048` too, the width is steady, but no app gets a pressure.
+- **The user with the fallback, kernel `-21` (2026-12-25 20:10):** "fast lines look better now". By eye, not recorded. Left: the pressure itself is still
+  random, so the line width jumps in apps that use it. The four-round test above finds the cause.
 - **Data:** `~/buntos-pen-0/` on the Mac, not in git.
