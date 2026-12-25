@@ -1,7 +1,7 @@
 From 2392d616227347b656a4401f769467b077d06420 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:19 +1100
-Subject: [PATCH 85/91] kernel: bring the monitor of a dock back after a sleep
+Subject: [PATCH 85/92] kernel: bring the monitor of a dock back after a sleep
 
 After a sleep with a dock the monitor stayed dark or came back with
 640x480 until the dock was plugged again: the forced hot-plug level of

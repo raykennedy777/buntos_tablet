@@ -1,7 +1,7 @@
 From 2661e10bf947fc0299b4cb7fcc47859a8212b9c3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:44:39 +0000
-Subject: [PATCH 13/91] vaapi: write H.264 and HEVC parameter sets from VA-API
+Subject: [PATCH 13/92] vaapi: write H.264 and HEVC parameter sets from VA-API
  buffers
 
 The decoder of the MT6897 reads whole streams, but a VA-API driver gets

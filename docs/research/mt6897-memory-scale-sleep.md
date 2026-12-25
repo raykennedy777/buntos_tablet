@@ -133,9 +133,17 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 
 **How a load leaves the wrong bank:** for example 8, 4, 6, 8. That is normal work of the scaling, so about half of all sleeps after use would start there.
 
+## The second awake test (2026-12-25 19:39, kernel `-20`): the bank is right, two notes are not
+
+- **From the wrong bank: 20 of 20 good,** one try each, and `SW_REQ_BOOT` is `0x7000` again.
+- **Under load, as it is: 14 of 20 good.** In the others `SPM_DVFS_LEVEL` read `0x10`, not `0x20`, and `SPM_DVFS_OPP` 4, not 5. It stays so (same after 100 ms).
+- **Cause:** these two notes hold the voltage step **before the last change**. From level 7 straight to 8 it is 4: 30 of 30. From level 6 or lower the hardware goes through 7 at the top voltage, so it is 5: 10 of 10.
+- **The voltage itself is right** each time: the regulators `vcore`, `vmm`, `vbuck4` and `vbuck5` read lower at levels 6 and 7, and as at the start after the way back, with right and with wrong notes.
+- That the notes matter for a sleep is not known. Kernel `-21` brings them back too, so that all compared registers are as before the first use: 8, 7, 6, 8 if only the notes are wrong (the bank stays), 8, 7, 6, 5, 8 if the bank is wrong.
+
 ## Test plan
 
-Kernel `-20` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-20`),
+Kernel `-21` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-21`),
 `V=/sys/module/mtk_dvfsrc/parameters`. **Outputs stay out of git if they have voltages.** Go on only after a pass.
 
 1. **Awake, about 00:02:00.** Charger in, no video open, `scale` never used in this start. As root:

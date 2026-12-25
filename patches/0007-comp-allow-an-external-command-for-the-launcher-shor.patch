@@ -1,7 +1,7 @@
 From 0f52fd1a234030020ad193744a31f59d22e48426 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:35:51 +0000
-Subject: [PATCH 07/91] comp: allow an external command for the launcher
+Subject: [PATCH 07/92] comp: allow an external command for the launcher
  shortcut
 
 Add an optional [session] launcher command to comp.toml. When set,

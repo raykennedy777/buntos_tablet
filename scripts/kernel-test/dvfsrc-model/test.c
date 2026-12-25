@@ -7,6 +7,8 @@ static int peak_ignored,start_fail,start_noop,w200_ignored,init_broken,votes_ign
 static u32 X[0x1000/4],pll; static int pll_sticks,busy_at; // SPM, memory clock and bank: the other one at each change of the memory level
 // Measured with sleep/dvfsstep on 2026-12-25: between level 8 and a level under 7 the hardware goes through 7, so that is two changes.
 // 0.38 ms after a change (and after the init call) the firmware writes the request of the boot loader itself: 0x7000 at the top, 0x3000 below
+// Two notes of the SPM hold the voltage step before the last change: 5 after 6 to 8 (through 7), 4 after 7 to 8
+static void note(int v){X[0x3a0/4]=v==5?0x20:0x10;X[0x3a4/4]=v;}
 static int fw_left; static int changes(int a,int b){return a==b?0:(a==8&&b<7)||(b==8&&a<7)?2:1;}
 static int load,lag,lag_left; static u32 old_word[4]; // load: the level also moves by itself. lag: reads until a channel has the change
 // Measured on 2026-12-25: level 8 02080100 or 00884100, level 6 02180300, level 4 02280500 or 00a84500
@@ -25,7 +27,7 @@ static void upd(void){struct dvfsrc_opp n=want();if(n.vcore_opp!=tgt.vcore_opp||
 u32 rd(int r){return R[r/4];}
 void wr(int r,u32 v){writes++;if(r==0x200&&w200_ignored)return;R[r/4]=v;upd();}
 void us(int n);static void fw(int n){if(fw_left&&(fw_left-=min(n,fw_left))==0){R[0x10/4]=cur.dram_opp==8?0x7000:0x3000;upd();}}
-void us(int n){for(;n>50;n-=50)us(50);fw(n);if((pend-=n)<=0){if(cur.dram_opp!=tgt.dram_opp){for(int i=0;i<4;i++)old_word[i]=dram_word();lag_left=lag;if(!pll_sticks)pll^=changes(cur.dram_opp,tgt.dram_opp)&1;fw_left=380;}cur=tgt;pend=0;
+void us(int n){for(;n>50;n-=50)us(50);fw(n);if((pend-=n)<=0){if(cur.dram_opp!=tgt.dram_opp){for(int i=0;i<4;i++)old_word[i]=dram_word();lag_left=lag;if(!pll_sticks)pll^=changes(cur.dram_opp,tgt.dram_opp)&1;note(changes(cur.dram_opp,tgt.dram_opp)<2?cur.vcore_opp:tgt.dram_opp==8?5:4);fw_left=380;}cur=tgt;pend=0;
   if(load&&!(rand()%load)){busy_at=busy_at?0:7+rand()%2;struct dvfsrc_opp n=want();tgt=n;pend=30;}}assert(cur.vcore_opp>=4||votes_ignored||peak_ignored||cur.vcore_opp>=tgt.vcore_opp);}
 #define REGS 0x1c00f000u
 u32 xrd(uint64_t a){if(a-REGS<0x800)return R[(a-REGS)/4];if(a-0x1c001000u<0x1000)return X[(a-0x1c001000u)/4];
@@ -38,7 +40,7 @@ void smc(int c,struct arm_smccc_res*r){r->a0=0;r->a1=700000;
  if(c==1){if(start_fail){r->a0=1;return;}if(!start_noop)R[0x200/4]=0;upd();}}
 static const struct ops O={sp,sv,sh}; static struct mtk_dvfsrc V={&D,(void*)REGS,&O};
 static u32 S[0x800/4];
-static void boot(int mode){memset(R,0,sizeof R);R[0x10/4]=0;fw_left=380;R[0x200/4]=0x3ff;R[0x18/4]=0x3;R[0x20c/4]=0;tgt=cur=want();pend=0;pll=0;pll_sticks=busy_at=load=lag=lag_left=no_deep=0;scale_deep=0;memset(X,0x11,sizeof X);
+static void boot(int mode){memset(R,0,sizeof R);R[0x10/4]=0;fw_left=380;R[0x200/4]=0x3ff;R[0x18/4]=0x3;R[0x20c/4]=0;tgt=cur=want();pend=0;pll=0;pll_sticks=busy_at=load=lag=lag_left=no_deep=0;scale_deep=0;memset(X,0x11,sizeof X);note(5);
  peak_ignored=start_fail=start_noop=w200_ignored=init_broken=votes_ignored=slow_us=init_calls=warns=errs=cpukhz=0;scale_dram=0;scale_hrt=14000;
  dvfsrc_scale_holds=0;dvfsrc_scale_mode=mode;dvfsrc_scaler=NULL;writes=0;memcpy(S,R,sizeof R);S[4]=0x7000;drv=&V;dvfsrc_scale_init(&V);if(!mode)us(1000);}
 static int set(const char*v){return dvfsrc_scale_param_set(v,0);}
@@ -80,6 +82,7 @@ int main(void){struct platform_device P;
  #define OK_MEM() (top()&&same()&&dram_word()==0x02080100)
  puts("# off by default, also after the way back by hand");boot(2);us(9999);T(SLEEP()==1&&OK_MEM());boot(2);us(9999);T(!set("0")&&OK_MEM()&&SLEEP()==1);
  puts("# on the wrong bank, by one try, for each floor");for(int m=1;m<3;m++)for(int d=0;d<9;d++){boot(m);scale_deep=1;scale_dram=d;set(m==1?"1":"2");us(9999);pll^=1;T(!SLEEP()&&OK_MEM()&&V.scale->repairs==1);}
+ puts("# straight from level 7 the notes of the SPM are wrong: one try, the bank stays");for(int m=1;m<3;m++){boot(m);scale_deep=1;scale_dram=7;set(m==1?"1":"2");us(9999);T(cur.dram_opp==7&&pll==1);T(!SLEEP()&&OK_MEM()&&X[0x3a4/4]==5&&V.scale->repairs==1);mtk_dvfsrc_resume_early(&D);us(9999);T(!set("0")&&OK_MEM()&&X[0x3a4/4]==5);T(!SLEEP());}
  puts("# the change comes late in the memory controller");for(int l=1;l<60;l+=7){boot(2);scale_deep=1;us(9999);pll^=1;lag=l;T(!SLEEP()&&OK_MEM());}
  puts("# load moves the level");int most=0;for(int i=0;i<400;i++){srand(i);boot(2);scale_deep=1;us(9999);pll=i&1;load=2+i%40;int nd=SLEEP();most=max(most,(int)V.scale->repairs);load=0;busy_at=0;upd();us(99999);if(nd&&V.scale->repairs<10)bad++;T(top()&&same()&&(nd||dram_word()==0x02080100));}printf("most tries %d\n",most);
  puts("# given back on the wrong bank: the next sleep repairs it");boot(2);us(9999);scale_deep=1;mtk_dvfsrc_hold(1);us(9999);pll=1;T(!set("0")&&pll==1);mtk_dvfsrc_hold(0);T(!SLEEP()&&OK_MEM());T(!V.scale->ours&&!timers());

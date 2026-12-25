@@ -1,7 +1,7 @@
 From 19ff8c62a56779e5aa4f876ad1f2d7d1c199d90d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 06:55:11 +1100
-Subject: [PATCH 51/91] feat(comp): keep browser music playing with a dark
+Subject: [PATCH 51/92] feat(comp): keep browser music playing with a dark
  screen
 
 The power key stopped the music of Firefox. Firefox did not count as a

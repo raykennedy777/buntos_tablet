@@ -1,7 +1,7 @@
 From 310fcc54259a18aa55ac3e7b5e887853c3dc8b1b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 33/91] comp: turn the screens off before the system sleeps
+Subject: [PATCH 33/92] comp: turn the screens off before the system sleeps
 
 A sleep by the power key began with the screen on. The display domains of
 the TB375FC can only go off while the system is awake, so they stayed on

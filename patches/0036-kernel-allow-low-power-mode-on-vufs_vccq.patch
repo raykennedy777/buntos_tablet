@@ -1,7 +1,7 @@
 From 9850576fd620bafc5054fd6f468325c585a1caf5 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:33:42 +0000
-Subject: [PATCH 36/91] kernel: allow low-power mode on vufs_vccq
+Subject: [PATCH 36/92] kernel: allow low-power mode on vufs_vccq
 
 ufs-mediatek calls regulator_set_mode(REGULATOR_MODE_IDLE/NORMAL) on
 vufs_vccq (MT6319 vbuck3) whenever UFS enters or exits low-power mode.

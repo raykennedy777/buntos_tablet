@@ -1,7 +1,7 @@
 From 6eeeea1748af410f3c15338aebf31f2ddef2877a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:29:07 +1100
-Subject: [PATCH 81/91] kernel: see a Wi-Fi stall sooner when scans run, and
+Subject: [PATCH 81/92] kernel: see a Wi-Fi stall sooner when scans run, and
  log the pages
 
 Patch 0396. Compiled with W=1, not tested on the tablet.

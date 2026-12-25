@@ -1,7 +1,7 @@
 From 39102d84b8998e64557246ad135dea5ce0d36fc0 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 08:06:05 +1100
-Subject: [PATCH 53/91] feat(comp): run a dark screen at its lowest refresh
+Subject: [PATCH 53/92] feat(comp): run a dark screen at its lowest refresh
  rate
 
 While music plays in a browser with a hardware video decoder, the
