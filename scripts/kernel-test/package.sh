@@ -31,7 +31,7 @@ cp -a $W/p/usr/lib/modules $R/lib/; cp /bin/busybox $R/bin/; [ -z "$own" ] || cp
 cp "$(dirname "$0")/package-init" $R/sbin/init; chmod 755 $R/sbin/init
 truncate -s 2G $W/d; echo 'start=2048, name=buntos' | sfdisk -q --label gpt $W/d; truncate -s 2046M $W/fs
 mkfs.btrfs -q --rootdir $W/r --subvol buntos-full --subvol @home $W/fs; dd if=$W/fs of=$W/d bs=1M seek=1 conv=notrunc,sparse status=none
-Q="qemu-system-aarch64 -machine virt,gic-version=max -cpu host -accel kvm -smp 6 -m 3G"
+Q="qemu-system-aarch64 -machine virt,gic-version=max -cpu host -accel kvm -smp ${SMP:-6} -m 3G"
 A="console=ttyAMA0 panic=1 loglevel=5 root=PARTLABEL=buntos rootfstype=btrfs rootflags=subvol=buntos-full rw buntos.wait=5 buntos.recovery=0"
 D="-drive if=none,id=d,file=$W/d,format=raw -device virtio-blk-pci,drive=d -display none -nic none -no-reboot"
 $Q $D -machine dumpdtb=$W/q.dtb 2>/dev/null; dtc -q -I dtb -O dtb -o $W/s.dtb $W/q.dtb	# without the 1 MB of padding
