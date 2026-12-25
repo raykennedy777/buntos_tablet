@@ -1,7 +1,7 @@
 From 66f74092aef36a2084ba3d6007758167e6658ef6 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:18 +1100
-Subject: [PATCH 84/92] fix(greeter): show the loading bar without a fade after
+Subject: [PATCH 84/99] fix(greeter): show the loading bar without a fade after
  the password
 
 The login screen now ends 100 ms after a successful sign-in, and its last

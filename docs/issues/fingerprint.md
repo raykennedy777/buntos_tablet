@@ -24,8 +24,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## No way to add a finger without a command line
 
-- **State:** built and tested on 2026-12-25 in the build VM with a simulated reader, installed on the tablet at 19:54 (login screen and reader start). The hand test with the real reader is open. Install, undo and hand test:
-  [tablet-jobs.md](../tablet-jobs.md), "Fingerprints in Settings".
+- **State:** solved, installed on 2026-12-25 19:54, hand test with the real reader good at 20:30: a wrong password is refused, a new own finger opens the lock screen, a second
+  user with an own finger, their first login by password, and after it each finger opens the desktop of its user. In the session of the second user, the finger of
+  the first one is refused. In `source` on `tablet` and `up105b`. Install and undo: [tablet-jobs.md](../tablet-jobs.md), "Fingerprints in Settings".
 - **Wish of the user:** fingers in the first setup, for a new user, and for any user at any time, always optional. And the login
   screen logs in the user whose finger is on the reader.
 - **Settings › Users & Groups:** a group "Fingerprint" for the own account (list, add, name, remove, and the switch for the
@@ -48,7 +49,7 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Review:** an independent one found 1 high, 4 medium and 5 low points. A second one checked the fixes and found 3 medium and 3 low
   ones: a full disk gave one free guess after each start, the keyring switch took the reader from the background, the undo of the
   installation could give an old finger to a new account, and smaller ones. All are fixed, with tests.
-- **Left:** a test with the real reader, with two fingers and with two users.
+- **Left:** the card of the first login with the real reader.
 
 ## Five rejected scans at the login screen
 

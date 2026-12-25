@@ -1,0 +1,123 @@
+From cb50b65fee3842c3d52b44aa95a20d72292690d1 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:20:51 +1100
+Subject: [PATCH 99/99] fix(setup): write the first files of a new home as its
+ user, not as root
+
+A process that is left from a deleted account with the same number could change a
+folder for a link between the check and the chown, and get a system folder.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/bin/buntd-setup.rs | 42 +++++++++++++++++++++++++++++++---
+ greeter/src/setup.rs           |  6 +++--
+ 2 files changed, 43 insertions(+), 5 deletions(-)
+
+diff --git a/greeter/src/bin/buntd-setup.rs b/greeter/src/bin/buntd-setup.rs
+index 66599ec..e102d5c 100644
+--- a/greeter/src/bin/buntd-setup.rs
++++ b/greeter/src/bin/buntd-setup.rs
+@@ -22,7 +22,7 @@ use std::{
+     fs,
+     future::Future,
+     io::Write,
+-    os::unix::fs::MetadataExt,
++    os::unix::{fs::MetadataExt, process::CommandExt},
+     path::{Path, PathBuf},
+     process::{Command, ExitCode, Stdio},
+     sync::{Arc, Mutex},
+@@ -53,6 +53,8 @@ const POLKIT: &str = "org.freedesktop.PolicyKit1";
+ const ADD_USER_ACTION: &str = "org.freedesktop.accounts.user-administration";
+ const SHELL: &str = "/bin/bash";
+ const CREDENTIAL: &str = "buntos.account";
++/// Our own argument for the child that writes into a new home
++const HOME_FILES: &str = "--home-files";
+ 
+ /// Wi-Fi 연결을 기다리는 최대 시간. 로그인 화면에는 비밀 에이전트가 없어 암호가 틀리면 NetworkManager가
+ /// 곧바로 포기한다. 이 시간은 DHCP가 늦을 때를 위한 것이다
+@@ -128,6 +130,7 @@ fn main() -> ExitCode {
+     match std::env::args().nth(1).as_deref() {
+         None => serve(),
+         Some("--credential") => from_credential(),
++        Some(HOME_FILES) => home_files(),
+         Some(other) => {
+             eprintln!("buntd-setup: unknown argument {other}");
+             ExitCode::from(2)
+@@ -428,13 +431,46 @@ fn write_first_run_files(account_name: &str, uid: u32, files: &HomeFiles) -> std
+         .find(|user| user.name == account_name && user.uid == uid)
+         .ok_or_else(|| std::io::Error::other("the new account is missing from /etc/passwd"))?;
+     let home = PathBuf::from(&user.home);
+-    if fs::symlink_metadata(&home)?.uid() != uid {
++    let owner = fs::symlink_metadata(&home)?;
++    if owner.uid() != uid {
+         return Err(std::io::Error::other(format!(
+             "{} does not belong to uid {uid}",
+             home.display()
+         )));
+     }
+-    setup::write_home_files(&home, files)
++    // not as root: see setup::write_home_files
++    let files = serde_json::to_string(files)?;
++    run(
++        Command::new(std::env::current_exe()?)
++            .arg(HOME_FILES)
++            .arg(&home)
++            .uid(uid)
++            .gid(owner.gid())
++            .current_dir("/"),
++        Some(&files),
++    )
++    .map_err(|err| std::io::Error::other(err.to_string()))
++}
++
++/// The child of [`write_first_run_files`], as the new account: the folder is the argument, the files come on stdin
++fn home_files() -> ExitCode {
++    let written = || -> std::io::Result<()> {
++        let home = std::env::args_os()
++            .nth(2)
++            .ok_or_else(|| std::io::Error::other("no folder"))?;
++        if fs::metadata("/proc/self")?.uid() == 0 {
++            return Err(std::io::Error::other("this is not for root"));
++        }
++        let files: HomeFiles = serde_json::from_reader(std::io::stdin().lock())?;
++        setup::write_home_files(Path::new(&home), &files)
++    };
++    match written() {
++        Ok(()) => ExitCode::SUCCESS,
++        Err(err) => {
++            eprintln!("{err}");
++            ExitCode::FAILURE
++        }
++    }
+ }
+ 
+ /// NetworkManager 객체의 속성 하나
+diff --git a/greeter/src/setup.rs b/greeter/src/setup.rs
+index 461bba3..ffca044 100644
+--- a/greeter/src/setup.rs
++++ b/greeter/src/setup.rs
+@@ -344,7 +344,7 @@ pub fn is_nm_path(path: &str, kind: &str) -> bool {
+ }
+ 
+ /// 새 계정의 홈에 남기는 처음 켜기의 결과
+-#[derive(Debug, Clone, PartialEq, Eq)]
++#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+ pub struct HomeFiles {
+     /// 세션 언어(LANG). 시스템 설정의 언어 페이지와 같은 파일에 적는다. None이면 적지 않는다(세션 기본)
+     pub lang: Option<String>,
+@@ -387,8 +387,10 @@ impl HomeFiles {
+     }
+ }
+ 
+-/// root가 새 계정의 홈(`home`)에 파일을 쓰고 그 계정의 것으로 만든다. 홈은 방금 useradd가 만든 것이지만,
++/// 새 계정의 홈(`home`)에 파일을 쓰고 그 계정의 것으로 만든다. 홈은 방금 useradd가 만든 것이지만,
+ /// 이미 있는 항목이 심볼릭 링크이거나 그 계정의 것이 아니면 따라가지 않고 멈춘다. 이미 있는 파일은 덮지 않는다
++/// buntd-setup runs this with the rights of the new account, not as root: a process that is left from a deleted
++/// account with the same number could change a folder for a link between the check and the use
+ pub fn write_home_files(home: &Path, files: &HomeFiles) -> io::Result<()> {
+     let meta = fs::symlink_metadata(home)?;
+     if !meta.is_dir() {
+-- 
+2.54.0 (Apple Git-157)
+

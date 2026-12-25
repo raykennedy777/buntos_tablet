@@ -1,7 +1,7 @@
 From 7a326a3bc2018821f1e1638b08d1d4aa3bd5ff41 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:44:39 +0000
-Subject: [PATCH 14/92] vaapi: decode H.264 and HEVC
+Subject: [PATCH 14/99] vaapi: decode H.264 and HEVC
 
 The driver offered VP9 only, so players decoded H.264 and HEVC on the CPU.
 Offer H.264 Constrained Baseline, Main and High and HEVC Main, 8-bit and

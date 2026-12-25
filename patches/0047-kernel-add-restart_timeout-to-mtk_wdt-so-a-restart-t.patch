@@ -1,7 +1,7 @@
 From c722d770fa31ec9a8315a34e234510bf0691611b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:25:33 +1100
-Subject: [PATCH 47/92] kernel: add restart_timeout to mtk_wdt, so a restart
+Subject: [PATCH 47/99] kernel: add restart_timeout to mtk_wdt, so a restart
  that hangs ends by itself
 
 Add kernel patch 0330. Linux stops the watchdog at a normal restart, so a

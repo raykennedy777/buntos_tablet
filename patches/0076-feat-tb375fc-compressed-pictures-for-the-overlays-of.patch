@@ -1,7 +1,7 @@
 From 9424b91434096c4b026a72ff00201e6dc399b8a3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 12:08:45 +1100
-Subject: [PATCH 76/92] feat(tb375fc): compressed pictures for the overlays,
+Subject: [PATCH 76/99] feat(tb375fc): compressed pictures for the overlays,
  off by default
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>

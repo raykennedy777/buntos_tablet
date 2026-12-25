@@ -1,7 +1,7 @@
 From f4033e894208178d9fd80096b685dadcaefe41a4 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:19 +1100
-Subject: [PATCH 87/92] fix(comp): keep the screens off while the device is up
+Subject: [PATCH 87/99] fix(comp): keep the screens off while the device is up
  during a sleep
 
 The suspend job of the TB375FC wakes the system for a moment, to look at

@@ -1,0 +1,124 @@
+From d3189034f50136db722c10e8d308ad25b6d09050 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:26:35 +1100
+Subject: [PATCH 96/99] fix(setup): a standard account gets no device groups
+
+The group input can read every key press, also those of the next user: a
+program that goes on after a logout could read the password of an
+administrator. logind opens the screen, the GPU and the camera for the user
+at the computer. The buffers of the camera (dma_heap) now do the same.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../rules.d/70-buntos-tb375fc-dma-heap.rules  |  3 +-
+ .../rules.d/70-buntos-tb375fc-power-key.rules |  2 +
+ greeter/src/bin/buntd-setup.rs                | 46 ++++++++-----------
+ 3 files changed, 24 insertions(+), 27 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
+index 3b48269..6337c0b 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
+@@ -3,4 +3,5 @@
+ #
+ # libcamera의 소프트 ISP가 사용자로 돌 때도(PipeWire, 응용 프로그램) 출력 버퍼를 받게 시스템 dma-buf heap을 video
+ # 그룹에 연다. 카메라 노드(/dev/video*, /dev/media*, /dev/v4l-subdev*)도 video 그룹이다. 기본은 root만 연다
+-SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660"
++# uaccess: also for the user at the screen who is not in the group video (a standard account), like the camera itself
++SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
+index 4920bc5..6488b76 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
+@@ -9,6 +9,8 @@
+ #
+ # - 첫 계정은 input 그룹에 든다(buntd-setup). 로그인 화면의 컴포지터(_greetd)는 들지 않아 click 그대로 쓴다: 짧은
+ #   누름은 되고 전원 메뉴만 없다.
++# - A standard account is not in that group either, because the group can read every key press of everybody
++#   (buntd-setup): there too the short press works, and only the power menu of the long press is missing.
+ # - 컴포지터가 죽으면 press가 남는다. 다음 컴포지터가 키를 가질 때 다시 맞춘다.
+ # - 10초 누르면 꺼지는 드라이버의 안전장치는 이 값과 상관없이 그대로다. 충전 화면과 복구 메뉴는 root로 이 값을
+ #   스스로 press로 둔다.
+diff --git a/greeter/src/bin/buntd-setup.rs b/greeter/src/bin/buntd-setup.rs
+index 06fc103..66599ec 100644
+--- a/greeter/src/bin/buntd-setup.rs
++++ b/greeter/src/bin/buntd-setup.rs
+@@ -48,8 +48,6 @@ const DONE_EXIT: Duration = Duration::from_secs(3);
+ const LOCK_PATH: &str = "/run/buntd-setup.lock";
+ /// 새 계정이 드는 그룹: 관리자(sudo. Debian polkit도 이 그룹을 관리자로 본다), 화면·GPU·입력 장치
+ const GROUPS: [&str; 4] = ["sudo", "video", "render", "input"];
+-/// The part of GROUPS for a standard account
+-const ADMINISTRATORS: &str = "sudo";
+ const POLKIT: &str = "org.freedesktop.PolicyKit1";
+ /// The action of AccountsService for the same work
+ const ADD_USER_ACTION: &str = "org.freedesktop.accounts.user-administration";
+@@ -655,16 +653,20 @@ enum Kind {
+ }
+ 
+ impl Kind {
+-    fn groups(self) -> impl Iterator<Item = &'static str> {
+-        let standard = matches!(
+-            self,
++    /// None for a standard account. The groups open the devices also when somebody else is at the
++    /// computer: a program that goes on after a logout could read the password from the keyboard
++    /// (input) or look through the camera (video). While a user is at the computer, logind opens
++    /// the screen, the GPU and the camera (uaccess) and gives the input devices to the compositor
++    fn groups(self) -> &'static [&'static str] {
++        match self {
++            Self::First
++            | Self::Another {
++                administrator: true,
++            } => &GROUPS,
+             Self::Another {
+-                administrator: false
+-            }
+-        );
+-        GROUPS
+-            .into_iter()
+-            .filter(move |name| !(standard && *name == ADMINISTRATORS))
++                administrator: false,
++            } => &[],
++        }
+     }
+ }
+ 
+@@ -701,6 +703,8 @@ fn create(new: &NewAccount, kind: Kind) -> Result<u32, Error> {
+     }
+     let groups: Vec<&str> = kind
+         .groups()
++        .iter()
++        .copied()
+         .filter(|name| account::group_exists(name, &group))
+         .collect();
+ 
+@@ -819,21 +823,11 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn only_a_standard_account_is_not_in_sudo() {
+-        let groups = |kind: Kind| kind.groups().collect::<Vec<_>>();
+-        assert_eq!(groups(Kind::First), GROUPS);
+-        assert_eq!(
+-            groups(Kind::Another {
+-                administrator: true
+-            }),
+-            GROUPS
+-        );
+-        assert_eq!(
+-            groups(Kind::Another {
+-                administrator: false
+-            }),
+-            ["video", "render", "input"]
+-        );
++    fn a_standard_account_has_no_groups() {
++        let another = |administrator| Kind::Another { administrator }.groups();
++        assert_eq!(Kind::First.groups(), GROUPS);
++        assert_eq!(another(true), GROUPS);
++        assert!(another(false).is_empty());
+     }
+ 
+     #[test]
+-- 
+2.54.0 (Apple Git-157)
+

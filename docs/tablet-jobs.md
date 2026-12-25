@@ -45,7 +45,7 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 - [ ] `speed/start/install.sh install manager`. Login once with the password, once with a finger. Watch for a question of the keyring.
 - [ ] Then `install display` alone.
 
-## Fingerprints in Settings, "Add User", login by finger for all users (installed 2026-12-25 19:54, hand test open)
+## Fingerprints in Settings, "Add User", login by finger for all users (installed 2026-12-25 19:54, hand test good 20:30)
 
 `docs/issues/fingerprint.md`, "No way to add a finger without a command line". The packages are upstream `1.0.5` with all our
 patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 7 commits on `up105b`. Tests: 804 workspace, 403 compositor and 92 package tests pass (without `a_client_that_reads_late…`, `docs/build.md`); install and undo were tested in a QEMU guest with the packages of the tablet.
@@ -69,15 +69,15 @@ patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac i
   The undo keeps the fingers of accounts that had one before the install. The reader forgets those of the others.
   Files of the packages that were changed by hand (login and lock screen of `scripts/install-19.sh`): the packages hold the same changes, and the
   undo puts the files of before back. The compositor that was changed by hand and `charge-sleep` stay in both directions.
-- [ ] **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
+- [x] (2026-12-25 20:27) **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
   Touch the power button about 20 times without a push. Lock the screen and open it with the new finger.
-- [ ] The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
-- [ ] **Hand test, second user** (about 00:05:00): Add User, standard. Add another finger for them, or choose "Set Up Later". Log out.
+- [ ] (The switch is on again since 20:30. Left: one login with the finger after that.) The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
+- [x] (2026-12-25 20:29) **Hand test, second user** (about 00:05:00): Add User, standard. Add another finger for them, or choose "Set Up Later". Log out.
   Touch with that finger: "The first time, log in with your password". Log in with the password, log out, touch again: the name of the
   second user shows, then their desktop. Log out, touch with the own finger: the own desktop.
-- [ ] In the session of the second user: lock the screen, touch with the finger of the first user. It must say "not recognized".
+- [x] (2026-12-25 20:29) In the session of the second user: lock the screen, touch with the finger of the first user. It must say "not recognized".
 - [ ] Remove the test account: `sudo userdel -r <name>`. `sudo journalctl -u tb375fc-fp | tail -1` says `finger removed for <name>`.
-- [ ] Add what is installed to `docs/tablet-state.md`.
+- [x] Add what is installed to `docs/tablet-state.md`.
 
 **First setup in the VM** (no tablet needed): done on 2026-12-25. Again: a QEMU guest from the image of the build VM with these packages and the
 simulated reader (`fingerprint/keyring/mock_tee.py`, `python3 fingerprint/test-fpd.py`). Set up the account, and the card comes at the first login.

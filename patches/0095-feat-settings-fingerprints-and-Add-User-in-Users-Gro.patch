@@ -1,0 +1,2602 @@
+From e6c47dc8438a87539346c4ffcb222a861516da5e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:08:52 +1100
+Subject: [PATCH 95/99] feat(settings): fingerprints and Add User in Users &
+ Groups
+
+The group lists, adds, names and removes fingerprints of the own account, and for
+an administrator those of the other users. The root service of the reader checks
+the password of the caller itself for each finger. Without the reader nothing
+shows. The first login of a new account shows a fingerprint card before the face
+card.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ Cargo.lock                                    |    1 +
+ .../data/root/usr/libexec/buntos/first-run    |   14 +-
+ i18n/en/bunt-settings-fingerprint.ftl         |   87 ++
+ i18n/en/bunt-settings-users.ftl               |   22 +
+ i18n/en/bunt-settings.ftl                     |    2 +-
+ i18n/ko/bunt-settings-fingerprint.ftl         |   83 +
+ i18n/ko/bunt-settings-users.ftl               |   22 +
+ i18n/ko/bunt-settings.ftl                     |    2 +-
+ i18n/zh-Hans/bunt-settings-fingerprint.ftl    |   83 +
+ i18n/zh-Hans/bunt-settings-users.ftl          |   22 +
+ i18n/zh-Hans/bunt-settings.ftl                |    2 +-
+ settings/Cargo.toml                           |    2 +
+ settings/data/fingerprint.css                 |   24 +
+ settings/src/first_run_fingerprint.rs         |  149 ++
+ settings/src/main.rs                          |   21 +-
+ settings/src/pages/add_user.rs                |  220 +++
+ settings/src/pages/face.rs                    |    8 +-
+ settings/src/pages/fingerprint.rs             | 1357 +++++++++++++++++
+ settings/src/pages/mod.rs                     |    4 +
+ settings/src/pages/users.rs                   |   84 +-
+ 20 files changed, 2185 insertions(+), 24 deletions(-)
+ create mode 100644 i18n/en/bunt-settings-fingerprint.ftl
+ create mode 100644 i18n/ko/bunt-settings-fingerprint.ftl
+ create mode 100644 i18n/zh-Hans/bunt-settings-fingerprint.ftl
+ create mode 100644 settings/data/fingerprint.css
+ create mode 100644 settings/src/first_run_fingerprint.rs
+ create mode 100644 settings/src/pages/add_user.rs
+ create mode 100644 settings/src/pages/fingerprint.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index aaf19ec..1238d59 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -327,6 +327,7 @@ version = "0.1.0"
+ dependencies = [
+  "bunt-access",
+  "bunt-face-glyph",
++ "bunt-greeter",
+  "bunt-i18n",
+  "bunt-sound",
+  "gio-unix",
+diff --git a/greeter/data/root/usr/libexec/buntos/first-run b/greeter/data/root/usr/libexec/buntos/first-run
+index 4280b45..14ef19b 100755
+--- a/greeter/data/root/usr/libexec/buntos/first-run
++++ b/greeter/data/root/usr/libexec/buntos/first-run
+@@ -9,7 +9,13 @@
+ # 지워서, 카드가 죽거나 사용자가 닫아도 다음 로그인 때 다시 뜨지 않는다. 얼굴 서비스가 없거나 이미 등록했으면 카드는
+ # 스스로 아무것도 띄우지 않고 끝난다(settings/src/first_run_face.rs)
+ 
+-mark="$HOME/.local/state/buntos/first-run-face"
+-[ -f "$mark" ] || exit 0
+-rm -f "$mark" || exit 0
+-exec bunt-settings --first-run-face
++#
++# The fingerprint card comes first (settings/src/first_run_fingerprint.rs), then the face card. Each one ends by itself
++# if the tablet does not have the hardware
++
++for card in fingerprint face; do
++    mark="$HOME/.local/state/buntos/first-run-$card"
++    [ -f "$mark" ] || continue
++    rm -f "$mark" || continue
++    bunt-settings "--first-run-$card"
++done
+diff --git a/i18n/en/bunt-settings-fingerprint.ftl b/i18n/en/bunt-settings-fingerprint.ftl
+new file mode 100644
+index 0000000..2efd003
+--- /dev/null
++++ b/i18n/en/bunt-settings-fingerprint.ftl
+@@ -0,0 +1,87 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++# Fingerprints in Users & Groups (settings/src/pages/fingerprint.rs)
++fingerprint-heading = Fingerprint
++fingerprint-heading-other = Fingerprints of { $name }
++fingerprint-footnote = Rest a finger on the power button to log in and to unlock the screen. The reader keeps the fingerprints, and no program can read them. Your password always works too.
++fingerprint-footnote-other = A finger logs in to the account of { $name } and unlocks its screen.
++fingerprint-none = No fingerprint is set up
++fingerprint-none-text = Log in and unlock the screen with a touch.
++fingerprint-none-text-other = { $name } logs in with the password.
++fingerprint-finger = Finger { $number }
++fingerprint-add-row = Another finger
++fingerprint-add-text = Up to { $max } fingers for each user.
++fingerprint-max = You have all { $max } fingers. Remove one to add another.
++fingerprint-add = Add…
++fingerprint-remove = Remove
++fingerprint-remove-named = Remove { $name }
++fingerprint-rename = Rename { $name }
++fingerprint-rename-title = Name of this finger
++fingerprint-name = Name
++fingerprint-save = Save
++fingerprint-keyring = Open saved passwords at login
++fingerprint-keyring-text = A finger at the login screen also opens the passwords that your apps saved.
++fingerprint-keyring-again = Off, because a finger was added on this device. Turn it on again.
++fingerprint-keyring-renew = Works again after your next login with the password.
++
++fingerprint-cancel = Cancel
++fingerprint-continue = Continue
++fingerprint-done = Done
++fingerprint-skip = Skip
++fingerprint-again = Try Again
++fingerprint-later = Set Up Later
++fingerprint-password = Password
++fingerprint-password-needed = Enter your login password to continue.
++fingerprint-password-other = Enter your own login password to continue, not the password of { $name }.
++fingerprint-password-wrong = The password is incorrect.
++fingerprint-wait = { $minutes ->
++    [one] Too many wrong passwords. Try again in a minute.
++   *[other] Too many wrong passwords. Try again in { $minutes } minutes.
++}
++fingerprint-busy = The fingerprint reader is in use. Try again in a moment.
++fingerprint-cancelled = The screen was locked or the device slept, so the reader stopped. No finger was added.
++fingerprint-full = This user has all fingers. Remove one first.
++fingerprint-no-space = The reader has no room for more fingers. Remove one first.
++fingerprint-timeout = The reader felt no finger for a minute.
++fingerprint-denied = You can’t change these fingerprints.
++fingerprint-failed = The fingerprint reader doesn’t answer. Try again in a moment.
++
++fingerprint-add-title = Add a Fingerprint
++fingerprint-add-title-other = Add a Fingerprint for { $name }
++fingerprint-scan-start = Rest your finger on the power button
++fingerprint-scan-start-sub = Do not push the button in. Lift the finger when the picture changes.
++fingerprint-scan-again = Lift your finger, then touch again
++fingerprint-scan-left = { $count ->
++    [0] Almost done
++    [one] One more touch
++   *[other] { $count } more touches
++}
++fingerprint-hint-partial = Cover more of the sensor.
++fingerprint-hint-unclear = Not clear. Keep the finger there a little longer.
++fingerprint-hint-dirty = Clean the sensor, then touch again.
++fingerprint-hint-slow = Hold the finger still.
++fingerprint-hint-fast = Too fast. Keep the finger there a little longer.
++fingerprint-added = Fingerprint added
++fingerprint-added-text = This finger now logs you in and unlocks the screen.
++fingerprint-added-other = This finger works after the first login with the password.
++fingerprint-added-linked = This finger now logs you in, unlocks the screen, and opens your saved passwords at login.
++fingerprint-added-unlinked = This finger now logs you in and unlocks the screen. To open your saved passwords at login too, turn that on again in Fingerprint.
++fingerprint-failed-title = Nothing was changed
++fingerprint-remove-title = Remove this fingerprint?
++fingerprint-remove-text = “{ $name }” will no longer log in or unlock the screen.
++fingerprint-removed = Fingerprint removed
++
++fingerprint-keyring-title = Open Saved Passwords at Login
++fingerprint-keyring-intro = Your login password is sealed in the secure part of this device, and only a finger opens it. Enter it to continue.
++fingerprint-keyring-touch1 = Touch the power button with your finger
++fingerprint-keyring-touch1-sub = Two touches let this open your saved passwords at login.
++fingerprint-keyring-touch2 = Now once more, as a test
++fingerprint-keyring-touch2-sub = Lift the finger first.
++fingerprint-keyring-done = Saved passwords open at login
++fingerprint-keyring-done-text = From your next login, one touch is enough.
++fingerprint-no-match = Not recognized. Lift the finger and touch again.
++
++fingerprint-first-run-title = Log in with a touch
++fingerprint-first-run-text = Set up a finger on the power button, and you log in and unlock the screen without typing your password.
++fingerprint-first-run-add = Set Up Fingerprint…
+diff --git a/i18n/en/bunt-settings-users.ftl b/i18n/en/bunt-settings-users.ftl
+index 1b5dfbd..06b50a2 100644
+--- a/i18n/en/bunt-settings-users.ftl
++++ b/i18n/en/bunt-settings-users.ftl
+@@ -53,3 +53,25 @@ users-password-unchanged = The new password is the same as the old one.
+ users-password-rejected = The new password can’t be used: { $error }
+ users-password-failed = Couldn’t change the password: { $error }
+ users-password-changed = Password changed.
++
++# Add User sheet
++users-add = Add User…
++users-add-row = Another person uses this device
++users-add-row-text = Each user has their own files, settings and password.
++users-fingerprints = Fingerprints…
++users-add-title = Add User
++users-add-description = The new user logs in with this name and password. An administrator must agree.
++users-add-full-name = Full Name
++users-add-password = Password
++users-add-admin = This user can administer this device
++users-add-confirm = Add User
++users-add-cancel = Cancel
++users-add-invalid-full-name = Enter a full name without colons (:) and commas (,).
++users-add-invalid-account-name = The account name must start with a small letter and have only small letters, digits, “-” and “_”.
++users-add-name-taken = This account name is in use. Choose another one.
++users-add-password-short = The password is too short.
++users-add-password-invalid = This password can’t be used.
++users-add-password-mismatch = The passwords don’t match.
++users-add-denied = An administrator did not agree, so no user was added.
++users-add-failed = Couldn’t add the user: { $error }
++users-added = { $name } can now log in.
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 40665cc..48cdc6b 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -42,7 +42,7 @@ page-default-apps-keywords = default programs open with file type extension asso
+ page-agent = AI Agents
+ page-agent-keywords = artificial intelligence agent control access permission allow block apps
+ page-users = Users & Groups
+-page-users-keywords = account user name password profile picture login
++page-users-keywords = account user name password profile picture login fingerprint finger touch add user
+ page-about = About
+ page-about-keywords = device name operating system version memory storage
+ 
+diff --git a/i18n/ko/bunt-settings-fingerprint.ftl b/i18n/ko/bunt-settings-fingerprint.ftl
+new file mode 100644
+index 0000000..63ff9cd
+--- /dev/null
++++ b/i18n/ko/bunt-settings-fingerprint.ftl
+@@ -0,0 +1,83 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++# Fingerprints in Users & Groups (settings/src/pages/fingerprint.rs)
++fingerprint-heading = 지문
++fingerprint-heading-other = { $name }의 지문
++fingerprint-footnote = 전원 단추에 손가락을 대면 로그인하고 화면 잠금을 풉니다. 지문은 판독기 안에만 있고 어떤 프로그램도 읽을 수 없습니다. 암호도 언제나 쓸 수 있습니다.
++fingerprint-footnote-other = 등록한 손가락으로 { $name } 계정에 로그인하고 화면 잠금을 풉니다.
++fingerprint-none = 등록한 지문 없음
++fingerprint-none-text = 손가락을 대어 로그인하고 화면 잠금을 풉니다.
++fingerprint-none-text-other = { $name } 계정은 암호로 로그인합니다.
++fingerprint-finger = 손가락 { $number }
++fingerprint-add-row = 다른 손가락
++fingerprint-add-text = 사용자마다 { $max }개까지 등록할 수 있습니다.
++fingerprint-max = { $max }개를 모두 등록했습니다. 더 등록하려면 하나를 지우십시오.
++fingerprint-add = 추가…
++fingerprint-remove = 지우기
++fingerprint-remove-named = { $name } 지우기
++fingerprint-rename = { $name } 이름 바꾸기
++fingerprint-rename-title = 손가락 이름
++fingerprint-name = 이름
++fingerprint-save = 저장
++fingerprint-keyring = 로그인할 때 저장된 암호 열기
++fingerprint-keyring-text = 로그인 화면에서 손가락을 대면 앱이 저장한 암호도 함께 엽니다.
++fingerprint-keyring-again = 이 기기에 손가락을 새로 등록해 꺼졌습니다. 다시 켜십시오.
++fingerprint-keyring-renew = 다음에 암호로 로그인하면 다시 작동합니다.
++
++fingerprint-cancel = 취소
++fingerprint-continue = 계속
++fingerprint-done = 완료
++fingerprint-skip = 건너뛰기
++fingerprint-again = 다시 시도
++fingerprint-later = 나중에 하기
++fingerprint-password = 암호
++fingerprint-password-needed = 계속하려면 로그인 암호를 입력하십시오.
++fingerprint-password-other = 계속하려면 { $name }의 암호가 아니라 사용자 본인의 로그인 암호를 입력하십시오.
++fingerprint-password-wrong = 암호가 틀렸습니다.
++fingerprint-wait = 암호가 여러 번 틀렸습니다. { $minutes }분 뒤에 다시 시도하십시오.
++fingerprint-busy = 지문 판독기를 다른 곳에서 쓰고 있습니다. 잠시 뒤 다시 시도하십시오.
++fingerprint-cancelled = 화면이 잠겼거나 기기가 잠자기에 들어가 멈췄습니다. 등록한 손가락은 없습니다.
++fingerprint-full = 이 사용자는 손가락을 모두 등록했습니다. 먼저 하나를 지우십시오.
++fingerprint-no-space = 지문 판독기에 자리가 없습니다. 먼저 손가락 하나를 지우십시오.
++fingerprint-timeout = 1분 동안 손가락이 닿지 않았습니다.
++fingerprint-denied = 이 지문을 바꿀 권한이 없습니다.
++fingerprint-failed = 지문 판독기가 응답하지 않습니다. 잠시 뒤 다시 시도하십시오.
++
++fingerprint-add-title = 지문 추가
++fingerprint-add-title-other = { $name }의 지문 추가
++fingerprint-scan-start = 전원 단추에 손가락을 대십시오
++fingerprint-scan-start-sub = 단추를 누르지는 마십시오. 그림이 바뀌면 손가락을 떼십시오.
++fingerprint-scan-again = 손가락을 뗐다가 다시 대십시오
++fingerprint-scan-left = { $count ->
++    [0] 거의 끝났습니다
++   *[other] { $count }번 더
++}
++fingerprint-hint-partial = 센서를 더 넓게 덮으십시오.
++fingerprint-hint-unclear = 뚜렷하지 않습니다. 손가락을 조금 더 오래 대십시오.
++fingerprint-hint-dirty = 센서를 닦고 다시 대십시오.
++fingerprint-hint-slow = 손가락을 움직이지 마십시오.
++fingerprint-hint-fast = 너무 빠릅니다. 손가락을 조금 더 오래 대십시오.
++fingerprint-added = 지문을 추가했습니다
++fingerprint-added-text = 이제 이 손가락으로 로그인하고 화면 잠금을 풀 수 있습니다.
++fingerprint-added-other = 암호로 처음 로그인한 다음부터 이 손가락을 쓸 수 있습니다.
++fingerprint-added-linked = 이제 이 손가락으로 로그인하고 화면 잠금을 풀며, 로그인할 때 저장된 암호도 엽니다.
++fingerprint-added-unlinked = 이제 이 손가락으로 로그인하고 화면 잠금을 풀 수 있습니다. 로그인할 때 저장된 암호도 열려면 지문에서 다시 켜십시오.
++fingerprint-failed-title = 바뀐 것이 없습니다
++fingerprint-remove-title = 이 지문을 지우겠습니까?
++fingerprint-remove-text = “{ $name }”(으)로 더는 로그인하거나 화면 잠금을 풀 수 없습니다.
++fingerprint-removed = 지문을 지웠습니다
++
++fingerprint-keyring-title = 로그인할 때 저장된 암호 열기
++fingerprint-keyring-intro = 로그인 암호를 이 기기의 보안 영역에 봉인하고 손가락으로만 엽니다. 계속하려면 암호를 입력하십시오.
++fingerprint-keyring-touch1 = 전원 단추에 손가락을 대십시오
++fingerprint-keyring-touch1-sub = 두 번 대면 로그인할 때 저장된 암호도 열 수 있습니다.
++fingerprint-keyring-touch2 = 시험 삼아 한 번 더 대십시오
++fingerprint-keyring-touch2-sub = 먼저 손가락을 떼십시오.
++fingerprint-keyring-done = 로그인할 때 저장된 암호를 엽니다
++fingerprint-keyring-done-text = 다음 로그인부터 한 번만 대면 됩니다.
++fingerprint-no-match = 인식하지 못했습니다. 손가락을 뗐다가 다시 대십시오.
++
++fingerprint-first-run-title = 손가락으로 로그인하기
++fingerprint-first-run-text = 전원 단추에 손가락을 등록하면 암호를 입력하지 않고 로그인하고 화면 잠금을 풉니다.
++fingerprint-first-run-add = 지문 등록…
+diff --git a/i18n/ko/bunt-settings-users.ftl b/i18n/ko/bunt-settings-users.ftl
+index 772e966..7b7c86c 100644
+--- a/i18n/ko/bunt-settings-users.ftl
++++ b/i18n/ko/bunt-settings-users.ftl
+@@ -53,3 +53,25 @@ users-password-unchanged = 새 암호가 이전 암호와 같습니다.
+ users-password-rejected = 새 암호를 쓸 수 없습니다: { $error }
+ users-password-failed = 암호를 바꾸지 못했습니다: { $error }
+ users-password-changed = 암호를 바꿨습니다.
++
++# Add User sheet
++users-add = 사용자 추가…
++users-add-row = 이 기기를 함께 쓰는 사람
++users-add-row-text = 사용자마다 자기 파일과 설정, 암호를 가집니다.
++users-fingerprints = 지문…
++users-add-title = 사용자 추가
++users-add-description = 새 사용자는 이 이름과 암호로 로그인합니다. 관리자의 허락이 필요합니다.
++users-add-full-name = 이름
++users-add-password = 암호
++users-add-admin = 이 사용자가 이 기기를 관리할 수 있음
++users-add-confirm = 사용자 추가
++users-add-cancel = 취소
++users-add-invalid-full-name = 콜론(:)과 쉼표(,)가 없는 이름을 입력하십시오.
++users-add-invalid-account-name = 계정 이름은 영문 소문자로 시작하고 영문 소문자, 숫자, “-”, “_”만 쓸 수 있습니다.
++users-add-name-taken = 이미 쓰는 계정 이름입니다. 다른 이름을 고르십시오.
++users-add-password-short = 암호가 너무 짧습니다.
++users-add-password-invalid = 쓸 수 없는 암호입니다.
++users-add-password-mismatch = 암호가 서로 다릅니다.
++users-add-denied = 관리자가 허락하지 않아 사용자를 추가하지 않았습니다.
++users-add-failed = 사용자를 추가하지 못했습니다: { $error }
++users-added = 이제 { $name } 계정으로 로그인할 수 있습니다.
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index efeb3bc..264cbe7 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -42,7 +42,7 @@ page-default-apps-keywords = 기본 프로그램 연결 프로그램 다음으
+ page-agent = AI 에이전트
+ page-agent-keywords = 인공지능 에이전트 제어 접근 권한 허용 차단 앱 ai agent access control permission
+ page-users = 사용자 및 그룹
+-page-users-keywords = 계정 사용자 이름 암호 비밀번호 프로필 사진 로그인 account user password profile picture login
++page-users-keywords = 계정 사용자 이름 암호 비밀번호 프로필 사진 로그인 account user password profile picture login 지문 손가락 사용자 추가 fingerprint finger
+ page-about = 정보
+ page-about-keywords = 기기 이름 운영체제 버전 메모리 저장 공간 about
+ 
+diff --git a/i18n/zh-Hans/bunt-settings-fingerprint.ftl b/i18n/zh-Hans/bunt-settings-fingerprint.ftl
+new file mode 100644
+index 0000000..162da93
+--- /dev/null
++++ b/i18n/zh-Hans/bunt-settings-fingerprint.ftl
+@@ -0,0 +1,83 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++# Fingerprints in Users & Groups (settings/src/pages/fingerprint.rs)
++fingerprint-heading = 指纹
++fingerprint-heading-other = { $name } 的指纹
++fingerprint-footnote = 将手指放在电源按钮上即可登录和解锁屏幕。指纹只保存在读取器中，任何程序都无法读取。密码始终可用。
++fingerprint-footnote-other = 用已添加的手指可登录 { $name } 的账户并解锁其屏幕。
++fingerprint-none = 尚未设置指纹
++fingerprint-none-text = 轻触即可登录和解锁屏幕。
++fingerprint-none-text-other = { $name } 使用密码登录。
++fingerprint-finger = 手指 { $number }
++fingerprint-add-row = 其他手指
++fingerprint-add-text = 每位用户最多 { $max } 个手指。
++fingerprint-max = 已添加全部 { $max } 个手指。如需添加其他手指，请先移除一个。
++fingerprint-add = 添加…
++fingerprint-remove = 移除
++fingerprint-remove-named = 移除{ $name }
++fingerprint-rename = 重命名{ $name }
++fingerprint-rename-title = 手指名称
++fingerprint-name = 名称
++fingerprint-save = 保存
++fingerprint-keyring = 登录时打开已存储的密码
++fingerprint-keyring-text = 在登录屏幕上使用手指时，也会打开 App 存储的密码。
++fingerprint-keyring-again = 由于此设备上添加了手指，该功能已关闭。请重新打开。
++fingerprint-keyring-renew = 下次使用密码登录后将恢复。
++
++fingerprint-cancel = 取消
++fingerprint-continue = 继续
++fingerprint-done = 完成
++fingerprint-skip = 跳过
++fingerprint-again = 重试
++fingerprint-later = 稍后设置
++fingerprint-password = 密码
++fingerprint-password-needed = 请输入登录密码以继续。
++fingerprint-password-other = 请输入您自己的登录密码以继续，而不是 { $name } 的密码。
++fingerprint-password-wrong = 密码不正确。
++fingerprint-wait = 密码多次错误。请在 { $minutes } 分钟后重试。
++fingerprint-busy = 指纹读取器正在使用中。请稍后再试。
++fingerprint-cancelled = 屏幕已锁定或设备已睡眠，因此读取器已停止。未添加手指。
++fingerprint-full = 此用户的手指已满。请先移除一个。
++fingerprint-no-space = 读取器已无空间。请先移除一个手指。
++fingerprint-timeout = 读取器在一分钟内未感应到手指。
++fingerprint-denied = 您无法更改这些指纹。
++fingerprint-failed = 指纹读取器没有响应。请稍后再试。
++
++fingerprint-add-title = 添加指纹
++fingerprint-add-title-other = 为 { $name } 添加指纹
++fingerprint-scan-start = 将手指放在电源按钮上
++fingerprint-scan-start-sub = 请勿按下按钮。图案变化后抬起手指。
++fingerprint-scan-again = 抬起手指，然后再次触摸
++fingerprint-scan-left = { $count ->
++    [0] 即将完成
++   *[other] 还需 { $count } 次
++}
++fingerprint-hint-partial = 请覆盖更多传感器区域。
++fingerprint-hint-unclear = 不够清晰。请让手指停留久一点。
++fingerprint-hint-dirty = 请清洁传感器，然后再次触摸。
++fingerprint-hint-slow = 请保持手指不动。
++fingerprint-hint-fast = 太快了。请让手指停留久一点。
++fingerprint-added = 已添加指纹
++fingerprint-added-text = 现在可以用这个手指登录和解锁屏幕。
++fingerprint-added-other = 首次使用密码登录后，即可使用这个手指。
++fingerprint-added-linked = 现在可以用这个手指登录、解锁屏幕，并在登录时打开已存储的密码。
++fingerprint-added-unlinked = 现在可以用这个手指登录和解锁屏幕。如需在登录时也打开已存储的密码，请在“指纹”中重新打开该功能。
++fingerprint-failed-title = 未做任何更改
++fingerprint-remove-title = 要移除此指纹吗？
++fingerprint-remove-text = “{ $name }”将无法再登录或解锁屏幕。
++fingerprint-removed = 已移除指纹
++
++fingerprint-keyring-title = 登录时打开已存储的密码
++fingerprint-keyring-intro = 登录密码会密封在此设备的安全区域中，只有手指才能打开。请输入密码以继续。
++fingerprint-keyring-touch1 = 用手指触摸电源按钮
++fingerprint-keyring-touch1-sub = 触摸两次后，登录时即可打开已存储的密码。
++fingerprint-keyring-touch2 = 请再触摸一次以进行测试
++fingerprint-keyring-touch2-sub = 请先抬起手指。
++fingerprint-keyring-done = 登录时将打开已存储的密码
++fingerprint-keyring-done-text = 从下次登录开始，只需轻触一次。
++fingerprint-no-match = 无法识别。请抬起手指并再次触摸。
++
++fingerprint-first-run-title = 轻触即可登录
++fingerprint-first-run-text = 在电源按钮上设置手指后，无需输入密码即可登录和解锁屏幕。
++fingerprint-first-run-add = 设置指纹…
+diff --git a/i18n/zh-Hans/bunt-settings-users.ftl b/i18n/zh-Hans/bunt-settings-users.ftl
+index 4a6d2ac..b452144 100644
+--- a/i18n/zh-Hans/bunt-settings-users.ftl
++++ b/i18n/zh-Hans/bunt-settings-users.ftl
+@@ -53,3 +53,25 @@ users-password-unchanged = 新密码与旧密码相同。
+ users-password-rejected = 无法使用新密码：{ $error }
+ users-password-failed = 无法更改密码：{ $error }
+ users-password-changed = 密码已更改。
++
++# Add User sheet
++users-add = 添加用户…
++users-add-row = 其他人使用此设备
++users-add-row-text = 每位用户都有自己的文件、设置和密码。
++users-fingerprints = 指纹…
++users-add-title = 添加用户
++users-add-description = 新用户使用此名称和密码登录。需要管理员授权。
++users-add-full-name = 全名
++users-add-password = 密码
++users-add-admin = 此用户可以管理此设备
++users-add-confirm = 添加用户
++users-add-cancel = 取消
++users-add-invalid-full-name = 请输入不含冒号（:）和逗号（,）的全名。
++users-add-invalid-account-name = 账户名称必须以小写字母开头，且只能包含小写字母、数字、“-”和“_”。
++users-add-name-taken = 此账户名称已被使用。请选择其他名称。
++users-add-password-short = 密码太短。
++users-add-password-invalid = 无法使用此密码。
++users-add-password-mismatch = 两次输入的密码不一致。
++users-add-denied = 未获得管理员授权，因此未添加用户。
++users-add-failed = 无法添加用户：{ $error }
++users-added = { $name } 现在可以登录。
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 5028921..54e9f24 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -42,7 +42,7 @@ page-default-apps-keywords = 默认应用 默认程序 打开方式 文件类型
+ page-agent = AI 智能体
+ page-agent-keywords = 人工智能 智能体 控制 访问 权限 允许 阻止 应用 artificial intelligence agent control access permission allow block apps
+ page-users = 用户与群组
+-page-users-keywords = 账户 用户 名称 密码 个人资料 头像 照片 登录 account user name password profile picture login
++page-users-keywords = 账户 用户 名称 密码 个人资料 头像 照片 登录 account user name password profile picture login 指纹 手指 添加用户 fingerprint finger
+ page-about = 关于
+ page-about-keywords = 关于 设备名称 操作系统 版本 内存 储存空间 device name operating system version memory storage
+ 
+diff --git a/settings/Cargo.toml b/settings/Cargo.toml
+index 2f5ec14..086d9a6 100644
+--- a/settings/Cargo.toml
++++ b/settings/Cargo.toml
+@@ -15,6 +15,8 @@ publish.workspace = true
+ bunt-access = { path = "../access" }
+ # 사용자 및 그룹의 얼굴 인식: 셸과 잠금 화면이 쓰는 것과 같은 얼굴 기호
+ bunt-face-glyph = { path = "../face/glyph" }
++# Add User: the account rules and the bus name of buntd-setup
++bunt-greeter = { path = "../greeter" }
+ bunt-i18n = { path = "../i18n" }
+ # 사운드 페이지: 셸의 사운드 메뉴와 같은 장치 목록, 채널 음량(균형), 경고음, 입력 레벨
+ bunt-sound = { path = "../sound" }
+diff --git a/settings/data/fingerprint.css b/settings/data/fingerprint.css
+new file mode 100644
+index 0000000..ff55b7f
+--- /dev/null
++++ b/settings/data/fingerprint.css
+@@ -0,0 +1,24 @@
++/*
++ * SPDX-FileCopyrightText: 2026 buntOS contributors
++ * SPDX-License-Identifier: GPL-3.0-or-later
++ *
++ * Fingerprints in Users & Groups (settings/src/pages/fingerprint.rs). The sheets have the look of the face sheets
++ * (face.css)
++ */
++
++.fingerprint-glyph {
++  color: var(--accent);
++}
++
++.fingerprint-glyph.good {
++  color: var(--green);
++}
++
++.fingerprint-glyph.bad {
++  color: var(--red);
++}
++
++/* two lines: a longer hint does not move the picture */
++.fingerprint-hint {
++  min-height: 34px;
++}
+diff --git a/settings/src/first_run_fingerprint.rs b/settings/src/first_run_fingerprint.rs
+new file mode 100644
+index 0000000..77f334e
+--- /dev/null
++++ b/settings/src/first_run_fingerprint.rs
+@@ -0,0 +1,149 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The fingerprint card, the last part of the first setup together with the face card (first_run_face.rs). The session
++//! shows it one time, at the first login of a new account (/usr/libexec/buntos/first-run → `bunt-settings
++//! --first-run-fingerprint`).
++//!
++//! Why here, and not in the setup of the login screen: the setup ends with the automatic login, so for the user this is
++//! the next step. But here the caller is the new account itself, and it proves its own password. A step in the login
++//! screen would need a way for the user of the login screen (_greetd) to add a finger to an account that exists, and
++//! such a way would open each account.
++//!
++//! - Without the reader, or with a finger already there, it shows nothing and ends
++//! - [Set Up Later], Escape or closing ends it. It does not come again: Users & Groups can do the same at any time
++
++use std::rc::Rc;
++
++use bunt_i18n::Translations;
++use gtk4::{self as gtk, glib, prelude::*};
++
++use crate::{
++    pages::{
++        Context,
++        face::{buttons_row, centered_label},
++        fingerprint::{self, Glyph, State, Target},
++    },
++    widgets::{Notice, description_label},
++};
++
++/// The same as the face card
++const WIDTH: i32 = 580;
++
++pub fn show(app: &gtk::Application, tr: &Rc<Translations>) {
++    let window = gtk::ApplicationWindow::builder()
++        .application(app)
++        .title(tr.get("fingerprint-heading"))
++        .default_width(WIDTH)
++        .resizable(false)
++        .css_classes(["sheet", "first-run-face"])
++        .build();
++    let titlebar = gtk::Box::new(gtk::Orientation::Horizontal, 0);
++    titlebar.set_visible(false);
++    window.set_titlebar(Some(&titlebar));
++    crate::window::follow_color_scheme(&window);
++
++    let page = gtk::Box::builder()
++        .orientation(gtk::Orientation::Vertical)
++        .spacing(10)
++        .css_classes(["first-run-face-page"])
++        .build();
++    page.append(&Glyph::new(120).area);
++    page.append(&centered_label(
++        "first-run-face-title",
++        &tr.get("fingerprint-first-run-title"),
++    ));
++    page.append(&centered_label(
++        "face-sheet-text",
++        &tr.get("fingerprint-first-run-text"),
++    ));
++    let footnote = gtk::Box::builder()
++        .spacing(12)
++        .css_classes(["first-run-face-footnote"])
++        .build();
++    let shield = gtk::Image::from_icon_name("security-high-symbolic");
++    shield.set_valign(gtk::Align::Start);
++    footnote.append(&shield);
++    let text = description_label(&tr.get("fingerprint-footnote"));
++    text.set_hexpand(true);
++    footnote.append(&text);
++    page.append(&footnote);
++
++    let buttons = buttons_row();
++    buttons.add_css_class("first-run-face-buttons");
++    let later = gtk::Button::with_label(&tr.get("fingerprint-later"));
++    let add = gtk::Button::builder()
++        .label(tr.get("fingerprint-first-run-add"))
++        .css_classes(["suggested-action"])
++        .build();
++    buttons.append(&later);
++    buttons.append(&add);
++    page.append(&buttons);
++    window.set_child(Some(&page));
++    window.set_default_widget(Some(&add));
++
++    let context = Rc::new(Context::new(tr.clone(), Notice::new(), window.upcast_ref()));
++    // The group is not on the screen: it only reads the state and opens the sheet
++    let hidden = gtk::Box::new(gtk::Orientation::Vertical, 0);
++    let section = fingerprint::build(&context, &hidden, Target::me());
++    let weak = window.downgrade();
++    section.on_state(move |state| {
++        let Some(window) = weak.upgrade() else {
++            return;
++        };
++        if shows(state) {
++            window.present();
++        } else {
++            // close() does nothing for a window that never was on the screen (see first_run_face.rs)
++            window.destroy();
++        }
++    });
++
++    let weak = window.downgrade();
++    later.connect_clicked(move |_| {
++        if let Some(window) = weak.upgrade() {
++            window.close();
++        }
++    });
++    let opener = Rc::downgrade(&section);
++    add.connect_clicked(move |_| {
++        if let Some(section) = opener.upgrade() {
++            section.open_enroll(false);
++        }
++    });
++    window.connect_destroy(move |_| {
++        let _ = (&section, &hidden);
++    });
++    let escape = gtk::ShortcutController::new();
++    escape.add_shortcut(gtk::Shortcut::new(
++        gtk::ShortcutTrigger::parse_string("Escape"),
++        Some(gtk::CallbackAction::new(|widget, _| {
++            if let Some(window) = widget.downcast_ref::<gtk::Window>() {
++                window.close();
++            }
++            glib::Propagation::Stop
++        })),
++    ));
++    window.add_controller(escape);
++}
++
++/// Only while no finger is set up. After the sheet closed, the group reads the state again: a new finger ends the card,
++/// and a cancelled sheet leaves it
++fn shows(state: State) -> bool {
++    match state {
++        State::Empty => true,
++        State::Unavailable | State::Enrolled => false,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_card_shows_only_with_a_reader_and_without_a_finger() {
++        assert!(shows(State::Empty));
++        assert!(!shows(State::Enrolled));
++        assert!(!shows(State::Unavailable));
++    }
++}
+diff --git a/settings/src/main.rs b/settings/src/main.rs
+index 0d46d80..ff12ec6 100644
+--- a/settings/src/main.rs
++++ b/settings/src/main.rs
+@@ -8,6 +8,8 @@
+ mod dbus;
+ // 처음 켜기의 마지막 단계, 얼굴 인식 카드 (--first-run-face)
+ mod first_run_face;
++// The fingerprint card of the first login (--first-run-fingerprint)
++mod first_run_fingerprint;
+ mod network_manager;
+ mod pages;
+ mod system;
+@@ -38,7 +40,8 @@ const STYLE: &str = concat!(
+     include_str!("../data/shortcuts.css"),
+     include_str!("../data/sound.css"),
+     include_str!("../data/notifications.css"),
+-    include_str!("../data/face.css")
++    include_str!("../data/face.css"),
++    include_str!("../data/fingerprint.css")
+ );
+ /// 페이지가 많은 문자열은 따로 둔다 (사용자 및 그룹, AI 에이전트, 키보드 단축키, 사운드, 알림, 얼굴 인식)
+ const TRANSLATIONS: &Sources = &[
+@@ -52,6 +55,7 @@ const TRANSLATIONS: &Sources = &[
+             include_str!("../../i18n/ko/bunt-settings-sound.ftl"),
+             include_str!("../../i18n/ko/bunt-settings-notifications.ftl"),
+             include_str!("../../i18n/ko/bunt-settings-face.ftl"),
++            include_str!("../../i18n/ko/bunt-settings-fingerprint.ftl"),
+         ),
+     ),
+     (
+@@ -64,6 +68,7 @@ const TRANSLATIONS: &Sources = &[
+             include_str!("../../i18n/en/bunt-settings-sound.ftl"),
+             include_str!("../../i18n/en/bunt-settings-notifications.ftl"),
+             include_str!("../../i18n/en/bunt-settings-face.ftl"),
++            include_str!("../../i18n/en/bunt-settings-fingerprint.ftl"),
+         ),
+     ),
+     (
+@@ -76,6 +81,7 @@ const TRANSLATIONS: &Sources = &[
+             include_str!("../../i18n/zh-Hans/bunt-settings-sound.ftl"),
+             include_str!("../../i18n/zh-Hans/bunt-settings-notifications.ftl"),
+             include_str!("../../i18n/zh-Hans/bunt-settings-face.ftl"),
++            include_str!("../../i18n/zh-Hans/bunt-settings-fingerprint.ftl"),
+         ),
+     ),
+ ];
+@@ -107,6 +113,10 @@ fn main() -> glib::ExitCode {
+             first_run_face::show(app, &tr);
+             return glib::ExitCode::SUCCESS;
+         }
++        if arguments.first_run_fingerprint {
++            first_run_fingerprint::show(app, &tr);
++            return glib::ExitCode::SUCCESS;
++        }
+         let mut window = window.borrow_mut();
+         let window = window.get_or_insert_with(|| SettingsWindow::new(app, &tr));
+         match arguments.client {
+@@ -120,12 +130,14 @@ fn main() -> glib::ExitCode {
+ 
+ /// 명령줄: `bunt-settings [페이지] [--add-client <실행 파일> [--script <스크립트>]]`
+ /// (예: `bunt-settings about`). --add-client는 셸의 AI 접근 요청 창이 넘기며, AI 에이전트 페이지에서
+-/// 그 AI를 고른 채로 연다. `bunt-settings --first-run-face`는 처음 켜기의 얼굴 인식 카드만 띄운다
++/// 그 AI를 고른 채로 연다. `bunt-settings --first-run-face`는 처음 켜기의 얼굴 인식 카드만 띄운다.
++/// `--first-run-fingerprint` does the same for the fingerprint card
+ #[derive(Debug, Default, PartialEq)]
+ struct Arguments {
+     page: Option<Page>,
+     client: Option<ClientChoice>,
+     first_run_face: bool,
++    first_run_fingerprint: bool,
+ }
+ 
+ impl Arguments {
+@@ -134,10 +146,12 @@ impl Arguments {
+         let mut exe = None;
+         let mut script = None;
+         let mut first_run_face = false;
++        let mut first_run_fingerprint = false;
+         let mut rest = arguments.iter().skip(1);
+         while let Some(argument) = rest.next() {
+             match argument.to_str() {
+                 Some("--first-run-face") => first_run_face = true,
++                Some("--first-run-fingerprint") => first_run_fingerprint = true,
+                 Some("--add-client") => exe = rest.next().map(PathBuf::from),
+                 Some("--script") => script = rest.next().map(PathBuf::from),
+                 Some(name) => page = page.or(Page::from_name(name)),
+@@ -154,6 +168,7 @@ impl Arguments {
+             page,
+             client,
+             first_run_face,
++            first_run_fingerprint,
+         }
+     }
+ }
+@@ -215,5 +230,7 @@ mod tests {
+         );
+         assert!(parse(&["bunt-settings", "--first-run-face"]).first_run_face);
+         assert!(!parse(&["bunt-settings", "face"]).first_run_face);
++        let arguments = parse(&["bunt-settings", "--first-run-fingerprint"]);
++        assert!(arguments.first_run_fingerprint && !arguments.first_run_face);
+     }
+ }
+diff --git a/settings/src/pages/add_user.rs b/settings/src/pages/add_user.rs
+new file mode 100644
+index 0000000..e379053
+--- /dev/null
++++ b/settings/src/pages/add_user.rs
+@@ -0,0 +1,220 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Add User in Users & Groups. buntd-setup creates the account, with the same rules as the first one
++//! (greeter/src/account.rs). It asks polkit for an administrator, so this program needs no rights.
++
++use std::{cell::Cell, rc::Rc};
++
++use bunt_greeter::{
++    account::{self, Invalid},
++    setup,
++};
++use bunt_i18n::{FluentArgs, Translations};
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++use super::Context;
++use crate::widgets::{BadgeSize, Sheet, Tint, badge};
++
++/// The user types a password for polkit in this time
++const TIMEOUT: i32 = 10 * 60 * 1000;
++
++/// What the user typed
++#[derive(Clone, Default, PartialEq, Eq)]
++struct Form {
++    full_name: String,
++    account_name: String,
++    password: String,
++    verify: String,
++}
++
++/// The first problem of the form, as a message. The service checks everything again
++fn problem(form: &Form) -> Option<&'static str> {
++    let check = account::check_full_name(&form.full_name)
++        .map(|_| ())
++        .and_then(|()| account::check_account_name(&form.account_name))
++        .and_then(|()| account::check_password(&form.password));
++    match check {
++        Err(invalid) => Some(invalid_text(invalid)),
++        Ok(()) if form.password != form.verify => Some("users-add-password-mismatch"),
++        Ok(()) => None,
++    }
++}
++
++fn invalid_text(invalid: Invalid) -> &'static str {
++    match invalid {
++        Invalid::FullName => "users-add-invalid-full-name",
++        Invalid::AccountName => "users-add-invalid-account-name",
++        Invalid::AccountNameTaken => "users-add-name-taken",
++        Invalid::PasswordTooShort => "users-add-password-short",
++        Invalid::Password => "users-add-password-invalid",
++    }
++}
++
++fn error_text(tr: &Translations, err: &glib::Error) -> String {
++    let name = gio::DBusError::remote_error(err);
++    let name = name
++        .as_deref()
++        .and_then(|name| name.strip_prefix(setup::ERROR_PREFIX))
++        .and_then(|name| name.strip_prefix('.'));
++    match name {
++        Some("AccessDenied") => tr.get("users-add-denied"),
++        Some(name) if Invalid::from_error_name(name).is_some() => tr.get(invalid_text(
++            Invalid::from_error_name(name).expect("just checked"),
++        )),
++        _ => {
++            let mut args = FluentArgs::new();
++            args.set("error", crate::dbus::message(err));
++            tr.get_with("users-add-failed", &args)
++        }
++    }
++}
++
++async fn add(form: &Form, administrator: bool) -> Result<(), glib::Error> {
++    let bus = crate::dbus::system().await?;
++    bus.call_future(
++        Some(setup::BUS_NAME),
++        setup::OBJECT_PATH,
++        setup::BUS_NAME,
++        "AddUser",
++        Some(
++            &(
++                form.full_name.trim(),
++                form.account_name.as_str(),
++                form.password.as_str(),
++                administrator,
++            )
++                .to_variant(),
++        ),
++        None,
++        gio::DBusCallFlags::ALLOW_INTERACTIVE_AUTHORIZATION,
++        TIMEOUT,
++    )
++    .await
++    .map(|_| ())
++}
++
++/// `added` gets the account name and the full name
++pub fn open(context: &Rc<Context>, added: impl Fn(&str, &str) + 'static) {
++    let tr = &context.tr;
++    let sheet = Sheet::new(
++        context.window().as_ref(),
++        Some(&badge("list-add-symbolic", Tint::Blue, BadgeSize::Medium)),
++        &tr.get("users-add-title"),
++        Some(&tr.get("users-add-description")),
++        Some(&tr.get("users-add-cancel")),
++        &tr.get("users-add-confirm"),
++    );
++    let full_name = sheet.add_entry(&tr.get("users-add-full-name"), false);
++    let account_name = sheet.add_entry(&tr.get("users-account-name"), false);
++    let password = sheet.add_entry(&tr.get("users-add-password"), true);
++    let verify = sheet.add_entry(&tr.get("users-verify-password"), true);
++    let administrator = gtk::CheckButton::with_label(&tr.get("users-add-admin"));
++    sheet.content.append(&administrator);
++    let error = gtk::Label::builder()
++        .xalign(0.0)
++        .wrap(true)
++        .max_width_chars(44)
++        .visible(false)
++        .css_classes(["password-error"])
++        .build();
++    sheet.content.append(&error);
++
++    // The account name follows the full name until somebody changes it
++    let own = Rc::new(Cell::new(false));
++    let suggesting = Rc::new(Cell::new(false));
++    full_name.connect_changed({
++        let (account_name, own, suggesting) =
++            (account_name.clone(), own.clone(), suggesting.clone());
++        move |entry| {
++            if !own.get() {
++                suggesting.set(true);
++                account_name.set_text(&account::suggest_account_name(&entry.text()));
++                suggesting.set(false);
++            }
++        }
++    });
++    account_name.connect_changed(move |entry| {
++        if !suggesting.get() {
++            own.set(!entry.text().is_empty());
++        }
++    });
++
++    let context = context.clone();
++    let window = sheet.window.clone();
++    let added = Rc::new(added);
++    sheet.confirm.connect_clicked(move |confirm| {
++        let form = Form {
++            full_name: full_name.text().into(),
++            account_name: account_name.text().into(),
++            password: password.text().into(),
++            verify: verify.text().into(),
++        };
++        if let Some(problem) = problem(&form) {
++            error.set_text(&context.tr.get(problem));
++            error.set_visible(true);
++            return;
++        }
++        error.set_visible(false);
++        confirm.set_sensitive(false);
++        let administrator = administrator.is_active();
++        let (context, window, added) = (context.clone(), window.clone(), added.clone());
++        let (error, confirm) = (error.clone(), confirm.clone());
++        glib::spawn_future_local(async move {
++            let result = add(&form, administrator).await;
++            confirm.set_sensitive(true);
++            match result {
++                Ok(()) => {
++                    window.close();
++                    let name = form.full_name.trim();
++                    let mut args = FluentArgs::new();
++                    args.set("name", name.to_owned());
++                    context.notify(&context.tr.get_with("users-added", &args));
++                    added(&form.account_name, name);
++                }
++                Err(err) => {
++                    error.set_text(&error_text(&context.tr, &err));
++                    error.set_visible(true);
++                }
++            }
++        });
++    });
++    sheet.present();
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn says_what_is_wrong_before_it_asks_for_an_administrator() {
++        let good = Form {
++            full_name: "Ann Lee".into(),
++            account_name: "annlee".into(),
++            password: "a long password".into(),
++            verify: "a long password".into(),
++        };
++        assert_eq!(problem(&good), None);
++        let with = |change: fn(&mut Form)| {
++            let mut form = good.clone();
++            change(&mut form);
++            problem(&form)
++        };
++        assert_eq!(
++            with(|form| form.full_name = "a:b".into()),
++            Some("users-add-invalid-full-name")
++        );
++        assert_eq!(
++            with(|form| form.account_name = "Ann".into()),
++            Some("users-add-invalid-account-name")
++        );
++        assert_eq!(
++            with(|form| form.password.clear()),
++            Some("users-add-password-short")
++        );
++        assert_eq!(
++            with(|form| form.verify = "another".into()),
++            Some("users-add-password-mismatch")
++        );
++    }
++}
+diff --git a/settings/src/pages/face.rs b/settings/src/pages/face.rs
+index c1d5412..c817489 100644
+--- a/settings/src/pages/face.rs
++++ b/settings/src/pages/face.rs
+@@ -919,7 +919,7 @@ fn full_tile(text: &str) -> gtk::Widget {
+ }
+ 
+ /// 등록·시험 시트의 창. Sheet(widgets.rs)와 같은 모달 창이지만 단계마다 내용이 바뀐다
+-fn sheet_window(context: &Context, width: i32) -> gtk::Window {
++pub(crate) fn sheet_window(context: &Context, width: i32) -> gtk::Window {
+     let window = gtk::Window::builder()
+         .modal(true)
+         .resizable(false)
+@@ -952,13 +952,13 @@ fn sheet_window(context: &Context, width: i32) -> gtk::Window {
+ /// 등록 시트의 한 단계를 마친다. 시트는 처음부터 가장 큰 단계(스캔)의 크기라(스택의 vhomogeneous) 단계가 바뀌어도
+ /// 커지거나 줄지 않는다. 그래서 컴포지터가 처음 가운데에 놓은 자리에서 화면 밖으로 나가지 않는다. 작은 단계는 내용을
+ /// 가운데에, 단추를 아래에 둔다
+-fn finish_page(page: &gtk::Box, buttons: &gtk::Box) {
++pub(crate) fn finish_page(page: &gtk::Box, buttons: &gtk::Box) {
+     page.prepend(&gtk::Box::builder().vexpand(true).build());
+     page.append(&gtk::Box::builder().vexpand(true).build());
+     page.append(buttons);
+ }
+ 
+-fn page_box() -> gtk::Box {
++pub(crate) fn page_box() -> gtk::Box {
+     gtk::Box::builder()
+         .orientation(gtk::Orientation::Vertical)
+         .spacing(12)
+@@ -1016,7 +1016,7 @@ fn camera_note(text: &str, live: bool) -> gtk::Box {
+     note
+ }
+ 
+-fn suggested(label: &str) -> gtk::Button {
++pub(crate) fn suggested(label: &str) -> gtk::Button {
+     gtk::Button::builder()
+         .label(label)
+         .css_classes(["suggested-action"])
+diff --git a/settings/src/pages/fingerprint.rs b/settings/src/pages/fingerprint.rs
+new file mode 100644
+index 0000000..b0bd98f
+--- /dev/null
++++ b/settings/src/pages/fingerprint.rs
+@@ -0,0 +1,1357 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Fingerprints in Users & Groups: list, add, name and remove, for the own account and, for an administrator, for
++//! another one. The group is not there without a reader.
++//!
++//! This program decides nothing. The service that owns the reader runs as root, asks for the password of the caller
++//! before each finger that is added or removed, and checks it itself. The password goes to the service only after the
++//! question, on the connection of this one request. Closing the connection cancels the request.
++//!
++//! The service is the one of the login and lock screens (greeter/src/fingerprint.rs): a stream socket, one request, then
++//! one event per line.
++
++use std::{
++    cell::{Cell, RefCell},
++    f64::consts::PI,
++    rc::Rc,
++};
++
++use bunt_i18n::{FluentArgs, Translations};
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++use super::{
++    Context,
++    face::{buttons_row, centered_label, finish_page, page_box, sheet_window, suggested},
++};
++use crate::widgets::{
++    BadgeSize, Notice, Sheet, Tint, badge, clear, group, rich_row, set_group_visible, switch_row,
++};
++
++const SOCKET: &str = "/run/tb375fc-fp/socket";
++/// The service reads no longer password
++const PASSWORD_MAX_BYTES: usize = 512;
++const NAME_MAX_CHARS: i32 = 40;
++
++// --- the service
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++enum Event {
++    /// The service asks for the password of the caller
++    Password,
++    Scan,
++    /// What the reader thinks of a touch: 0 is good
++    Acquired(u32),
++    /// Touches that are still necessary
++    Progress(u32),
++    Enrolled(String),
++    /// A touch for the login keyring: the first or the second
++    Touch(u32),
++    NoMatch,
++    Blocked,
++    Ok,
++    Trouble(Trouble),
++}
++
++/// Why a request ended without a result
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Trouble {
++    WrongPassword,
++    /// Too many wrong passwords: seconds to wait
++    Wait(u32),
++    Busy,
++    /// A lock or login screen took the reader, or the system slept
++    Cancelled,
++    /// This user has all fingers
++    Full,
++    /// The reader has no room, for all users together
++    NoSpace,
++    /// Nobody touched the reader
++    Timeout,
++    Denied,
++    /// The service is gone, or an answer that is not for people
++    Failed,
++}
++
++fn event(line: &str) -> Option<Event> {
++    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
++    let number = || rest.parse().ok();
++    Some(match word {
++        "password" => Event::Password,
++        "scan" => Event::Scan,
++        "acquired" => Event::Acquired(number()?),
++        "progress" => Event::Progress(number()?),
++        "enrolled" => Event::Enrolled(rest.to_owned()),
++        "touch" => Event::Touch(number()?),
++        "nomatch" => Event::NoMatch,
++        "blocked" => Event::Blocked,
++        "ok" => Event::Ok,
++        "wrong" => Event::Trouble(Trouble::WrongPassword),
++        "wait" => Event::Trouble(Trouble::Wait(number().unwrap_or(60))),
++        "busy" => Event::Trouble(Trouble::Busy),
++        "cancelled" => Event::Trouble(Trouble::Cancelled),
++        "full" => Event::Trouble(Trouble::Full),
++        "denied" => Event::Trouble(Trouble::Denied),
++        "error" => Event::Trouble(match number() {
++            Some(3) => Trouble::Timeout,
++            Some(4) => Trouble::NoSpace,
++            _ => Trouble::Failed,
++        }),
++        _ => return None,
++    })
++}
++
++fn trouble_text(tr: &Translations, trouble: Trouble) -> String {
++    tr.get(match trouble {
++        Trouble::WrongPassword => "fingerprint-password-wrong",
++        Trouble::Wait(seconds) => {
++            let mut args = FluentArgs::new();
++            args.set("minutes", i64::from(seconds.div_ceil(60)));
++            return tr.get_with("fingerprint-wait", &args);
++        }
++        Trouble::Busy => "fingerprint-busy",
++        Trouble::Cancelled => "fingerprint-cancelled",
++        Trouble::Full => "fingerprint-full",
++        Trouble::NoSpace => "fingerprint-no-space",
++        Trouble::Timeout => "fingerprint-timeout",
++        Trouble::Denied => "fingerprint-denied",
++        Trouble::Failed => "fingerprint-failed",
++    })
++}
++
++/// One request. The request ends when this goes away
++struct Link {
++    connection: gio::SocketConnection,
++    input: gio::DataInputStream,
++}
++
++impl Link {
++    async fn open(request: &str) -> Option<Self> {
++        let address = gio::UnixSocketAddress::new(std::path::Path::new(SOCKET));
++        let connection = gio::SocketClient::new()
++            .connect_future(&address)
++            .await
++            .ok()?;
++        let input = gio::DataInputStream::new(&connection.input_stream());
++        let link = Self { connection, input };
++        link.say(request).await.then_some(link)
++    }
++
++    async fn say(&self, line: &str) -> bool {
++        self.connection
++            .output_stream()
++            .write_all_future(format!("{line}\n").into_bytes(), glib::Priority::DEFAULT)
++            .await
++            .is_ok()
++    }
++
++    async fn line(&self) -> Option<String> {
++        let line = self
++            .input
++            .read_line_utf8_future(glib::Priority::DEFAULT)
++            .await;
++        line.ok().flatten().map(|line| line.to_string())
++    }
++
++    /// The next event. A connection that ended is a failure: each request ends with an event
++    async fn event(&self) -> Event {
++        while let Some(line) = self.line().await {
++            if let Some(event) = event(&line) {
++                return event;
++            }
++        }
++        Event::Trouble(Trouble::Failed)
++    }
++
++    /// Answers the question for the password. Err: the request ended before it
++    async fn prove(&self, password: &str) -> Result<(), Trouble> {
++        match self.event().await {
++            Event::Password if password.len() > PASSWORD_MAX_BYTES => Err(Trouble::WrongPassword),
++            Event::Password if self.say(password).await => Ok(()),
++            Event::Trouble(trouble) => Err(trouble),
++            _ => Err(Trouble::Failed),
++        }
++    }
++
++    fn close(&self) {
++        // also wakes the reader of the last line
++        let _ = self.connection.socket().shutdown(true, true);
++    }
++}
++
++impl Drop for Link {
++    fn drop(&mut self) {
++        self.close();
++    }
++}
++
++/// The login keyring opens with a finger at the login screen (fingerprint/keyring)
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++enum Keyring {
++    /// The part for it is not installed
++    #[default]
++    Unavailable,
++    Off,
++    On,
++    /// On, after the next login with the password
++    Renew,
++    /// It was on, and a new finger ended it
++    Again,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct Finger {
++    id: String,
++    /// What the user called it. Empty: a finger of the command line
++    name: String,
++}
++
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Fingers {
++    max: usize,
++    keyring: Keyring,
++    list: Vec<Finger>,
++}
++
++impl Fingers {
++    fn parse(lines: &[String]) -> Option<Self> {
++        let (last, lines) = lines.split_last()?;
++        if last != "ok" {
++            return None;
++        }
++        let mut fingers = Self::default();
++        for line in lines {
++            let mut words = line.splitn(4, ' ');
++            match (words.next()?, words.next()?) {
++                ("max", number) => fingers.max = number.parse().ok()?,
++                ("keyring", state) => {
++                    fingers.keyring = match state {
++                        "off" => Keyring::Off,
++                        "on" => Keyring::On,
++                        "renew" => Keyring::Renew,
++                        "again" => Keyring::Again,
++                        _ => Keyring::Unavailable,
++                    }
++                }
++                ("finger", _) => fingers.list.push(Finger {
++                    id: words.next()?.to_owned(),
++                    name: words.next().unwrap_or_default().to_owned(),
++                }),
++                _ => {}
++            }
++        }
++        Some(fingers)
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.list.is_empty()
++    }
++
++    fn label(&self, tr: &Translations, index: usize) -> String {
++        match self.list.get(index) {
++            Some(finger) if !finger.name.is_empty() => finger.name.clone(),
++            _ => numbered(tr, index + 1),
++        }
++    }
++
++    /// "Finger N", with the lowest number that no finger shows
++    fn next_name(&self, tr: &Translations) -> String {
++        let used: Vec<String> = (0..self.list.len())
++            .map(|index| self.label(tr, index))
++            .collect();
++        (1..)
++            .map(|number| numbered(tr, number))
++            .find(|name| !used.contains(name))
++            .expect("there is always a free number")
++    }
++}
++
++fn numbered(tr: &Translations, number: usize) -> String {
++    let mut args = FluentArgs::new();
++    args.set("number", number as i64);
++    tr.get_with("fingerprint-finger", &args)
++}
++
++/// The fingers of a user. None: no reader, no service, or not for this caller
++pub async fn fingers(user: &str) -> Option<Fingers> {
++    let link = Link::open(&format!("fingers {user}")).await?;
++    let mut lines = Vec::new();
++    while let Some(line) = link.line().await {
++        lines.push(line);
++    }
++    Fingers::parse(&lines)
++}
++
++/// One line without spaces at its ends, for the protocol
++fn clean_name(name: &str) -> String {
++    let words: Vec<&str> = name.split_whitespace().collect();
++    words
++        .join(" ")
++        .chars()
++        .take(NAME_MAX_CHARS as usize)
++        .collect()
++}
++
++// --- the group
++
++/// For the card of the first login
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum State {
++    Unavailable,
++    Empty,
++    Enrolled,
++}
++
++type StateWatch = Box<dyn Fn(State)>;
++
++/// Whose fingers
++#[derive(Clone, Debug)]
++pub struct Target {
++    pub user: String,
++    /// The shown name of another user. None: the own account
++    pub other: Option<String>,
++}
++
++impl Target {
++    pub fn me() -> Self {
++        Self {
++            user: glib::user_name().to_string_lossy().into_owned(),
++            other: None,
++        }
++    }
++
++    /// `own`, or `other` with the name of the other user
++    fn text(&self, tr: &Translations, own: &str, other: &str) -> String {
++        match &self.other {
++            Some(name) => {
++                let mut args = FluentArgs::new();
++                args.set("name", name.clone());
++                tr.get_with(other, &args)
++            }
++            None => tr.get(own),
++        }
++    }
++}
++
++pub struct FingerprintSection {
++    context: Rc<Context>,
++    target: Target,
++    list: gtk::ListBox,
++    fingers: RefCell<Fingers>,
++    /// Two answers at the same time: the newest question wins
++    asked: Cell<u64>,
++    watch: RefCell<Option<StateWatch>>,
++}
++
++/// Adds the group to the column. It stays hidden until the service answers. The page keeps the returned value
++pub fn build(context: &Rc<Context>, column: &gtk::Box, target: Target) -> Rc<FingerprintSection> {
++    let tr = &context.tr;
++    let title = target
++        .other
++        .is_none()
++        .then(|| tr.get("fingerprint-heading"));
++    let list = group(
++        column,
++        title.as_deref(),
++        Some(&target.text(tr, "fingerprint-footnote", "fingerprint-footnote-other")),
++    );
++    set_group_visible(&list, false);
++    let section = Rc::new(FingerprintSection {
++        context: context.clone(),
++        target,
++        list,
++        fingers: RefCell::default(),
++        asked: Cell::new(0),
++        watch: RefCell::default(),
++    });
++    // the page is shown again: another window or the command line can have changed something
++    let weak = Rc::downgrade(&section);
++    column.connect_map(move |_| {
++        if let Some(section) = weak.upgrade() {
++            section.refresh();
++        }
++    });
++    section.refresh();
++    section
++}
++
++impl FingerprintSection {
++    fn tr(&self) -> &Translations {
++        &self.context.tr
++    }
++
++    pub fn on_state(&self, watch: impl Fn(State) + 'static) {
++        self.watch.replace(Some(Box::new(watch)));
++    }
++
++    pub fn refresh(self: &Rc<Self>) {
++        let asked = self.asked.get() + 1;
++        self.asked.set(asked);
++        let weak = Rc::downgrade(self);
++        let user = self.target.user.clone();
++        glib::spawn_future_local(async move {
++            let fingers = fingers(&user).await;
++            let Some(section) = weak.upgrade().filter(|it| it.asked.get() == asked) else {
++                return;
++            };
++            set_group_visible(&section.list, fingers.is_some());
++            let state = match &fingers {
++                None => State::Unavailable,
++                Some(fingers) if fingers.is_empty() => State::Empty,
++                Some(_) => State::Enrolled,
++            };
++            section.show(fingers.unwrap_or_default());
++            if let Some(watch) = section.watch.borrow().as_ref() {
++                watch(state);
++            }
++        });
++    }
++
++    fn show(self: &Rc<Self>, fingers: Fingers) {
++        let tr = self.tr();
++        clear(&self.list);
++        for (index, finger) in fingers.list.iter().enumerate() {
++            let name = fingers.label(tr, index);
++            let glyph = Glyph::new(28);
++            let (row, accessories) = rich_row(Some(glyph.area.upcast_ref()), &name, None);
++            let mut args = FluentArgs::new();
++            args.set("name", name.clone());
++            let rename = gtk::Button::builder()
++                .icon_name("document-edit-symbolic")
++                .tooltip_text(tr.get_with("fingerprint-rename", &args))
++                .valign(gtk::Align::Center)
++                .css_classes(["flat"])
++                .build();
++            let label = tr.get_with("fingerprint-rename", &args);
++            rename.update_property(&[gtk::accessible::Property::Label(&label)]);
++            self.on_click(&rename, {
++                let (id, name) = (finger.id.clone(), name.clone());
++                move |section| section.open_rename(&id, &name)
++            });
++            let remove = gtk::Button::with_label(&tr.get("fingerprint-remove"));
++            let label = tr.get_with("fingerprint-remove-named", &args);
++            remove.update_property(&[gtk::accessible::Property::Label(&label)]);
++            self.on_click(&remove, {
++                let (id, name) = (finger.id.clone(), name.clone());
++                move |section| section.open_remove(&id, &name)
++            });
++            accessories.append(&rename);
++            accessories.append(&remove);
++            self.list.append(&row);
++        }
++
++        let full = fingers.list.len() >= fingers.max;
++        let mut args = FluentArgs::new();
++        args.set("max", fingers.max as i64);
++        let (title, subtitle) = if full {
++            ("fingerprint-add-row", tr.get_with("fingerprint-max", &args))
++        } else if fingers.is_empty() {
++            let text = self
++                .target
++                .text(tr, "fingerprint-none-text", "fingerprint-none-text-other");
++            ("fingerprint-none", text)
++        } else {
++            (
++                "fingerprint-add-row",
++                tr.get_with("fingerprint-add-text", &args),
++            )
++        };
++        let glyph = fingers.is_empty().then(|| Glyph::new(36));
++        let glyph = glyph.as_ref().map(|glyph| glyph.area.upcast_ref());
++        let (row, accessories) = rich_row(glyph, &tr.get(title), Some(&subtitle));
++        let add = gtk::Button::with_label(&tr.get("fingerprint-add"));
++        add.set_sensitive(!full);
++        self.on_click(&add, |section| section.open_enroll(false));
++        accessories.append(&add);
++        self.list.append(&row);
++
++        if self.target.other.is_none()
++            && !fingers.is_empty()
++            && fingers.keyring != Keyring::Unavailable
++        {
++            self.list.append(&self.keyring_row(fingers.keyring));
++        }
++        self.fingers.replace(fingers);
++    }
++
++    fn keyring_row(self: &Rc<Self>, state: Keyring) -> gtk::ListBoxRow {
++        let tr = self.tr();
++        let (row, switch) = switch_row(
++            &tr.get("fingerprint-keyring"),
++            Some(&tr.get(match state {
++                Keyring::Again => "fingerprint-keyring-again",
++                Keyring::Renew => "fingerprint-keyring-renew",
++                _ => "fingerprint-keyring-text",
++            })),
++        );
++        switch.set_active(matches!(state, Keyring::On | Keyring::Renew));
++        let weak = Rc::downgrade(self);
++        switch.connect_state_set(move |_, on| {
++            if let Some(section) = weak.upgrade() {
++                if on {
++                    section.open(Work::Keyring);
++                } else {
++                    section.keyring_off();
++                }
++            }
++            // the service decides: the row comes again with the new state
++            glib::Propagation::Stop
++        });
++        row
++    }
++
++    fn on_click(self: &Rc<Self>, button: &gtk::Button, run: impl Fn(&Rc<Self>) + 'static) {
++        let weak = Rc::downgrade(self);
++        button.connect_clicked(move |_| {
++            if let Some(section) = weak.upgrade() {
++                run(&section);
++            }
++        });
++    }
++
++    /// `later`: a step of another task, and the user can leave it out
++    pub fn open_enroll(self: &Rc<Self>, later: bool) {
++        self.open(Work::Add { later });
++    }
++
++    fn open(self: &Rc<Self>, work: Work) {
++        FingerSheet::new(self, work).window.present();
++    }
++
++    fn keyring_off(self: &Rc<Self>) {
++        let section = self.clone();
++        glib::spawn_future_local(async move {
++            let request = format!("keyring {} off", section.target.user);
++            section.simple(&request).await;
++            section.refresh();
++        });
++    }
++
++    /// A request without a password. A failure becomes a notice
++    async fn simple(&self, request: &str) {
++        let event = match Link::open(request).await {
++            Some(link) => link.event().await,
++            None => Event::Trouble(Trouble::Failed),
++        };
++        if event != Event::Ok {
++            let trouble = match event {
++                Event::Trouble(trouble) => trouble,
++                _ => Trouble::Failed,
++            };
++            self.context.notify(&trouble_text(self.tr(), trouble));
++        }
++    }
++
++    fn open_rename(self: &Rc<Self>, id: &str, name: &str) {
++        let tr = self.tr();
++        let sheet = Sheet::new(
++            self.context.window().as_ref(),
++            None,
++            &tr.get("fingerprint-rename-title"),
++            None,
++            Some(&tr.get("fingerprint-cancel")),
++            &tr.get("fingerprint-save"),
++        );
++        let entry = sheet.add_entry(&tr.get("fingerprint-name"), false);
++        entry.set_max_length(NAME_MAX_CHARS);
++        entry.set_text(name);
++        let request = format!("name {} {id}", self.target.user);
++        let window = sheet.window.clone();
++        let section = Rc::downgrade(self);
++        sheet.confirm.connect_clicked(move |_| {
++            let name = clean_name(&entry.text());
++            let Some(section) = section.upgrade() else {
++                return;
++            };
++            if name.is_empty() {
++                entry.grab_focus();
++                return;
++            }
++            let request = format!("{request} {name}");
++            window.close();
++            glib::spawn_future_local(async move {
++                section.simple(&request).await;
++                section.refresh();
++            });
++        });
++        sheet.present();
++    }
++
++    fn open_remove(self: &Rc<Self>, id: &str, name: &str) {
++        let tr = self.tr();
++        let mut args = FluentArgs::new();
++        args.set("name", name.to_owned());
++        let description = format!(
++            "{} {}",
++            tr.get_with("fingerprint-remove-text", &args),
++            self.target.text(
++                tr,
++                "fingerprint-password-needed",
++                "fingerprint-password-other"
++            ),
++        );
++        let sheet = Sheet::new(
++            self.context.window().as_ref(),
++            Some(&badge("user-trash-symbolic", Tint::Red, BadgeSize::Medium)),
++            &tr.get("fingerprint-remove-title"),
++            Some(&description),
++            Some(&tr.get("fingerprint-cancel")),
++            &tr.get("fingerprint-remove"),
++        );
++        sheet.confirm.remove_css_class("suggested-action");
++        sheet.confirm.add_css_class("destructive-action");
++        let password = sheet.add_entry(&tr.get("fingerprint-password"), true);
++        let error = error_label();
++        error.set_xalign(0.0);
++        sheet.content.append(&error);
++        let request = format!("delete {} {id}", self.target.user);
++        let window = sheet.window.clone();
++        let section = Rc::downgrade(self);
++        sheet.confirm.connect_clicked(move |confirm| {
++            let text = password.text().to_string();
++            let Some(section) = section.upgrade() else {
++                return;
++            };
++            if text.is_empty() {
++                password.grab_focus();
++                return;
++            }
++            confirm.set_sensitive(false);
++            password.set_text("");
++            let (request, window) = (request.clone(), window.clone());
++            let (password, error, confirm) = (password.clone(), error.clone(), confirm.clone());
++            glib::spawn_future_local(async move {
++                let result = remove(&request, &text).await;
++                drop(text);
++                confirm.set_sensitive(true);
++                match result {
++                    Ok(()) => {
++                        window.close();
++                        section
++                            .context
++                            .notify(&section.tr().get("fingerprint-removed"));
++                    }
++                    Err(trouble) => {
++                        error.set_text(&trouble_text(section.tr(), trouble));
++                        error.set_visible(true);
++                        password.grab_focus();
++                    }
++                }
++                section.refresh();
++            });
++        });
++        sheet.present();
++    }
++}
++
++async fn remove(request: &str, password: &str) -> Result<(), Trouble> {
++    let link = Link::open(request).await.ok_or(Trouble::Failed)?;
++    link.prove(password).await?;
++    match link.event().await {
++        Event::Ok => Ok(()),
++        Event::Trouble(trouble) => Err(trouble),
++        _ => Err(Trouble::Failed),
++    }
++}
++
++/// The fingers of another user, in a sheet of its own
++pub fn open_other(context: &Rc<Context>, user: &str, name: &str) {
++    let window = sheet_window(context, 520);
++    let notice = Notice::new();
++    let page = page_box();
++    let target = Target {
++        user: user.to_owned(),
++        other: Some(name.to_owned()),
++    };
++    page.append(&centered_label(
++        "face-sheet-title",
++        &target.text(
++            &context.tr,
++            "fingerprint-heading",
++            "fingerprint-heading-other",
++        ),
++    ));
++    let inner = Rc::new(Context::new(
++        context.tr.clone(),
++        notice.clone(),
++        window.upcast_ref(),
++    ));
++    let section = build(&inner, &page, target);
++    let buttons = buttons_row();
++    let done = suggested(&context.tr.get("fingerprint-done"));
++    buttons.append(&done);
++    page.append(notice.widget());
++    page.append(&buttons);
++    window.set_child(Some(&page));
++    window.set_default_widget(Some(&done));
++    let weak = window.downgrade();
++    done.connect_clicked(move |_| {
++        if let Some(window) = weak.upgrade() {
++            window.close();
++        }
++    });
++    window.connect_destroy(move |_| {
++        let _ = &section;
++    });
++    window.present();
++}
++
++/// After "Add User": the step for a finger of the new user, or later
++pub fn open_for_new_user(context: &Rc<Context>, user: &str, name: &str) {
++    let hidden = gtk::Box::new(gtk::Orientation::Vertical, 0);
++    let target = Target {
++        user: user.to_owned(),
++        other: Some(name.to_owned()),
++    };
++    let section = build(context, &hidden, target);
++    section.on_state({
++        let shown = Cell::new(false);
++        let weak = Rc::downgrade(&section);
++        move |state| {
++            if let Some(section) = weak.upgrade()
++                && state == State::Empty
++                && !shown.replace(true)
++            {
++                section.open_enroll(true);
++            }
++        }
++    });
++    // the first answer must find the group; then the sheet holds it
++    glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
++        let _ = (&section, &hidden);
++    });
++}
++
++fn error_label() -> gtk::Label {
++    let label = centered_label("password-error", "");
++    label.set_visible(false);
++    label
++}
++
++// --- the sheet that adds a finger, or links the login keyring
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Work {
++    Add { later: bool },
++    Keyring,
++}
++
++/// Password, scan, perhaps the login keyring, done
++struct FingerSheet {
++    /// The sheet holds the group, because the group of a new user has no page
++    section: Rc<FingerprintSection>,
++    work: Work,
++    window: gtk::Window,
++    stack: gtk::Stack,
++    password: gtk::PasswordEntry,
++    password_error: gtk::Label,
++    next: gtk::Button,
++    glyph: Glyph,
++    main: gtk::Label,
++    sub: gtk::Label,
++    skip: gtk::Button,
++    done_glyph: Glyph,
++    done_title: gtk::Label,
++    done_text: gtk::Label,
++    name_row: gtk::Box,
++    name: gtk::Entry,
++    again: gtk::Button,
++    done: gtk::Button,
++    /// The request that is on
++    link: RefCell<Option<Rc<Link>>>,
++    closed: Cell<bool>,
++    /// The finger that was added and the name that it has
++    added: RefCell<Option<Finger>>,
++}
++
++impl FingerSheet {
++    fn new(section: &Rc<FingerprintSection>, work: Work) -> Rc<Self> {
++        let tr = section.tr();
++        let target = &section.target;
++        let window = sheet_window(&section.context, 460);
++        let stack = gtk::Stack::builder()
++            .transition_type(gtk::StackTransitionType::Crossfade)
++            .vhomogeneous(true)
++            .build();
++        let title = match work {
++            Work::Add { .. } => {
++                target.text(tr, "fingerprint-add-title", "fingerprint-add-title-other")
++            }
++            Work::Keyring => tr.get("fingerprint-keyring-title"),
++        };
++        let cancel_label = tr.get(match work {
++            Work::Add { later: true } => "fingerprint-later",
++            _ => "fingerprint-cancel",
++        });
++
++        let page = page_box();
++        page.append(&Glyph::new(72).area);
++        page.append(&centered_label("face-sheet-title", &title));
++        page.append(&centered_label(
++            "face-sheet-text",
++            &match work {
++                Work::Add { .. } => target.text(
++                    tr,
++                    "fingerprint-password-needed",
++                    "fingerprint-password-other",
++                ),
++                Work::Keyring => tr.get("fingerprint-keyring-intro"),
++            },
++        ));
++        let password = gtk::PasswordEntry::builder()
++            .placeholder_text(tr.get("fingerprint-password"))
++            .activates_default(true)
++            .halign(gtk::Align::Center)
++            .width_request(260)
++            .build();
++        password.update_property(&[gtk::accessible::Property::Label(
++            &tr.get("fingerprint-password"),
++        )]);
++        page.append(&password);
++        let password_error = error_label();
++        page.append(&password_error);
++        let buttons = buttons_row();
++        let cancel = gtk::Button::with_label(&cancel_label);
++        let next = suggested(&tr.get("fingerprint-continue"));
++        buttons.append(&cancel);
++        buttons.append(&next);
++        finish_page(&page, &buttons);
++        stack.add_named(&page, Some("password"));
++
++        let page = page_box();
++        page.append(&centered_label("face-sheet-title", &title));
++        let glyph = Glyph::new(168);
++        glyph.ring();
++        page.append(&glyph.area);
++        let main = centered_label("face-guide", "");
++        page.append(&main);
++        // two lines, so that a longer hint does not move the picture
++        let sub = centered_label("face-guide-sub", "");
++        sub.add_css_class("fingerprint-hint");
++        page.append(&sub);
++        let buttons = buttons_row();
++        let skip = gtk::Button::with_label(&tr.get("fingerprint-cancel"));
++        buttons.append(&skip);
++        finish_page(&page, &buttons);
++        stack.add_named(&page, Some("scan"));
++
++        let page = page_box();
++        let done_glyph = Glyph::new(96);
++        page.append(&done_glyph.area);
++        let done_title = centered_label("face-sheet-heading", "");
++        page.append(&done_title);
++        let done_text = centered_label("face-sheet-text", "");
++        page.append(&done_text);
++        let name_row = gtk::Box::builder()
++            .spacing(10)
++            .halign(gtk::Align::Center)
++            .build();
++        name_row.append(&gtk::Label::new(Some(&tr.get("fingerprint-name"))));
++        let name = gtk::Entry::builder()
++            .activates_default(true)
++            .max_length(NAME_MAX_CHARS)
++            .width_chars(20)
++            .build();
++        name.update_property(&[gtk::accessible::Property::Label(
++            &tr.get("fingerprint-name"),
++        )]);
++        name_row.append(&name);
++        page.append(&name_row);
++        let buttons = buttons_row();
++        let again = gtk::Button::with_label(&tr.get("fingerprint-again"));
++        let done = suggested(&tr.get("fingerprint-done"));
++        buttons.append(&again);
++        buttons.append(&done);
++        finish_page(&page, &buttons);
++        stack.add_named(&page, Some("done"));
++
++        window.set_child(Some(&stack));
++        window.set_default_widget(Some(&next));
++        let sheet = Rc::new(Self {
++            section: section.clone(),
++            work,
++            window,
++            stack,
++            password,
++            password_error,
++            next,
++            glyph,
++            main,
++            sub,
++            skip,
++            done_glyph,
++            done_title,
++            done_text,
++            name_row,
++            name,
++            again,
++            done,
++            link: RefCell::default(),
++            closed: Cell::new(false),
++            added: RefCell::default(),
++        });
++        for button in [&cancel, &sheet.skip, &sheet.done] {
++            let window = sheet.window.downgrade();
++            button.connect_clicked(move |_| {
++                if let Some(window) = window.upgrade() {
++                    window.close();
++                }
++            });
++        }
++        let weak = Rc::downgrade(&sheet);
++        sheet.next.connect_clicked(move |_| {
++            if let Some(sheet) = weak.upgrade() {
++                sheet.password_entered();
++            }
++        });
++        let weak = Rc::downgrade(&sheet);
++        sheet.again.connect_clicked(move |_| {
++            if let Some(sheet) = weak.upgrade() {
++                sheet.ask_again(None);
++            }
++        });
++        // the window holds the sheet until it closes
++        let held: RefCell<Option<Rc<Self>>> = RefCell::new(Some(sheet.clone()));
++        sheet.window.connect_close_request(move |_| {
++            if let Some(sheet) = held.take() {
++                sheet.close();
++            }
++            glib::Propagation::Proceed
++        });
++        sheet
++    }
++
++    fn tr(&self) -> &Translations {
++        self.section.tr()
++    }
++
++    fn user(&self) -> &str {
++        &self.section.target.user
++    }
++
++    fn password_entered(self: &Rc<Self>) {
++        let text = self.password.text().to_string();
++        if text.is_empty() {
++            self.password.grab_focus();
++            return;
++        }
++        self.password.set_text("");
++        self.password_error.set_visible(false);
++        self.next.set_sensitive(false);
++        self.password.set_sensitive(false);
++        let sheet = self.clone();
++        glib::spawn_future_local(async move {
++            let result = match sheet.work {
++                Work::Add { .. } => sheet.add(text).await,
++                Work::Keyring => sheet
++                    .keyring(&text)
++                    .await
++                    .map(|()| ("fingerprint-keyring-done", "fingerprint-keyring-done-text")),
++            };
++            sheet.link.replace(None);
++            sheet.next.set_sensitive(true);
++            sheet.password.set_sensitive(true);
++            if sheet.closed.get() {
++                return;
++            }
++            match result {
++                Ok((title, text)) => sheet.finish(true, title, &sheet.tr().get(text)),
++                // before the scan there is something to correct on the first page
++                Err(trouble) if sheet.stack.visible_child_name().as_deref() == Some("password") => {
++                    sheet.ask_again(Some(trouble));
++                }
++                Err(trouble) => sheet.finish(
++                    false,
++                    "fingerprint-failed-title",
++                    &trouble_text(sheet.tr(), trouble),
++                ),
++            }
++        });
++    }
++
++    fn ask_again(&self, trouble: Option<Trouble>) {
++        if let Some(trouble) = trouble {
++            self.password_error
++                .set_text(&trouble_text(self.tr(), trouble));
++        }
++        self.password_error.set_visible(trouble.is_some());
++        self.stack.set_visible_child_name("password");
++        self.window.set_default_widget(Some(&self.next));
++        self.password.grab_focus();
++    }
++
++    async fn open_link(&self, request: &str, password: &str) -> Result<Rc<Link>, Trouble> {
++        let link = Rc::new(Link::open(request).await.ok_or(Trouble::Failed)?);
++        if self.closed.get() {
++            return Err(Trouble::Cancelled);
++        }
++        self.link.replace(Some(link.clone()));
++        link.prove(password).await?;
++        Ok(link)
++    }
++
++    /// Returns the title and the text of the last page
++    async fn add(&self, password: String) -> Result<(&'static str, &'static str), Trouble> {
++        let before = self.section.fingers.borrow().clone();
++        let name = before.next_name(self.tr());
++        let request = format!("add {} {name}", self.user());
++        let link = self.open_link(&request, &password).await?;
++        let mut total = 0;
++        let id = loop {
++            match link.event().await {
++                Event::Scan => {
++                    self.show_scan("fingerprint-scan-start", "fingerprint-scan-start-sub")
++                }
++                Event::Acquired(code) => {
++                    if let Some(hint) = hint(code) {
++                        self.sub.set_text(&self.tr().get(hint));
++                    }
++                }
++                Event::Progress(left) => {
++                    total = total.max(left + 1);
++                    self.glyph.set(fraction(total, left), Tone::Active);
++                    self.main.set_text(&self.tr().get("fingerprint-scan-again"));
++                    let mut args = FluentArgs::new();
++                    args.set("count", i64::from(left));
++                    self.sub
++                        .set_text(&self.tr().get_with("fingerprint-scan-left", &args));
++                }
++                Event::Enrolled(id) => break id,
++                Event::Trouble(trouble) => return Err(trouble),
++                _ => {}
++            }
++        };
++        self.glyph.set(1.0, Tone::Good);
++        self.added.replace(Some(Finger { id, name }));
++
++        // A new finger ends the link to the login keyring, for all users of the tablet
++        let mine = self.section.target.other.is_none();
++        let linked = matches!(
++            before.keyring,
++            Keyring::On | Keyring::Renew | Keyring::Again
++        );
++        if mine && linked {
++            return Ok(match self.keyring(&password).await {
++                Ok(()) => ("fingerprint-added", "fingerprint-added-linked"),
++                Err(_) => ("fingerprint-added", "fingerprint-added-unlinked"),
++            });
++        }
++        drop(password);
++        Ok((
++            "fingerprint-added",
++            if mine {
++                "fingerprint-added-text"
++            } else {
++                "fingerprint-added-other"
++            },
++        ))
++    }
++
++    /// Two touches that let a finger open the login keyring
++    async fn keyring(&self, password: &str) -> Result<(), Trouble> {
++        let request = format!("keyring {} on", self.user());
++        let link = self.open_link(&request, password).await?;
++        if self.work != Work::Keyring {
++            self.skip.set_label(&self.tr().get("fingerprint-skip"));
++        }
++        loop {
++            match link.event().await {
++                Event::Touch(1) => {
++                    self.glyph.set(0.0, Tone::Active);
++                    self.show_scan(
++                        "fingerprint-keyring-touch1",
++                        "fingerprint-keyring-touch1-sub",
++                    );
++                }
++                Event::Touch(_) => {
++                    self.glyph.set(0.5, Tone::Active);
++                    self.show_scan(
++                        "fingerprint-keyring-touch2",
++                        "fingerprint-keyring-touch2-sub",
++                    );
++                }
++                Event::NoMatch => self.sub.set_text(&self.tr().get("fingerprint-no-match")),
++                Event::Ok => return Ok(()),
++                Event::Trouble(trouble) => return Err(trouble),
++                _ => {}
++            }
++        }
++    }
++
++    fn show_scan(&self, main: &str, sub: &str) {
++        self.main.set_text(&self.tr().get(main));
++        self.sub.set_text(&self.tr().get(sub));
++        self.stack.set_visible_child_name("scan");
++        self.window.set_default_widget(None::<&gtk::Widget>);
++    }
++
++    fn finish(&self, good: bool, title: &str, text: &str) {
++        self.glyph.set(0.0, Tone::Active);
++        self.done_glyph
++            .set(1.0, if good { Tone::Good } else { Tone::Bad });
++        self.done_title.set_text(&self.tr().get(title));
++        self.done_text.set_text(text);
++        let added = self.added.borrow();
++        self.name_row.set_visible(good && added.is_some());
++        if let Some(finger) = added.as_ref() {
++            self.name.set_text(&finger.name);
++        }
++        self.again.set_visible(!good);
++        self.stack.set_visible_child_name("done");
++        self.window.set_default_widget(Some(&self.done));
++        self.done.grab_focus();
++    }
++
++    fn close(self: &Rc<Self>) {
++        self.closed.set(true);
++        self.password.set_text("");
++        // This cancels a request that is on. A finger that is complete stays
++        if let Some(link) = self.link.take() {
++            link.close();
++        }
++        let sheet = self.clone();
++        let rename = self.added.take().and_then(|finger| {
++            let name = clean_name(&self.name.text());
++            (!name.is_empty() && name != finger.name)
++                .then(|| format!("name {} {} {name}", self.user(), finger.id))
++        });
++        glib::spawn_future_local(async move {
++            if let Some(request) = rename {
++                sheet.section.simple(&request).await;
++            }
++            sheet.section.refresh();
++        });
++    }
++}
++
++/// The part of the touches that are done
++fn fraction(total: u32, left: u32) -> f64 {
++    if total == 0 {
++        return 0.0;
++    }
++    f64::from(total.saturating_sub(left)) / f64::from(total)
++}
++
++/// What to do better, from the codes of the reader
++fn hint(code: u32) -> Option<&'static str> {
++    Some(match code {
++        1 => "fingerprint-hint-partial",
++        2 => "fingerprint-hint-unclear",
++        3 => "fingerprint-hint-dirty",
++        4 => "fingerprint-hint-slow",
++        5 => "fingerprint-hint-fast",
++        _ => return None,
++    })
++}
++
++// --- the picture
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Tone {
++    Active,
++    Good,
++    Bad,
++}
++
++/// A fingerprint that fills with colour from the bottom, with a ring if it shows progress
++#[derive(Clone)]
++pub(crate) struct Glyph {
++    pub(crate) area: gtk::DrawingArea,
++    fill: Rc<Cell<f64>>,
++    ring: Rc<Cell<bool>>,
++}
++
++impl Glyph {
++    pub(crate) fn new(size: i32) -> Self {
++        let area = gtk::DrawingArea::builder()
++            .content_width(size)
++            .content_height(size)
++            .halign(gtk::Align::Center)
++            .valign(gtk::Align::Center)
++            .css_classes(["fingerprint-glyph"])
++            .accessible_role(gtk::AccessibleRole::Presentation)
++            .build();
++        let fill = Rc::new(Cell::new(0.0));
++        let ring = Rc::new(Cell::new(false));
++        area.set_draw_func({
++            let (fill, ring) = (fill.clone(), ring.clone());
++            move |area, cr, width, height| {
++                let size = f64::from(width.min(height));
++                cr.translate(
++                    (f64::from(width) - size) / 2.0,
++                    (f64::from(height) - size) / 2.0,
++                );
++                cr.scale(size / 100.0, size / 100.0);
++                let _ = draw(cr, &area.color(), fill.get(), ring.get());
++            }
++        });
++        Self { area, fill, ring }
++    }
++
++    fn ring(&self) {
++        self.ring.set(true);
++        self.area.queue_draw();
++    }
++
++    fn set(&self, fill: f64, tone: Tone) {
++        self.fill.set(fill.clamp(0.0, 1.0));
++        for (class, of) in [("good", Tone::Good), ("bad", Tone::Bad)] {
++            if tone == of {
++                self.area.add_css_class(class);
++            } else {
++                self.area.remove_css_class(class);
++            }
++        }
++        self.area.queue_draw();
++    }
++}
++
++/// Ridges: radius, where the left and the right end stop
++const RIDGES: [(f64, f64, f64); 5] = [
++    (6.0, 78.0, 66.0),
++    (14.0, 72.0, 82.0),
++    (22.0, 84.0, 74.0),
++    (30.0, 70.0, 80.0),
++    (38.0, 62.0, 66.0),
++];
++
++/// In a square of 100
++fn draw(
++    cr: &gtk::cairo::Context,
++    color: &gtk::gdk::RGBA,
++    fill: f64,
++    ring: bool,
++) -> Result<(), gtk::cairo::Error> {
++    let paint = |alpha: f64| {
++        cr.set_source_rgba(
++            f64::from(color.red()),
++            f64::from(color.green()),
++            f64::from(color.blue()),
++            f64::from(color.alpha()) * alpha,
++        );
++    };
++    cr.set_line_cap(gtk::cairo::LineCap::Round);
++    if ring {
++        cr.set_line_width(4.0);
++        paint(0.18);
++        cr.arc(50.0, 50.0, 47.0, 0.0, 2.0 * PI);
++        cr.stroke()?;
++        if fill > 0.0 {
++            paint(1.0);
++            cr.arc(50.0, 50.0, 47.0, -PI / 2.0, -PI / 2.0 + 2.0 * PI * fill);
++            cr.stroke()?;
++        }
++        cr.translate(50.0, 50.0);
++        cr.scale(0.66, 0.66);
++        cr.translate(-50.0, -50.0);
++    }
++    let ridges = || {
++        cr.new_path();
++        for (radius, left, right) in RIDGES {
++            cr.new_sub_path();
++            cr.move_to(50.0 - radius, left);
++            cr.line_to(50.0 - radius, 48.0);
++            cr.arc(50.0, 48.0, radius, PI, 0.0);
++            cr.line_to(50.0 + radius, right);
++        }
++        cr.set_line_width(4.4);
++    };
++    // without progress it is a symbol in one colour
++    paint(if ring { 0.28 } else { 1.0 });
++    ridges();
++    cr.stroke()?;
++    if ring && fill > 0.0 {
++        let (top, bottom) = (6.0, 90.0);
++        cr.rectangle(0.0, bottom - (bottom - top) * fill, 100.0, 100.0);
++        cr.clip();
++        paint(1.0);
++        ridges();
++        cr.stroke()?;
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn lines(text: &str) -> Vec<String> {
++        text.lines().map(str::to_owned).collect()
++    }
++
++    #[test]
++    fn reads_the_list_of_the_service() {
++        let fingers = Fingers::parse(&lines(
++            "max 5\nkeyring again\nfinger 1 77\nfinger 2 9001 Left thumb\nok",
++        ))
++        .unwrap();
++        assert_eq!((fingers.max, fingers.keyring), (5, Keyring::Again));
++        assert_eq!(fingers.list[0].name, "");
++        assert_eq!(
++            fingers.list[1],
++            Finger {
++                id: "9001".into(),
++                name: "Left thumb".into()
++            }
++        );
++        assert_eq!(
++            Fingers::parse(&lines("max 5\nkeyring none\nok"))
++                .unwrap()
++                .keyring,
++            Keyring::Unavailable
++        );
++    }
++
++    #[test]
++    fn an_answer_that_is_not_complete_is_no_reader() {
++        // no service, an old service, a service that ended in the middle
++        for text in ["", "denied", "error", "max 5\nkeyring off", "max x\nok"] {
++            assert_eq!(Fingers::parse(&lines(text)), None, "{text:?}");
++        }
++    }
++
++    #[test]
++    fn only_the_exact_words_are_events() {
++        assert_eq!(event("enrolled 12"), Some(Event::Enrolled("12".into())));
++        assert_eq!(event("progress 7"), Some(Event::Progress(7)));
++        assert_eq!(event("touch 2"), Some(Event::Touch(2)));
++        assert_eq!(event("error 3"), Some(Event::Trouble(Trouble::Timeout)));
++        assert_eq!(event("error 4"), Some(Event::Trouble(Trouble::NoSpace)));
++        assert_eq!(event("error"), Some(Event::Trouble(Trouble::Failed)));
++        assert_eq!(event("wait 90"), Some(Event::Trouble(Trouble::Wait(90))));
++        for line in ["", "okay", "Ok", "progress", "progress x", "match"] {
++            assert_eq!(event(line), None, "{line:?}");
++        }
++    }
++
++    #[test]
++    fn progress_ends_at_one() {
++        assert_eq!(fraction(20, 19), 0.05);
++        assert_eq!(fraction(20, 0), 1.0);
++        assert_eq!(fraction(0, 0), 0.0);
++        assert_eq!(fraction(3, 9), 0.0);
++    }
++
++    #[test]
++    fn a_new_finger_gets_the_lowest_free_number() {
++        let tr = Translations::for_language(crate::TRANSLATIONS, "en");
++        let finger = |name: &str| Finger {
++            id: "1".into(),
++            name: name.into(),
++        };
++        let mut fingers = Fingers::default();
++        assert_eq!(fingers.next_name(&tr), "Finger 1");
++        // a finger of the command line has no name and shows its place
++        fingers.list = vec![finger("")];
++        assert_eq!(fingers.next_name(&tr), "Finger 2");
++        fingers.list = vec![finger("Thumb"), finger("Finger 1")];
++        assert_eq!(fingers.next_name(&tr), "Finger 2");
++    }
++
++    #[test]
++    fn a_name_is_one_line_with_a_limit() {
++        assert_eq!(clean_name("  Left \t thumb\n"), "Left thumb");
++        assert_eq!(clean_name(" \n"), "");
++        assert_eq!(clean_name(&"é".repeat(99)).chars().count(), 40);
++    }
++}
+diff --git a/settings/src/pages/mod.rs b/settings/src/pages/mod.rs
+index 6e35294..bcb380e 100644
+--- a/settings/src/pages/mod.rs
++++ b/settings/src/pages/mod.rs
+@@ -16,7 +16,11 @@ mod desktop_dock;
+ mod display;
+ mod display_layout;
+ // 사용자 및 그룹의 얼굴 인식 묶음 (페이지가 아니다). 바뀐 곳: 처음 켜기의 얼굴 카드(first_run_face.rs)도 쓴다
++// Add User, a sheet of the same page
++mod add_user;
+ pub(crate) mod face;
++// The fingerprint group of the same page. The card of the first login uses it too (first_run_fingerprint.rs)
++pub(crate) mod fingerprint;
+ mod keyboard;
+ mod language;
+ // 모든 앱 패널: 클립보드 기록 (macOS의 Spotlight 설정에 해당)
+diff --git a/settings/src/pages/users.rs b/settings/src/pages/users.rs
+index 7ec8387..be317a6 100644
+--- a/settings/src/pages/users.rs
++++ b/settings/src/pages/users.rs
+@@ -6,15 +6,23 @@
+ //! 이름과 사진은 AccountsService로 바꾼다. 암호는 passwd를 가상 터미널(script)에서 돌려 바꾸므로
+ //! 시스템 설정은 root 권한을 받지 않는다 (passwd가 지금 암호를 확인한다)
+ 
+-use std::{cell::RefCell, ffi::OsStr, rc::Rc, time::Duration};
++use std::{
++    cell::{Cell, RefCell},
++    ffi::OsStr,
++    rc::Rc,
++    time::Duration,
++};
+ 
+ use bunt_i18n::FluentArgs;
+ use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+ 
+-use super::Context;
++use super::{
++    Context, add_user,
++    fingerprint::{self, Target},
++};
+ use crate::{
+     widgets::{
+-        BadgeSize, Sheet, Tint, badge, group, info_row, keep_alive, page, rich_row, row,
++        BadgeSize, Sheet, Tint, badge, clear, group, info_row, keep_alive, page, rich_row, row,
+         set_group_visible,
+     },
+     window::account::{self, Account, DEFAULT_PICTURES},
+@@ -45,6 +53,8 @@ struct UsersPage {
+     account_type: gtk::Label,
+     home: gtk::Label,
+     others: gtk::ListBox,
++    /// Counts the times that the list was filled, so that an old one stops
++    listing: Cell<u64>,
+ }
+ 
+ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+@@ -118,6 +128,9 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     // 얼굴 인식 (ADR-016): 로그인 암호 바로 아래
+     let face = super::face::build(context, &column);
+ 
++    // The own fingerprints. Not there without a reader
++    let fingerprints = fingerprint::build(context, &column, Target::me());
++
+     let others = group(&column, Some(&tr.get("users-others")), None);
+     set_group_visible(&others, false);
+ 
+@@ -133,6 +146,7 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         account_type,
+         home,
+         others,
++        listing: Cell::new(0),
+     });
+     page.connect();
+     let weak = Rc::downgrade(&page);
+@@ -142,9 +156,9 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         }
+     });
+     page.load();
+-    page.load_others();
+     keep_alive(&scroller, page);
+     keep_alive(&scroller, face);
++    keep_alive(&scroller, fingerprints);
+     scroller.upcast()
+ }
+ 
+@@ -203,11 +217,13 @@ impl UsersPage {
+                         page.reload();
+                     });
+                     keep_alive(&page.name, subscription);
++                    page.load_others();
+                 }
+                 Err(err) => {
+                     eprintln!("bunt-settings: account: {}", err.message());
+                     page.kind
+                         .set_text(&page.context.tr.get("users-unavailable"));
++                    page.load_others();
+                 }
+             }
+         });
+@@ -295,7 +311,7 @@ impl UsersPage {
+         });
+     }
+ 
+-    /// 다른 정규 계정 (이 사용자 말고). 고치지는 않고 보이기만 한다
++    /// 다른 정규 계정 (이 사용자 말고). An administrator can also change their fingerprints and add a user
+     fn load_others(self: &Rc<Self>) {
+         let me = glib::user_name().to_string_lossy().into_owned();
+         let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
+@@ -311,14 +327,25 @@ impl UsersPage {
+                 ((1000..60000).contains(&uid) && login && name != me).then(|| name.to_owned())
+             })
+             .collect();
+-        if others.is_empty() {
+-            return;
++        let administrator = self
++            .account
++            .borrow()
++            .as_ref()
++            .is_some_and(|account| account.administrator);
++        let listing = self.listing.get() + 1;
++        self.listing.set(listing);
++        clear(&self.others);
++        set_group_visible(&self.others, administrator);
++        if administrator {
++            self.others.append(&self.add_user_row());
+         }
+         let weak = Rc::downgrade(self);
+         glib::spawn_future_local(async move {
+-            for name in others {
++            for (index, name) in others.into_iter().enumerate() {
+                 let account = Account::find(&name).await.ok();
+-                let Some(page) = weak.upgrade() else {
++                // The service checks again who may do it
++                let fingerprints = administrator && fingerprint::fingers(&name).await.is_some();
++                let Some(page) = weak.upgrade().filter(|page| page.listing.get() == listing) else {
+                     return;
+                 };
+                 let tr = &page.context.tr;
+@@ -335,17 +362,52 @@ impl UsersPage {
+                     None => (name.clone(), None, String::new()),
+                 };
+                 let picture = account::avatar(&display, icon.as_deref(), OTHER_AVATAR_SIZE);
+-                let (row, _) = rich_row(
++                let (row, accessories) = rich_row(
+                     Some(picture.upcast_ref()),
+                     &display,
+                     (!kind.is_empty()).then_some(kind.as_str()),
+                 );
+-                page.others.append(&row);
++                if fingerprints {
++                    let button = gtk::Button::with_label(&tr.get("users-fingerprints"));
++                    let context = page.context.clone();
++                    button.connect_clicked(move |_| {
++                        fingerprint::open_other(&context, &name, &display);
++                    });
++                    accessories.append(&button);
++                }
++                // before the row of "Add User"
++                page.others.insert(&row, index as i32);
+                 set_group_visible(&page.others, true);
+             }
+         });
+     }
+ 
++    fn add_user_row(self: &Rc<Self>) -> gtk::ListBoxRow {
++        let tr = &self.context.tr;
++        let (row, accessories) = rich_row(
++            None,
++            &tr.get("users-add-row"),
++            Some(&tr.get("users-add-row-text")),
++        );
++        let button = gtk::Button::with_label(&tr.get("users-add"));
++        let weak = Rc::downgrade(self);
++        button.connect_clicked(move |_| {
++            let Some(page) = weak.upgrade() else {
++                return;
++            };
++            let weak = weak.clone();
++            add_user::open(&page.context, move |user, name| {
++                if let Some(page) = weak.upgrade() {
++                    page.load_others();
++                    // the optional last step. Without a reader nothing comes
++                    fingerprint::open_for_new_user(&page.context, user, name);
++                }
++            });
++        });
++        accessories.append(&button);
++        row
++    }
++
+     /// 사진 고르기 (macOS의 사진 편집): 미리 보기, 모노그램과 기본 사진, 사진 파일 고르기
+     fn open_picture_sheet(self: &Rc<Self>) {
+         let Some(account) = self.account.borrow().clone() else {
+-- 
+2.54.0 (Apple Git-157)
+

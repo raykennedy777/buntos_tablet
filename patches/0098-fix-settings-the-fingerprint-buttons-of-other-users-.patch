@@ -1,0 +1,38 @@
+From f91802034b286bb1dbafff11c267b2338cd376f4 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:50:57 +1100
+Subject: [PATCH 98/99] fix(settings): the fingerprint buttons of other users
+ go when the reader goes
+
+The page kept them until the next start of the program.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ settings/src/pages/users.rs | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/settings/src/pages/users.rs b/settings/src/pages/users.rs
+index be317a6..c403ac9 100644
+--- a/settings/src/pages/users.rs
++++ b/settings/src/pages/users.rs
+@@ -156,6 +156,16 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         }
+     });
+     page.load();
++    // the service of the reader started or stopped: the buttons of the other users come and go with it
++    let weak = Rc::downgrade(&page);
++    let reader = Cell::new(None);
++    fingerprints.on_state(move |state| {
++        let there = state != fingerprint::State::Unavailable;
++        let before = reader.replace(Some(there));
++        if let Some(page) = weak.upgrade().filter(|_| before == Some(!there)) {
++            page.load_others();
++        }
++    });
+     keep_alive(&scroller, page);
+     keep_alive(&scroller, face);
+     keep_alive(&scroller, fingerprints);
+-- 
+2.54.0 (Apple Git-157)
+

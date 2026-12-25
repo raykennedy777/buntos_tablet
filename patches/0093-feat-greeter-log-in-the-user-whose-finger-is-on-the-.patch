@@ -1,0 +1,359 @@
+From 1a9a5edfcfab8520bd26776b5ae20fedb9a3137b Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:08:52 +1100
+Subject: [PATCH 93/99] feat(greeter): log in the user whose finger is on the
+ reader
+
+With several users the login window asks the fingerprint service whose finger it
+is, shows this user, and logs in. PAM accepts the finger for this user only. The
+lock window stays with the user of its session. An older service does not know
+the question; then the finger of the shown user works as before.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/fingerprint.rs    | 114 +++++++++++++++++++++++++++++-----
+ greeter/src/lock/screen.rs    |   4 ++
+ greeter/src/login.rs          |  47 ++++++++++++--
+ i18n/en/bunt-greeter.ftl      |   2 +
+ i18n/ko/bunt-greeter.ftl      |   2 +
+ i18n/zh-Hans/bunt-greeter.ftl |   2 +
+ 6 files changed, 151 insertions(+), 20 deletions(-)
+
+diff --git a/greeter/src/fingerprint.rs b/greeter/src/fingerprint.rs
+index 5024e5a..6397e31 100644
+--- a/greeter/src/fingerprint.rs
++++ b/greeter/src/fingerprint.rs
+@@ -5,6 +5,9 @@
+ //! sensor listens on a stream socket: one request, then one event per line. Without the service,
+ //! or without a stored finger, nothing happens and the password works as before.
+ //!
++//! The lock screen asks for the finger of one user ("verify"). The login screen asks whose finger it
++//! is when there are several users ("identify").
++//!
+ //! The answer is trusted because only root can create a socket in /run/tb375fc-fp.
+ 
+ use std::{
+@@ -19,10 +22,17 @@ const SOCKET: &str = "/run/tb375fc-fp/socket";
+ /// The service starts late in a boot, and another program can take the sensor for a moment
+ const AGAIN: Duration = Duration::from_secs(2);
+ 
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++#[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Event {
++    /// A finger of the user that was asked for
+     Match,
++    /// Only after [`Fingerprint::start_any`]: the user of the finger
++    User(String),
++    /// A finger of this user, but the first login needs the password: it makes the login keyring
++    First(String),
+     NoMatch,
++    /// Too many strange fingers: a pause for all users
++    Wait,
+     /// Too many wrong fingers: the service wants the password first
+     Blocked,
+ }
+@@ -45,17 +55,33 @@ impl Fingerprint {
+ 
+     /// Watch the sensor for a finger of this user, until a match or `stop`
+     pub fn start(self: &Rc<Self>, user: &str) {
++        self.watch_for(user, false);
++    }
++
++    /// Watch the sensor for a finger of any user. `shown` is the user that the screen shows: a
++    /// touch can open the login keyring of this one only. For the login screen, never for the lock
++    /// screen: there the session belongs to one user
++    #[allow(dead_code)]
++    pub fn start_any(self: &Rc<Self>, shown: &str) {
++        self.watch_for(shown, true);
++    }
++
++    fn watch_for(self: &Rc<Self>, user: &str, any: bool) {
+         self.stop();
+         let cancel = gio::Cancellable::new();
+         self.cancel.replace(cancel.clone());
+         let watch = self.watch.get();
+         let weak = Rc::downgrade(self);
+         let user = user.to_owned();
++        let mut verb = if any { "identify" } else { "verify" };
+         glib::spawn_future_local(async move {
+             loop {
+-                match verify(&weak, watch, &user, &cancel).await {
++                match scan(&weak, watch, verb, &user, &cancel).await {
++                    // the service is older than this program and does not know "identify"
++                    Next::Refused if verb == "identify" => verb = "verify",
+                     Next::Again => glib::timeout_future(AGAIN).await,
+-                    Next::Stop => return,
++                    Next::After(pause) => glib::timeout_future(pause).await,
++                    Next::Refused | Next::Stop => return,
+                 }
+                 if !is_current(&weak, watch) {
+                     return;
+@@ -89,8 +115,11 @@ pub fn password_accepted(user: &str) {
+     let _ = socket.read(&mut [0; 16]);
+ }
+ 
++#[derive(Debug, PartialEq, Eq)]
+ enum Next {
+     Again,
++    After(Duration),
++    Refused,
+     Stop,
+ }
+ 
+@@ -99,9 +128,10 @@ fn is_current(weak: &Weak<Fingerprint>, watch: u64) -> bool {
+ }
+ 
+ /// One connection to the service
+-async fn verify(
++async fn scan(
+     weak: &Weak<Fingerprint>,
+     watch: u64,
++    verb: &str,
+     user: &str,
+     cancel: &gio::Cancellable,
+ ) -> Next {
+@@ -109,7 +139,7 @@ async fn verify(
+     let Ok(connection) = gio::SocketClient::new().connect_future(&address).await else {
+         return Next::Again;
+     };
+-    let request = format!("verify {user}\n").into_bytes();
++    let request = format!("{verb} {user}\n").into_bytes();
+     if connection
+         .output_stream()
+         .write_all_future(request, glib::Priority::DEFAULT)
+@@ -134,8 +164,8 @@ async fn verify(
+         if let (Some(event), Some(this)) = (event, weak.upgrade()) {
+             (this.on_event)(event);
+         }
+-        if ends(&line) {
+-            next = Next::Stop;
++        if let Some(end) = end(&line, verb == "identify") {
++            next = end;
+             break;
+         }
+     }
+@@ -151,13 +181,36 @@ fn event(line: &str) -> Option<Event> {
+         "match" => Some(Event::Match),
+         "nomatch" => Some(Event::NoMatch),
+         "blocked" => Some(Event::Blocked),
+-        _ => None,
++        _ => match line.split_once(' ')? {
++            ("match", user) if one_word(user) => Some(Event::User(user.to_owned())),
++            ("first", user) if one_word(user) => Some(Event::First(user.to_owned())),
++            ("wait", _) => Some(Event::Wait),
++            _ => None,
++        },
+     }
+ }
+ 
+-/// Another try would give the same answer
+-fn ends(line: &str) -> bool {
+-    matches!(line, "match" | "blocked" | "none" | "denied")
++fn one_word(user: &str) -> bool {
++    !user.is_empty() && !user.contains(char::is_whitespace)
++}
++
++/// What to do after this line, if it is the last one. With `any`, "blocked" is about the shown
++/// user, and the scan goes on for the others
++fn end(line: &str, any: bool) -> Option<Next> {
++    match line {
++        "blocked" if any => None,
++        "match" | "blocked" | "none" => Some(Next::Stop),
++        "denied" => Some(Next::Refused),
++        _ => match line.split_once(' ')? {
++            ("match" | "first", _) => Some(Next::Stop),
++            ("wait", seconds) => {
++                // the service gives at most an hour
++                let seconds = seconds.parse().unwrap_or(60).clamp(1, 3600);
++                Some(Next::After(Duration::from_secs(seconds)))
++            }
++            _ => None,
++        },
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -172,12 +225,41 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn the_finger_of_any_user_names_the_user() {
++        assert_eq!(event("match ann"), Some(Event::User("ann".into())));
++        assert_eq!(event("first bob"), Some(Event::First("bob".into())));
++        assert_eq!(event("wait 60"), Some(Event::Wait));
++        for line in ["match ", "match a b", "first ", "nomatch ann", "matchx ann"] {
++            assert_eq!(event(line), None, "{line}");
++        }
++    }
++
+     #[test]
+     fn a_busy_sensor_is_tried_again() {
+-        assert!(!ends("busy"));
+-        assert!(!ends("scan"));
+-        assert!(!ends("nomatch"));
+-        assert!(ends("blocked"));
+-        assert!(ends("none"));
++        for any in [false, true] {
++            for line in ["busy", "scan", "nomatch", "acquired 1"] {
++                assert_eq!(end(line, any), None, "{line}");
++            }
++            for line in ["none", "match", "match ann", "first ann"] {
++                assert_eq!(end(line, any), Some(Next::Stop), "{line}");
++            }
++            assert_eq!(end("denied", any), Some(Next::Refused));
++        }
++    }
++
++    #[test]
++    fn a_blocked_user_does_not_end_the_scan_for_the_others() {
++        assert_eq!(end("blocked", false), Some(Next::Stop));
++        assert_eq!(end("blocked", true), None);
++    }
++
++    #[test]
++    fn a_pause_has_an_end() {
++        let after = |seconds| Some(Next::After(Duration::from_secs(seconds)));
++        assert_eq!(end("wait 90", true), after(90));
++        assert_eq!(end("wait 0", true), after(1));
++        assert_eq!(end("wait 99999999", true), after(3600));
++        assert_eq!(end("wait x", true), after(60));
+     }
+ }
+diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
+index fd9c453..fcaf66c 100644
+--- a/greeter/src/lock/screen.rs
++++ b/greeter/src/lock/screen.rs
+@@ -608,6 +608,10 @@ impl LockScreen {
+             fingerprint::Event::Blocked => {
+                 self.show_message(&self.tr.get("fingerprint-blocked"));
+             }
++            // Only for the login screen. The finger of another user never opens this session
++            fingerprint::Event::User(_)
++            | fingerprint::Event::First(_)
++            | fingerprint::Event::Wait => {}
+         }
+     }
+ 
+diff --git a/greeter/src/login.rs b/greeter/src/login.rs
+index 70d3e1c..b600cc9 100644
+--- a/greeter/src/login.rs
++++ b/greeter/src/login.rs
+@@ -228,6 +228,12 @@ impl Login {
+     }
+ 
+     fn select(&self, index: usize) {
++        self.show_selected(index);
++        self.entry.grab_focus();
++        self.watch_fingerprint();
++    }
++
++    fn show_selected(&self, index: usize) {
+         self.selected.set(index);
+         for (position, (_, _, button)) in self.tiles.borrow().iter().enumerate() {
+             if let Some(button) = button {
+@@ -248,8 +254,6 @@ impl Login {
+         }
+         self.entry.set_text("");
+         self.hide_message();
+-        self.entry.grab_focus();
+-        self.watch_fingerprint();
+     }
+ 
+     fn connect(self: &Rc<Self>) {
+@@ -294,15 +298,50 @@ impl Login {
+             self.fingerprint.borrow().as_ref(),
+             self.users.get(self.selected.get()),
+         ) {
+-            fingerprint.start(&user.name);
++            // Several users: the finger says who it is
++            if self.users.len() > 1 {
++                fingerprint.start_any(&user.name);
++            } else {
++                fingerprint.start(&user.name);
++            }
+         }
+     }
+ 
+     /// A finger on the reader. After a match the service lets PAM (/etc/pam.d/greetd) accept this
+-    /// user once without a password
++    /// user once without a password. That holds only for the user of the finger, so the wrong name
++    /// here would only ask for a password
+     fn fingerprint(self: &Rc<Self>, event: fingerprint::Event) {
+         match event {
+             fingerprint::Event::Match => self.sign_in(String::new()),
++            fingerprint::Event::User(name) => {
++                // not while a typed password is on its way: that login goes first
++                if self.spinner.is_visible() {
++                    return;
++                }
++                match self.users.iter().position(|user| user.name == name) {
++                    Some(index) => {
++                        self.show_selected(index);
++                        self.sign_in(String::new());
++                    }
++                    // an account that this screen does not list
++                    None => {
++                        self.watch_fingerprint();
++                        self.show_message(&self.shared.tr().get("fingerprint-no-match"));
++                    }
++                }
++            }
++            fingerprint::Event::First(name) => {
++                if self.spinner.is_visible() {
++                    return;
++                }
++                if let Some(index) = self.users.iter().position(|user| user.name == name) {
++                    self.select(index);
++                }
++                self.show_message(&self.shared.tr().get("fingerprint-first-login"));
++            }
++            fingerprint::Event::Wait => {
++                self.show_message(&self.shared.tr().get("fingerprint-wait"));
++            }
+             fingerprint::Event::NoMatch => {
+                 self.show_message(&self.shared.tr().get("fingerprint-no-match"));
+             }
+diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
+index 4aefb6b..72d4673 100644
+--- a/i18n/en/bunt-greeter.ftl
++++ b/i18n/en/bunt-greeter.ftl
+@@ -11,6 +11,8 @@ login-password-for = Password for { $name }
+ login-wrong-password = Incorrect password.
+ fingerprint-no-match = Fingerprint not recognized. Try again or enter your password.
+ fingerprint-blocked = Too many wrong fingerprints. Enter your password.
++fingerprint-first-login = The first time, log in with your password. After that, your fingerprint works.
++fingerprint-wait = Too many wrong fingerprints. Enter your password, or try the fingerprint again later.
+ login-failed = Couldn’t log in: { $error }
+ # Clock (GLib date formats). The large clock has no AM/PM, like the macOS lock screen
+ clock-date-format = %A, %B %-d
+diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
+index 41926df..ce77f8a 100644
+--- a/i18n/ko/bunt-greeter.ftl
++++ b/i18n/ko/bunt-greeter.ftl
+@@ -11,6 +11,8 @@ login-password-for = { $name }의 암호
+ login-wrong-password = 암호가 올바르지 않습니다.
+ fingerprint-no-match = 지문을 인식하지 못했습니다. 다시 시도하거나 암호를 입력하십시오.
+ fingerprint-blocked = 지문이 여러 번 맞지 않았습니다. 암호를 입력하십시오.
++fingerprint-first-login = 처음에는 암호로 로그인하십시오. 그다음부터 지문을 쓸 수 있습니다.
++fingerprint-wait = 지문이 여러 번 맞지 않았습니다. 암호를 입력하거나 나중에 지문으로 다시 시도하십시오.
+ login-failed = 로그인하지 못했습니다: { $error }
+ # 시각 (GLib 날짜 형식). 큰 시각에는 오전·오후를 붙이지 않는다 (macOS 잠금 화면)
+ clock-date-format = %B %-d일 %A
+diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
+index d3957c2..f27b46a 100644
+--- a/i18n/zh-Hans/bunt-greeter.ftl
++++ b/i18n/zh-Hans/bunt-greeter.ftl
+@@ -11,6 +11,8 @@ login-password-for = { $name } 的密码
+ login-wrong-password = 密码不正确。
+ fingerprint-no-match = 无法识别指纹。请重试或输入密码。
+ fingerprint-blocked = 指纹多次不匹配。请输入密码。
++fingerprint-first-login = 首次登录请输入密码。之后即可使用指纹。
++fingerprint-wait = 指纹多次不匹配。请输入密码，或稍后再试指纹。
+ login-failed = 无法登录：{ $error }
+ # 时钟（GLib 日期格式）。大时钟不显示上午/下午
+ clock-date-format = %-m月%-d日 %A
+-- 
+2.54.0 (Apple Git-157)
+

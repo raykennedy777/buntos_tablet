@@ -1,7 +1,7 @@
 From f68a8c70103381445c17f801a50a684afe2ce01e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:28:42 +1100
-Subject: [PATCH 60/92] kernel: memory scaling for the TB375FC, MGLRU and the
+Subject: [PATCH 60/99] kernel: memory scaling for the TB375FC, MGLRU and the
  TEO governor
 
 Since the video driver loads, the firmware holds VCORE and memory at the

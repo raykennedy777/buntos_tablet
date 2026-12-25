@@ -1,7 +1,7 @@
 From 6d840d4220fee5eba07e28ffd618457446c2cc6c Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:53:12 +1100
-Subject: [PATCH 91/92] kernel: choose the stylus mode and log its radio words
+Subject: [PATCH 91/99] kernel: choose the stylus mode and log its radio words
 
 Patch 0420. The pressure of the stylus is random over its whole range while it
 touches, so libinput breaks the lines. In the code of the firmware, the

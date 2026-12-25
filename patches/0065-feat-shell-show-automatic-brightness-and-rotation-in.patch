@@ -1,7 +1,7 @@
 From 123c6509ad6b064ac7f17913d6f644990144c3e8 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:02:08 +1100
-Subject: [PATCH 65/92] feat(shell): show automatic brightness and rotation in
+Subject: [PATCH 65/99] feat(shell): show automatic brightness and rotation in
  the control center
 
 Both items existed, but only the editor could add them. They fill one row
