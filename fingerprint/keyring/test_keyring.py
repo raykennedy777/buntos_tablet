@@ -161,6 +161,97 @@ class Normal(Keyring):
         self.assertEqual(self.t.take(), OLD)
 
 
+class SeveralUsers(Keyring):
+    """The login screen takes the finger of any user, but the scan has the number of one."""
+    OTHER = "daemon"
+
+    def login(self, finger):
+        c = self.t.scan("identify")
+        self.assertTrue(c.number)
+        self.t.touch(finger)
+        return c.read()
+
+    def test_the_finger_of_another_user_opens_nothing(self):
+        self.t.fpd.kill()
+        self.t.fpd.wait()
+        os.unlink(self.dir + "/fpd-socket")
+        with open(self.dir + "/fingers.json", "w") as f:
+            json.dump({"7": ME, "9": self.OTHER}, f)
+        with open(self.dir + "/shadow", "a") as f:
+            f.write(f"{self.OTHER}:{crypt_shadow.hash(NEW)}:1::::::\n")
+        os.unlink(self.dir + "/tries.json") if os.path.exists(self.dir + "/tries.json") else None
+        self.t.start_fpd()
+        self.enabled()
+        before = len(self.t.commands())
+        self.assertEqual(self.login("finger 9"), "match " + self.OTHER)
+        self.assertIsNone(self.t.take())                # not for the shown user
+        self.assertEqual(self.t.ask("take " + self.OTHER), ["no secret"])       # and not for the other
+        self.assertNotIn("keymint unwrap", self.t.commands()[before:])
+        self.assertTrue(wait_for(lambda: "keymint abort" in self.t.commands()[before:]))
+        self.assertEqual(self.login("finger 7"), "match " + ME)
+        self.assertEqual(self.t.ask("take " + self.OTHER), ["no secret"])
+        self.assertEqual(self.t.take(), OLD)
+
+
+class Relay(Keyring):
+    """keyring USER on, from the settings program: the real fpkey between fpd and fpkeyd."""
+    def ask(self, password=OLD):
+        c = Client(self.dir + "/fpd-socket", f"keyring {ME} on")
+        self.assertEqual(c.read(), "password")
+        c.sock.sendall(password.encode() + b"\n")
+        return c
+
+    def touch(self, event):
+        before = len(self.t.commands())
+        wait_for(lambda: (self.t.commands() or [""])[-1].startswith("sensor auth"))
+        self.t.touch(event)
+        return before
+
+    def test_two_touches(self):
+        c = self.ask()
+        self.assertEqual(c.read(), "touch 1")
+        self.touch("nomatch")
+        self.assertEqual(c.read(), "nomatch")
+        self.touch("finger 7")
+        self.assertEqual(c.read(), "touch 2")
+        time.sleep(0.3)
+        self.touch("finger 7")
+        self.assertEqual([c.read(), c.read()], ["ok", ""])
+        self.assertTrue(self.t.match())
+        self.assertEqual(self.t.take(), OLD)
+        c = Client(self.dir + "/fpd-socket", f"keyring {ME} off")
+        self.assertEqual(c.read(), "ok")
+        self.assertEqual(self.t.status(), "Off.")
+
+    def test_wrong_password(self):
+        for i in range(5):
+            self.assertEqual(self.ask("wrong").read(), "wrong")
+        self.assertRegex(Client(self.dir + "/fpd-socket", f"keyring {ME} on").read(), "^wait (59|60)$")
+        self.assertEqual([x for x in self.t.commands() if x.startswith("sensor auth")], [])
+
+    def test_the_client_goes_away(self):
+        c = self.ask()
+        self.assertEqual(c.read(), "touch 1")
+        self.assertTrue(wait_for(lambda: (self.t.commands() or [""])[-1].startswith("sensor auth")))
+        c.close()
+        self.assertTrue(wait_for(lambda: self.t.commands()[-1] == "sensor cancel"), self.t.commands())
+        c = self.ask()                                  # it is free again
+        self.assertEqual(c.read(), "touch 1")
+        c.close()
+
+    def test_blocked_and_no_service(self):
+        c = self.ask()
+        self.assertEqual(c.read(), "touch 1")
+        for i in range(4):
+            self.touch("nomatch")
+            self.assertEqual(c.read(), "nomatch")
+        self.touch("nomatch")
+        self.assertEqual([c.read(), c.read()], ["blocked", "error"])
+        self.t.stop_keyd()
+        self.assertEqual(Client(self.dir + "/fpd-socket", f"keyring {ME} on").read(), "error")
+        self.t.start_keyd()
+
+
 class Refused(Keyring):
     def test_replay(self):
         self.enabled()
@@ -196,7 +287,7 @@ class Refused(Keyring):
         self.assertEqual(c.read(), "scan")
         self.assertTrue(wait_for(lambda: self.t.commands()[-1] == "sensor enroll"))
         self.t.touch("finger 11")
-        self.assertEqual([c.read(), c.read()], ["progress 1", "enrolled"])
+        self.assertEqual([c.read(), c.read()], ["progress 1", "enrolled 11"])
         self.assertTrue(wait_for(lambda: self.t.status().startswith("Off: a finger was added")), self.t.status())
         for finger in ("finger 11", "finger 7"):        # both log in, without the keyring
             self.assertFalse(self.t.match(finger))

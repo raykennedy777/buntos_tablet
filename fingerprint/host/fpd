@@ -5,19 +5,47 @@ Clients connect to a stream socket and send one request. They get one event per 
 A client that closes its connection cancels its request.
 
   verify USER     root, the login screen or USER   nomatch, blocked, busy, match
+  identify [USER] root, the login screen           nomatch, blocked, wait N, busy, first USER, match USER
   password USER   root or USER                     ok   (USER gave the password: forget the failures)
   claim USER      root                             yes | no   (did the login screen just see a match?)
-  list USER       root or USER                     finger N ..., ok
-  enroll USER     root                             acquired N, progress N, enrolled
+  list USER       root or USER                     finger N ID NAME ..., ok
+  enroll USER     root                             scan, acquired N, progress N, enrolled ID
   remove USER N   root                             ok   (N of "list")
   link USER       root                             like verify, for "keyring enable"
+  sync            root                             ok   (an account was added or deleted)
+
+For the settings program, where "an administrator" is a member of the group sudo:
+
+  fingers USER         USER or an administrator    max N, keyring STATE, finger N ID NAME ..., ok
+  name USER ID NAME    USER or an administrator    ok
+  add USER [NAME]      USER or an administrator    password, then like enroll
+  delete USER ID       USER or an administrator    password, ok
+  keyring USER on      USER                        password, touch 1, touch 2, ok
+  keyring USER off     USER                        ok
+
+"password" asks for one more line: the password of the CALLER. fppass reads it from the
+connection and checks it with PAM, so it never comes into this process. It is good for this one
+request. Answers: wrong, or "wait SECONDS" after too many wrong ones.
+"identify" is for a login screen with several users: whose finger is it? USER is the one it shows.
+A strange finger was a guess for each user that it could have opened, so it counts for all of them.
+After five a user has a pause, longer after each other one, but never for ever; an own match or
+password of a user ends only the pause of that user. "wait N" comes when all have a pause, "blocked"
+when the shown user is blocked (the scan goes on for the others). The finger of a user who has a
+pause or is blocked gives "nomatch": the sensor tells nobody that a copied finger was good.
+"first USER": this user never logged in with the password. That login makes the keyring.
+
+An "add" or "enroll" ends with "cancelled" when the system sleeps or when a lock or login screen
+asks for a scan: the person at the sensor is then perhaps not the one who gave the password.
 
 If the keyring service runs (keyring/README.md), a scan for the login screen carries the number of
 a KeyMint operation, and the token of the match goes to that service. Without it, nothing changes.
+A scan has one number, and the number is for the sealed password of one user. The secure world does
+not know our users: the token of ANY finger would open it. So the token goes on only if the finger
+belongs to that user. With "identify" the others log in without the keyring, and it asks.
 
 SIGUSR1: the system goes to sleep, scan no more. SIGUSR2: it is awake.
 """
-import json, os, pwd, selectors, signal, socket, struct, subprocess, sys, time
+import grp, json, math, os, pwd, selectors, signal, socket, struct, subprocess, sys, time
 
 BASE = "/var/lib/tb375fc-fp"
 SOCKET = "/run/tb375fc-fp/socket"
@@ -28,16 +56,91 @@ SETTLE = 0.1            # from a cancel to the next scan
 KEYRING = "/run/tb375fc-fp-keyring/socket"
 KEYRING_SECONDS = 2     # then scan without the keyring
 REPLY_SECONDS = 15      # the sensor program answers each command long before this
+MAX_FINGERS = 5         # for each user
+MAX_NAME = 40
+MAX_CLIENTS = 16        # for each user
+PASSWD = "/etc/passwd"
+SHADOW = "/etc/shadow"
+PEOPLE = range(1000, 60000)     # the numbers of accounts for people
+ADMINISTRATORS = "sudo"
+FPPASS = "/usr/local/libexec/tb375fc-fp/fppass"
+FPKEY = "/usr/local/libexec/tb375fc-fp/fpkey"
+TRIES = 5               # wrong passwords or strange fingers, then a pause
+PAUSE = 60              # twice as long after each other one
+MAX_PAUSE = 3600
+FORGET = 12 * 3600      # after this time without a wrong one, start again
 
 
 def log(*a):
     print(*a, file=sys.stderr, flush=True)
 
 
+def accounts():
+    """Name and number of each local account, or None if the file cannot be trusted now."""
+    try:
+        with open(PASSWD, errors="replace") as f:
+            found = {l.split(":")[0]: int(l.split(":")[2]) for l in f if l.count(":") == 6}
+    except (OSError, ValueError):
+        return None
+    return found if found.get("root") == 0 else None
+
+
+def administrator(uid):
+    try:
+        me = pwd.getpwuid(uid)
+        return grp.getgrnam(ADMINISTRATORS).gr_gid in os.getgrouplist(me.pw_name, me.pw_gid)
+    except KeyError:
+        return False
+
+
+def may_enter(user):
+    """Not a locked or expired account: "usermod -L" locks only the password, and PAM does not see it here."""
+    try:
+        with open(SHADOW, errors="replace") as f:
+            line = next(l.rstrip("\n").split(":") for l in f if l.startswith(user + ":"))
+        return line[1][:1] not in ("", "!", "*") and not (line[7] and int(line[7]) * 86400 <= time.time())
+    except (OSError, ValueError, IndexError, StopIteration):
+        return False
+
+
+class Limit:
+    """Counts wrong tries for each key. After TRIES there is a pause, longer after each other one."""
+    def __init__(self, counts):
+        self.entries = {}       # key -> how many, end of the pause, time of the last one
+        for key, n in counts.items():
+            self.set(key, n)    # a restart does not make the pause shorter
+
+    @staticmethod
+    def now():
+        return time.clock_gettime(time.CLOCK_BOOTTIME)
+
+    def set(self, key, n):
+        pause = min(PAUSE * 2 ** min(n - TRIES, 20), MAX_PAUSE) if n >= TRIES else 0
+        self.entries[key] = n, self.now() + pause, self.now()
+
+    def wait(self, key):
+        return max(0, math.ceil(self.entries.get(key, (0, 0))[1] - self.now()))
+
+    def failed(self, key):
+        n, _, last = self.entries.get(key, (0, 0, 0))
+        self.set(key, 1 if self.now() - last > FORGET else n + 1)
+
+    def clear(self, key):
+        return self.entries.pop(key, None)
+
+    def counts(self):
+        return {k: v[0] for k, v in self.entries.items()}
+
+
 class Client:
     def __init__(self, conn):
         self.conn, self.buf, self.user, self.op = conn, b"", None, None
+        self.words, self.owner = [], None       # the request, the number of its user
+        self.proved = False     # the caller gave the password for this request
+        self.turn = 0
+        self.anyone = False     # identify
         self.key = None         # what to ask the keyring service for: begin, link
+        self.key_user = None    # and for whom
         self.uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
 
     def send(self, text):
@@ -57,12 +160,31 @@ class Service:
         self.key, self.key_by = None, None      # keyring service: connection of this scan, when to stop waiting
         self.keyed = False      # the scan has its number
         self.no_numbers = False # the sensor program is not the one from keyring/
-        self.failures, self.grants = {}, {}
-        self.path = BASE + "/fingers.json"
+        self.grants, self.checks = {}, set()    # checks: who is typing a password now
+        self.path, self.tries = BASE + "/fingers.json", BASE + "/tries.json"
+        self.turn = 0           # goes up with each sleep and each scan for a lock or login screen
+        self.settled = 0        # when the sensor program is ready after a cancel
+        # finger id -> user, uid, name; or None: the sensor must still forget it
         try:
-            self.fingers = json.load(open(self.path))   # finger id -> user name
+            self.fingers = json.load(open(self.path))
         except FileNotFoundError:
             self.fingers = {}
+        try:
+            tries = json.load(open(self.tries))
+        except (FileNotFoundError, ValueError):
+            # an empty file is only strange, but the first start with an old file is normal
+            tries = {"known": [v for v in self.fingers.values() if isinstance(v, str)]}
+        self.failures = tries.get("failures", {})       # user -> wrong fingers for "verify"
+        self.guesses = Limit(tries.get("guesses", {}))  # user -> strange fingers for "identify"
+        self.passwords = Limit({int(k): n for k, n in tries.get("passwords", {}).items()})      # uid -> wrong ones
+        self.known = set(tries.get("known", []))        # who has logged in with the password
+        known = accounts()
+        if known is None:
+            sys.exit(f"cannot read {PASSWD}")   # to guess here would delete fingers
+        for f, v in self.fingers.items():
+            if isinstance(v, str):      # the first version stored only the user name
+                self.fingers[f] = {"user": v, "uid": known.get(v, -1), "name": ""}
+        self.sync()
         user = pwd.getpwnam("tb375fc-fp")
         self.hal = subprocess.Popen(
             ["/usr/sbin/chroot", f"--userspec={user.pw_uid}:{user.pw_gid}", "--groups=", BASE + "/root", "/vendor/bin/fphal"],
@@ -122,7 +244,7 @@ class Service:
         self.key_close()
         c = self.active
         if c.key and not self.no_numbers:
-            self.key = self.key_send(f"{c.key} {c.user}")
+            self.key = self.key_send(f"{c.key} {c.key_user}")
         if self.key:
             self.key_by = time.monotonic() + KEYRING_SECONDS
             self.sel.register(self.key, selectors.EVENT_READ, self.key_ready)
@@ -153,9 +275,13 @@ class Service:
     def signalled(self, sock):
         for sig in sock.recv(16):
             self.asleep = sig == signal.SIGUSR1
+            self.turn += 1
             if not self.active:
                 continue
-            if self.asleep:
+            if self.asleep and self.active.op == "enroll":
+                self.active.send("cancelled")
+                self.release(self.active)
+            elif self.asleep:
                 self.key_close()
                 self.tell("cancel")
                 self.rearm = None
@@ -177,25 +303,37 @@ class Service:
 
     def event(self, word, args):
         c = self.active
+        if word == "enrolled" and (c is None or c.op != "enroll" or self.rearm is not None or self.unanswered):
+            return self.discard(args[0])        # its client left at the last touch: not for the next client
         if c is None or word in ("ok", "removed", "list"):
             return
         if word == "acquired":
             c.send("acquired " + args[0])
         elif c.op == "verify" and word == "match":
-            if self.fingers.get(args[0]) != c.user:
+            self.sync()
+            user = c.user
+            if c.anyone:
+                user = next((u for u in self.candidates() if args[0] in self.of(u)), None)
+            if user is None or args[0] not in self.of(user) or not may_enter(user):
                 self.rearm = time.monotonic()   # a match ends the scan
                 return self.failed(c)
-            self.failures.pop(c.user, None)
+            if c.uid == self.greeter() and user not in self.known:
+                c.send("first " + user)
+                self.active = None
+                self.key_close()
+                return self.drop(c)
+            self.forgive(user, c.uid == self.greeter())
             if c.uid == self.greeter():
-                self.grants[c.user] = time.monotonic() + CLAIM_SECONDS
-            if self.keyed and len(args) == 2:   # before the client hears of the match
+                self.grants[user] = time.monotonic() + CLAIM_SECONDS
+            # before the client hears of the match. Never for the finger of another user: see above
+            if self.keyed and len(args) == 2 and user == c.key_user:
                 try:
                     self.key.send(b"finish " + args[1].encode() + b"\n", socket.MSG_NOSIGNAL)
                 except OSError:
                     pass
             self.key_close()
-            log(f"match for {c.user}")
-            c.send("match")
+            log(f"match for {user}")
+            c.send("match " + user if c.anyone else "match")
             self.active = None
             self.drop(c)
         elif c.op == "verify" and word == "nomatch":
@@ -204,14 +342,16 @@ class Service:
             c.send("progress " + args[1])
         elif c.op == "enroll" and word == "enrolled":
             self.tell("enroll-done")
-            s = self.key_send("enrolled")
-            if s:
-                s.close()
-            self.fingers[args[0]] = c.user
+            self.active = None
+            if (accounts() or {}).get(c.user) != c.owner:
+                self.discard(args[0])   # the account was deleted in the meantime
+                c.send("error")
+                return self.drop(c)
+            self.keys_changed()
+            self.fingers[args[0]] = {"user": c.user, "uid": c.owner, "name": c.name}
             self.save()
             log(f"new finger for {c.user}")
-            c.send("enrolled")
-            self.active = None
+            c.send("enrolled " + args[0])
             self.drop(c)
         elif word in ("hal-error", "error") and args[0] != "5":     # 5: our own cancel
             log(f"{c.op}: {word} {args[0]}")
@@ -225,14 +365,132 @@ class Service:
                 self.key_close()
                 self.rearm = time.monotonic() + 1
 
+    # --- the fingers
+    def of(self, user):
+        return [f for f, v in self.fingers.items() if v and v["user"] == user]
+
+    def keys_changed(self):
+        """A new finger ends the keyring link of all users: the secure world has one key for all fingers."""
+        s = self.key_send("enrolled")
+        if s:
+            s.close()
+
+    def discard(self, f):
+        """The sensor stored a finger that nobody may use."""
+        self.keys_changed()
+        self.fingers[f] = None
+        self.save()
+
+    def forget(self, fingers):
+        """The finger counts no more from now on. The sensor forgets it as soon as no scan is on."""
+        people = {(self.fingers[f]["user"], self.fingers[f]["uid"]) for f in fingers}
+        for f in fingers:
+            self.fingers[f] = None
+        self.save()
+        for user, uid in people:
+            log(f"finger removed for {user}")
+            if not self.of(user):       # the last one: no sealed password without a finger
+                self.keyring_off(uid)
+
+    def clean(self):
+        for f in [f for f, v in self.fingers.items() if v is None]:
+            self.tell("remove " + f)
+            del self.fingers[f]
+        self.save()
+
+    def sync(self):
+        """Forget the fingers of accounts that are gone. A new account with the same name or number gets none."""
+        try:
+            marks = os.listdir(BASE + "/forget")        # from account-hook
+        except OSError:
+            marks = []
+        known = accounts()
+        if known is None:
+            return
+        gone = [f for f, v in self.fingers.items() if v and (v["user"] in marks or known.get(v["user"]) != v["uid"])]
+        users = {u for u in (*self.failures, *self.guesses.entries, *self.grants, *self.known) if u in marks or u not in known}
+        users |= {self.fingers[f]["user"] for f in gone}
+        uids = {u for u in self.passwords.entries if u not in known.values()}
+        for user in users:
+            self.failures.pop(user, None)
+            self.guesses.clear(user)
+            self.grants.pop(user, None)
+            self.known.discard(user)
+        for uid in uids:
+            self.passwords.clear(uid)
+        if users or uids:
+            self.save_tries()
+        if gone:
+            self.forget(gone)
+        for m in marks:
+            os.unlink(f"{BASE}/forget/{m}")
+
+    # --- the sealed keyring password, see keyring/record.c
+    @staticmethod
+    def keyring_state(uid):
+        if not os.path.exists(KEYRING):
+            return "none"
+        try:
+            with open(f"{BASE}/keyring/{uid}", "rb") as f:
+                return {b"\1": "on", b"\2": "renew"}.get(f.read(9)[8:], "again")
+        except FileNotFoundError:
+            return "off"
+
+    @staticmethod
+    def keyring_off(uid):
+        try:
+            os.unlink(f"{BASE}/keyring/{uid}")
+        except FileNotFoundError:
+            pass
+
+    # --- wrong fingers
+    def candidates(self):
+        """Users that "identify" can find now."""
+        users = {v["user"]: v["uid"] for v in self.fingers.values() if v}
+        return [u for u, uid in users.items() if uid in PEOPLE and may_enter(u) and
+                self.failures.get(u, 0) < MAX_FAILURES and not self.guesses.wait(u)]
+
+    def pause(self):
+        """Seconds until "identify" can find somebody. None: it cannot."""
+        users = {v["user"]: v["uid"] for v in self.fingers.values() if v}
+        waits = [self.guesses.wait(u) for u, uid in users.items() if uid in PEOPLE and may_enter(u) and
+                 self.failures.get(u, 0) < MAX_FAILURES]
+        return min(waits, default=None)
+
     def failed(self, c):
+        if c.anyone:
+            for u in self.candidates():
+                self.guesses.failed(u)
+            log("no match for anybody")
+            self.save_tries()
+            c.send("nomatch")
+            if self.pause() != 0:
+                self.end_identify(c)
+            return
         n = self.failures[c.user] = self.failures.get(c.user, 0) + 1
+        self.save_tries()
         log(f"no match for {c.user} ({n})")
         if n >= MAX_FAILURES:
             c.send("blocked")
             self.release(c)
         else:
             c.send("nomatch")
+
+    def end_identify(self, c):
+        wait = self.pause()
+        c.send("none" if wait is None else f"wait {wait}")
+        self.release(c) if c is self.active else self.drop(c)
+
+    def forgive(self, user, login):
+        """USER showed a finger or gave the password. LOGIN: at the login screen, not in the session."""
+        old = self.failures.pop(user, None), self.guesses.clear(user) if login else None
+        if old != (None, None):
+            self.save_tries()
+
+    def knows(self, user):
+        if user not in self.known:
+            self.known.add(user)
+            self.save_tries()
 
     # --- clients
     @staticmethod
@@ -243,15 +501,21 @@ class Service:
             return -1
 
     def accept(self, listener):
-        conn, _ = listener.accept()
+        try:
+            conn, _ = listener.accept()
+        except OSError:
+            return
         conn.setblocking(False)
-        self.sel.register(conn, selectors.EVENT_READ, Client(conn))
+        c = Client(conn)
+        if c.uid and sum(isinstance(k.data, Client) and k.data.uid == c.uid for k in self.sel.get_map().values()) >= MAX_CLIENTS:
+            return conn.close()
+        self.sel.register(conn, selectors.EVENT_READ, c)
 
     def drop(self, c):
         try:
             self.sel.unregister(c.conn)
         except (KeyError, ValueError):
-            return
+            pass
         c.conn.close()
 
     def release(self, c):
@@ -259,6 +523,7 @@ class Service:
         self.active = self.rearm = None
         self.key_close()
         self.tell("cancel")
+        self.settled = time.monotonic() + SETTLE
         if c.op == "enroll":
             self.tell("enroll-done")
         self.drop(c)
@@ -272,64 +537,175 @@ class Service:
             if c is self.active:
                 self.release(c)
             return self.drop(c)
+        if c.op is not None:
+            return                      # one request for each connection
         c.buf += data
-        if b"\n" in c.buf and c.op is None:
-            words = c.buf.split(b"\n")[0].decode(errors="replace").split()
-            self.request(c, words)
-        elif len(c.buf) > 256 and c is not self.active:
+        if b"\n" in c.buf:
+            line, _, rest = c.buf.partition(b"\n")
+            if rest:                    # a password that came before the question: do not keep it
+                c.buf = b""
+                c.send("error")
+                return self.drop(c)
+            c.words = line.decode(errors="replace").split()
+            c.turn = self.turn
+            self.request(c, c.words)
+        elif len(c.buf) > 256:
             self.drop(c)
 
+    # --- the password of the caller
+    def ask(self, c, program):
+        """PROGRAM reads the password from the connection. Its exit: 0 right, 2 none came, 3 cannot tell.
+        All others count as a wrong one, also a signal: nobody may get a free try from a slow check."""
+        wait = self.passwords.wait(c.uid)
+        if wait or c.uid in self.checks:
+            c.send(f"wait {wait}" if wait else "busy")
+            return self.drop(c)
+        self.sel.unregister(c.conn)     # until the program ends
+        c.send("password")
+        try:
+            p = subprocess.Popen(program, stdin=c.conn, stdout=c.conn, cwd="/", env={"PATH": "/usr/sbin:/usr/bin"})
+        except OSError as e:
+            log(f"{program[0]}: {e}")
+            c.send("error")
+            return self.drop(c)
+        self.checks.add(c.uid)
+        fd = os.pidfd_open(p.pid)
+        self.sel.register(fd, selectors.EVENT_READ, lambda _: self.asked(fd, p, c))
+
+    def asked(self, fd, p, c):
+        self.sel.unregister(fd)
+        os.close(fd)
+        code = p.wait()
+        self.checks.discard(c.uid)
+        if code not in (0, 2, 3):
+            self.passwords.failed(c.uid)
+            self.save_tries()
+            log(f"wrong password from user {c.uid}")
+            c.send("wrong")
+        elif code:
+            c.send("error")
+        else:
+            if self.passwords.clear(c.uid):
+                self.save_tries()
+            if c.uid == c.owner:
+                self.knows(c.user)
+            c.proved = True
+            self.sel.register(c.conn, selectors.EVENT_READ, c)
+            return self.request(c, c.words)     # who may do it, and what is there: look again
+        self.drop(c)
+
+    # --- requests
     def request(self, c, words):
         c.op, c.user = (words + ["", ""])[:2]
+        self.sync()
+        if c.op == "sync" and c.uid == 0:
+            c.send("ok")
+            return self.drop(c)
+        if c.op == "identify" and c.uid in (0, self.greeter()) and len(words) < 3:
+            return self.identify(c)
         try:
             owner = pwd.getpwnam(c.user).pw_uid
-        except KeyError:
+        except (KeyError, ValueError):      # ValueError: a zero byte in the name
             owner = None
         allowed = {0}
-        if c.op in ("verify", "password", "list"):
+        if c.op in ("verify", "password", "list", "keyring"):
             allowed.add(owner)
         if c.op == "verify":
             allowed.add(self.greeter())
+        if c.op in ("fingers", "name", "add", "delete") and c.uid in PEOPLE and owner in PEOPLE and \
+                (c.uid == owner or administrator(c.uid)):
+            allowed.add(c.uid)
         if owner is None or c.uid not in allowed:
             c.send("denied")
             return self.drop(c)
+        c.owner = owner
         if c.op == "link":
             c.op, c.key = "verify", "link"
         elif c.op == "verify" and c.uid == self.greeter():
             c.key = "begin"
-        mine = [f for f, u in self.fingers.items() if u == c.user]
+        c.key_user = c.user
+        mine = self.of(c.user)
+        rest = words[2:]
         if c.op == "verify":
-            if not mine:
+            self.stop_enrolment()
+            if not mine or not may_enter(c.user):
                 c.send("none")
             elif self.failures.get(c.user, 0) >= MAX_FAILURES:
                 c.send("blocked")
-            elif self.active and self.active.op == "enroll":
+            else:
+                return self.scan(c)
+        elif c.op in ("enroll", "add"):
+            c.name = self.label(rest)
+            if len(mine) >= MAX_FINGERS:
+                c.send("full")
+            elif c.op == "add" and c.uid and not c.proved:
+                return self.ask(c, [FPPASS, pwd.getpwuid(c.uid).pw_name])
+            elif c.turn != self.turn:
+                c.send("cancelled")
+            elif self.asleep or self.active and self.active.op == "enroll":
                 c.send("busy")
             else:
+                c.op = "enroll"
                 return self.scan(c)
-        elif c.op == "enroll":
-            if len(mine) >= 5:
-                c.send("full")
-            else:
-                return self.scan(c)
+        elif c.op == "delete" and len(rest) == 1 and rest[0] in mine:
+            if c.uid and not c.proved:
+                return self.ask(c, [FPPASS, pwd.getpwuid(c.uid).pw_name])
+            self.forget(rest)
+            c.send("ok")
+        elif c.op == "name" and len(rest) > 1 and rest[0] in mine:
+            self.fingers[rest[0]]["name"] = self.label(rest[1:])
+            self.save()
+            c.send("ok")
+        elif c.op == "keyring" and rest == ["on"] and c.uid and mine and os.path.exists(KEYRING):
+            if not c.proved:
+                return self.ask(c, [FPKEY, "relay", c.user])    # it does all of it
+            c.send("ok")
+        elif c.op == "keyring" and rest == ["off"]:
+            self.keyring_off(owner)
+            c.send("ok")
         elif c.op == "password":
-            self.failures.pop(c.user, None)
+            self.forgive(c.user, c.uid == 0)
+            if c.uid == 0:                      # from PAM of the login screen
+                self.knows(c.user)
             c.send("ok")
         elif c.op == "claim":
-            c.send("yes" if self.grants.pop(c.user, 0) > time.monotonic() else "no")
-        elif c.op == "list":
-            for n in range(len(mine)):
-                c.send(f"finger {n + 1}")
+            c.send("yes" if self.grants.pop(c.user, 0) > time.monotonic() and may_enter(c.user) else "no")
+        elif c.op in ("list", "fingers"):
+            if c.op == "fingers":
+                c.send(f"max {MAX_FINGERS}\nkeyring {self.keyring_state(owner)}")
+            for n, f in enumerate(mine):
+                c.send(f"finger {n + 1} {f} {self.fingers[f]['name']}".rstrip())
             c.send("ok")
-        elif c.op == "remove" and len(words) == 3 and words[2].isdigit() and 0 < int(words[2]) <= len(mine):
-            f = mine[int(words[2]) - 1]
-            self.tell("remove " + f)
-            del self.fingers[f]
-            self.save()
+        elif c.op == "remove" and len(rest) == 1 and rest[0].isdecimal() and 0 < int(rest[0]) <= len(mine):
+            self.forget([mine[int(rest[0]) - 1]])
             c.send("ok")
         else:
             c.send("error")
         self.drop(c)
+
+    @staticmethod
+    def label(words):
+        return "".join(x for x in " ".join(words) if x.isprintable())[:MAX_NAME].strip()
+
+    def stop_enrolment(self):
+        """A lock or login screen is on: see "cancelled" above."""
+        self.turn += 1
+        if self.active and self.active.op == "enroll":
+            self.active.send("cancelled")
+            self.release(self.active)
+
+    def identify(self, c):
+        c.op, c.anyone = "verify", True
+        self.stop_enrolment()
+        if self.failures.get(c.user, 0) >= MAX_FAILURES:
+            c.send("blocked")
+        if self.pause() != 0:
+            return self.end_identify(c)
+        users = self.candidates()
+        on = [u for u in users if self.keyring_state(self.fingers[self.of(u)[0]]["uid"]) == "on"]
+        if on:
+            c.key, c.key_user = "begin", c.user if c.user in on else on[0]
+        self.scan(c)
 
     def scan(self, c):
         """The newest request gets the sensor."""
@@ -339,19 +715,32 @@ class Service:
             self.release(old)
         self.active = c
         c.send("scan")
-        self.rearm = time.monotonic() + (SETTLE if old else 0)
+        self.rearm = max(time.monotonic(), self.settled)
 
     def save(self):
-        tmp = self.path + ".new"
+        self.write(self.path, self.fingers)
+
+    def save_tries(self):
+        self.write(self.tries, {"failures": self.failures, "guesses": self.guesses.counts(),
+                                "passwords": self.passwords.counts(), "known": sorted(self.known)})
+
+    @staticmethod
+    def write(path, what):
+        tmp = path + ".new"
         with open(tmp, "w", opener=lambda p, f: os.open(p, f, 0o600)) as f:
-            json.dump(self.fingers, f)
+            json.dump(what, f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, self.path)
+        os.replace(tmp, path)
 
     def run(self):
         while True:
             wait = None
+            if not self.active and not self.asleep and None in self.fingers.values():
+                wait = self.settled - time.monotonic()
+                if wait <= 0:
+                    wait = None
+                    self.clean()
             if self.active and self.rearm is not None and not self.asleep:
                 wait = self.rearm - time.monotonic()
                 if wait <= 0:

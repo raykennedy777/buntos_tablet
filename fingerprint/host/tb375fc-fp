@@ -31,6 +31,8 @@ def main():
         return 0 if ["yes"] in ask("claim", user) else 1
     if op == "password":
         return 0 if ["ok"] in ask("password", user) else 1
+    if op == "sync":
+        return 0 if ["ok"] in ask("sync") else 1
     if op == "keyring" and os.path.exists(KEYRING):
         os.execv(KEYRING, [KEYRING, *sys.argv[2:]])
     if op not in ("list", "enroll", "remove", "verify"):
@@ -46,11 +48,12 @@ def main():
             if int(e[1]) in HINT:
                 print(HINT[int(e[1])], flush=True)
         elif last == "finger":
-            print("finger", e[1])
+            print("finger", e[1], *e[3:])
         elif last == "scan":
             print("The sensor is on.", flush=True)
         else:
-            print({"denied": "This needs sudo.", "none": "No finger is stored.", "enrolled": "The finger is stored."}.get(last, " ".join(e)), flush=True)
+            print({"denied": "This needs sudo.", "none": "No finger is stored.", "enrolled": "The finger is stored.",
+                   "cancelled": "Stopped: the system went to sleep, or a lock or login screen wants the sensor."}.get(last, " ".join(e)), flush=True)
     if last == "enrolled" and os.path.exists(KEYRING):
         print("Login keyring: ", end="", flush=True)
         subprocess.run([KEYRING, "status"])

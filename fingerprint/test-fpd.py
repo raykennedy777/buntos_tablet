@@ -1,59 +1,541 @@
-"""Runs host/fpd with a simulated sensor and checks the rules."""
-import importlib.machinery, importlib.util, os, pwd, socket, subprocess, sys, tempfile, threading, time, json
-d=tempfile.mkdtemp(); me=pwd.getpwuid(os.getuid()).pw_name
-src=open(os.path.dirname(os.path.abspath(__file__))+'/host/fpd').read()
-fake=d+'/fake'; open(fake,'w').write(f'''#!/usr/bin/python3
-import sys,os,threading
-print("ready",flush=True)
-os.path.exists("{d}/ev") or os.mkfifo("{d}/ev")
+"""Runs host/fpd with a simulated sensor and checks the rules. Linux, no root.
+
+In the test build a caller says who it is with a first word "@NAME ", because one test account
+cannot connect as different users. The rest is the real file: only paths, account files and the
+number of seconds differ. fppass and fpkey are pretended here; test-host.sh runs the real ones.
+
+  test-fpd.py             all parts at the same time
+  test-fpd.py PART        one part, with all of its checks"""
+import atexit, json, os, pwd, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+UID = {"root": 0, "_greetd": 990, "ann": 1001, "bob": 1002, "eve": 1003, "svc": 200}    # ann: administrator
+d = tempfile.mkdtemp()
+bad, n = [], 0
+
+
+def eq(a, b, what):
+    global n
+    n += 1
+    bad.append(a != b)
+    print("ok  " if a == b else "FAIL", what, "" if a == b else f"{a!r} != {b!r}", flush=True)
+
+
+def write(name, text, mode=0o644):
+    with open(f"{d}/{name}.new", "w") as f:
+        f.write(text)
+    os.chmod(f"{d}/{name}.new", mode)
+    os.replace(f"{d}/{name}.new", f"{d}/{name}")
+
+
+def people(locked=(), expired=(), **uids):
+    write("shadow", "".join(f"{u}:{'!' * (u in locked)}$y$hash:1:0:99999:7::{'9' * (u in expired)}:\n" for u in uids))
+    write("passwd", "".join(f"{u}:x:{i}:{i}::/:/bin/sh\n" for u, i in uids.items()))
+
+
+def fingers(new=None):
+    if new is not None:
+        write("fingers.json", json.dumps(new))
+    return json.load(open(d + "/fingers.json"))
+
+
+def owners():
+    return {f: v and v["user"] for f, v in fingers().items()}
+
+
+SENSOR = f'''#!/usr/bin/python3
+import sys, os, threading
+print("ready", flush=True)
 def ev():
     while True:
-        for l in open("{d}/ev"): print(l,end="",flush=True)
-threading.Thread(target=ev,daemon=True).start()
+        for l in open("{d}/ev"): print(l, end="", flush=True)
+threading.Thread(target=ev, daemon=True).start()
 for l in sys.stdin:
-    open("{d}/cmd","a").write(l); print("ok",flush=True)
-'''); os.chmod(fake,0o755)
-json.dump({"7":me},open(d+'/fingers.json','w'))
-src=src.replace('BASE = "/var/lib/tb375fc-fp"',f'BASE = "{d}"').replace('"/run/tb375fc-fp/socket"',f'"{d}/s"')
-i=src.index('            ["/usr/sbin/chroot"'); j=src.index('\n',i); src=src[:i]+f'            ["{fake}"],'+src[j:]
-src=src.replace('pwd.getpwnam("tb375fc-fp")','pwd.getpwuid(os.getuid())')
-if len(sys.argv)>1: src=src.replace('GREETER = "_greetd"',f'GREETER = "{me}"').replace('allowed = {0}',f'allowed = {{0, {os.getuid()}}}')
-open(d+'/fpd','w').write(src)
-p=subprocess.Popen([sys.executable,d+'/fpd'],stderr=open(d+'/log','w'))
-for _ in range(50):
-    if os.path.exists(d+'/s') and os.path.exists(d+'/ev'): break
-    time.sleep(.05)
-time.sleep(.2)
+    open("{d}/cmd", "a").write(l); print("ok", flush=True)
+'''
+# reads the password as the real ones do, byte by byte. "slow-" passwords take a second to check
+HELPER = f'''#!/usr/bin/python3
+import os, sys, time, select
+def byte():
+    if not select.select([0], [], [], 3)[0]: sys.exit(2)
+    return os.read(0, 1) or sys.exit(2)
+p = b""
+while (b := byte()) != b"\\n": p += b
+p = p.decode()
+open("{d}/checked", "a").write(" ".join(sys.argv[1:]) + "\\n")
+if p.startswith("slow-"): time.sleep(1); p = p[5:]
+if p == "broken": sys.exit(3)
+if p == "killed": os.kill(os.getpid(), 14)
+sys.exit(p != "pw-" + sys.argv[-1])
+'''
+
+
+def build():
+    src = open(HERE + "/host/fpd").read()
+
+    def put(old, new):
+        nonlocal src
+        assert src.count(old) == 1, old
+        src = src.replace(old, new)
+    put('BASE = "/var/lib/tb375fc-fp"', f'BASE = "{d}"')
+    put('"/run/tb375fc-fp/socket"', f'"{d}/s"')
+    put('"/run/tb375fc-fp-keyring/socket"', f'"{d}/k"')
+    put('PASSWD = "/etc/passwd"', f'PASSWD = "{d}/passwd"')
+    put('"/usr/local/libexec/tb375fc-fp/fppass"', f'"{d}/helper"')
+    put('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{d}/helper"')
+    put('SHADOW = "/etc/shadow"', f'SHADOW = "{d}/shadow"')
+    put("\nPAUSE = 60 ", "\nPAUSE = 2 ")
+    put("MAX_PAUSE = 3600", "MAX_PAUSE = 3")
+    i = src.index('            ["/usr/sbin/chroot"')
+    src = src[:i] + f'            ["{d}/sensor"],' + src[src.index("\n", i):]
+    # the pretended accounts, and who the caller says it is
+    put('if __name__ == "__main__":', f'''
+class User:
+    def __init__(self, name, uid):
+        self.pw_name, self.pw_uid, self.pw_gid = name, uid, uid
+class pwd:
+    @staticmethod
+    def getpwnam(name):
+        if name == "tb375fc-fp": name = "root"
+        if "\\0" in name: raise ValueError("embedded null byte")
+        return User(name, accounts()[name])
+    @staticmethod
+    def getpwuid(uid):
+        return next((User(n, u) for n, u in accounts().items() if u == uid), None) or {{}}[uid]
+def administrator(uid):
+    return str(uid) in open("{d}/admins").read().split()
+class TestService(Service):
+    def client_ready(self, c):
+        if c.op is None and not hasattr(c, "says"):
+            c.says = b""
+            while not c.says.endswith(b" "):
+                byte = c.conn.recv(1)
+                if not byte: return self.drop(c)
+                c.says += byte
+            c.uid = int(c.says[1:])
+        super().client_ready(c)
+Service = TestService
+if __name__ == "__main__":''')
+    write("fpd", src)
+
+
 class C:
-    def __init__(s,q): s.s=socket.socket(socket.AF_UNIX); s.s.settimeout(3); s.s.connect(d+'/s'); s.s.sendall(q.encode()+b'\n'); s.f=s.s.makefile()
-    def r(s): return s.f.readline().strip()
-    def close(s): s.f.close(); s.s.close()
-def touch(e): open(d+'/ev','w').write(e+'\n'); time.sleep(.05)
-def cmds(): return open(d+'/cmd').read().split('\n')[:-1]
-n=0
-def eq(a,b,w):
-    global n; n+=1; print('ok  ' if a==b else 'FAIL',w,'' if a==b else f'{a!r} != {b!r}'); bad.append(a!=b)
-bad=[]
-c=C('verify '+me); eq(c.r(),'scan','verify starts'); time.sleep(.2); eq(cmds()[-1],'auth','sensor armed')
-touch('match 7'); eq(c.r(),'match','own finger matches'); eq(c.r(),'','connection ends')
-c=C('verify '+me); c.r(); time.sleep(.2); touch('match 9'); eq(c.r(),'nomatch','a finger of nobody does not match'); c.close(); time.sleep(.2); eq(cmds()[-1],'cancel','close cancels')
-a=C('verify '+me); a.r(); b=C('verify '+me); eq(a.r(),'busy','newest request wins'); eq(b.r(),'scan','new one scans'); time.sleep(.3)
-touch('hal-error 5'); touch('match 7'); eq(b.r(),'match','error of the old cancel is ignored')
-import signal
-c=C('verify '+me); c.r(); time.sleep(.2); p.send_signal(signal.SIGUSR1); time.sleep(.2); eq(cmds()[-1],'cancel','sleep stops the scan')
-k=len(cmds()); touch('hal-error 5'); time.sleep(.2); eq(len(cmds()),k,'no scan while asleep'); p.send_signal(signal.SIGUSR2); time.sleep(.3); eq(cmds()[-1],'auth','scan again after sleep'); touch('match 7'); eq(c.r(),'match','match after sleep')
-c=C('verify '+me); c.r(); time.sleep(.2)
-for i in range(4): touch('nomatch'); eq(c.r(),'nomatch',f'failure {i+1}')
-touch('nomatch'); eq(c.r(),'blocked','fifth failure blocks'); eq(C('verify '+me).r(),'blocked','stays blocked')
-eq(C('password '+me).r(),'ok','password clears'); c=C('verify '+me); eq(c.r(),'scan','scan again'); c.close()
-eq(C('verify root').r(),'denied' if len(sys.argv)==1 else 'none','another user'); eq(C('verify no-such').r(),'denied','unknown user')
-if len(sys.argv)==1:
-    for q in ('claim '+me,'enroll '+me,'remove '+me+' 1'): eq(C(q).r(),'denied',q.split()[0]+' needs root')
-else:
-    C('claim '+me).r(); eq(C('claim '+me).r(),'no','no grant without a match')
-    c=C('verify '+me); c.r(); time.sleep(.2); touch('match 7'); c.r()
-    eq(C('claim '+me).r(),'yes','grant after a match'); eq(C('claim '+me).r(),'no','grant works once')
-    c=C('enroll '+me); c.r(); time.sleep(.2); eq(C('verify '+me).r(),'busy','enrolment keeps the sensor'); touch('progress 11 3'); eq(c.r(),'progress 3','progress'); touch('enrolled 11'); eq(c.r(),'enrolled','enrolled')
-    eq(json.load(open(d+'/fingers.json')),{"7":me,"11":me},'stored'); eq(cmds()[-1],'enroll-done','enrolment closed')
-    c=C('list '+me); eq([c.r() for _ in range(3)],['finger 1','finger 2','ok'],'list'); eq(C(f'remove {me} 1').r(),'ok','remove'); eq(json.load(open(d+'/fingers.json')),{"11":me},'removed')
-eq(p.poll(),None,'service still runs'); p.kill(); print(open(d+'/log').read() if any(bad) else f'{n} checks passed'); sys.exit(any(bad))
+    def __init__(self, who, q, end="\n"):
+        self.s = socket.socket(socket.AF_UNIX)
+        self.s.settimeout(8)
+        self.s.connect(d + "/s")
+        self.s.sendall(f"@{UID[who]} {q}{end}".encode())
+        self.f = self.s.makefile()
+
+    def r(self):
+        try:
+            return self.f.readline().strip()
+        except ConnectionResetError:
+            return ""
+
+    def rest(self):
+        lines = []
+        while line := self.r():
+            lines.append(line)
+        return lines
+
+    def say(self, text):
+        self.s.sendall(text.encode() + b"\n")
+
+    def close(self):
+        self.f.close()
+        self.s.close()
+
+
+def excepthook(*e):
+    if p:
+        print(log())
+    sys.__excepthook__(*e)
+
+
+sys.excepthook = excepthook
+
+
+def one(who, q):
+    c = C(who, q)
+    a = c.r()
+    c.close()
+    if a == "password":
+        time.sleep(.2)          # the helper sees that nobody is there and ends
+    return a
+
+
+def ask(who, q, password):
+    """A request with a password. All answers after the question."""
+    c = C(who, q)
+    a = c.r()
+    if a != "password":
+        return [a]
+    c.say(password)
+    return c.rest()
+
+
+def begin(who, q, password=None):
+    """An enrolment that has the sensor."""
+    c = C(who, q)
+    if c.r() == "password":
+        c.say(password or "pw-" + who)
+        assert c.r() == "scan"
+    time.sleep(.25)
+    return c
+
+
+def touch(e):
+    with open(d + "/ev", "w") as f:
+        f.write(e + "\n")
+    time.sleep(.08)
+
+
+def cmds():
+    try:
+        return open(d + "/cmd").read().split("\n")[:-1]
+    except FileNotFoundError:
+        return []
+
+
+def log():
+    return open(d + "/log").read()
+
+
+p = None
+
+
+@atexit.register
+def end():
+    if p:
+        p.kill()
+    shutil.rmtree(d)
+
+
+def start():
+    global p
+    p = subprocess.Popen([sys.executable, d + "/fpd"], stderr=open(d + "/log", "a"))
+    for _ in range(100):
+        if os.path.exists(d + "/s") or p.poll() is not None:
+            break
+        time.sleep(.05)
+    time.sleep(.2)
+
+
+def stop():
+    p.kill()
+    p.wait()
+    if os.path.exists(d + "/s"):
+        os.unlink(d + "/s")
+
+
+ANN = {"7": {"user": "ann", "uid": 1001, "name": ""}}
+BOB = {"12": {"user": "bob", "uid": 1002, "name": ""}}
+BOTH = ANN | BOB
+EVE = {str(i): {"user": "eve", "uid": 1003, "name": ""} for i in range(20, 25)}
+
+
+def old_file():
+    """The first version of the file"""
+    eq(fingers()["7"], {"user": "ann", "uid": 1001, "name": ""}, "the old file gets the new form")
+    time.sleep(.2)
+    eq((owners(), cmds()), ({"7": "ann"}, ["remove 3"]), "a finger of an account that is gone goes at the start")
+
+
+def scan():
+    """The scan, as before"""
+    c = C("ann", "verify ann"); eq(c.r(), "scan", "verify starts"); time.sleep(.2); eq(cmds()[-1], "auth", "sensor armed")
+    touch("match 7"); eq(c.r(), "match", "own finger matches"); eq(c.r(), "", "connection ends")
+    c = begin("ann", "verify ann"); touch("match 9"); eq(c.r(), "nomatch", "a finger of nobody does not match"); c.close(); time.sleep(.2); eq(cmds()[-1], "cancel", "close cancels")
+    a = C("ann", "verify ann"); a.r(); b = C("ann", "verify ann"); eq(a.r(), "busy", "newest request wins"); eq(b.r(), "scan", "new one scans"); time.sleep(.3)
+    touch("hal-error 5"); touch("match 7"); eq(b.r(), "match", "error of the old cancel is ignored")
+    c = C("ann", "verify ann"); c.r(); time.sleep(.2); p.send_signal(signal.SIGUSR1); time.sleep(.2); eq(cmds()[-1], "cancel", "sleep stops the scan")
+    k = len(cmds()); touch("hal-error 5"); time.sleep(.2); eq(len(cmds()), k, "no scan while asleep"); p.send_signal(signal.SIGUSR2); time.sleep(.3); eq(cmds()[-1], "auth", "scan again after sleep"); touch("match 7"); eq(c.r(), "match", "match after sleep")
+    c = C("ann", "verify ann"); c.r(); time.sleep(.2)
+    for i in range(4):
+        touch("nomatch"); eq(c.r(), "nomatch", f"failure {i + 1}")
+    touch("nomatch"); eq(c.r(), "blocked", "fifth failure blocks"); eq(one("ann", "verify ann"), "blocked", "stays blocked")
+    eq(one("ann", "password ann"), "ok", "password clears"); c = C("ann", "verify ann"); eq(c.r(), "scan", "scan again"); c.close()
+    eq(one("root", "claim ann"), "no", "no grant without a match of the login screen")
+    c = C("_greetd", "verify ann"); c.r(); time.sleep(.2); touch("match 7"); c.r()
+    eq(one("root", "claim ann"), "yes", "grant after a match"); eq(one("root", "claim ann"), "no", "grant works once")
+
+
+def rights():
+    """Who may do what"""
+    for q in ("claim ann", "enroll ann", "remove ann 1", "link ann", "sync"):
+        eq(one("ann", q), "denied", q.split()[0] + " needs root, also for an administrator")
+    for who in ("bob", "svc", "_greetd"):
+        for q in ("add ann", "delete ann 7", "fingers ann", "name ann 7 x", "keyring ann on", "keyring ann off"):
+            eq(one(who, q), "denied", f"{who}: {q}")
+    for q in ("add root", "add svc", "add no-such", "fingers root", "keyring bob on"):
+        eq(one("ann", q), "denied", "an administrator: " + q)
+    eq(one("bob", "verify ann"), "denied", "another user")
+    eq(one("_greetd", "add bob"), "denied", "the login screen cannot add a finger")
+    for q in ("", "nonsense", "nonsense ann", "delete ann", "delete ann 99", "delete ann 7 8", "name ann 7", "name ann 99 x", "keyring ann", "keyring ann maybe"):
+        eq(one("ann", q) in ("denied", "error"), True, f"refused: {q!r}")
+    for q in ("verify an\0n", "add \0", "\0", "remove ann ²", "fingers " + "é" * 60, "x" * 5000):
+        C("ann", q).close(); C("root", q).close(); time.sleep(.05)
+    time.sleep(.3); eq(p.poll(), None, "strange requests do not end the service")
+    eq(open(d + "/checked").read() if os.path.exists(d + "/checked") else "", "", "until now nobody was asked for a password")
+
+
+def add():
+    """Add a finger"""
+    c = C("ann", "add ann Left thumb"); eq(c.r(), "password", "add asks for the password"); time.sleep(.3); eq("enroll" in cmds(), False, "the sensor waits for the password")
+    c.say("wrong"); eq(c.rest(), ["wrong"], "a wrong password ends the request"); eq("enroll" in cmds(), False, "and starts nothing")
+    c = begin("ann", "add ann Left  thumb\x07"); eq(cmds()[-1], "enroll", "the right one starts the enrolment")
+    touch("progress 11 3"); eq(c.r(), "progress 3", "progress"); touch("acquired 5"); eq(c.r(), "acquired 5", "hint")
+    touch("enrolled 11"); eq(c.rest(), ["enrolled 11"], "enrolled"); eq(fingers()["11"], {"user": "ann", "uid": 1001, "name": "Left thumb"}, "stored with its name")
+    eq(cmds()[-1], "enroll-done", "enrolment closed")
+    eq(open(d + "/checked").read().split("\n")[-2], "ann", "the check is for the caller, and the password is not on the command line")
+    eq(C("ann", "fingers ann").rest(), ["max 5", "keyring none", "finger 1 7", "finger 2 11 Left thumb", "ok"], "fingers")
+    eq(C("root", "list ann").rest(), ["finger 1 7", "finger 2 11 Left thumb", "ok"], "list")
+    eq(one("ann", "add ann"), "password", "one password is for one finger")
+    eq(one("ann", "name ann 11 " + "ü" * 60), "ok", "a new name"); eq(fingers()["11"]["name"], "ü" * 40, "with a limit")
+    eq(ask("ann", "delete ann 11", "no"), ["wrong"], "delete needs the password too"); eq(owners()["11"], "ann", "nothing was deleted")
+    eq(ask("ann", "delete ann 11", "pw-ann"), ["ok"], "delete"); time.sleep(.2); eq((owners(), cmds()[-1]), ({"7": "ann"}, "remove 11"), "deleted")
+    c = begin("ann", "add ann"); k = len(cmds()); touch("hal-error 4"); eq(c.rest(), ["error 4"], "the sensor is full"); time.sleep(.2); eq(cmds()[k:], ["cancel", "enroll-done"], "and it is free again")
+
+
+def one_password():
+    """A match is not a password, and a password is not for later"""
+    c = C("ann", "verify ann"); c.r(); time.sleep(.2); touch("match 7"); c.r()
+    eq(one("ann", "add ann"), "password", "after a match the password is still necessary")
+    c = C("ann", "add ann\npw-ann"); eq(c.rest(), ["error"], "a password before the question is refused")
+    c = C("ann", "add ann"); c.r(); eq(one("ann", "add ann"), "busy", "one check at a time for each user"); c.close(); time.sleep(.3)
+
+
+def administrator():
+    """An administrator and another user"""
+    c = begin("ann", "add bob"); touch("enrolled 12"); c.r(); eq(owners()["12"], "bob", "an administrator adds a finger for another user")
+    eq(open(d + "/checked").read().split("\n")[-2], "ann", "with the administrator's own password")
+    c = C("bob", "verify bob"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "nomatch", "a finger of ann does not open bob"); touch("match 12"); eq(c.r(), "match", "a finger of bob does")
+    eq(one("bob", "delete bob 7"), "error", "bob cannot delete a finger of ann by its number")
+    eq(ask("ann", "delete bob 12", "pw-bob"), ["wrong"], "the password of the other user is not enough")
+    c = C("ann", "add bob"); c.r(); write("admins", ""); c.say("pw-ann"); eq(c.rest(), ["denied"], "no longer an administrator when the password came"); write("admins", "1001")
+
+
+def stops():
+    """The sheet closes, the system sleeps, the screen is locked"""
+    c = begin("ann", "add ann"); k = len(cmds()); c.close(); time.sleep(.2); eq(cmds()[k:], ["cancel", "enroll-done"], "close stops the enrolment")
+    touch("enrolled 13"); eq("13" in fingers(), False, "a finger that nobody waits for is not stored"); eq(cmds()[-1], "remove 13", "and the sensor forgets it")
+    c = begin("ann", "add ann"); c.close(); c = C("ann", "add bob"); c.r(); c.say("pw-ann"); c.r(); touch("enrolled 13"); time.sleep(.2); c.close(); time.sleep(.3)
+    c = begin("ann", "add ann"); k = len(cmds()); p.send_signal(signal.SIGUSR1); eq(c.rest(), ["cancelled"], "sleep ends the enrolment"); p.send_signal(signal.SIGUSR2); time.sleep(.3)
+    eq(cmds()[k:], ["cancel", "enroll-done"], "and it does not start again after the sleep")
+    c = C("ann", "add ann"); c.r(); p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); c.say("pw-ann"); eq(c.rest(), ["cancelled"], "a sleep during the password ends it too")
+    c = begin("ann", "add ann"); v = C("ann", "verify ann"); eq((c.rest(), v.r()), (["cancelled"], "scan"), "the lock screen takes the sensor"); time.sleep(.3); touch("enrolled 14"); eq("14" in owners(), True, "a late finger waits for its removal"); eq(owners()["14"], None, "and belongs to nobody")
+    touch("match 14"); eq(v.r(), "nomatch", "it opens nothing"); v.close(); time.sleep(.3); eq(("14" in fingers(), "remove 14" in cmds()), (False, True), "and goes when the sensor is free")
+    c = begin("ann", "add ann"); eq((one("_greetd", "verify eve"), c.rest()), ("none", ["cancelled"]), "the login screen too, also for a user without a finger")
+    c = begin("ann", "add ann"); eq(ask("bob", "add bob", "pw-bob"), ["busy"], "another enrolment waits"); c.close(); time.sleep(.2)
+    c = begin("root", "enroll bob"); v = C("bob", "verify bob"); eq(c.rest(), ["cancelled"], "the same for the command of root"); v.close(); time.sleep(.2)
+
+
+def too_many():
+    """Too many"""
+    eq(one("eve", "add eve"), "full", "five fingers for each user")
+    crowd = [socket.socket(socket.AF_UNIX) for _ in range(40)]
+    for s in crowd:
+        s.connect(d + "/s")
+    time.sleep(.3); eq(p.poll(), None, "many connections do not end the service")
+    for s in crowd:
+        s.close()
+    time.sleep(.3)
+
+
+def wrong_passwords():
+    """Wrong passwords"""
+    for i in range(4):
+        eq(ask("bob", "add bob", "guess"), ["wrong"], f"wrong password {i + 1}")
+    eq(one("bob", "password bob"), "ok", "the public request does not clear the count")
+    c = C("bob", "delete bob 12"); c.r(); c.say("slow-guess"); c.close(); time.sleep(1.4)
+    eq(one("bob", "add bob"), "wait 2", "the fifth counts, also when the client leaves before the answer")
+    eq(one("bob", "delete bob 12").split()[0], "wait", "for each request with a password"); eq(one("ann", "add ann"), "password", "not for another user"); time.sleep(3.2)
+    eq(ask("bob", "add bob", "killed"), ["wrong"], "a check that gets killed counts too"); eq(one("bob", "add bob"), "wait 3", "each other wrong one waits longer, up to a limit"); time.sleep(3.2)
+    c = begin("bob", "add bob"); c.close(); eq(ask("bob", "add bob", "guess"), ["wrong"], "the right one clears the count"); eq(one("bob", "add bob"), "password", "so one wrong one is no wait"); time.sleep(.3)
+    eq(ask("bob", "add bob", "broken"), ["error"], "an error of PAM is not a right password")
+    c = C("bob", "add bob"); c.r(); eq(c.rest(), ["error"], "no password: the question ends"); eq(one("bob", "add bob"), "password", "and does not count")
+    eq(one("ann", "fingers ann"), "max 5", "others are served meanwhile"); time.sleep(.3)
+
+
+def keyring():
+    """The keyring link"""
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(50)
+    def state(who): return C(who, "fingers " + who).rest()[1]
+    eq(state("ann"), "keyring off", "keyring off")
+    for byte, word in ((1, "on"), (2, "renew"), (3, "again")):
+        open(d + "/keyring/1001", "wb").write(b"TBFPKEY1" + bytes([byte]) + b"x" * 60); eq(state("ann"), "keyring " + word, "keyring " + word)
+    open(d + "/keyring/1001", "wb").write(b"TB"); eq(state("ann"), "keyring again", "a damaged record")
+    eq(ask("ann", "keyring ann on", "guess"), ["wrong"], "keyring on needs the password"); eq(ask("ann", "keyring ann on", "pw-ann"), ["ok"], "keyring on")
+    eq(open(d + "/checked").read().split("\n")[-2], "relay ann", "fpkey does it")
+    eq(one("ann", "keyring ann off"), "ok", "keyring off needs none"); eq(os.listdir(d + "/keyring"), [], "the record is gone")
+    for u in ("1001", "1003"):
+        open(d + "/keyring/" + u, "wb").write(b"TBFPKEY1\1")
+    s.setblocking(False)
+    def heard():
+        got = []
+        while True:
+            try:
+                c, _ = s.accept(); c.setblocking(True); got.append(c.recv(99).decode().strip()); c.close()
+            except BlockingIOError:
+                return got
+    heard(); c = begin("ann", "add ann"); touch("enrolled 15"); c.r(); eq(heard(), ["enrolled"], "a new finger ends the link of all users")
+    for f in ("7", "15"):
+        eq("1001" in os.listdir(d + "/keyring"), True, "the record stays while there is a finger"); ask("ann", "delete ann " + f, "pw-ann")
+    eq(os.listdir(d + "/keyring"), ["1003"], "without a finger there is no sealed password, and others keep theirs")
+    eq(one("ann", "keyring ann on"), "error", "and no way to seal one")
+
+
+def deleted():
+    """Deleted accounts"""
+    c = C("eve", "verify eve"); eq(c.r(), "scan", "eve has fingers"); c.close()
+    people(**{k: v for k, v in UID.items() if k != "eve"}); eq(one("root", "sync"), "ok", "sync"); time.sleep(.3)
+    eq((sorted(owners()), os.listdir(d + "/keyring")), (["12"], []), "the fingers and the sealed password of a deleted account go"); eq(cmds()[-5:], [f"remove {i}" for i in range(20, 25)], "from the sensor too")
+    UID["bob"] = 1009; people(**UID); eq(one("bob", "verify bob"), "none", "same name, new number: no finger"); time.sleep(.3); eq(fingers(), {}, "it went")
+    c = begin("bob", "add bob"); touch("enrolled 16"); c.r()
+    people(**{k: v for k, v in UID.items() if k != "bob"}, carl=1009); UID["carl"] = 1009; eq(one("carl", "verify carl"), "none", "new name, same number: no finger"); del UID["carl"]; people(**UID); time.sleep(.2)
+    c = begin("bob", "add bob"); touch("enrolled 17"); c.r(); os.mkdir(d + "/forget"); open(d + "/forget/bob", "w").close()
+    eq(one("bob", "verify bob"), "none", "same name and number: the mark of userdel counts"); eq(os.listdir(d + "/forget"), [], "once")
+    c = begin("bob", "add bob"); touch("enrolled 18"); c.r(); stop(); open(d + "/forget/bob", "w").close(); start(); eq(one("bob", "fingers bob"), "max 5", "after a restart"); eq(one("bob", "verify bob"), "none", "a mark from the time without the service counts too"); time.sleep(.2)
+    c = begin("ann", "add bob"); people(**{k: v for k, v in UID.items() if k != "bob"}); touch("enrolled 19"); eq(c.rest(), ["error"], "deleted during the enrolment"); time.sleep(.2); eq((fingers(), cmds()[-1]), ({}, "remove 19"), "nothing stays"); people(**UID)
+    c = begin("bob", "add bob"); touch("enrolled 20"); c.r()
+    for text in ("", "ann:x:1001:1001::/:/bin/sh\n", "root:x:zero:0::/:/bin/sh\n"):
+        write("passwd", text); one("root", "sync")
+    os.unlink(d + "/passwd"); one("root", "sync"); people(**UID); time.sleep(.2); eq(owners(), {"20": "bob"}, "an account file that cannot be read deletes nothing")
+
+
+def identify():
+    """Whose finger is it? For the login screen"""
+    for who in ("ann", "bob", "svc"):
+        eq(one(who, "identify"), "denied", f"{who}: identify is only for the login screen")
+    c = C("_greetd", "identify ann"); eq(c.r(), "scan", "identify starts"); time.sleep(.2)
+    touch("match 12"); eq(c.rest(), ["match bob"], "it finds the user of the finger")
+    eq((one("root", "claim ann"), one("root", "claim bob"), one("root", "claim bob")), ("no", "yes", "no"), "the grant is for this user, once")
+    c = C("_greetd", "identify"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "match ann", "also when no user is shown")
+    c = C("ann", "verify ann"); c.r(); time.sleep(.2); touch("match 12"); eq(c.r(), "nomatch", "the lock screen stays with its user"); eq(one("root", "claim bob"), "no", "and gives no grant"); c.close(); time.sleep(.2)
+    c = begin("ann", "add ann"); v = C("_greetd", "identify"); eq((c.rest(), v.r()), (["cancelled"], "scan"), "it ends an enrolment"); time.sleep(.3); touch("match 99"); eq(v.r(), "nomatch", "a finger of nobody"); v.close(); time.sleep(.2)
+    # a user who is not known yet, locked, expired, gone
+    tries = lambda: json.load(open(d + "/tries.json"))
+    touch_one = lambda e: (lambda c: (c.r(), time.sleep(.2), touch(e), c.r(), c.close(), time.sleep(.15))[3])(C("_greetd", "identify ann"))
+    people(**UID, locked=("bob",)); eq((touch_one("match 12"), one("root", "claim bob")), ("nomatch", "no"), "a locked account")
+    eq(one("_greetd", "verify bob"), "none", "with verify too"); eq(one("bob", "verify bob"), "none", "and on its lock screen")
+    people(**UID, expired=("bob",)); eq(touch_one("match 12"), "nomatch", "an expired account"); people(**UID)
+    c = C("_greetd", "verify bob"); c.r(); time.sleep(.2); touch("match 12"); c.r(); people(**UID, locked=("bob",)); eq(one("root", "claim bob"), "no", "locked between the match and PAM"); people(**UID)
+    people(**{k: v for k, v in UID.items() if k != "bob"}); eq(touch_one("match 12"), "nomatch", "a deleted account"); eq("bob" in tries()["known"], False, "is forgotten"); people(**UID)
+    c = begin("ann", "add bob"); touch("enrolled 13"); c.r()
+    eq((touch_one("match 13"), one("root", "claim bob")), ("first bob", "no"), "the first login of a new user needs the password")
+    c = C("_greetd", "verify bob"); c.r(); time.sleep(.2); touch("match 13"); eq(c.rest(), ["first bob"], "the same with verify")
+    eq(one("bob", "password bob"), "ok", "a program of the user"); eq(touch_one("match 13"), "first bob", "does not count as the first login")
+    eq(one("root", "password bob"), "ok", "PAM saw the password"); eq(touch_one("match 13"), "match bob", "then the finger works")
+
+
+def guessing():
+    """Strange fingers at the login screen"""
+    def scan(shown="ann"):
+        c = C("_greetd", "identify " + shown); a = c.r(); time.sleep(.2)
+        return c, a
+    c, _ = scan()
+    for i in range(3):
+        touch("nomatch"); eq(c.r(), "nomatch", f"strange finger {i + 1}")
+    touch("match 12"); eq(c.r(), "match bob", "bob logs in")
+    c, _ = scan(); touch("nomatch"); eq(c.r(), "nomatch", "strange finger 4"); touch("nomatch"); eq(c.r(), "nomatch", "strange finger 5")
+    touch("match 7"); eq(c.r(), "nomatch", "ann has a pause: the match of bob did not clear the count of ann")
+    c.close(); time.sleep(.2); eq(one("root", "claim ann"), "no", "no grant in the pause")
+    c, _ = scan(); touch("match 12"); eq(c.r(), "match bob", "ann does not hold up bob")
+    time.sleep(2); c, _ = scan(); touch("match 7"); eq(c.r(), "match ann", "the pause ends by itself, and an own match clears it")
+    c, _ = scan()
+    for i in range(5):
+        touch("nomatch"); c.r()
+    eq(c.rest(), ["wait 2"], "five for all: the scan ends"); eq(one("_greetd", "identify"), "wait 2", "for all users"); time.sleep(.2)
+    k = len(cmds()); stop(); start(); eq(one("_greetd", "identify"), "wait 2", "a restart gives no free tries"); eq("auth" in cmds()[k:], False, "and no scan")
+    time.sleep(2.1); c, a = scan(); eq(a, "scan", "one more try after the pause"); touch("nomatch"); eq(c.rest(), ["nomatch", "wait 3"], "then a longer pause")
+    eq(one("bob", "password bob"), "ok", "a program of a user"); eq(one("_greetd", "identify")[:4], "wait", "does not end the pause")
+    one("root", "password bob"); c, a = scan(); eq(a, "scan", "a password login of bob does"); touch("match 7"); eq(c.r(), "nomatch", "for bob only"); touch("match 12"); eq(c.r(), "match bob", "bob")
+    # the hard block of the lock screen
+    one("root", "password ann"); c = C("ann", "verify ann"); c.r(); time.sleep(.2)
+    for i in range(5):
+        touch("nomatch"); c.r()
+    c, a = scan(); eq((a, c.r()), ("blocked", "scan"), "a blocked user stays blocked, the others do not"); touch("match 7"); eq(c.r(), "nomatch", "the finger of the blocked user"); touch("match 12"); eq(c.r(), "match bob", "the finger of bob")
+    stop(); start(); eq(one("ann", "verify ann"), "blocked", "also after a restart"); eq(one("root", "password ann"), "ok", "the password"); c = C("ann", "verify ann"); eq(c.r(), "scan", "ends it"); c.close(); time.sleep(.2)
+    fingers({}); stop(); start(); eq(one("_greetd", "identify ann"), "none", "no fingers")
+
+
+def identify_keyring():
+    """The number of the scan is for one user"""
+    got = []
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(5)
+    def keyd():
+        while True:
+            c, _ = s.accept(); f = c.makefile(); got.append(f.readline().strip())
+            if got[-1].startswith("begin"): c.sendall(b"challenge 77\n"); got.append(f.readline().strip() or "gone")
+            f.close(); c.close()
+    threading.Thread(target=keyd, daemon=True).start()
+    def seal(*uids):
+        for f in os.listdir(d + "/keyring"): os.unlink(d + "/keyring/" + f)
+        for u in uids: open(f"{d}/keyring/{u}", "wb").write(b"TBFPKEY1\1")
+    def login(finger, shown="ann"):
+        got.clear(); c = C("_greetd", "identify " + shown); c.r(); time.sleep(.3); a = cmds()[-1]; touch(f"match {finger} abcd"); w = c.r(); time.sleep(.1); g = got[:2]; c.close(); time.sleep(.15)
+        return a, w, g
+    seal(1001, 1002)
+    eq(login(7), ("auth 77", "match ann", ["begin ann", "finish abcd"]), "the shown user: the token opens the keyring")
+    eq(login(12), ("auth 77", "match bob", ["begin ann", "gone"]), "another user: a login, and the token goes nowhere")
+    eq(login(99), ("auth 77", "nomatch", ["begin ann", "gone"]), "a finger of nobody")
+    eq(login(12, "bob"), ("auth 77", "match bob", ["begin bob", "finish abcd"]), "when bob is shown, it is for bob")
+    seal(1002); eq(login(12), ("auth 77", "match bob", ["begin bob", "finish abcd"]), "only bob has the link: it is for bob")
+    eq(login(7), ("auth 77", "match ann", ["begin bob", "gone"]), "and not for ann")
+    seal(); eq(login(7), ("auth", "match ann", []), "nobody has the link: no number")
+
+
+def first_start():
+    """The accounts cannot be read"""
+    stop(); fingers({"7": "ann"}); os.unlink(d + "/passwd"); start(); eq((p.poll() not in (None, 0), fingers()), (True, {"7": "ann"}), "the first start does not guess the accounts")
+    people(**UID); start()
+
+
+PARTS = {
+    "old_file": (old_file, {"7": "ann", "3": "gone"}),
+    "scan": (scan, ANN),
+    "rights": (rights, ANN),
+    "add": (add, ANN),
+    "one_password": (one_password, ANN),
+    "administrator": (administrator, ANN),
+    "stops": (stops, BOTH),
+    "too_many": (too_many, BOTH | EVE),
+    "wrong_passwords": (wrong_passwords, BOTH),
+    "keyring": (keyring, ANN | EVE),
+    "deleted": (deleted, BOB | EVE),
+    "identify": (identify, BOTH),
+    "guessing": (guessing, BOTH),
+    "identify_keyring": (identify_keyring, BOTH),
+    "first_start": (first_start, ANN),
+}
+
+if len(sys.argv) < 2:
+    jobs = [(name, subprocess.Popen([sys.executable, __file__, name], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)) for name in PARTS]
+    failed = []
+    for name, job in jobs:
+        print(f"--- {name}\n{job.communicate()[0]}", end="")
+        if job.returncode:
+            failed.append(name)
+    print("FAILED: " + ", ".join(failed) if failed else "all parts passed")
+    sys.exit(bool(failed))
+
+part, stored = PARTS[sys.argv[1]]
+os.mkfifo(d + "/ev")
+os.mkdir(d + "/keyring")
+write("sensor", SENSOR, 0o755)
+write("helper", HELPER, 0o755)
+write("admins", "1001")
+build()
+people(**UID)
+
+fingers(stored)
+write("tries.json", json.dumps({"known": ["ann", "bob", "eve"]}))
+start()
+part()
+eq(p.poll(), None, "the service still runs")
+eq([w for w in ("pw-", "guess", "Traceback") if w in log()], [], "no password and no crash in the log")
+if any(bad):
+    print(log())
+print(f"{n - sum(bad)} of {n} checks passed")
+sys.exit(any(bad))

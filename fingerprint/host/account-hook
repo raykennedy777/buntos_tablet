@@ -1,0 +1,10 @@
+#!/bin/sh
+# In /etc/shadow-maint/userdel-post.d and useradd-post.d: userdel and useradd run it with the
+# account in $SUBJECT. The fingers of a deleted account must go, also if a new account gets the
+# same name and number. The mark is for the case that the service does not run now.
+D=/var/lib/tb375fc-fp
+case $SUBJECT in ''|.*|*/*) exit 0 ;; esac
+[ -d $D ] || exit 0
+mkdir -p -m700 $D/forget && : > "$D/forget/$SUBJECT"
+timeout 5 /usr/local/bin/tb375fc-fp sync >/dev/null 2>&1 </dev/null
+exit 0

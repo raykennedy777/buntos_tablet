@@ -62,6 +62,8 @@ The login screen itself does not change.
   password of the Gatekeeper is on the disk, so a thief can add a finger.
 - **An old copy of the record.** It is bound to the old fingers and the old password.
 - **Another program of the same user.** It can ask for a scan and gets yes or no, as before.
+- **The finger of another user.** All fingers have one authenticator ID, so KeyMint would accept the token of any
+  stored finger. `fpd` gives the token on only if the finger belongs to the user of the record.
 
 ### Does NOT protect against
 
@@ -84,6 +86,9 @@ The password login never depends on this code.
 | Not enabled, `fpkeyd` or KeyMint not running | Scan without a number |
 | KeyMint hangs | `fpd` waits 2 s, PAM 4 s. Then `fpkeyd` leaves KeyMint alone for 1 minute |
 | A finger was added | The secret is deleted. Off until the next `keyring enable` |
+| The last finger of the user or the account was deleted | `fpd` deletes the record |
+| Another user of the tablet adds a finger | The same as above, for all users: they share one authenticator ID. Each one enables the link again |
+| With several users, the finger is not of the user that the login screen shows | Login. The keyring asks |
 | The password changed | The old one is not offered. The next login with the password renews the record |
 | KeyMint refuses the key (`-33`, `-62`) | The secret is deleted. The next login with the password renews it |
 | Token used twice, or false | KeyMint gives `-26`. The record stays |
@@ -104,7 +109,7 @@ sees the difference from the authenticator ID in the token.
 |---|---|
 | `fpkeyd.c`, `record.c` | The service, and the format of the record |
 | `pam_tb375fc_keyring.c`, `greetd.pam` | The PAM module and its place |
-| `fpkey.c` | `tb375fc-fp keyring enable`, `disable`, `status` |
+| `fpkey.c` | `tb375fc-fp keyring enable`, `disable`, `status`. `relay`: the same for the Settings program |
 | `fpkey.h` | The requests on the socket |
 | `kmd.c` | Drives the stock KeyMint. `unwrap` is only in the build for `fpkeyd` |
 | `../user/fphal.c`, `../host/fpd` | `auth N` and `link`. Without `fpkeyd` they work as before |

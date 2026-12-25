@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # Removes the fingerprint reader support and puts the original files back.
 P=/var/lib/tb375fc-fp
 [ ! -x /usr/local/libexec/tb375fc-fp/keyring-uninstall ] || /usr/local/libexec/tb375fc-fp/keyring-uninstall
@@ -6,6 +6,6 @@ systemctl disable --now tb375fc-fp.service
 systemctl disable tb375fc-teei.service 2>/dev/null
 cp -a $P/original/greetd.pam /etc/pam.d/greetd
 for b in bunt-lock bunt-greeter; do cmp -s /usr/bin/$b $P/patched/$b && cp -a $P/original/$b /usr/bin/$b; done
-rm -rf /usr/local/libexec/tb375fc-fp /usr/local/bin/tb375fc-fp /usr/bin/tb375fc-fp /etc/systemd/system/tb375fc-fp.service /etc/systemd/system/tb375fc-teei.service /etc/sysusers.d/tb375fc-fp.conf /usr/lib/systemd/system-sleep/tb375fc-fp
+rm -rf /usr/local/libexec/tb375fc-fp /usr/local/bin/tb375fc-fp /usr/bin/tb375fc-fp /etc/systemd/system/tb375fc-fp.service /etc/systemd/system/tb375fc-teei.service /etc/sysusers.d/tb375fc-fp.conf /etc/pam.d/tb375fc-fp /etc/shadow-maint/user{del,add}-post.d/tb375fc-fp /usr/lib/systemd/system-sleep/tb375fc-fp
 systemctl daemon-reload
 echo "Restart the tablet, then delete $P (it also holds the stored fingers)."

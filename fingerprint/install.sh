@@ -19,7 +19,9 @@ if [ ! -d $R ]; then
 fi
 install -m644 $O/kernel/{hw/tb375fc_fp_hw,ffa/ffa-core,ffa/ffa-module,isee/isee-ffa,gf/gf_tee}.ko $P/modules/$KV/
 install -m755 $O/user/*.so $R/system/lib64/; install -m755 $O/user/fphal $R/vendor/bin/fphal
-install -m755 host/{setup,teei,fpd,uninstall} $L/
+install -m755 host/{setup,teei,fpd,uninstall} $O/user/fppass $L/
+install -m644 host/password.pam /etc/pam.d/tb375fc-fp
+for h in userdel useradd; do install -D -m755 host/account-hook /etc/shadow-maint/$h-post.d/tb375fc-fp; done
 install -m755 host/sleep /usr/lib/systemd/system-sleep/tb375fc-fp
 install -m755 host/tb375fc-fp /usr/local/bin/; ln -sf /usr/local/bin/tb375fc-fp /usr/bin/tb375fc-fp
 install -m644 host/*.service /etc/systemd/system/

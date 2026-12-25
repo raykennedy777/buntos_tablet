@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-/* sudo tb375fc-fp keyring enable|disable|status: see README.md */
+/*
+ * sudo tb375fc-fp keyring enable|disable|status: see README.md
+ *
+ * fpkey relay USER: "enable" for the settings program. fpd starts it with the connection of the
+ * client as stdin and stdout. It reads the password from there and answers with fixed words:
+ * touch 1, nomatch, touch 2, blocked. Exit: 0 done, 1 wrong password, 2 no password, 3 other error.
+ */
 #include "fpkey.h"
 #include <pwd.h>
 #include <signal.h>
@@ -114,6 +120,80 @@ static int enable(int fd, const char *user)
 	return text("The keyring service does not answer. Nothing was stored.");
 }
 
+/* one scan for "relay". It ends when the client goes away: its connection is stdin */
+static int relay_touch(const char *user)
+{
+	char line[300];
+	int fd = dial(FPD_SOCKET), ret = -1;
+	int64_t end = now_ms() + 60000, left;
+
+	if (fd < 0)
+		return -1;
+	snprintf(line, sizeof line, "link %.255s\n", user);
+	if (put_line(fd, line))
+		goto out;
+	while ((left = end - now_ms()) > 0) {
+		struct pollfd p[2] = { { .fd = fd, .events = POLLIN }, { .fd = 0, .events = POLLIN } };
+
+		if (poll(p, 2, (int)left) < 0 && errno != EINTR)
+			break;
+		if (p[1].revents)
+			break;
+		if (!p[0].revents)
+			continue;
+		if (get_line(fd, line, sizeof line, now_ms() + 2000) < 0)
+			break;
+		if (!strcmp(line, "match")) {
+			ret = 0;
+			break;
+		}
+		if (!strcmp(line, "nomatch") || !strcmp(line, "blocked"))
+			puts(line);
+		else if (strcmp(line, "scan") && strncmp(line, "acquired", 8))
+			break;
+		if (!strcmp(line, "blocked"))
+			break;
+	}
+out:
+	close(fd);
+	return ret;
+}
+
+static int relay(const char *user)
+{
+	static char password[MAX_PASSWORD + 2], line[MAX_LINE + 1];
+	int n, fd, touches = 0;
+
+	setvbuf(stdout, 0, _IOLBF, 0);
+	signal(SIGPIPE, SIG_IGN);
+	n = get_line(0, password, MAX_PASSWORD + 1, now_ms() + 10000);
+	if (n < 0)
+		return 2;
+	if (!n || strlen(password) != (size_t)n)
+		return 1;
+	fd = dial(KEY_SOCKET);
+	if (fd < 0)
+		return 3;
+	snprintf(line, sizeof line, "enable %.255s ", user);
+	to_hex(line + strlen(line), password, n);
+	strcat(line, "\n");
+	explicit_bzero(password, sizeof password);
+	n = put_line(fd, line);
+	explicit_bzero(line, sizeof line);
+	while (!n && get_line(fd, line, sizeof line, now_ms() + 60000) >= 0) {
+		if (!strcmp(line, "done"))
+			return 0;
+		if (!strcmp(line, "failed The password is not right."))
+			return 1;
+		if (strcmp(line, "touch") || touches == 2)
+			break;
+		printf("touch %d\n", ++touches);
+		if (relay_touch(user))
+			break;
+	}
+	return 3;
+}
+
 int main(int argc, char **argv)
 {
 	struct rlimit none = { 0, 0 };
@@ -125,6 +205,8 @@ int main(int argc, char **argv)
 	setrlimit(RLIMIT_CORE, &none);
 	prctl(PR_SET_DUMPABLE, 0);
 	mlockall(MCL_CURRENT | MCL_FUTURE);
+	if (!strcmp(op, "relay") && argc == 3)
+		return relay(argv[2]);
 	if (!user && me)
 		user = me->pw_name;
 	if (argc != 2 || !user || (strcmp(op, "enable") && strcmp(op, "disable") && strcmp(op, "status"))) {

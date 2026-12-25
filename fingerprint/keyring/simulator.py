@@ -58,6 +58,10 @@ class Tablet:
             with open(f"{folder}/{mode}", "w") as f:
                 f.write(f"#!/bin/sh\nexec {sys.executable} -I {HERE}/mock_tee.py {mode} {folder}\n")
             os.chmod(f"{folder}/{mode}", 0o755)
+        with open(folder + "/fpkey", "w") as f:
+            f.write(f'#!/bin/sh\nFPKEY_TEST_DIR={folder} exec {PROGRAMS}/fpkey "$@"\n')
+        os.chmod(folder + "/fpkey", 0o755)
+        os.symlink("records", folder + "/keyring")
         if accounts:
             os.symlink(accounts, folder + "/shadow")
         self.log = open(folder + "/log", "ab")
@@ -84,6 +88,9 @@ class Tablet:
         for old, new in (('BASE = "/var/lib/tb375fc-fp"', f'BASE = "{self.dir}"'),
                          ('"/run/tb375fc-fp/socket"', f'"{self.dir}/fpd-socket"'),
                          ('"/run/tb375fc-fp-keyring/socket"', f'"{self.dir}/key-socket"'),
+                         ('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{self.dir}/fpkey"'),
+                         ('SHADOW = "/etc/shadow"', f'SHADOW = "{self.dir}/shadow"'),
+                         ("PEOPLE = range(1000, 60000)", "PEOPLE = range(1, 70000)"),
                          ('GREETER = "_greetd"', f'GREETER = "{self.greeter}"'),
                          ("allowed = {0}", f"allowed = {{0, {os.geteuid()}}}"),
                          ('pwd.getpwnam("tb375fc-fp")', "pwd.getpwuid(os.getuid())")):

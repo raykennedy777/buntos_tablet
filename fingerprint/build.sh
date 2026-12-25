@@ -21,6 +21,7 @@ modules() {
 user() {
 	rm -rf $O/user; cp -r user $O/user
 	make -s -C $O/user CC=gcc-14 BIONIC=$B/teeiroot/system/lib64
-	ls $O/user/*.so $O/user/fphal
+	gcc-14 -O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -o $O/user/fppass host/fppass.c -lpam
+	ls $O/user/*.so $O/user/{fphal,fppass}
 }
 case ${1:-all} in modules) modules ;; user) user ;; all) modules; user ;; *) echo "see the head of this file" >&2; exit 2 ;; esac
