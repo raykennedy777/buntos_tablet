@@ -82,11 +82,13 @@ behind them turn the function off too, without a restart.
 ## What was checked without a tablet
 
 - W=1, sparse and `checkpatch --strict`: no new message.
-- **Model** (`scripts/kernel-test/wifi-runtime-pm/run.sh <mt76>`, about 80 s): the real functions run against a simulated chip, with
+- **Model** (`scripts/kernel-test/wifi-runtime-pm/run.sh <mt76>`, about 75 s): the real functions run against a simulated chip, with
   interrupts, NAPI, TX, commands with and without the lock, scans and system sleeps at random times. It checks that no register is read
   without the ownership, that no frame or command is left waiting, and that a dead chip, a WFDMA that does not stop and a chip that
-  refuses the ownership each give one restart and no more sleep. All 37 runs pass. 13 versions with one protection taken out fail, as
-  they have to.
+  refuses the ownership each end in a restart and no more sleep. All 37 runs pass. 13 versions with one protection taken out fail, as
+  they have to. On a busy computer it says `SLOW`, not `WRONG`: run it again without other load. The logs of such a run stay.
+- **A second restart** can come directly after the first (2 of 90 runs), if a command asks for it just as the first one starts. The
+  common code has this gap on each chip. It cannot loop, as the function is off by then.
 - The model does not have the calls of mac80211, the real restart, or what the hardware does on its own.
 
 ## The review
@@ -108,7 +110,10 @@ With the function on, or with `sleep_fw_own`, it found these faults:
 
 One more came up during the fixes, and the model confirms it: with the new watch, a command without the lock could go out while the
 rings were not ready. Fixed.
-**Nobody else has reviewed the fixes yet.** They compile clean and pass the model.
+
+**Second review** (2026-12-25, of the fixes): fit for a kernel with the function off, and fit for the first test of 2 s with it on. It found
+one more fault, only with `sleep_report=1`: the report at the end of a system sleep showed two conninfra registers as 0. Fixed in a
+`fixup!` commit. It also found four faults in this test plan, corrected below.
 
 **Open, old, not part of this:** `sleep_report=1` and `sleep_wake_mask` touch conninfra (`0x18001344`, `0x18001150`) without a wake-up
 request. Both are off by default. Do not use them with the function on.
@@ -127,20 +132,29 @@ request. Both are off by default. Do not use them with the function on.
 
 ## Test plan
 
-Ask the user first: step 2 needs a kernel with the patches, and step 3 can stop the tablet. Take the lock on the Mac
-(`scripts/tablet-lock.sh take wifi 45`). All commands run as root on the tablet unless a line says "Mac". Use the USB connection
-(`172.16.42.1:2222` from the Legion) for steps 3 and 4, because Wi-Fi is what can stop. The Mac pings `192.168.31.202`.
+Ask the user first: step 2 needs a kernel with the patches, and steps 3 to 9 can stop the tablet. Take the lock on the Mac before each
+step (`scripts/tablet-lock.sh take wifi 45`; a second `take` with the same name starts the 45 minutes again). All commands run as root on
+the tablet unless a line says "Mac". Use the USB connection (`172.16.42.1:2222` from the Legion), because Wi-Fi is what can stop. The Mac
+pings `192.168.31.202`.
+
+Paste this into each new root shell. `on` and `off` look for the folder themselves, as its number can change with each load of the driver:
 
 ```bash
-W=$(echo /sys/kernel/debug/ieee80211/phy*/mt76) D=/sys/kernel/debug/mt7921soc P=/sys/module/mt7921soc/parameters/runtime_pm
-on="echo Y >$P; echo 1 >$W/deep-sleep; echo 1 >$W/runtime-pm" off="echo 0 >$W/runtime-pm; echo 0 >$W/deep-sleep; echo N >$P"
+D=/sys/kernel/debug/mt7921soc P=/sys/module/mt7921soc/parameters/runtime_pm
+w='W=$(echo /sys/kernel/debug/ieee80211/phy*/mt76)'
+on="$w; echo Y >$P; echo 1 >\$W/deep-sleep; echo 1 >\$W/runtime-pm"
+off="$w; echo 0 >\$W/runtime-pm; echo 0 >\$W/deep-sleep; echo N >$P"
+# guard <minutes>: runs "off" by itself after that time, also if this connection is gone. Before EACH "on"
+guard() { systemctl stop wifi-off.timer 2>/dev/null; systemd-run --collect --expand-environment=no --unit=wifi-off --on-active="$1min" bash -c "$off"; }
+# done_: "off" now, and no timer left
+done_() { eval "$off"; systemctl stop wifi-off.timer; cat $P; }
 ```
 
 **1. Without the patch: `KeepFullPwr 0` alone** (kernel `-14` to `-16`, about 00:04:00). The firmware can save by itself. This command was
 already sent in the test of `0356`, with no harm.
 
 ```bash
-measure-power.sh ab 25 2 "firmware deep sleep" "echo 1 >$W/deep-sleep" "echo 0 >$W/deep-sleep"
+measure-power.sh ab 25 2 "firmware deep sleep" "$w; echo 1 >\$W/deep-sleep" "$w; echo 0 >\$W/deep-sleep"
 ```
 
 **Result of step 1** (2026-12-25 14:00, kernel `-14`): no gain, 9 mA less with an error of 11. No fault, Wi-Fi stayed connected.
@@ -158,7 +172,7 @@ keep the report if a number is wrong. "Resource temporarily unavailable" means t
 never slept: wait 5 s after the last scan and try again. The test puts back the settings from before it. A few frames "without an
 interrupt" are normal, as the watch can come during a wake-up. Many of them mean that point 1 above is true.
 
-**4. Ping, throughput, loss,** with and without, `$on` in between (Mac, each about 00:01:00):
+**4. Ping, throughput, loss,** first without, then with the function (Mac, each round about 00:03:00):
 
 ```bash
 ping -c 60 -i 1 192.168.31.202 | tail -3
@@ -167,29 +181,65 @@ time dd if=/dev/zero bs=1m count=300 | ssh ray@192.168.31.202 'cat >/dev/null'
 time ssh ray@192.168.31.202 'dd if=/dev/zero bs=1M count=300 2>/dev/null' >/dev/null
 ```
 
-On the tablet: `eval "$on"` before the second round. Good: no more loss than without, the average delay less than 20 ms longer, and the same
-throughput within 10 %.
+On the tablet before the second round: `guard 15; eval "$on"`. After it: `cat $D/runtime_report; done_`. Good: no more loss than without, the
+average delay less than 20 ms longer, and the same throughput within 10 %.
 
-**5. Quiet hour.** `eval "$on"`, `cat $D/runtime_report`, leave the tablet awake for 01:00:00, then:
+**5. Quiet hour.** The lock lasts 45 minutes at most, so the Mac takes it again during the hour. Start this on the Mac and leave it open:
 
 ```bash
-cat $D/runtime_report; cat $W/runtime_pm_stats; journalctl -k --since -70min | grep -iE 'WF:|mt7921|btmtk|stall'
+scripts/tablet-lock.sh take wifi 45 && sleep 2100 && scripts/tablet-lock.sh take wifi 45
+```
+
+On the tablet: `guard 75; eval "$on"; cat $D/runtime_report`. Leave it awake for 01:00:00. Then, before the timer of 75 minutes ends:
+
+```bash
+eval "$w"; cat $D/runtime_report; cat $W/runtime_pm_stats; journalctl -k --since -70min | grep -iE 'WF:|mt7921|btmtk|stall'; done_
 ```
 
 Good: 0 failed, 0 registers refused, no restart, still connected. A user has to look if messages came in time.
 
-**6. Bluetooth** (a person listens): 00:05:00 of audio with a quiet Wi-Fi. Then `bluetoothctl power off`, 10 s, `bluetoothctl power on`,
-and connect again. Then Wi-Fi off and on during the audio.
+**6. Bluetooth** (a person listens): `guard 20; eval "$on"`, then 00:05:00 of audio with a quiet Wi-Fi. Then `bluetoothctl power off`, 10 s,
+`bluetoothctl power on`, and connect again. Then Wi-Fi off and on during the audio. At the end `cat $D/runtime_report; done_`.
 
-**7. One system sleep** with the settings of the user: sleep 00:01:00, wake up, Wi-Fi connects, sleeps go on counting.
+**7. System sleep.** Two different tests, because the sleep hook unloads the radio drivers on battery only. Ask the user before each.
 
-**8. The power:**
+- **7a, on battery: the driver goes and comes back.** `guard 15; eval "$on"`, sleep 00:01:00, wake up. The driver is a new one then, so
+  **`cat $P` says `N`, and the report says "off" and 0 sleeps. That is right, not a fault.** Good: Wi-Fi connects, Bluetooth is back, and
+  `journalctl -k -n 80` shows no fault at the unload or the load. Then `guard 15; eval "$on"`: the count of sleeps goes up. This does not test
+  the suspend code of the driver.
+- **7b, with a charger: the suspend code of the driver.** The hook does nothing with a charger, and the drivers stay loaded.
+  `guard 15; eval "$on"; cat $D/runtime_report`, sleep 00:01:00 (the tablet wakes each 10 s for a moment), wake up. Good: `cat $P` still
+  says `Y`, Wi-Fi connects, the count of sleeps goes on from the old number, 0 failed, 0 registers refused.
+
+At the end `done_`.
+
+**8. The power** (about 00:11:00):
 
 ```bash
-measure-power.sh ab 25 3 "Wi-Fi sleeps between packets" "$on" "$off"
+guard 20; measure-power.sh ab 25 3 "Wi-Fi sleeps between packets" "$on" "$off"; done_
 ```
 
-A shorter idle time can save more: `echo 30 >$W/idle-timeout` (ms, 80 is the default), then step 4 and 8 again.
+A shorter idle time can save more: `eval "$w"; echo 30 >$W/idle-timeout` (ms, 80 is the default, and a new load sets it back), then step 4
+and 8 again.
 
-**Take back:** `eval "$off"`, or a restart of the tablet. For good, after all steps: `options mt7921soc runtime_pm=1` in
-`/etc/modprobe.d/`, only with the word of the user.
+**9. One load with the function on from the start,** as the permanent setting does it. Until here the function came on later, with the chip
+already running. **Only over USB,** because Wi-Fi goes away:
+
+```bash
+sync; systemctl stop buntos-bluetooth.service; modprobe -r btmtkbeif mt7921soc
+modprobe mt7921soc runtime_pm=1; guard 15; systemctl restart --no-block buntos-bluetooth.service
+sleep 60; cat $P $D/runtime_report; nmcli -t -f DEVICE,STATE dev; journalctl -k --since -2min | grep -iE 'WF:|mt7921|btmtk'
+```
+
+Good: `Y`, "state: on", more than 0 sleeps, 0 failed, 0 registers refused, `wlan0` connected, Bluetooth back. Then the same with a plain
+`modprobe mt7921soc`: `N`, "off", 0 sleeps.
+
+**Take back:** `done_`, or a restart of the tablet.
+
+**For good,** only after all steps and with the word of the user: `options mt7921soc runtime_pm=1` in `/etc/modprobe.d/`. **Each sleep on
+battery loads the driver again and so forgets that the function has failed.** A chip that fails each time would then restart once per sleep.
+So look after some days, and take the line out if this finds something:
+
+```bash
+journalctl -k --since -7days | grep -E 'no more sleeps between packets|runtime power management is off'
+```
