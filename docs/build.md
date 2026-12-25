@@ -238,7 +238,7 @@ simulated upgrade.
 | Whole system | Start `final.raw` in QEMU with `~/buntos-build/lenovo-tb375fc/buntos.vmlinuz` and `buntos.initrd`, KVM on. Four services fail there, because the tablet's hardware is missing. |
 | Scheduler fix | `scripts/kernel-test/`: makes and removes groups under load, then counts dangling pointers. Run it after `build.sh` and before the start-up image step, or set `OUT=` to a kernel build folder. |
 | Start of the finished kernel package | `scripts/kernel-test/package.sh`, see section 5. |
-| Window resize | `scripts/resize-test/`: drags a window corner in two VMs, old and new. |
+| Window resize | `scripts/resize-test/`: drags a window corner in two VMs, old and new. Its two images are on the Mac: `~/buntos-vm-archive/rt-*.raw.zst` (`zstd -d`, into `~/rt`). |
 
 ## 7. Traps
 
