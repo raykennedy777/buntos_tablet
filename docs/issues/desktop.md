@@ -263,6 +263,77 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Side effect:** the same slider position is 18 dB louder. The start-up sound (slider 55%) is louder too.
 - **Still to check:** the level after a restart, long playback at 100%, and the limit on a low battery.
 
+## Automatic brightness
+
+- **State:** fixed, not installed (2026-12-25). Tested on the tablet with simulated light. The user turns the switch on after the install.
+- **Cause:** upstream has the function: a service of the user (`/usr/libexec/buntos/auto-brightness`), a switch in Settings › Displays, and a tile
+  that only the editor of the control center adds. The switch was never on, so the service never ran. It also had faults, see below.
+- **Sensor:** `tb375fc-als`, whole lux, one new value each second. `iio-sensor-proxy` offers it (`HasAmbientLight` is true, unit lux), but the
+  service reads the kernel file itself: no claim, no polkit. The driver stops the sensor before a sleep and starts it after. While the tablet is
+  awake, the sensor hub measures all the time, also with the switch off. That was so before.
+- **Not there:** the compositor has no dimming before the screen goes off, so there is nothing to respect.
+
+**Faults of the upstream service, and the fix** (`source` branch `job/auto-brightness`, 4 commits)
+
+| Fault | Fix | Needs |
+|---|---|---|
+| The driver fetches the light every 5 s, the service read it each second: a short shadow counted as lasting | `poll_ms=1000` | service |
+| 0 to 1 lux, one digit of the sensor, moved the screen from 5 to 12 % | A scale that is flat near 0 | service |
+| The slider moved the whole curve, and the switch forgot it when off | The curve bends near that light, kept in `~/.config/buntos/auto-brightness-curve` | service |
+| It ran on while the panel was off, and could use light from under the cover after a wake-up | It looks at `bl_power`, and waits for new light | service |
+| A write in a fade could light the dark screen for music again | The service looks just before each write; the compositor looks again after 100 ms | service, compositor |
+| The tile was not in the control center | In the standard layout, together with the rotation | shell, or one setting |
+| 100 levels: one step at 5 % changes the light by 17 % | 400 levels, as fine as the PWM (12 bit) at the dark end | kernel |
+
+**How it works.** Curve: 0 lux 5 %, 3 lux 18 %, 30 lux 41 %, 300 lux 66 %, 3000 lux 90 %, from 10000 lux 100 %. It follows a change of 1.6x after 2 readings and
+at 60 % per second when the light rises, and of 1.8x after 5 readings and at 15 % per second when it falls. A level that the user sets, and that holds
+still for 1 s, is a point of the curve from then on; the effect ends at 1.5 decades of light from there. It does nothing in a dark or switched-off screen, and
+while another session is in front. The lock screen belongs to the session, so it works there. The login screen keeps the last level. External
+monitors have no backlight here and stay as they are.
+
+**Measured on the tablet (2026-12-25, kernel `-14`, 23 to 25 lux in the room).** Tools: `scripts/auto-brightness/`.
+
+| Test | Result |
+|---|---|
+| Light of the screen itself, at 1, 41 and 100 % | 24, 24 and 25 lux: it cannot drive itself |
+| Simulated light, real backlight, up | 28 to 1000 lux: 41 to 78 % after 1.2 to 1.7 s. 100 to 3000 lux range: at most 3 % in one step |
+| The same, down | 78 to 5 %: starts after 5.2 s, ends after 8.9 s, all 73 changes by 1 % |
+| Slider to 30 % at 100 lux, then 5 lux, then 100 lux | 30 % again |
+| Real sensor for 25 s | No change of the screen. 1.2 ms CPU time per second, 15 MB |
+| Screen off (test compositor, console 3) | `bl_power` 4, the brightness still says 41. The service on console 1 wrote nothing |
+| Back to console 1, simulated 3000 lux | 90 % after 2 s |
+| Brightness 0 in the middle of a fade, without the compositor fix | In 1 of 8 fades the last write lit the screen again |
+| The same with the compositor fix (another program writes 20 at 0) | 0 again after about 40 ms, and it stayed 0 |
+
+`bsp/lenovo-tb375fc/auto-brightness/test.py` in `source/`: 22 tests with simulated light (noise, a shadow, a lamp that goes on and off, slider, cover, files).
+All 398 tests of `bunt-comp` and 160 of `bunt-shell` pass. The device tree compiles with 401 levels.
+
+**Not proven:** the real sensor in changing light, the look of the fades to an eye, the tile on the screen, the kernel part, and the battery current: the
+service itself is too small to see, the sensor hub runs anyway.
+
+**Until the compositor part is installed,** a screen that gets dark for music exactly during a fade can stay lit. Press the power key two times then.
+
+**Install** (root on the tablet, nothing closes). The files are ready there. It also puts the two tiles in the control center, if the user did not change
+the layout. The compositor, shell and kernel parts come with their next versions:
+
+```bash
+cd /home/ray/buntos-build/auto-brightness/ready && ./install.sh install mkosi.extra
+```
+
+**Way back:** the switch off, or `./install.sh undo` in the same folder. Forget the learned curve: delete `~/.config/buntos/auto-brightness-curve`.
+
+**Kernel part:** `systemd` keeps the last level as a number. With 400 levels the old number counts for a quarter, so the first login screen is darker.
+Move the slider one time, or let the automatic do it.
+
+**Test for the user** (2 minutes, unlocked, no cover):
+
+1. Settings › Displays › "Automatic Brightness" on. The screen may move one time.
+2. Cover the area around the front camera with a hand (the exact place of the sensor is not known) for 2 s: nothing happens. For 10 s: the screen gets darker slowly.
+3. Take the hand away: it gets brighter within about 3 s, without steps or flicker.
+4. Move the slider to a level that is clearly different, and wait 3 s. Cover for 10 s, and take the hand away: your level comes back.
+5. Go to a bright window or shine a lamp on it, and then to a dark room. Say if the dark end shows steps, and if a level is wrong for you.
+6. Switch off and on: your level of step 4 comes back.
+
 ## The app switcher shows late
 
 - **State:** closed on 2026-12-23, nothing changed. The user finds it about as fast as on a Mac now.
