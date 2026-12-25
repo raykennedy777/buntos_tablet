@@ -173,15 +173,17 @@ Kernel `-21` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all fi
 2. **What a good deep sleep changes.** New start, `scale` never used, `echo 1 >$D/save`, one normal sleep on battery, `cat $D/diff`, two times. It answers the question of the bank after
    the wake-up. If a compared register of the SPM changes here, `scale_deep=1` would refuse each later sleep: take that register out of the list of 0410 first.
 3. **Light sleep,** same start: `scale_dram=6 scale=2 scale_deep=0`, on battery, 30 s. Pass: `stage 3 not allowed` in `dmesg`, stage 2, awake by the power key, `scale` works again.
-4. **Deep sleep, one part of the chip at a time.** Switch off the service `tb375fc-deep-sleep` and restart, because its hook sets the same switches. Then `scale=2 scale_dram=6 scale_deep=1` and
-   `sleep/infra-step.sh -d <label> wake_timer=8 infra_sleep=<n>`:
-   1. `infra_sleep=0`: the memory goes off, VCORE stays on.
-   2. `infra_sleep=1`: INFRA goes off too.
-   3. `infra_sleep=2`: VCORE goes off too, `released 0x1f`. This is the state of the restart.
+4. **Deep sleep, one part of the chip at a time** (about 00:07:00, no restart before or after): `systemd-run --unit=scale-deep sleep/scale-deep-test.sh`, progress with
+   `scale-deep-test.sh read`. The service `tb375fc-deep-sleep` stays on, so each sleep goes the daily way, and the AI processor has started. **Without that, INFRA off resets the tablet
+   (`docs/issues/power.md`): do not disable the service for this test, as this plan said before.**
+   1. Part 0: the memory goes off, INFRA and VCORE stay on.
+   2. Part 1: INFRA goes off too, `released 0x1e`.
+   3. Part 2: VCORE goes off too, `released 0x1f`. This is the state of the restart.
 
-   Pass for each line: three good sleeps, with `stage 3 allowed`, and at least one of them with 1 or more repairs. A sleep with 0 repairs says nothing about the repair.
+   Pass for each part: three good sleeps, with `stage 3 allowed`, and at least one of them with 1 or more repairs. A sleep with 0 repairs says nothing about the repair. The script stops
+   at the first sleep that is not good, and has the watchdog on in each. Its own test: `sleep/deep/test-scale.sh`, 19 checks with a simulated tablet.
 5. **The same order as at the restart,** with the service on again: monitor on, power key, a failed sleep, dock out, power key.
-6. **Ten sleeps with the service on, then one night.** After that `scale_deep=1` can become the default.
+6. **Ten sleeps (`NEED=10 scale-deep-test.sh 2`), then one night.** After that `scale_deep=1` can become the default.
 
 If step 4 restarts the tablet, the last line that passed names the part. The marks of `crumbs` survive a watchdog, not a switch-off by the PMIC.
 Take back at any time: `echo 0 >$V/scale`. Stage 3 without the rule of `scale_deep` comes back with a restart.
