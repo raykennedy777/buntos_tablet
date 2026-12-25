@@ -44,9 +44,11 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 
 - [x] (2026-12-25) All 73 patches rebased on `9fc7615` without a conflict: local branch `up105` in `source/`. Builds, and
   92 package, 788 other and 400 compositor tests pass. Packages: build VM, `~/buntos-build/desktop/debs-u105`.
+- [x] (2026-12-25 16:44) The same with all 78 patches of `tablet`: branch `up105b`. 92 package, 788 other and 402 compositor tests pass. Packages in `~/buntos-build/desktop/debs-u105b`.
+  The work on the fingerprint pages starts from this branch.
 - [ ] Ask the user. It brings a Software Update page with a daily check, a way back to an earlier state, and a desktop that
   survives a restart of the session bus.
-- [ ] First the pin file: `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
+- [x] First the pin file (installed 2026-12-25): `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
 
 ## 1. Sync upstream (`v1.0.4`) & apply local patches (Mac VM + Tablet)
 
