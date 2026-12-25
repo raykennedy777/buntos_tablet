@@ -2,7 +2,7 @@
 
 BuntOS starts from slot B, with the dev start-up image and kernel
 `7.2.12-tb375fc-21`. Kernel `-20` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
-started since the install.
+started since the install. Overview of the whole state: [status.md](status.md).
 
 | Change | Undo |
 |---|---|
@@ -37,7 +37,7 @@ started since the install.
 | Package `buntos-tb375fc-kernel-20` (2026-12-25 19:38, ran until 19:53): the memory bank repair works, pen modes (0420). Modules in the same folders, files in `~/buntos-build/k20/` | Recovery menu, previous kernel |
 | Package `buntos-tb375fc-kernel-21` (2026-12-25 19:53, runs since then), by `scripts/install-kernel.sh 21`: `-20` with the second correction of 0410. Awake memory test passed. Files in `~/buntos-build/k21/`. `apt-guard` made the snapshot `apt-20261225-195241` and deleted `apt-20261225-174728` | Recovery menu, previous kernel (`-20`) |
 | Desktop packages `0.1.0+r1100` (upstream 1.0.5 with our patches) and the fingerprint service for all users (2026-12-25 19:54), by `scripts/install-fingerprint-gui.sh`. Files in `~/buntos-build/fpgui/`, the state of before in `/var/lib/tb375fc-fp/before-gui`. Login screen and reader start; not tested by hand yet | The `undo` command in [tablet-jobs.md](tablet-jobs.md), then log out |
-| Standard account `test` (uid 1001) with one finger, made by the user for the fingerprint test (2026-12-25 20:28). One more finger for `ray` | `sudo userdel -r test`: the reader then forgets its finger. The finger of `ray`: Settings |
+| One more finger for `ray` (2026-12-25 20:28). The account `test` of the same test is deleted | Settings |
 | `/usr/bin/bunt-comp` of the same packages, without symbols (2026-12-25 19:55, sha256 `3372a4dd…`), also as `/var/lib/bunt-comp-patch/stock` | As root: copy `/var/lib/comp-old/bunt-comp-before-r1100` over both. Do this too after the `undo` of the packages |
 | `/etc/libinput/local-overrides.quirks` (2026-12-25 19:02): each pen pressure above 0 is contact, so a random pressure no longer cuts a line (`docs/issues/desktop.md`). Counts from the next login. Not tested | Delete the file, log out |
 | Quieter start-up sound (2026-12-25 17:48): `scripts/login-chime.sh`, 27.6 % at the speakers, only for the login screen. The user says that the volume is right | The `undo` line in the script |
@@ -71,8 +71,7 @@ started since the install.
 | **Permanent deep sleep** (2026-12-24 23:06, from `sleep/deep/`): `/usr/local/libexec/tb375fc-deep-sleep`, `tb375fc-release-power`, the service and the sleep hook `tb375fc-deep-sleep`, data in `/var/lib/deep-sleep/` (the file `infra` turns the deepest part on). It moved the test hook `radio-off-test` there. Test helpers `night.sh` and `one.sh` in `/var/lib/sleep-log/` | `sleep/deep/install.sh undo`, restart |
 | **Bluetooth starts after the Wi-Fi login** (2026-12-25 06:29, from `scripts/bt-after-wifi/`): `/usr/local/libexec/tb375fc-bt-after-wifi`, `/etc/systemd/system/buntos-bluetooth.service.d/after-wifi.conf` | `sudo scripts/bt-after-wifi/install.sh undo` |
 | Sleep and wake-up with the cover (2026-12-24 16:43): `bunt-comp` with `patches/0043-*`, `/usr/libexec/buntos/charge-sleep` and `/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules`. Old files in `/var/lib/lid-old/`. `/var/lib/bunt-comp-patch/stock` is now the `bunt-comp` of `r1007`; the one before is in `/var/lib/lid-old/bunt-comp-stock-before`. New files also in `~/buntos-build/lid/` | `speed/install.sh undo-comp`, copy the two files back from `/var/lib/lid-old/`, restart |
-| Until the next restart (2026-12-24 16:51): the switches of `sleep/prep.sh`, and the units `arm-deep` (each battery sleep is stage 3, radios unloaded) and `alarm-guard` (wake-up after 150 s) | Restart |
-| Until the next restart (2026-12-25 22:10): memory scaling on for one night, `mtk_dvfsrc` `scale=2 scale_deep=1 scale_dram=6`. Start values: `/var/lib/sleep-log/scale-night.log`. **Do not restart, build or measure on the tablet before the user is back** | Restart, or `echo 0 >/sys/module/mtk_dvfsrc/parameters/scale` |
+| Memory scaling, on for one night by hand (2026-12-25 22:10 to 2026-12-26 06:15), off again. Test scripts and logs: `/root/scale-*`, `/var/lib/sleep-log/scale-*.log` | Delete the files. `/root/scale-sleep-1` has voltages of this chip: not for git |
 | Sleep tests on `-9` (2026-12-24): five watchdog resets (14:17, 14:22, 14:26, 14:28, 15:10). Restarted to a clean state at 15:15. All switches are off again since the restart at 16:44. They pushed the two older crash dumps out of `/var/lib/buntos/kedump/`; the dump of 00:31 has a partial copy in `~/buntos-build/k5/power/crash5` | None |
 | Four desktop packages `0.1.0+r1003` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
 | `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |

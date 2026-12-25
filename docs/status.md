@@ -1,0 +1,58 @@
+# State on 2026-12-26
+
+Start here after a break. Details are in the linked files.
+
+## What runs on the tablet
+
+- **Kernel** `7.2.12-tb375fc-21`, **desktop packages** `0.1.0+r1100` (upstream 1.0.5 with our patches), and one compositor file that is newer than its package. All changes with their undo: [tablet-state.md](tablet-state.md).
+- **Source:** branch `up105b` in `source/` is the installed desktop, branch `tablet` is the one that `patches/` exports. `source/` is not pushed. A copy of all its branches is in
+  [`source-backup/`](../source-backup/README.md).
+
+| Part | State |
+|---|---|
+| Deep sleep on battery | Works. The longest one: 7:59:51 in one piece, about 11 to 13 mA. Radios go off in it: no messages ([power.md](issues/power.md)) |
+| Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution |
+| Cover, power key, music with a dark screen | Work |
+| Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
+| Fingerprints, also for several users, and face unlock with the front camera | Work |
+| Video decode in Firefox, Chromium and Helium | Works in hardware |
+| Automatic brightness, variable refresh rate (30 to 120 Hz) | On |
+| Pen | Works. The pressure is random, so the line width jumps in apps that use it ([desktop.md](issues/desktop.md)) |
+| Rear camera | Gives frames. Nobody has judged a picture; no autofocus and no colour tuning |
+
+## Ready, but off or not installed
+
+Each one needs the user's yes.
+
+1. **Slower memory while little happens** (`mtk_dvfsrc.scale`): about 57 mA less with the screen on. 36 of 36 deep sleeps with it are good, a night too. Not tested: a day of use, a video, the camera.
+   Turn it on for good: `scripts/memory-scale/install.sh install` as root. [screen-on-power.md](issues/screen-on-power.md)
+2. **Compositor fix** for a monitor that comes on by itself at a closed cover. Built on the Mac: `~/buntos-comp-next/bunt-comp.new`. [power.md](issues/power.md)
+3. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
+4. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
+
+## Open
+
+- **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
+- **Pen pressure:** the scan `~/pen-test/test/run.sh` on the tablet, about 00:02:00. The last line of its summary names the next step.
+- **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
+- **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
+- **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
+
+## What we learned (2026-12-23 to 2026-12-26)
+
+**About the chip**
+
+- **Nothing that the stock firmware does by itself is done by Linux for free.** The memory clock, the Wi-Fi chip, the AI processor and the display domains stayed fully on until a driver let them go.
+- **Deep sleep needs each holder gone.** The last one was the AI processor: started one time, it lets INFRA go. Without that, INFRA off resets the tablet.
+- **The memory changes its register bank with each level change.** From a wrong bank, most probably, a deep sleep can cut the power. Patch 0410 repairs the bank first.
+- **A deep sleep changes 8 voltage commands for 0.5 s after the wake-up.** That is normal.
+- **Do not start the video decoder in the dark.** Its power-on can stop the SSPM, and the tablet resets.
+
+**About the work**
+
+- **One good run says little about a rare fault.** The restart came once in 45 starts. Make the bad state happen often, then test: with memory floor 4 the repair ran before 8 of 10 sleeps, with floor 6 before none.
+- **Test the mechanism awake first.** `scale_test` found two faults in patch 0410 without one sleep.
+- **Read the state before a rule stops on it.** A check that read directly after the wake-up raised a false alarm, because the older one had read some seconds later.
+- **Simulate the tablet for each script that can restart it.** `sleep/deep/test-scale.sh` runs 23 cases in 35 s.
+- **The gauge does not see a small current** and corrects itself in jumps of up to 40 mAh. Use hours, not minutes.
+- **Change one thing at a time, and write the undo** before the change.

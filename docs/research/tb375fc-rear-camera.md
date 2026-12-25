@@ -1,6 +1,6 @@
 # Rear camera of the TB375FC
 
-Written on 2026-12-24 from source code. Nothing here ran on the tablet yet. State and next step:
+Written on 2026-12-24 from source code, before the first test. The results are directly below. State and next step:
 `docs/issues/kernel.md`, "Rear camera has no driver".
 
 **Fact** = two sources agree. **Inference** = one source, or my conclusion.

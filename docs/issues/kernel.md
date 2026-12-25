@@ -226,17 +226,12 @@
 ## Missing drivers and hardware limits (upstream + board)
 
 Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
-2026-12-23:
+2026-12-23, brought up to date on 2026-12-26:
 
 - **Not working yet:**
-  - Deep sleep (tracked in [power.md](power.md)).
-  - Auto-rotation: driver (patch `0310`, off by default) and desktop part are written and pass their tests on the Mac, but did not run on the
-    tablet yet. Next: the test in [tb375fc-rotation.md](../research/tb375fc-rotation.md). Manual rotation works in Settings.
-  - Rear camera (held in reset in DT; only front camera `SC820CS` is enabled).
-  - Active pen in `bunt-comp`: [below](#the-pen-does-nothing-on-the-desktop).
   - MicroSD card slot (`vmc`/`vmch`, `MSDC 1/2`) and vibration motor (`vibr`),
     both omitted from DT.
-  - USB-C headphones, external monitor touchscreens, and idle screen-off.
+  - USB-C headphones and external monitor touchscreens: not tested.
 - **Working with quirks:**
   - **USB-C dock:** a **4K@60Hz** external monitor worked with no issues on the
     owner's dock (upstream only held 1440p@60Hz on their dock). Remaining
@@ -252,11 +247,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Rear camera has no driver
 
-- **State (2026-12-24):** open. All parts for a first picture are written and compile. None of them ran on the tablet.
-- **Sensor:** not identified. `gc13a0` or `ov13b10` is probable; there is a driver for both.
-- **Next step:** the chip ID test in `scripts/rear-camera/`. It loads one module on kernel `-11`, and needs no restart. First read the stock device
-  tree (step 0): it must show the sensor on the same I2C bus.
-- **After it:** set `TB375FC_REAR_CAMERA` in `source/kernel/tb375fc/test-kernel/test-stage.dtsi` and build a kernel. It is 0 (off) by default.
+- **State:** works since kernel `-13` (2026-12-24 18:43): OV13B10 at `0x36`, frames at 30 fps, ten changes between the two cameras without an error. Nobody has judged a picture.
+- **Next step:** a first picture with the user, then the focus motor (`TB375FC_REAR_LENS`).
 - **In the code:** kernel patches 0320 to 0327 and libcamera patch 0003, on branch `job/camera` of `source`.
 - **Front camera:** `seninf` leaves the rear camera out if its driver did not probe, so the front camera and face unlock work without it.
 - **Missing:** autofocus, a tuning file for the colours, the flash light.
@@ -389,7 +381,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## The kernel start has 0.6 s of tests
 
-- **State:** prepared on 2026-12-25 in `source/` branch `job/system-speed` (`76e6dfb`), compiled, not started. It needs a new kernel.
+- **State:** fixed, both options are in the running kernel (`-21`, checked on 2026-12-26).
 - **Cause:** btrfs brings the RAID6 code, which times 8 routines for 68 ms each before the root is mounted (0.42 to 1.03 s in each start).
 - **Fix:** `RAID6_PQ_BENCHMARK` off. The kernel then takes the last NEON routine. btrfs has one disk here and never uses it.
 - **Same commit: multi-gen LRU on.** It helps when memory is short. It is not now, so expect no gain that you can feel. Not measured.
@@ -436,7 +428,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## The pen does nothing on the desktop
 
-- **State:** `patches/0018` and `0019`, installed on 2026-12-23. Not checked by hand yet.
+- **State:** `patches/0018` and `0019`, installed on 2026-12-23. The user draws with the pen (2026-12-25). Its pressure is random: [desktop.md](desktop.md#fast-pen-lines-have-gaps).
   The button of the pen gives no event at the touch driver (`untested.md`).
 - **Cause:** the kernel reports the pen, but `bunt-comp` ignored it.
 - **Fix:** apps that know the tablet protocol (GTK 4, Chromium) get position, pressure, tilt,

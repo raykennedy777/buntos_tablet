@@ -1,6 +1,6 @@
 # buntos_tablet
 
-Read the matching file in `docs/issues/` before you work on a fix, and update its
+Start with `docs/status.md`: what works, what is off, what is open. Read the matching file in `docs/issues/` before you work on a fix, and update its
 state after. Read `docs/tablet-state.md` before you change the tablet, and add
 each change that you make to it.
 
@@ -26,7 +26,8 @@ each change that you make to it.
 | Legion | Root access and USB flash | `ssh ray@192.168.31.59`, folder `~/tb375fc` |
 
 - Root on the tablet: `scripts/tablet-root.sh <<'E' … E`. It goes through the
-  Legion, which holds the temporary install key.
+  Legion, which holds the temporary install key. **Legion off:** ask the user for the `sudo` password with `request_secret` (`delivery: file`), copy the script to the
+  tablet as `ray`, and run `sudo -S -p '' bash <file>` there with the password file as stdin.
 - This repo is `raykennedy777/buntos_tablet` on GitHub (private), with a copy on
   the Mac in `~/projects` and on the tablet in `~/Projects`. Pull before you
   start, and push after each commit.
@@ -41,7 +42,8 @@ Read `docs/build.md` before you build, install or test a kernel, an image or the
 compositor.
 
 - After a commit on `source` branch `tablet`, delete `patches/*.patch` and export
-  again: `git -C source format-patch origin/main -o ../patches`.
+  again: `git -C source format-patch $(git -C source merge-base aa0831c tablet)..tablet -o ../patches`. Put the same commit on `up105b` (the installed desktop), then make
+  `source-backup/` again (its README has the command): `source/` is never pushed.
 - Commits in `source/` need `git commit -s` and the header rules in
   `source/CONTRIBUTING.md`.
 
@@ -71,6 +73,10 @@ Fingerprint, power and speed each have a thread. They share one tablet.
   ask the user.
 - **After an upgrade by the user,** follow `docs/issues/system.md` before a
   restart.
+- **Test of a sleep:** only on battery. Never start a video decoder while the built-in screen is off, and never turn the service `tb375fc-deep-sleep` off for a test:
+  without it the deepest part resets the tablet (`docs/issues/power.md`).
+- **`bunt-comp --version` starts the compositor.** Do not call it.
+- **SSH as `ray` before the user has logged in** ends the prepared session. Use root.
 - **SSH ports:** 22 is normal SSH. The USB-only server is on
   `172.16.42.1:2222`.
 - **`sshd -T` reads stdin** and swallows the rest of a piped script. Add

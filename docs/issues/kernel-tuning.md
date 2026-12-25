@@ -1,9 +1,11 @@
 # Kernel tuning: speed and efficiency
 
 Work of 2026-12-25 on kernel `7.2.12-tb375fc-14`. How to measure power: [screen-on-power.md](screen-on-power.md). Settings on the tablet were changed only
-for a measurement and are back. Nothing is installed.
+for a measurement and are back.
 
-**Ready to merge:** `source/` branch `job/kernel-tuning`, `f68a8c7` (patch 0375 and the kernel options), `8927d50` (`mkinitramfs.sh` uses
+**Since kernel `-17` (2026-12-25) all of this is in the running kernel.** `mtk_dvfsrc.scale` is off; its results are in [screen-on-power.md](screen-on-power.md#memory-clock-and-core-voltage-never-go-down).
+
+**Merged from:** `source/` branch `job/kernel-tuning`, `f68a8c7` (patch 0375 and the kernel options), `8927d50` (`mkinitramfs.sh` uses
 `BUNTOS_BUILD_DIR`) and `551e1da` (0375 after a review: the steps check the level).
 A full test build on the base of kernel -15 (`next15`) passes both QEMU tests (`dev` and `release`: 1665 modules, no Oops, none refused). That build had no debug information, to save disk space,
 so the type data (BTF) is not tested. QEMU does not have the hardware that 0375 controls.

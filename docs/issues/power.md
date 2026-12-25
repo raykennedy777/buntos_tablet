@@ -9,8 +9,9 @@
   **at most about 12 mA**, or at least 4 weeks of standby. A sleep of some days gives the exact value.
 - **Second long sleep (2026-12-25 08:25 to 09:42, 4653 s in one piece, kernel `-13`, login screen, unplugged): 16 mAh by the gauge, 12 mA, `released 0x1f`.**
   The gauge corrects itself in jumps, so 78 minutes are too short for an exact value. Both long sleeps together: 32 mAh in 27782 s, 4.1 mA.
-  A measurement of 1 to 2 days is still necessary.
-- **What blocks now:** see [Results on kernel -9](#results-on-kernel--9-2026-12-24).
+- **Second night (2026-12-25 22:10 to 06:10, 28791 s in one piece, kernel `-21`, memory scaling on): 106 mAh with 2 minutes of screen, about 11 to 13 mA.**
+  A measurement of 1 to 2 days is still necessary for the exact value.
+- The rest of this section is the way to that result.
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
   8 hours. It is one sleep, just after a full charge.

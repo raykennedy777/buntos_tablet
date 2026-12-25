@@ -179,7 +179,7 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 
 - **The repair is rare.** Awake with bursts of processor load: 0 of 12 rounds needed it with floor 6, 0 of 12 with floor 5, 5 of 12 with floor 4. Under load at the moment of the way back it also happens with floor 6
   (second awake test). So the test now uses floor 4 (`DRAM=4`).
-- **What this does not show:** only 3 sleeps came after a repair, and one restart in 45 starts is a rare fault. Step 5 follows below, ten sleeps (step 6) passed too, a night is open.
+- **What this does not show:** only 3 sleeps came after a repair, and one restart in 45 starts is a rare fault. Step 5 follows below, ten sleeps and a night (step 6) passed too, see below.
   `scale=0` and `scale_deep=0` stay the default until then.
 
 ## Step 5 passed (2026-12-25 21:57 to 21:59, kernel `-21`, floor 6 as at the restart, the user at the tablet)
@@ -194,6 +194,13 @@ Dock with a monitor and power in, power key, dock out, power key. No restart, th
 
 `NEED=10 scale-deep-test.sh 2`: **10 of 10 good, 8 of them after a repair of the bank,** all with `released 0x1f`, all registers as before at the end. Together with steps 4 and 5: 35 of 35 deep sleeps good,
 11 after a repair. Without 0410 those 11 would have started from the second bank. That this bank was the cause of the restart is still not proven. Left: one night with scaling on.
+
+## Step 6 passed: one night (2026-12-25 22:10 to 2026-12-26 06:10, kernel `-21`, floor 6, on battery)
+
+- **One deep sleep of 28791 s (7:59:51) in one piece,** all 8 CPUs, 0 refused, `released 0x1f`. **It started after 1 repair of the bank,** so the repair also happens in daily use with floor 6.
+- **Charge:** 8378 to 8272 mAh by the gauge, 106 mAh with about 2 minutes of screen. So about 11 to 13 mA in the sleep, as without scaling. The gauge corrects itself in jumps, so this is not exact.
+- **At the end** scaling off gave back all registers and all 32 voltage commands.
+- **In all: 36 of 36 deep sleeps good, 12 after a repair.** Left before it can be on for good: a day of use with it, with a video, the camera and a monitor.
 
 ## Test plan
 

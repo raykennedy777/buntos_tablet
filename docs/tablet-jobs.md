@@ -4,10 +4,7 @@ Ordered checklist of hardware tests, measurements, builds, and verifications to
 run once back with the tablet (and Mac build VM). Update `docs/tablet-state.md`
 and the matching `docs/issues/*.md` file after each change.
 
-**Tonight (2026-12-24, after 19:06):** [test-program.md](test-program.md).
-
-**Order (user, 2026-12-23):** the corrected kernel and the restart tests, the new parts of that kernel, the camera crash, the
-`1.0.4` desktop packages, deep sleep (section 2), then the rear camera (`docs/issues/kernel.md`).
+**What is left, in order:** [status.md](status.md). The sections below are the record of the work; an open box there can be older than that page.
 
 ---
 
@@ -31,13 +28,13 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
   (before: 7.34 s and 4.7 s; first start with it: 4.98 s and 2.5 s).
 
 **Step 3: new switches, one at a time** (all off after step 2, so the screen and the memory work as before)
-- [ ] **Off for daily use: the tablet restarted at a deep sleep with it on (17:37). Since then 35 of 35 deep sleeps good with patch 0410 (22:05), one directly after the dock went out, 11 after a repair. Left: a night, then `scripts/memory-scale/install.sh install` if the user wants it. `scripts/memory-scale/` stays uninstalled until the cause is known.** Memory: measured on 2026-12-25, 57 mA less with `scale_dram=6` (`docs/issues/screen-on-power.md`). Left: a day of use with it on (video, camera, dock, sleep), then for good.
+- [ ] **Off for daily use: the tablet restarted at a deep sleep with it on (17:37). Since then 35 of 35 deep sleeps good with patch 0410 (22:05), one directly after the dock went out, 11 after a repair. The night is good too (2026-12-26, 7:59:51 in one piece, after a repair). Left: a day of use, then `scripts/memory-scale/install.sh install` if the user wants it. `scripts/memory-scale/` stays uninstalled until the cause is known.** Memory: measured on 2026-12-25, 57 mA less with `scale_dram=6` (`docs/issues/screen-on-power.md`). Left: a day of use with it on (video, camera, dock, sleep), then for good.
   The driver loads in the start-up image, so `/etc/modprobe.d` may not count: check. Done: first `P=/sys/module/mtk_dvfsrc/parameters; echo 1 >$P/scale; cat $P/level; echo 0 >$P/scale; dmesg | tail` with the user there, then
   `screen-power-test.sh memory` (00:12:00, also with the user away). If good: `options mtk_dvfsrc scale=2 scale_dram=<lowest good level>`.
 - [x] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". **Good in one login (2026-12-25 16:56), about 170 to 185 mA less.** A sleep and music are good, on for good since 17:07. Left: the pen. A new login, and a person who looks and touches.
 - [ ] Only if that fails: `idle_hz` (`docs/issues/screen-on-power.md`), `screen-power-test.sh still`.
 - [ ] Wi-Fi low-power state (0390 to 0392): `docs/research/tb375fc-wifi-runtime-pm.md`, step 2 onwards, over USB. It can stop the tablet, so save all work first.
-- [ ] Next kernel: take 0395 and 0396 from `source/` branch `job/wifi-stall-2` (cure for `TX stalled`). After the restart, as root: `scripts/wifi-pages.sh voice 600` (00:00:10).
+- [x] (2026-12-25, `-18`) Next kernel: take 0395 and 0396 from `source/` branch `job/wifi-stall-2` (cure for `TX stalled`). After the restart, as root: `scripts/wifi-pages.sh voice 600` (00:00:10).
   Good: group 0 stays near 0 and `Wi-Fi answers`. `docs/issues/kernel.md`, "Wi-Fi stops sending".
 - [ ] Later and alone: compressed pictures (0381).
 
@@ -76,7 +73,7 @@ patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac i
   Touch with that finger: "The first time, log in with your password". Log in with the password, log out, touch again: the name of the
   second user shows, then their desktop. Log out, touch with the own finger: the own desktop.
 - [x] (2026-12-25 20:29) In the session of the second user: lock the screen, touch with the finger of the first user. It must say "not recognized".
-- [ ] Remove the test account: `sudo userdel -r <name>`. `sudo journalctl -u tb375fc-fp | tail -1` says `finger removed for <name>`.
+- [x] (2026-12-25) Remove the test account: `sudo userdel -r <name>`. `sudo journalctl -u tb375fc-fp | tail -1` says `finger removed for <name>`.
 - [x] Add what is installed to `docs/tablet-state.md`.
 
 **First setup in the VM** (no tablet needed): done on 2026-12-25. Again: a QEMU guest from the image of the build VM with these packages and the
@@ -149,7 +146,7 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24) Tablet: kernel `-9` installed and its ladder run ("Results on kernel `-9`" in `docs/issues/power.md`). Fail: Bluetooth firmware own, Wi-Fi firmware own at stage 3.
   Not run: `k9-connsys-lp`.
 - [x] (2026-12-24 15:57) The user checked after a sleep on `-9` with the switches on: screen halves, touch, fingerprint, keyboard cover, sound. All good. Bluetooth sound and the dock's monitor were optional in that check.
-- [ ] Find why the tablet does not wake when INFRA goes off ("Next steps" in `docs/issues/power.md`).
+- [x] (2026-12-24) Find why the tablet does not wake when INFRA goes off ("Next steps" in `docs/issues/power.md`).
 - [x] (2026-12-24) Bluetooth firmware own: solved with kernel patches 0297 and 0298 in `-10`.
 - [x] (2026-12-24 15:59) Kernel `-10` installed, both QEMU package tests pass.
 - [x] (2026-12-24 16:02) Kernel `-10` runs; 0296 and 0298 pass in sleeps of 15 s (`docs/issues/power.md`).
@@ -159,9 +156,9 @@ Stop and restart at the first `off failed` in `dmesg`.
 - [x] (2026-12-24 16:50) Sleep and wake-up with the cover work in the normal sleep.
 - [x] (2026-12-24 16:52) The cover wakes the tablet from a stage 3 sleep. The memory stayed on: the monitor output kept its power (`docs/issues/power.md`).
 - [x] (2026-12-24 16:57) The dock's monitor in and out once with the switches on, then a stage 3 sleep with the cover: the memory went off.
-- [ ] 2-hour stage 3 sleep on battery. Stop `alarm-guard` and clear the alarm before it.
-- [ ] A sleep of 2 hours with the best set, later one night.
-- [ ] Make the passing set permanent (ask the user).
+- [x] (2026-12-26: a night of 8 hours) 2-hour stage 3 sleep on battery. Stop `alarm-guard` and clear the alarm before it.
+- [x] (2026-12-26) A sleep of 2 hours with the best set, later one night.
+- [x] (2026-12-24) Make the passing set permanent (ask the user).
 - [x] (2026-12-24) **Step 6.6:** all combined, radios off, stage 3: 1798 s, 2 mA by the gauge (doubt about the exact value: `docs/issues/power.md`, "Long sleeps"). 26 MHz and VCORE counters still 0.
 - [x] (2026-12-24) `univpll` hold: patch 0287 makes 0187 a switch, and `keep_univpll=0` passes.
 - [ ] **Music with a closed cover** (`docs/issues/power.md`, `patches/0044-*`; ask before the installation of `bunt-comp` and `bunt-lock`):

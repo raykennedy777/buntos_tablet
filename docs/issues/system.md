@@ -16,7 +16,7 @@
 
 ## An upstream release will replace our desktop and kernel
 
-- **State:** fixed on 2026-12-25 16:38, the pin file is installed. No harm was done: upstream publishes `r851`, the tablet has `r1030`.
+- **State:** fixed on 2026-12-25 16:38, the pin file is installed. No harm was done: upstream publishes `r851`, the tablet has `r1100`.
 - **Cause, desktop:** the version holds the number of commits (`0.1.0+r1030.g…`), and the apt source of upstream has priority 500.
   Upstream `v1.0.5` is at 1004 commits. The first release with more commits than ours counts as newer, so `apt upgrade`, or the button
   on the Software Update page of 1.0.5, puts it over ours, without our patches.
