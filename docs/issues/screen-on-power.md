@@ -35,9 +35,14 @@ User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order 
 |---|---|---|
 | 60 Hz instead of 120 Hz | **133 mA** | 8 |
 | 30 Hz instead of 120 Hz | **187 mA** | 8 |
+| Light 41 instead of 100 | **1226 mA** | 7 |
+| Light 10 instead of 41 | **143 mA** | 9 |
+| Wi-Fi off, against connected and quiet | **93 mA** | 7 |
 | All browsers stopped (24 processes, no video) | 16 mA | 7 |
 | All helper programs stopped too: shell, Tailscale, USB watcher, sensors, file services | 4 mA: no gain | 4 |
 | A paused video in a Chromium window removed | 24 mA (38 without one unsteady block) | 14 |
+| Bluetooth off (nothing connected) | 4 mA: no gain | 10 |
+| `input-boost` off, nobody touches the tablet | 2 mA more: no gain | 12 |
 
 **Programs are not the cost.** With all of them stopped, about 820 mA stay: the CPUs are 99 % idle, the GPU is off, and the
 screen still shows a still picture at 120 Hz.
@@ -82,7 +87,8 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## 60 Hz while the power mode is "saver"
 
-- **State:** ready in `scripts/saver-rate/`, not installed. 8 of 8 checks pass with simulated bus tools.
+- **State:** ready in `scripts/saver-rate/`, not installed. 8 of 8 checks pass with simulated bus tools. Run by hand on the tablet
+  (2026-12-25 12:55): 120 Hz, then 60 Hz 4 s after the change to "saver", then 120 Hz again after it.
 - **Seen:** the "saver" mode in the menu bar only keeps the compositor from raising the GPU clock.
 - **Fix:** a user service that sets 60 Hz when the mode changes to "saver" and brings the old rate back after it. A rate that the user
   picks meanwhile stays. It waits for a signal, so it costs nothing between the changes.
