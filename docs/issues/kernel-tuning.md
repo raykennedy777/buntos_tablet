@@ -3,8 +3,9 @@
 Work of 2026-12-25 on kernel `7.2.12-tb375fc-14`. How to measure power: [screen-on-power.md](screen-on-power.md). Settings on the tablet were changed only
 for a measurement and are back. Nothing is installed.
 
-**Ready to merge:** `source/` branch `job/kernel-tuning`, `f68a8c7` (patch 0375 and the kernel options) and `8927d50` (`mkinitramfs.sh` uses `BUNTOS_BUILD_DIR`).
-A full test build of it passes both QEMU tests (`dev` and `release`: 1665 modules, no Oops, none refused). That build had no debug information, to save disk space,
+**Ready to merge:** `source/` branch `job/kernel-tuning`, `f68a8c7` (patch 0375 and the kernel options), `8927d50` (`mkinitramfs.sh` uses
+`BUNTOS_BUILD_DIR`) and `551e1da` (0375 after a review: the steps check the level).
+A full test build on the base of kernel -15 (`next15`) passes both QEMU tests (`dev` and `release`: 1665 modules, no Oops, none refused). That build had no debug information, to save disk space,
 so the type data (BTF) is not tested. QEMU does not have the hardware that 0375 controls.
 
 ## Ranked
@@ -22,8 +23,12 @@ so the type data (BTF) is not tested. QEMU does not have the hardware that 0375 
 - **Cause:** offset `0x200` of DVFSRC holds `0x3ff`, the request of the `INIT` call of the firmware. Only `START` takes it away, and the driver never sends it.
 - **The boot loader has a request too:** offset `0x10` = `0x7000`, memory level 7, which needs core step 4. Without clearing it, no lower floor has an effect.
 - **The hardware can scale by itself:** the boot firmware has set up the bandwidth monitor and its thresholds (4.8 to 40.8 GB/s), equal to the stock device tree.
-- **What nobody asks for here:** display, camera and decoder bandwidth, and the CPU (the vendor's `cm_mgr`). 0375 stands in for them: 8 GB/s for the
-  display, the top level while decoder or camera work, a middle or high level while a fast core runs over 55 or 85 % of its top clock.
+- **What nobody asks for here:** display, camera and decoder bandwidth, and the CPU (the vendor's `cm_mgr`). 0375 stands in for them: 14 GB/s for the
+  display (two layers at 144 Hz 7.3, external 4K screen 2.4, and more layers), the top level while the video coprocessor (decoder, camera) runs, a middle or high level while a fast core runs over 55 or 85 % of its top clock.
+- **Nothing is written until `scale` is used**, also not at a restart. The first start proves that our peak request holds the same level as the init call. If not,
+  or if a request does not count, the init request comes back and `scale` stays 0, with a line in `dmesg`. Before a sleep and a restart it comes back too.
+- **The decoder or the camera does not start** if the level does not reach the top within 10 ms (error `-110`).
+- **Tested without the tablet:** `scripts/kernel-test/dvfsrc-model/run.sh` runs the code of the patch against a model of the registers, with faults.
 - **Core step 4 is the lowest.** The stock clock table allows 624 MHz at step 3, and our display, MDP and MMINFRA clocks run at 687.5 MHz.
 - **The voltage of a step is different per chip.** So it is not known yet how much step 4 saves. The first start of the scaling logs the voltage of each step from
   the firmware. These values are calibration data: keep them out of git.
