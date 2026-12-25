@@ -145,6 +145,18 @@ Kernel `-20` has both corrections. The model in `scripts/kernel-test/dvfsrc-mode
 
 `rounds 40 good 40`, 27 with a repair, one try each, 0 registers different in `scale_state` and `diff`. Only the panel, no monitor. **Step 1 is done** but for the round with a 4K monitor. Next is step 2, on battery.
 
+## Steps 2 and 3 passed (2026-12-25 20:36 to 20:39, kernel `-21`, on battery)
+
+`sleep/scale-sleep-test.sh`, three sleeps of 45 s that the clock ended:
+
+- **Two good deep sleeps without `scale`** (stage 3, `released 0x1f`, all 8 CPUs, one entry each): the memory is on its **first bank** after both, all compared registers are as before. Of 90 registers only
+  `SW_RSV_4_8` (SPM `0x620`) changes, with a new value each time; 0410 does not compare it. So a good deep sleep starts from the first bank and ends on it: the theory of the bank stands,
+  and `scale_deep=1` would not refuse a sleep because of what a good one leaves.
+- **One light sleep after memory level 6:** `registers as before, 0 repairs, stage 3 not allowed`, stage 2, `released 0x0`, 43.5 s in one piece. Scaling was on again after it (level 6), and off
+  brought back every register and voltage command.
+
+Next is step 4, with the user's yes: it can restart the tablet.
+
 ## Test plan
 
 Kernel `-21` with 0410. Ask the user, take `scripts/tablet-lock.sh`, save all files. `D=/sys/kernel/debug/dvfsstate` (module `sleep/dvfsstate`, built for `-21`),
