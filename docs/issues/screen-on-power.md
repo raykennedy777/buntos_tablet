@@ -42,16 +42,12 @@ Follows when all blocks are measured. The first one: a lower rate for a still pi
 
 ## Memory clock and core voltage never go down
 
-- **State:** patch 0371 is ready, not installed, not run on the tablet.
+- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix. Not installed, not measured. My own patch
+  0371 for the same is gone.
 - **Seen:** the level register of DVFSRC (the block that sets both) gave the top level in 500 of 500 readings in 2 s:
-  memory 8533 Mbit/s, core 0.775 V, also with a still picture. All request registers were 0.
+  memory 8533 Mbit/s, core 0.775 V, also with a still picture.
 - **Cause:** the driver sends the `INIT` call, which holds the top level, and never the `START` call that lets go.
-  Before that driver the tablet ran with 0.725 V, as the bootloader leaves it.
-- **Fix:** `/sys/bus/platform/devices/1c00f000.system-controller/floor` takes `hold` (default, as today) or
-  `<core 3-5> <memory 1-9>`. The core stays at 0.725 V or more. Sleep and restart go back to `hold`.
-- **Highest memory level for each core level:** 6 at level 3, 7 at level 4, 9 at level 5.
-- **Open:** does the hardware go above the floor by itself under load? The vendor has a driver (`cm_mgr`) that
-  raises the memory clock with the CPU load. Without it, a low floor can make programs slower.
+- **Lowest core step is 4.** At step 3 the stock clock table allows 624 MHz for the display clocks, and ours run at 687.5 MHz.
 
 ## A still picture goes out 120 times a second
 
@@ -61,17 +57,19 @@ Follows when all blocks are measured. The first one: a lower rate for a still pi
   longer; the next picture makes it short again. No new mode, no black gap. The vendor's driver does the same.
 - **Cost:** the first new picture after a pause comes later: at most 42 ms after a 60 Hz pause and 90 ms after a
   30 Hz pause in the model.
+- **Default:** the variable refresh rate of the thread "frames" (patch 0380) does the same and starts a new frame at once. While it
+  is on, `idle_hz` does nothing. 0370 is the way for a compositor without it, and stays off by default.
 - **Not known:** if the panel changes its brightness a little when the rate changes. Only a person can see that.
 
 ## Test after the next kernel
 
 Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` into one folder on the tablet, close all videos, then as root:
 
-1. `screen-power-test.sh floor`: about 00:07:00. It lowers one level at a time under load and stops at the first late frame.
-   `mediatek_drm.underruns` (patch 0372) counts them.
+1. `screen-power-test.sh memory`: about 00:12:00. It lowers one memory level at a time under load and stops at the first late frame.
+   `mediatek_drm.underruns` (patch 0372) counts them. Then it measures what level 7 and the lowest good level save.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.
-4. Take back: `echo hold` into `floor` and `echo 0` into `idle_hz`. A restart does it too.
+4. Take back: `echo 0` into `scale` and into `idle_hz`. A restart does it too.
 
 ## 60 Hz while the power mode is "saver"
 
