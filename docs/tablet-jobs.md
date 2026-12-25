@@ -82,7 +82,7 @@ patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac i
 **First setup in the VM** (no tablet needed): done on 2026-12-25. Again: a QEMU guest from the image of the build VM with these packages and the
 simulated reader (`fingerprint/keyring/mock_tee.py`, `python3 fingerprint/test-fpd.py`). Set up the account, and the card comes at the first login.
 
-## 0. Upstream `v1.0.5` (ready, not installed)
+## 0. Upstream `v1.0.5` (installed 2026-12-25 19:54 as `r1100`, with the fingerprint pages)
 
 - [x] (2026-12-25) All 73 patches rebased on `9fc7615` without a conflict: local branch `up105` in `source/`. Builds, and
   92 package, 788 other and 400 compositor tests pass. Packages: build VM, `~/buntos-build/desktop/debs-u105`.

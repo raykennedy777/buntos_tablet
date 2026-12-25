@@ -24,7 +24,7 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## No way to add a finger without a command line
 
-- **State:** built and tested on 2026-12-25 in the build VM with a simulated reader, not installed. Install, undo and hand test:
+- **State:** built and tested on 2026-12-25 in the build VM with a simulated reader, installed on the tablet at 19:54 (login screen and reader start). The hand test with the real reader is open. Install, undo and hand test:
   [tablet-jobs.md](../tablet-jobs.md), "Fingerprints in Settings".
 - **Wish of the user:** fingers in the first setup, for a new user, and for any user at any time, always optional. And the login
   screen logs in the user whose finger is on the reader.
