@@ -31,7 +31,7 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 **Step 3: new switches, one at a time** (all off after step 2, so the screen and the memory work as before)
 - [ ] Memory: first `P=/sys/module/mtk_dvfsrc/parameters; echo 1 >$P/scale; cat $P/level; echo 0 >$P/scale; dmesg | tail` with the user there, then
   `screen-power-test.sh memory` (00:12:00, also with the user away). If good: `options mtk_dvfsrc scale=2 scale_dram=<lowest good level>`.
-- [ ] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". **Good in one login (2026-12-25 16:56), about 170 to 185 mA less.** Left: a sleep, music with a dark screen and the pen with it on, then for good. A new login, and a person who looks and touches.
+- [x] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". **Good in one login (2026-12-25 16:56), about 170 to 185 mA less.** A sleep and music are good, on for good since 17:07. Left: the pen. A new login, and a person who looks and touches.
 - [ ] Only if that fails: `idle_hz` (`docs/issues/screen-on-power.md`), `screen-power-test.sh still`.
 - [ ] Wi-Fi low-power state (0390 to 0392): `docs/research/tb375fc-wifi-runtime-pm.md`, step 2 onwards, over USB. It can stop the tablet, so save all work first.
 - [ ] Later and alone: compressed pictures (0381).
