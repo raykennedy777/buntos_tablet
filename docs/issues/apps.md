@@ -36,10 +36,9 @@
   Uses `buntos-tb375fc-vaapi` via system `libavcodec63` for hardware VP9 decode
   (set `media.av1.enabled = false` in `about:config` so YouTube serves VP9).
   WebRender on `panthor` is predictable on Wayland; JS is slower on heavy SPAs.
-- **State (2026-12-25):** Helium was removed on 2026-12-23. Firefox is the default browser. Chromium is not installed.
+- **State (2026-12-25):** Firefox is the default browser. Debian's `chromium` 156 and Helium 0.23.4.1 are installed, both with hardware video. Helium has no apt source, so it gets no updates.
 - **Helium (`helium-bin`):** faster V8/JS, 10-point touch, Mali GPU
-  rendering, and 120 Hz via `wp_presentation`. Hardware video decode works in a
-  test, for Debian's `chromium` too, and is not installed:
+  rendering, and 120 Hz via `wp_presentation`. Hardware video:
   [kernel.md](kernel.md#video-decode-in-chromium-and-helium).
 - **Other options worth checking:**
   - **GNOME Web / Epiphany (WebKitGTK):** native GTK4, good touch gestures,

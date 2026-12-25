@@ -38,6 +38,8 @@ started since the install.
 | `/usr/bin/bunt-comp` with `patches/0053-*` (2026-12-25 09:46, `scripts/comp-swap.sh`): the dark screen runs at 30 Hz. `/var/lib/bunt-comp-patch/stock` is still r1030 | Copy `/var/lib/comp-old/bunt-comp-music` over it, then log out |
 | `/usr/bin/bunt-comp` with "chromium" in `DECODES_LATER` (2026-12-25 09:56), on top of the 30 Hz version | Copy `/var/lib/comp-old/bunt-comp-30hz` over it, then log out |
 | VA-API driver with the Chromium support, over `mt6897_vdec_drv_video.so` (2026-12-25 10:10) | Copy `/var/lib/vaapi-old/before-chromium.so` over it, restart the browsers |
+| VA-API driver that shares the decoder between videos (md5 `ab666e43`), over `mt6897_vdec_drv_video.so` (2026-12-25 11:35) | Copy `/var/lib/vaapi-old/before-turns.so` over it, restart the browsers |
+| `helium-bin` 0.23.4.1 from the local file, and `~/.local/share/applications/helium.desktop` with `--render-node-override=/dev/dri/renderD128` (2026-12-25). Its apt source is not there, so it gets no updates | `apt remove helium-bin`, delete the file |
 | Debian package `chromium` 156 with 14 dependencies, and `/etc/chromium.d/buntos-video` (2026-12-25 10:10). `apt-guard` made the snapshot `apt-20261225-101025` and deleted `apt-20261224-181207` | `apt remove chromium`, delete the file. Delete only the file for software decode |
 | Test files only (2026-12-25): `~/buntos-build/chromium/` (1.5 GB) | Delete it |
 | Test files only (2026-12-25): `~/buntos-build/auto-brightness/`, with the new auto-brightness service in `ready/`, not installed. `poll_ms` of `tb375fc_scp` was 1000 for the test and is 5000 again | Delete it |
@@ -56,8 +58,6 @@ started since the install.
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
 | `gh` signed in as `raykennedy777`; Git uses it for GitHub; this repo in `~/Projects/buntos_tablet` | `gh auth logout`, delete the folder |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
-| `helium-bin`: removed by the user on 2026-12-23, its apt source too. Firefox is the default browser | None |
-| `~/buntos-build/chromium` (2026-12-25, 1.4 GB): unpacked Chromium 156 and Helium 0.23.4.1, a test build of the VA-API driver in `dri/`, test videos. Nothing is installed | Delete the folder |
 | `ardia` and all its data removed. The Recovery Kit and sync folder stay in Dropbox | Install the package again |
 | Claude Code, Codex and Antigravity CLIs in `~/.local/bin` | Delete the files, `~/.local/share/claude` and `~/.codex/packages` |
 | AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |

@@ -301,13 +301,17 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## Video decode in Chromium and Helium
 
-- **State (2026-12-25 10:11):** installed for Chromium 156, and the code is in `tablet` of `source/`. Helium passes with the same driver, but it is not installed.
+- **State (2026-12-25 10:11):** installed for Chromium 156, and the code is in `tablet` of `source/`. Helium 0.23.4.1 is installed too.
   The user played YouTube and changed the quality: good. Music with a dark screen passes (`scripts/music-power/chromium-dark.sh`): the next track starts by itself, its
   hardware decode begins in the dark, no reset.
-- **Open fault, `HW busy now` (2026-12-25 10:24 to 10:25, 4 times on YouTube):** the new video finds the one session of the decoder taken, `vaCreateContext` fails, and Chromium
-  decodes that whole video in software (renderer 87 % CPU). Not seen at the next track of a playlist. Probable cause, not proven: YouTube opens the new player, or a preview, before
-  it closes the old one. To wait in `va_CreateContext` probably does not help: Chromium holds one lock for all VA-API calls of a driver that it does not know as thread-safe, so the
-  old context cannot close in that time. Lead: open the session later, or take it from a context that decodes nothing.
+- **`HW busy now` is fixed (2026-12-25 11:35, commit 85a422e, installed).** Cause, reproduced with `vaapi/session-test.py`: the decoder has one session, and a paused or ended
+  video that stays on the page kept it. A new player that opens before the old one closes was not the cause. Now a video at rest for 0.5 s gives its session away, and the driver
+  reads its stream since the last key frame once more when it goes on (0.2 to 0.6 s in 4K). If another video plays then, the driver decodes in software up to the next key
+  frame that finds the decoder free.
+  - Tested: 125 mock cases; on the tablet all pairs of codecs, 4K pairs, a size change while another video plays, seeks and quality changes, in Chromium, Helium and Firefox.
+  - Open: a paused video in one program still blocks the decoder for another program (Firefox and Chromium together). The other one then plays in software.
+  - Limit: with more than 400 pictures or 64 MB since the last key frame, a paused video keeps its session.
+  - Trap: `dlopen` with `RTLD_DEEPBIND` in a driver crashes Chromium, because Chromium brings its own `malloc()`.
 - **Test of the driver with the review fixes, on the tablet, before the install:** all four codecs in hardware up to 2160p, with seeks, at most 1 dropped frame at 2160p.
   Quality changes 720p to 2160p and back: 20 of 20 seeks good. Stills against software: VP9 69 dB, AV1 71 dB, H.264 differs only in colour. Firefox: all four.
 - **Trap, test in Firefox:** its sandbox cannot read a driver in a home folder. It then says `va_openDriver() returns -1` and decodes in software. Put a test driver into a

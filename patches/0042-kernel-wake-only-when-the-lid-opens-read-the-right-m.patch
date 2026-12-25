@@ -1,7 +1,7 @@
 From c2ce13efba511f0260cb0e0474bc3518421897cd Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 16:21:13 +1100
-Subject: [PATCH 42/58] kernel: wake only when the lid opens, read the right
+Subject: [PATCH 42/59] kernel: wake only when the lid opens, read the right
  mask in 0296
 
 The lid switch could wake the TB375FC for both directions. With

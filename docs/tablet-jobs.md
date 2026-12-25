@@ -88,12 +88,8 @@ Stop and restart at the first `off failed` in `dmesg`.
   2. Press the power key: the lock screen shows the title. Pause there, wait 15 s: dark, then asleep.
   3. Volume and pause keys, also of a Bluetooth headset, with a dark screen: they work and the screen stays dark.
   4. Pause, then close the cover: asleep after 2 s. Play a video in Firefox and close the cover: asleep, no reset.
-- [ ] **Hardware video in Chromium and Helium** (`docs/issues/kernel.md`). Steps 0 to 4 are done for Chromium (2026-12-25). For Helium: install the
-     package, copy `helium.desktop` to `~/.local/share/applications/`, and put `--render-node-override=/dev/dri/renderD128` into its `Exec` lines.
-  5. Done: the user plays YouTube, 2160p too, and changes the quality. `chrome://media-internals` names `VaapiVideoDecoder`.
-  6. Done: dark screen with music in Chromium: the next track starts, no reset.
-  7. Fix `HW busy now` on YouTube (`docs/issues/kernel.md`).
-  - Way back: delete the file of step 4 (software decode again), `apt remove chromium`, copy `before-chromium.so` back, restart Firefox.
+- [ ] **Hardware video in Chromium and Helium** (`docs/issues/kernel.md`): installed for both, tests done (2026-12-25). Left for the user, after a restart of the browsers:
+     YouTube in Helium, and one video with a preview or a second player on the page. Way back: `docs/tablet-state.md`.
 - [ ] **Restart hang:** one normal restart with the module `restartlog` (`docs/research/tb375fc-restart-hang.md`; ask before the module and each restart).
 
 ---

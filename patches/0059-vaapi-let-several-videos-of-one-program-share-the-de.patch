@@ -1,0 +1,1511 @@
+From 85a422e25726271351bf9ae1c5b4be59869834ff Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 11:37:11 +1100
+Subject: [PATCH 59/59] vaapi: let several videos of one program share the
+ decoder
+
+The decoder has one session, and a browser keeps the context of a video that
+is paused or has ended. So the next video on the page was refused and went to
+software.
+
+A context at rest for 500 ms now gives its session to the next one that asks.
+It keeps its stream since the last key frame (HEVC: or CRA picture), and the
+decoder reads that once more when the video goes on. If another video or
+program has the session then, libavcodec decodes the stream until a key frame
+finds the decoder free. The same goes for a video that changes its size, and
+for a HEVC video that begins: Chromium has no software decoder for that.
+
+libavcodec is loaded with dlopen() when it is needed. Not with RTLD_DEEPBIND:
+Chromium brings its own malloc().
+
+Tested with the mock decoder (125 cases, same frames as in software) and on
+the tablet in Chromium 156, Helium and Firefox with H.264, HEVC, VP9 and AV1
+up to 2160p.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/Makefile          |  13 +-
+ bsp/lenovo-tb375fc/vaapi/build.sh          |  10 +-
+ bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c  |  10 +
+ bsp/lenovo-tb375fc/vaapi/mock/take-turns.c |  95 ++++
+ bsp/lenovo-tb375fc/vaapi/mock/test.sh      |  21 +-
+ bsp/lenovo-tb375fc/vaapi/mt6897_soft.c     | 226 +++++++++
+ bsp/lenovo-tb375fc/vaapi/mt6897_soft.h     |  26 ++
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c       | 518 +++++++++++++++++----
+ bsp/lenovo-tb375fc/vaapi/session-test.py   | 122 +++++
+ 9 files changed, 946 insertions(+), 95 deletions(-)
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mt6897_soft.c
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/mt6897_soft.h
+ create mode 100644 bsp/lenovo-tb375fc/vaapi/session-test.py
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
+index 0d33305..00f6aac 100644
+--- a/bsp/lenovo-tb375fc/vaapi/Makefile
++++ b/bsp/lenovo-tb375fc/vaapi/Makefile
+@@ -12,10 +12,12 @@ VA_LIBS ?= $(shell pkg-config --libs libva libva-drm)
+ 
+ all: mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test
+ 
+-SRC = mt6897_va.c mt6897_ps.c mt6897_av1.c
++SRC = mt6897_va.c mt6897_ps.c mt6897_av1.c mt6897_soft.c
++# Only its headers: the driver loads libavcodec when it needs it
++AV_CFLAGS ?= $(shell pkg-config --cflags libavcodec 2>/dev/null)
+ 
+-mt6897_vdec_drv_video.so: $(SRC) mt6897_ps.h mt6897_av1.h
+-	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -fvisibility=hidden -shared -o $@ $(SRC) -lpthread
++mt6897_vdec_drv_video.so: $(SRC) mt6897_ps.h mt6897_av1.h mt6897_soft.h
++	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) $(AV_CFLAGS) -fPIC -fvisibility=hidden -shared -o $@ $(SRC) -lpthread -ldl
+ 
+ va-vp9-test: va-vp9-test.c
+ 	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -o $@ $< $(VA_LIBS)
+@@ -33,7 +35,7 @@ test: ps-test av1-test
+ 	./av1-test
+ 
+ # A stand-in for the decoder: mock/test.sh compares the frames of all codecs without a tablet. Needs libavcodec-dev
+-mock: mock/mock-vdec.so mock/export-first.so
++mock: mock/mock-vdec.so mock/export-first.so mock/take-turns.so
+ 
+ mock/mock-vdec.so: mock/mock-vdec.c
+ 	$(CC) $(CFLAGS) $(WARN) -Wno-maybe-uninitialized $(shell pkg-config --cflags libdrm) -fPIC -shared -o $@ $< $(shell pkg-config --libs libavcodec libavutil) -ldl
+@@ -41,6 +43,9 @@ mock/mock-vdec.so: mock/mock-vdec.c
+ mock/export-first.so: mock/export-first.c
+ 	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -shared -o $@ $< $(VA_LIBS) -ldl
+ 
++mock/take-turns.so: mock/take-turns.c
++	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -fPIC -shared -o $@ $< $(VA_LIBS) -ldl
++
+ clean:
+ 	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test mock/*.so
+ 
+diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
+index fdcee30..8aa4227 100755
+--- a/bsp/lenovo-tb375fc/vaapi/build.sh
++++ b/bsp/lenovo-tb375fc/vaapi/build.sh
+@@ -2,18 +2,18 @@
+ # SPDX-FileCopyrightText: 2026 buntOS contributors
+ # SPDX-License-Identifier: GPL-3.0-or-later
+ #
+-# 비디오 디코더(mt6897-vdec)를 VA-API로 내는 libva 드라이버를 꾸러미로 만든다(mt6897_va.c, mt6897_ps.c, mt6897_av1.c, MIT).
++# 비디오 디코더(mt6897-vdec)를 VA-API로 내는 libva 드라이버를 꾸러미로 만든다(mt6897_va.c, mt6897_ps.c, mt6897_av1.c, mt6897_soft.c, MIT).
+ # libva는 드라이버를 DRM 드라이버의 이름으로 찾는다. 이 기기의 GPU 드라이버는 panthor라서, 같은 파일을
+ # panthor_drv_video.so라는 이름으로도 둔다. 그러면 환경 변수 없이 잡힌다. 디코더 드라이버가 올라와 있지 않으면
+ # 초기화에서 물러나므로, 그때 응용 프로그램은 소프트웨어로 푼다.
+ # Firefox는 시스템 libavcodec의 VA-API로 이 드라이버를 쓴다(arm64의 Firefox에는 내장 VA-API가 없다).
+-# 그 libavcodec은 mkosi.conf가 넣는다.
++# 그 libavcodec은 mkosi.conf가 넣는다. 드라이버도 하드웨어를 다른 비디오에 내준 비디오를 이어 풀 때 dlopen으로 쓴다.
+ # 이미지와 같은 Debian 스냅숏(image/mkosi.conf의 Snapshot=)의 컨테이너에서 빌드한다.
+ # 사용법: bsp/lenovo-tb375fc/vaapi/build.sh   (빌드 VM에서)
+ # 출력: ~/buntos-build/tb375fc/vaapi-deb/buntos-tb375fc-vaapi_<판>_arm64.deb (mkosi.conf의 PackageDirectories)
+ set -euo pipefail
+ 
+-package_version=0.4+buntos1
++package_version=0.5+buntos1
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+@@ -66,13 +66,13 @@ PIN
+ export DEBIAN_FRONTEND=noninteractive
+ apt-get -q update
+ apt-get -q -y --allow-downgrades dist-upgrade
+-apt-get -q -y --no-install-recommends install ca-certificates build-essential dpkg-dev pkg-config libva-dev linux-libc-dev
++apt-get -q -y --no-install-recommends install ca-certificates build-essential dpkg-dev pkg-config libva-dev libavcodec-dev linux-libc-dev
+ ' || { docker rm "$name" >/dev/null 2>&1 || true; exit 1; }
+ 	docker commit "$name" "$image" >/dev/null
+ 	docker rm "$name" >/dev/null
+ fi
+ 
+-cp "$here/mt6897_va.c" "$here/mt6897_ps.c" "$here/mt6897_ps.h" "$here/mt6897_av1.c" "$here/mt6897_av1.h" "$here/Makefile" "$repo/LICENSES/MIT.txt" "$work/"
++cp "$here/mt6897_va.c" "$here/mt6897_ps.c" "$here/mt6897_ps.h" "$here/mt6897_av1.c" "$here/mt6897_av1.h" "$here/mt6897_soft.c" "$here/mt6897_soft.h" "$here/Makefile" "$repo/LICENSES/MIT.txt" "$work/"
+ 
+ # shellcheck disable=SC2016 # 컨테이너 안의 bash가 펼친다
+ docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+index 7207953..708796e 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
++++ b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
+@@ -457,6 +457,16 @@ static int v4l2(unsigned long req, void *arg)
+ 			s.cap.on = true;
+ 			deliver();
+ 		} else {
++			/* MOCK_OTHER=,3,5,: another program has the session at these starts */
++			static int starts;
++			const char *e = getenv("MOCK_OTHER");
++			char want[16];
++
++			snprintf(want, sizeof(want), ",%d,", ++starts);
++			if (e && strstr(e, want)) {
++				errno = EBUSY;
++				return -1;
++			}
+ 			s.out.on = true;
+ 			sessions++;
+ 		}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
+new file mode 100644
+index 0000000..50cc350
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
+@@ -0,0 +1,95 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * Makes any VA-API program share the decoder: after every TURNS pictures (17) another context asks for the session,
++ * as a second video in a browser does while the first is paused. The program must not notice anything: test.sh
++ * compares its frames. Loaded with LD_PRELOAD. With TURNS_KEEP=<n> the other context keeps the session for n pictures,
++ * as a second video that plays on: the driver then has to decode the first one in software. With TURNS_FIRST=1 the other
++ * context is there before the program's one, and plays until picture 9.
++ */
++#define _GNU_SOURCE
++#include <dlfcn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <va/va.h>
++
++#define REAL(name) ({ static __typeof__(name) *p_; if (!p_) p_ = dlsym(RTLD_NEXT, #name); p_; })
++
++static VAConfigID config;
++static VASurfaceID target;
++static int width, height, inside;
++static unsigned long pictures, turns, refused, back;
++static VAContextID other;	/* it has the session until picture "back" */
++
++__attribute__((destructor)) static void at_end(void)
++{
++	if (pictures)
++		fprintf(stderr, "take-turns: %lu pictures, %lu turns, %lu refused\n", pictures, turns, refused);
++}
++
++static unsigned long number(const char *name, unsigned long otherwise)
++{
++	const char *e = getenv(name);
++
++	return e ? strtoul(e, NULL, 10) : otherwise;
++}
++
++VAStatus vaCreateContext(VADisplay dpy, VAConfigID c, int w, int h, int flag, VASurfaceID *ids, int num, VAContextID *ctx)
++{
++	config = c;
++	width = w;
++	height = h;
++	if (number("TURNS_FIRST", 0) && !turns &&
++	    REAL(vaCreateContext)(dpy, c, w, h, flag, NULL, 0, &other) == VA_STATUS_SUCCESS) {
++		turns = 1;
++		back = 9;
++		setenv("MT6897_VA_REST", "1000000", 1);
++	}
++	return REAL(vaCreateContext)(dpy, c, w, h, flag, ids, num, ctx);
++}
++
++VAStatus vaBeginPicture(VADisplay dpy, VAContextID ctx, VASurfaceID s)
++{
++	target = s;
++	return REAL(vaBeginPicture)(dpy, ctx, s);
++}
++
++VAStatus vaEndPicture(VADisplay dpy, VAContextID ctx)
++{
++	VAStatus st = REAL(vaEndPicture)(dpy, ctx);
++
++	if (inside)
++		return st;
++	inside = 1;
++	pictures++;
++	if (back && pictures >= back) {
++		REAL(vaDestroyContext)(dpy, other);
++		back = 0;
++	} else if (!back && !(pictures % number("TURNS", 17))) {
++		vaSyncSurface(dpy, target);
++		/* The program's context is at rest now, and the other one plays from then on */
++		setenv("MT6897_VA_REST", "0", 1);
++		if (REAL(vaCreateContext)(dpy, config, width, height, VA_PROGRESSIVE, NULL, 0, &other) == VA_STATUS_SUCCESS) {
++			back = pictures + number("TURNS_KEEP", 0);
++			turns++;
++			setenv("MT6897_VA_REST", "1000000", 1);
++			if (back == pictures) {
++				REAL(vaDestroyContext)(dpy, other);
++				back = 0;
++			}
++		} else {
++			refused++;
++		}
++	}
++	inside = 0;
++	return st;
++}
++
++VAStatus vaDestroyContext(VADisplay dpy, VAContextID ctx)
++{
++	if (back && !inside) {
++		REAL(vaDestroyContext)(dpy, other);
++		back = 0;
++	}
++	return REAL(vaDestroyContext)(dpy, ctx);
++}
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+index 53068b6..2b8591f 100755
+--- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
++++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+@@ -9,6 +9,12 @@
+ #   again   the same, and the exported memory comes back as another surface (Chromium after a change of the stream)
+ #   copy    the same, with a decoder that lays its frames out larger than expected
+ #   small   the same, smaller than expected
++#   turns   plain, and another context takes the decoder again and again (a second video while the first is paused)
++#   owntrn  the same with exported memory
++#   soft    the other context keeps the decoder for some pictures: the driver goes on in software and comes back
++#   ownsft  the same with exported memory
++#   other   as turns, and another program has the decoder at some of the starts
++#   late    only HEVC: the other context has the decoder already when the program starts
+ # usage: mock/test.sh [folder for streams]	needs ffmpeg with encoders, libavcodec-dev, libdrm-dev, libva-dev
+ # With REAL=1 it uses the real decoder: the streams have to be there, and "copy" is forced in the driver.
+ set -euo pipefail
+@@ -19,7 +25,7 @@ trap 'rm -rf "$t"' EXIT
+ mkdir -p "$v" "$t/dri"
+ make -s -C "$here/.." mt6897_vdec_drv_video.so mock
+ cp "$here/../mt6897_vdec_drv_video.so" "$t/dri/panthor_drv_video.so"
+-export LIBVA_DRIVERS_PATH=$t/dri LIBVA_MESSAGING_LEVEL=1 MOCK_LOG=1
++export LIBVA_DRIVERS_PATH=$t/dri LIBVA_MESSAGING_LEVEL=1 MOCK_LOG=1 MT6897_VA_DEBUG=${MT6897_VA_DEBUG:-}
+ 
+ make_stream() {	# <file> <size> <frames> <encoder options...>
+ 	local f=$1 size=$2 n=$3
+@@ -35,6 +41,7 @@ if [ -z "${REAL:-}" ]; then
+ 	make_stream h264-854.mp4 854x480 60 -c:v libx264 -preset fast -bf 2 -slices 4 &
+ 	make_stream hevc-1080.mp4 1920x1080 40 -c:v libx265 -preset ultrafast -bf 3 -x265-params log-level=none &
+ 	make_stream hevc-opengop.mp4 1280x720 40 -c:v libx265 -preset ultrafast -x265-params log-level=none:open-gop=1:keyint=12:slices=2 &
++	make_stream hevc-long.mp4 320x192 600 -c:v libx265 -preset ultrafast -bf 4 -x265-params log-level=none:keyint=100:min-keyint=100:open-gop=1 &
+ 	make_stream vp9-720.webm 1280x720 60 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 2M &
+ 	make_stream vp9-hidden.webm 640x360 60 -c:v libvpx-vp9 -deadline good -cpu-used 5 -b:v 500k -auto-alt-ref 1 -lag-in-frames 16 &
+ 	make_stream av1-svt-720.mp4 1280x720 60 -c:v libsvtav1 -preset 12 -svtav1-params film-grain=0 &
+@@ -47,7 +54,8 @@ fi
+ one() {	# <file> <way>
+ 	local f=$1 way=$2 pre=() env=() log="$t/$2-${1##*/}"
+ 	[ -z "${REAL:-}" ] && pre=("$here/mock-vdec.so")
+-	[ "$way" = plain ] || pre+=("$here/export-first.so")
++	case $way in plain|turns|soft|other|late) ;; *) pre+=("$here/export-first.so");; esac
++	case $way in turns|owntrn) pre+=("$here/take-turns.so");; soft|ownsft) pre+=("$here/take-turns.so"); env=(TURNS_KEEP=9);; other) pre+=("$here/take-turns.so"); env=(MOCK_OTHER=,3,4,6,8,9,);; late) pre+=("$here/take-turns.so"); env=(TURNS_FIRST=1 TURNS=100000);; esac
+ 	case $way in
+ 	copy) [ -n "${REAL:-}" ] && env=(MT6897_VA_COPY=1) || env=(MOCK_ALIGN=192,96);;
+ 	again) env=(EXPORT_AGAIN=1);;
+@@ -59,8 +67,10 @@ one() {	# <file> <way>
+ 		echo "ffmpeg failed" >>"$log.err"
+ 	fi
+ 	if grep -q '^0' "$log.hw" 2>/dev/null && cmp -s <(grep -v '^#' "$log.hw") <(grep -v '^#' "$t/${f##*/}.sw") &&
+-		{ [ "$way" = plain ] || grep -qE 'export-first: [1-9][0-9]* pictures, 0 late, 0 moved, 0 errors' "$log.err"; } && ! grep -q "ffmpeg failed" "$log.err"; then
+-		echo "ok   $way ${f##*/} $(grep -oE 'memory [0-9]+, into own [0-9]+' "$log.err" || true)"
++		{ [[ ! $way =~ ^(turns|owntrn|soft|ownsft|other|late)$ ]] || grep -qE 'take-turns: [0-9]+ pictures, [1-9]' "$log.err"; } &&
++		{ [[ ! $way =~ ^(turns|owntrn|soft|ownsft)$ ]] || grep -q ' 0 refused' "$log.err"; } &&
++		{ [[ $way =~ ^(plain|turns|soft|other|late)$ ]] || grep -qE 'export-first: [1-9][0-9]* pictures, 0 late, 0 moved, 0 errors' "$log.err"; } && ! grep -q "ffmpeg failed" "$log.err"; then
++		echo "ok   $way ${f##*/} $(grep -oE 'memory [0-9]+, into own [0-9]+' "$log.err" || true) $(grep -oE '[0-9]+ turns, [0-9]+ refused' "$log.err" || true)"
+ 	else
+ 		echo "FAIL $way ${f##*/}: $(grep -c '^0' "$log.hw" 2>/dev/null) of $(grep -c '^0' "$t/${f##*/}.sw") frames"
+ 		sed 's/^/       /' "$log.err" | head -8
+@@ -73,7 +83,8 @@ for f in "$v"/*; do
+ done
+ wait
+ for f in "${files[@]}"; do
+-	for way in plain own again copy ${REAL:-small}; do
++	for way in plain own again copy turns owntrn soft ownsft late ${REAL:-other small}; do
++		[[ $way != late || ${f##*/} =~ ^(hevc|h265) ]] || continue
+ 		[ "$way" != "${REAL:-}" ] || continue
+ 		if [ -z "${REAL:-}" ]; then one "$f" $way & else one "$f" $way; fi	# the real decoder takes one at a time
+ 	done
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c
+new file mode 100644
+index 0000000..6085994
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c
+@@ -0,0 +1,226 @@
++// SPDX-License-Identifier: MIT
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++/*
++ * The hardware decodes one video at a time. When a video that was paused goes on
++ * while another one plays, an application such as Chromium cannot change to its
++ * own software decoder in the middle of the stream: it would stop with an error.
++ * So the driver decodes that stream in software itself, until a key frame comes
++ * while the hardware is free.
++ *
++ * libavcodec is loaded only then, so nothing depends on it. Without it, or if
++ * this file was built without its headers, that one case ends in an error.
++ */
++#define _GNU_SOURCE
++#include <stdbool.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "mt6897_soft.h"
++
++#if __has_include(<libavcodec/avcodec.h>)
++#include <dlfcn.h>
++#include <linux/videodev2.h>
++#include <libavcodec/avcodec.h>
++
++#define STR_(x) #x
++#define STR(x) STR_(x)
++#define LIBRARY "libavcodec.so." STR(LIBAVCODEC_VERSION_MAJOR)
++
++#define FUNCTIONS(F) \
++	F(avcodec_find_decoder) F(avcodec_find_decoder_by_name) F(avcodec_alloc_context3) F(avcodec_open2) \
++	F(avcodec_free_context) F(avcodec_send_packet) F(avcodec_receive_frame) F(avcodec_default_get_buffer2) \
++	F(av_packet_alloc) F(av_packet_free) F(av_new_packet) F(av_frame_alloc) F(av_frame_free) F(av_frame_clone) \
++	F(av_frame_move_ref) F(av_frame_unref)
++
++static struct {
++#define F(name) __typeof__(name) *name;
++	FUNCTIONS(F)
++#undef F
++} av;
++
++struct soft {
++	AVCodecContext *dec;
++	AVFrame *frame, *next;
++	AVFrame *made;		/* H.264: the picture that is being decoded */
++};
++
++static int load(void)
++{
++	static int state;	/* under the lock of the driver */
++	void *lib;
++
++	if (state)
++		return state;
++	state = -1;
++	/*
++	 * Not RTLD_DEEPBIND: Chromium brings its own malloc(), and memory that libc
++	 * takes from that one would then go back to the free() of libc.
++	 */
++	lib = dlopen(LIBRARY, RTLD_NOW | RTLD_LOCAL);
++	if (!lib)
++		return state;
++#define F(name) \
++	av.name = (__typeof__(av.name))dlsym(lib, #name); \
++	if (!av.name) \
++		return state;
++	FUNCTIONS(F)
++#undef F
++	state = 1;
++	return state;
++}
++
++/*
++ * libavcodec gives H.264 pictures out in the order of display, and VA-API wants
++ * them as they are decoded. So take each one where its memory is made.
++ */
++static int keep_buffer(AVCodecContext *c, AVFrame *f, int flags)
++{
++	struct soft *s = c->opaque;
++	int r = av.avcodec_default_get_buffer2(c, f, flags);
++
++	if (r >= 0) {
++		av.av_frame_free(&s->made);
++		s->made = av.av_frame_clone(f);
++	}
++	return r;
++}
++
++struct soft *soft_open(uint32_t fourcc, const char **why)
++{
++	const AVCodec *codec = NULL;
++	struct soft *s;
++
++	*why = "no " LIBRARY;
++	if (load() < 0)
++		return NULL;
++	*why = "no software decoder for this codec";
++	switch (fourcc) {
++	case V4L2_PIX_FMT_H264:
++		codec = av.avcodec_find_decoder(AV_CODEC_ID_H264);
++		break;
++	case V4L2_PIX_FMT_HEVC:
++		codec = av.avcodec_find_decoder(AV_CODEC_ID_HEVC);
++		break;
++	case V4L2_PIX_FMT_VP9:
++		codec = av.avcodec_find_decoder(AV_CODEC_ID_VP9);
++		break;
++	case V4L2_PIX_FMT_AV1:	/* the one with its own name needs hardware */
++		codec = av.avcodec_find_decoder_by_name("libdav1d");
++		break;
++	}
++	s = codec ? calloc(1, sizeof(*s)) : NULL;
++	if (!s)
++		return NULL;
++	*why = "the software decoder does not start";
++	s->frame = av.av_frame_alloc();
++	s->next = av.av_frame_alloc();
++	s->dec = av.avcodec_alloc_context3(codec);
++	if (!s->frame || !s->next || !s->dec)
++		goto fail;
++	/* Each picture has to be there at once: threads only within one */
++	s->dec->flags |= AV_CODEC_FLAG_LOW_DELAY;
++	s->dec->thread_type = FF_THREAD_SLICE;
++	s->dec->thread_count = 4;
++	s->dec->opaque = s;
++	if (fourcc == V4L2_PIX_FMT_H264)
++		s->dec->get_buffer2 = keep_buffer;
++	if (av.avcodec_open2(s->dec, codec, NULL) < 0)
++		goto fail;
++	return s;
++fail:
++	soft_close(s);
++	return NULL;
++}
++
++void soft_close(struct soft *s)
++{
++	if (!s)
++		return;
++	av.avcodec_free_context(&s->dec);
++	av.av_frame_free(&s->made);
++	av.av_frame_free(&s->next);
++	av.av_frame_free(&s->frame);
++	free(s);
++}
++
++const struct AVFrame *soft_decode(struct soft *s, const uint8_t *data, size_t len)
++{
++	AVPacket *pkt = av.av_packet_alloc();
++	bool kept = s->dec->get_buffer2 == keep_buffer, got = false;
++	int r = -1;
++
++	if (pkt && av.av_new_packet(pkt, (int)len) >= 0) {
++		memcpy(pkt->data, data, len);
++		r = av.avcodec_send_packet(s->dec, pkt);
++	}
++	av.av_packet_free(&pkt);
++	while (av.avcodec_receive_frame(s->dec, s->next) >= 0) {
++		if (!kept) {
++			av.av_frame_unref(s->frame);
++			av.av_frame_move_ref(s->frame, s->next);
++			got = true;
++		}
++		av.av_frame_unref(s->next);
++	}
++	if (s->made) {
++		av.av_frame_unref(s->frame);
++		av.av_frame_move_ref(s->frame, s->made);
++		av.av_frame_free(&s->made);
++		got = true;
++	}
++	return r >= 0 && got ? s->frame : NULL;
++}
++
++int soft_write(const struct AVFrame *f, uint8_t *dst, uint32_t stride, uint32_t lines)
++{
++	uint32_t w = (f->width + 1) / 2, h = (f->height + 1) / 2, x, y;
++
++	if ((f->format != AV_PIX_FMT_YUV420P && f->format != AV_PIX_FMT_YUVJ420P) || !f->data[2] ||
++	    2 * w > stride || 2 * h > lines)
++		return -1;
++	for (y = 0; y < (uint32_t)f->height; y++)
++		memcpy(dst + (size_t)y * stride, f->data[0] + (ptrdiff_t)y * f->linesize[0], f->width);
++	for (y = 0; y < h; y++) {
++		const uint8_t *u = f->data[1] + (ptrdiff_t)y * f->linesize[1], *v = f->data[2] + (ptrdiff_t)y * f->linesize[2];
++		uint8_t *o = dst + (size_t)(lines + y) * stride;
++
++		for (x = 0; x < w; x++) {
++			o[2 * x] = u[x];
++			o[2 * x + 1] = v[x];
++		}
++	}
++	return 0;
++}
++
++#else
++
++struct soft *soft_open(uint32_t fourcc, const char **why)
++{
++	(void)fourcc;
++	*why = "built without libavcodec";
++	return NULL;
++}
++
++void soft_close(struct soft *s)
++{
++	(void)s;
++}
++
++const struct AVFrame *soft_decode(struct soft *s, const uint8_t *data, size_t len)
++{
++	(void)s;
++	(void)data;
++	(void)len;
++	return NULL;
++}
++
++int soft_write(const struct AVFrame *f, uint8_t *dst, uint32_t stride, uint32_t lines)
++{
++	(void)f;
++	(void)dst;
++	(void)stride;
++	(void)lines;
++	return -1;
++}
++
++#endif
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h
+new file mode 100644
+index 0000000..0f5586e
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: MIT */
++/* SPDX-FileCopyrightText: 2026 buntOS contributors */
++/*
++ * A software decoder (libavcodec of the system) that takes over the stream of a
++ * context when the hardware has gone to another one. See mt6897_soft.c.
++ */
++#ifndef MT6897_SOFT_H
++#define MT6897_SOFT_H
++
++#include <stddef.h>
++#include <stdint.h>
++
++struct soft;
++struct AVFrame;
++
++/* A decoder for a V4L2 stream format, or NULL and a reason */
++struct soft *soft_open(uint32_t fourcc, const char **why);
++void soft_close(struct soft *s);
++
++/* Decode a part of the stream and return its frame (the last one, valid until the next call), or NULL if it shows none */
++const struct AVFrame *soft_decode(struct soft *s, const uint8_t *data, size_t len);
++
++/* Write a frame as NV12. Returns 0, or -1 if it does not fit or has another format */
++int soft_write(const struct AVFrame *f, uint8_t *dst, uint32_t stride, uint32_t lines);
++
++#endif
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index 8206ca1..e50c59d 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -39,9 +39,20 @@
+  * the frame straight into it, or it is copied if the decoder lays its frames out
+  * in another way. vaEndPicture() then comes back only when the frame is there.
+  *
++ * The decoder has one session, and a browser keeps the context of a video that
++ * is paused. So a context that has been at rest for a moment gives its session to
++ * the next one that asks. It keeps what it sent since the last key frame. For its
++ * next picture it gets a session again the same way, and the decoder reads those
++ * pictures once more, so the application notices nothing. If the other video still
++ * plays then, the driver decodes in software (mt6897_soft.c) up to a key frame that
++ * finds the decoder free. A video that starts while another one plays is refused:
++ * the application has a better software decoder. Not so for HEVC, where Chromium
++ * has none, and for a video that only changes its size: those begin in software here.
++ *
+  * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device,
+  * MT6897_VA_REORDER the reorder depth in the parameter sets (0), and
+- * MT6897_VA_COPY=1 copies every frame of a surface that owns its memory.
++ * MT6897_VA_COPY=1 copies every frame of a surface that owns its memory, and
++ * MT6897_VA_REST the milliseconds after which a context is at rest (500).
+  *
+  * The structure follows vaapi-mtk-vcp of the MT6895-Mainline project (MIT),
+  * which does the same for the sibling SoC and its own kernel driver.
+@@ -71,6 +82,7 @@
+ 
+ #include "mt6897_av1.h"
+ #include "mt6897_ps.h"
++#include "mt6897_soft.h"
+ 
+ #define DECODER_NAME	"mt6897-vdec"
+ #define MAX_W		4096
+@@ -79,8 +91,8 @@
+ #define MIN_H		64
+ 
+ #define N_CONFIG	16
+-#define N_CONTEXT	4
+-#define N_SURFACE	128
++#define N_CONTEXT	16
++#define N_SURFACE	512
+ #define N_BUFFER	1024
+ #define N_IMAGE		16
+ #define N_OUT		6	/* buffers for the stream */
+@@ -107,6 +119,11 @@
+ #define EXPORT_WAIT_MS	2000
+ #define CLOSE_WAIT_MS	100
+ #define FENCE_WAIT_MS	1000
++#define MAX_UNIT	(8u << 20)	/* the largest picture that the decoder takes */
++#define REST_MS		500	/* no picture for this long: the session is free for others */
++#define HISTORY_MAX	(64u << 20)	/* what a context keeps of its stream */
++#define HISTORY_UNITS	400	/* to decode them again takes 1 to 3 s in 4K */
++#define CHANGE_MS	1000	/* a context this soon after another one ended is the same video, in another size */
+ #define HOLD_MS		500	/* no news from the decoder for this long: it holds a frame back */
+ 
+ enum { S_EMPTY, S_PENDING, S_READY, S_FAILED };
+@@ -167,6 +184,38 @@ struct slice {
+ 	VASliceParameterBufferH264 h264;
+ };
+ 
++/* What the decoder gets for a picture */
++struct picture {
++	const uint8_t *data;
++	size_t len;
++	bool start;		/* the stream can begin here */
++	bool other;		/* it begins another sequence */
++	bool shown;		/* a frame comes out for it */
++	uint8_t again;		/* VP9: the frame that shows a hidden one, or 0 */
++	bool hold;		/* AV1: do not send it yet */
++	struct surface *s;	/* AV1: where the frame goes, if not into the target */
++	const uint8_t *cra;	/* HEVC: a CRA picture with its parameter sets, or NULL */
++	size_t cra_len;
++	bool leading;		/* HEVC: see struct unit */
++	VAStatus st;		/* if it cannot be used */
++};
++
++/* What went to the decoder since the last picture it can begin with */
++struct unit {
++	size_t offset, len;
++	uint64_t cookie;
++	bool leading;		/* HEVC: shown before the last CRA picture, and needs what came before that */
++};
++
++struct history {
++	uint8_t *data;
++	size_t len, cap;
++	struct unit *units;
++	int n;
++	int point;		/* HEVC: 1 + the unit of a CRA picture that the stream can begin with later, or 0 */
++	bool broken;		/* too much: the session cannot be given away until the next key frame */
++};
++
+ struct context {
+ 	bool used;
+ 	unsigned int gen;
+@@ -194,6 +243,11 @@ struct context {
+ 	size_t au_len, au_cap;
+ 	bool failed;
+ 	uint64_t news;		/* when something last went to the decoder or came from it */
++	uint64_t last_use;	/* when the application last had a picture decoded */
++	bool parked;		/* another context has the session */
++	bool replayed;		/* the session began with old pictures: frames are copied */
++	struct soft *soft;	/* the decoder in place of a session, or NULL */
++	struct history history;
+ 	int drain;
+ 
+ 	/* The picture being put together, and what the decoder was told (not VP9) */
+@@ -228,9 +282,11 @@ struct context {
+ 
+ struct driver {
+ 	pthread_mutex_t lock;
++	VADriverContextP va;
+ 	char node[32];
+ 	unsigned int gen;
+ 	uint64_t owns;
++	uint64_t ended;		/* when a context that had decoded something went away */
+ 	struct config configs[N_CONFIG];
+ 	struct context contexts[N_CONTEXT];
+ 	struct surface surfaces[N_SURFACE];
+@@ -856,8 +912,131 @@ static int pump(struct driver *d, struct context *c, int timeout_ms, bool want_o
+ 	return 1;
+ }
+ 
++static bool grow(uint8_t **p, size_t *cap, size_t want)
++{
++	uint8_t *q;
++
++	if (want <= *cap)
++		return true;
++	q = realloc(*p, want * 2);
++	if (!q)
++		return false;
++	*p = q;
++	*cap = want * 2;
++	return true;
++}
++
++static void history_clear(struct context *c)
++{
++	c->history.len = 0;
++	c->history.n = 0;
++	c->history.point = 0;
++	c->history.broken = false;
++}
++
++static void history_free(struct context *c)
++{
++	free(c->history.data);
++	free(c->history.units);
++	memset(&c->history, 0, sizeof(c->history));
++}
++
++static void history_add(struct context *c, const struct picture *p, const uint8_t *data, size_t len, uint64_t cookie)
++{
++	struct history *h = &c->history;
++
++	if (p->cra) {
++		/* It gets its parameter sets here, which the decoder has already */
++		data = p->cra;
++		len = p->cra_len;
++		if (h->broken)
++			h->n = h->len = 0;
++		h->point = h->n + 1;
++	} else if (h->broken && !h->point) {
++		return;
++	}
++	if (!h->units)
++		h->units = calloc(HISTORY_UNITS, sizeof(*h->units));
++	if (!h->units || h->n >= HISTORY_UNITS || h->len + len > HISTORY_MAX || !grow(&h->data, &h->cap, h->len + len)) {
++		dbg("too much since the last key frame: this context keeps its session");
++		history_free(c);
++		h->broken = true;
++		return;
++	}
++	memcpy(h->data + h->len, data, len);
++	h->units[h->n++] = (struct unit){ .offset = h->len, .len = len, .cookie = cookie, .leading = p->leading };
++	h->len += len;
++}
++
++/*
++ * Many HEVC streams have one IDR picture only, and then CRA pictures. The pictures
++ * that are shown before a CRA picture may need older ones, but nothing after them
++ * needs those or them. So with the first picture after them the stream can begin at
++ * the CRA picture. Returns whether that is now.
++ */
++static bool history_point(struct context *c, const struct picture *p)
++{
++	struct history *h = &c->history;
++	size_t from;
++	int i, n = 0;
++
++	if (!h->point || p->leading || p->cra || p->start)
++		return false;
++	from = h->units[h->point - 1].offset;
++	memmove(h->data, h->data + from, h->len - from);
++	for (i = h->point - 1; i < h->n; i++) {
++		if (h->units[i].leading)
++			continue;
++		h->units[n] = h->units[i];
++		h->units[n++].offset -= from;
++	}
++	h->n = n;
++	h->len -= from;
++	h->point = 0;
++	h->broken = false;
++	return true;
++}
++
++/* The software decoder: the frame goes into the surface that waits for it at once */
++static int submit_soft(struct driver *d, struct context *c, const uint8_t *data, size_t len, uint64_t cookie)
++{
++	const struct AVFrame *f = soft_decode(c->soft, data, len);
++	int ci = c - d->contexts, k;
++	struct surface *s = NULL;
++	uint8_t *dst;
++
++	c->news = now_ms();
++	if (!f)
++		return 0;
++	for (k = 0; k < N_SURFACE && !s; k++) {
++		s = &d->surfaces[k];
++		if (!s->used || s->state != S_PENDING || s->ctx != ci || s->ctx_gen != c->gen || s->cookie != cookie)
++			s = NULL;
++	}
++	if (!s)
++		return 0;	/* an old picture once more */
++	s->state = S_FAILED;
++	if (s->fd < 0) {
++		/* Memory for this frame only: the surface does not own it, as with a buffer of the decoder */
++		if (surface_own(d->va, d, s) < 0)
++			return -1;
++		s->own = 0;
++	}
++	dst = mmap(NULL, s->size, PROT_READ | PROT_WRITE, MAP_SHARED, s->fd, 0);
++	if (dst == MAP_FAILED)
++		return -1;
++	if (!cpu_access(s->fd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE)) {
++		if (!soft_write(f, dst, s->stride, s->lines))
++			s->state = S_READY;
++		if (cpu_access(s->fd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE) < 0)
++			s->state = S_FAILED;
++	}
++	munmap(dst, s->size);
++	return s->state == S_READY ? 0 : -1;
++}
++
+ /* Queue @len bytes of the stream with the number @cookie */
+-static int submit(struct driver *d, struct context *c, const uint8_t *data, size_t len, uint64_t cookie)
++static int submit_only(struct driver *d, struct context *c, const uint8_t *data, size_t len, uint64_t cookie)
+ {
+ 	int ci = c - d->contexts;
+ 	uint64_t end = now_ms() + SUBMIT_WAIT_MS;
+@@ -868,6 +1047,8 @@ static int submit(struct driver *d, struct context *c, const uint8_t *data, size
+ 	};
+ 	int slot;
+ 
++	if (c->soft)
++		return submit_soft(d, c, data, len, cookie);
+ 	if (!len || len > c->out_len) {
+ 		dbg("a picture of %zu bytes does not fit in %zu", len, c->out_len);
+ 		return -1;
+@@ -901,6 +1082,17 @@ static int submit(struct driver *d, struct context *c, const uint8_t *data, size
+ 	return 0;
+ }
+ 
++/* The same, for a picture that comes from the application: it may be needed again */
++static int submit(struct driver *d, struct context *c, const struct picture *p, const uint8_t *data, size_t len,
++		  uint64_t cookie)
++{
++	int r = submit_only(d, c, data, len, cookie);
++
++	if (!r)
++		history_add(c, p, data, len, cookie);
++	return r;
++}
++
+ static int count_pending(struct driver *d, struct context *c)
+ {
+ 	int ci = c - d->contexts, n = 0, k;
+@@ -926,7 +1118,7 @@ static void feed_frames(struct driver *d, struct context *c, int extra)
+ 		if (queue_own(c, s) < 0)
+ 			c->failed = true;
+ 	}
+-	if (c->import)
++	if (c->import || c->soft)
+ 		return;
+ 	while (c->capturing && c->queued < pending && !add_cap(c))
+ 		;
+@@ -940,7 +1132,7 @@ static void drain(struct driver *d, struct context *c)
+ {
+ 	struct v4l2_decoder_cmd cmd = { .cmd = V4L2_DEC_CMD_STOP };
+ 
+-	if (in_order(c) || c->drain != D_NO || !c->capturing || c->failed)
++	if (in_order(c) || c->drain != D_NO || !c->capturing || c->failed || c->soft)
+ 		return;
+ 	if (c->import) {	/* the application has the frame already, in its idea: too late */
+ 		dbg("the decoder holds a frame back");
+@@ -958,20 +1150,6 @@ static void drain(struct driver *d, struct context *c)
+ 	c->news = now_ms();
+ }
+ 
+-static bool grow(uint8_t **p, size_t *cap, size_t want)
+-{
+-	uint8_t *q;
+-
+-	if (want <= *cap)
+-		return true;
+-	q = realloc(*p, want * 2);
+-	if (!q)
+-		return false;
+-	*p = q;
+-	*cap = want * 2;
+-	return true;
+-}
+-
+ /*
+  * An AV1 picture as a temporal unit in c->es, behind the last picture if that
+  * has to be decoded again. Returns its length, or 0.
+@@ -1019,7 +1197,7 @@ static void av1_send_held(struct driver *d, struct context *c, unsigned int refr
+ 		return;
+ 	}
+ 	feed_frames(d, c, 0);
+-	if (submit(d, c, c->es, len, c->last_cookie) < 0)
++	if (submit(d, c, &(struct picture){ 0 }, c->es, len, c->last_cookie) < 0)
+ 		c->failed = true;
+ }
+ 
+@@ -1082,9 +1260,14 @@ static void context_close(struct driver *d, struct context *c)
+ 	free(c->av1.tiles);
+ 	free(c->last.tiles);
+ 	free(c->again);
++	history_free(c);
++	soft_close(c->soft);
+ 	memset(c, 0, sizeof(*c));
+ }
+ 
++static void context_detach(struct driver *d, struct context *c);
++
++/* A session for @c. If there is none, @c is as before */
+ static VAStatus context_open(struct driver *d, struct context *c)
+ {
+ 	struct v4l2_format f = { .type = V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE };
+@@ -1132,51 +1315,195 @@ static VAStatus context_open(struct driver *d, struct context *c)
+ 		VAStatus st = errno == EBUSY ? VA_STATUS_ERROR_HW_BUSY : VA_STATUS_ERROR_OPERATION_FAILED;
+ 
+ 		dbg("start of the stream: %s", strerror(errno));
+-		context_close(d, c);
++		context_detach(d, c);
+ 		return st;
+ 	}
+ 	return VA_STATUS_SUCCESS;
+ fail:
+ 	dbg("set-up of the decoder: %s", strerror(errno));
+-	context_close(d, c);
++	context_detach(d, c);
+ 	return VA_STATUS_ERROR_OPERATION_FAILED;
+ }
+ 
+-/*
+- * A new session with the decoder for the same context, before a picture that
+- * needs nothing from the old one. The kernel driver does not take another
+- * sequence in the middle of a stream.
+- */
+-static int context_restart(struct driver *d, struct context *c)
++/* End the session of a context that lives on */
++static void context_detach(struct driver *d, struct context *c)
+ {
+-	struct context old;
++	struct context old = *c;
+ 
+-	dbg("the decoder starts anew");
+-	context_settle(d, c, SUBMIT_WAIT_MS);
+-	old = *c;
+ 	c->au = c->es = c->again = NULL;
+ 	c->av1.tiles = c->last.tiles = NULL;
+ 	c->slices = NULL;
++	memset(&c->history, 0, sizeof(c->history));
+ 	context_close(d, c);
+ 
+ 	*c = old;
+ 	c->gen = ++d->gen;
++	c->fd = -1;
+ 	c->nout = c->ncap = c->queued = 0;
+ 	memset(c->out_busy, 0, sizeof(c->out_busy));
+-	c->capturing = c->import = false;
++	c->capturing = c->import = c->replayed = false;
++	c->soft = NULL;
+ 	memset(c->slot_own, 0, sizeof(c->slot_own));
+ 	memset(c->slot_used, 0, sizeof(c->slot_used));
+ 	memset(c->slot_busy, 0, sizeof(c->slot_busy));
+ 	c->drain = D_NO;
+-	if (context_open(d, c) == VA_STATUS_SUCCESS)
+-		return 0;
+-	/* The application still has the number of the context */
++}
++
++/* The session did not come, but the application still has the number of the context */
++static int context_lost(struct context *c)
++{
+ 	c->used = true;
+ 	c->failed = true;
++	c->parked = false;
+ 	c->fd = -1;
+ 	return -1;
+ }
+ 
++static unsigned int rest_ms(void)
++{
++	const char *e = getenv("MT6897_VA_REST");
++
++	return e && *e ? strtoul(e, NULL, 10) : REST_MS;
++}
++
++/* Take the session from @c, if it is at rest and can go on later as if nothing had been */
++static bool context_park(struct driver *d, struct context *c)
++{
++	if (c->target >= 0 || now_ms() < c->last_use + rest_ms())
++		return false;
++	if (c->failed) {	/* it only waits for its end */
++		context_detach(d, c);
++		return true;
++	}
++	if (c->last_state == L_HELD || c->history.broken)
++		return false;
++	pump(d, c, 0, false);
++	if (c->failed || count_pending(d, c))
++		return false;
++	dbg("context %d gives its session away, %d pictures and %zu bytes kept", (int)(c - d->contexts), c->history.n,
++	    c->history.len);
++	context_detach(d, c);
++	c->parked = true;
++	return true;
++}
++
++/* Whether the one session is free for @want, as far as this driver has it */
++static bool make_room(struct driver *d, struct context *want)
++{
++	int i;
++
++	for (i = 0; i < N_CONTEXT; i++) {
++		struct context *c = &d->contexts[i];
++
++		if (c != want && c->used && c->fd >= 0 && !context_park(d, c)) {
++			dbg("context %d plays: no session for another one", i);
++			return false;
++		}
++	}
++	return true;
++}
++
++/* After the first picture: wait until the decoder has read the headers and frames can flow */
++static int wait_headers(struct driver *d, struct context *c)
++{
++	uint64_t end = now_ms() + HEADER_WAIT_MS;
++	int k;
++
++	while (!c->capturing && !c->failed) {
++		bool busy = false;
++
++		if (now_ms() >= end) {
++			dbg("the decoder did not find the headers in time");
++			c->failed = true;
++			break;
++		}
++		if (pump(d, c, 50, true) < 0)
++			usleep(1000);
++		for (k = 0; k < c->nout; k++)
++			busy |= c->out_busy[k];
++		if (!c->capturing && !busy) {
++			dbg("no headers in the first picture");
++			return -1;
++		}
++	}
++	return c->failed ? -1 : 0;
++}
++
++static bool picture_starts(const struct context *c);
++
++/* Go on without a session */
++static bool context_soft(struct driver *d, struct context *c)
++{
++	const char *why;
++
++	c->soft = soft_open(c->fourcc, &why);
++	if (!c->soft) {
++		dbg("no way to go on: %s", why);
++		return false;
++	}
++	dbg("context %d goes on in software", (int)(c - d->contexts));
++	c->out_len = MAX_UNIT;
++	c->capturing = true;
++	c->fd = -1;
++	return true;
++}
++
++/* A session for a context that is in use, or else the software decoder: another context or program may have the session */
++static int context_again(struct driver *d, struct context *c)
++{
++	VAStatus st = make_room(d, c) ? context_open(d, c) : VA_STATUS_ERROR_HW_BUSY;
++
++	if (st == VA_STATUS_SUCCESS || context_soft(d, c))
++		return 0;
++	return context_lost(c);
++}
++
++/*
++ * A new session with the decoder for the same context, before a picture that
++ * needs nothing from the old one. The kernel driver does not take another
++ * sequence in the middle of a stream.
++ */
++static int context_restart(struct driver *d, struct context *c)
++{
++	dbg("the decoder starts anew");
++	context_settle(d, c, SUBMIT_WAIT_MS);
++	context_detach(d, c);
++	return context_again(d, c);
++}
++
++/* A session again for a context that gave its own away, with the decoder where it was */
++static int context_unpark(struct driver *d, struct context *c)
++{
++	uint64_t begin = now_ms();
++	int i;
++
++	if (context_again(d, c) < 0)
++		return -1;
++	c->parked = false;
++	c->first = -1;
++	if (picture_starts(c)) {
++		history_clear(c);
++		return 0;
++	}
++	/* Nobody waits for these frames: their buffers go straight back */
++	for (i = 0; i < c->history.n; i++) {
++		const struct unit *u = &c->history.units[i];
++
++		if (submit_only(d, c, c->history.data + u->offset, u->len, u->cookie) < 0 ||
++		    (!c->capturing && wait_headers(d, c) < 0)) {
++			dbg("the old pictures do not decode again");
++			c->failed = true;
++			return -1;
++		}
++		if (!c->soft)
++			take_frames(d, c, c - d->contexts);
++	}
++	c->replayed = c->history.n > 0 && !c->soft;
++	dbg("context %d goes on, %d pictures decoded once more in %d ms", (int)(c - d->contexts), c->history.n,
++	    (int)(now_ms() - begin));
++	return 0;
++}
++
+ /* What a surface holds goes away, and its frame buffer goes back to the decoder. Its own memory stays */
+ static void surface_release(struct driver *d, struct surface *s)
+ {
+@@ -1216,7 +1543,9 @@ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeo
+ 
+ 		if (c && s->cookie == c->last_cookie)
+ 			av1_send_held(d, c, 0, L_UNKEPT);
+-		if (!c || c->failed) {
++		if (s->state != S_PENDING)
++			break;
++		if (!c || c->failed || c->soft) {	/* in software it would be there already */
+ 			s->state = S_FAILED;
+ 			break;
+ 		}
+@@ -1678,10 +2007,14 @@ static VAStatus va_CreateContext(VADriverContextP ctx, VAConfigID config, int wi
+ 		c->width = width;
+ 		c->height = height;
+ 		c->target = c->first = -1;
+-		st = context_open(d, c);
++		st = make_room(d, c) ? context_open(d, c) : VA_STATUS_ERROR_HW_BUSY;
++		if (st == VA_STATUS_ERROR_HW_BUSY &&
++		    (cfg->profile == VAProfileHEVCMain || now_ms() < d->ended + CHANGE_MS) && context_soft(d, c))
++			st = VA_STATUS_SUCCESS;
+ 		if (st != VA_STATUS_SUCCESS)
+ 			break;
+ 		c->used = true;
++		c->last_use = now_ms();
+ 		c->gen = ++d->gen;
+ 		*id = ID_CONTEXT + i;
+ 		dbg("context %d: %dx%d, profile %d", i, width, height, cfg->profile);
+@@ -1698,8 +2031,11 @@ static VAStatus va_DestroyContext(VADriverContextP ctx, VAContextID id)
+ 
+ 	pthread_mutex_lock(&d->lock);
+ 	c = get_context(d, id);
+-	if (c)
++	if (c) {
++		if (c->seq)
++			d->ended = now_ms();
+ 		context_close(d, c);
++	}
+ 	pthread_mutex_unlock(&d->lock);
+ 	return c ? VA_STATUS_SUCCESS : VA_STATUS_ERROR_INVALID_CONTEXT;
+ }
+@@ -1994,19 +2330,6 @@ static VAStatus va_RenderPicture(VADriverContextP ctx, VAContextID context, VABu
+ 	return st;
+ }
+ 
+-/* What the decoder gets for a picture */
+-struct picture {
+-	const uint8_t *data;
+-	size_t len;
+-	bool start;		/* the stream can begin here */
+-	bool other;		/* it begins another sequence */
+-	bool shown;		/* a frame comes out for it */
+-	uint8_t again;		/* VP9: the frame that shows a hidden one, or 0 */
+-	bool hold;		/* AV1: do not send it yet */
+-	struct surface *s;	/* AV1: where the frame goes, if not into the target */
+-	VAStatus st;		/* if it cannot be used */
+-};
+-
+ static bool vp9_picture(struct context *c, struct picture *p)
+ {
+ 	struct vp9_head h;
+@@ -2060,7 +2383,7 @@ static bool nal_picture(struct context *c, struct picture *p)
+ 	uint8_t sps[PS_MAX], pps[PS_MAX];
+ 	const char *why = "a picture with a part missing";
+ 	bool l0_known = false, l1_known = false;
+-	int i;
++	int type = 0, i;
+ 
+ 	if (!c->have_pic || !c->nslices || c->slices_filled != c->nslices)
+ 		goto refuse;
+@@ -2110,6 +2433,8 @@ static bool nal_picture(struct context *c, struct picture *p)
+ 		} else {
+ 			struct ps_hevc_slice s;
+ 
++			if (!i)
++				type = nal[0] >> 1 & 63;
+ 			n = ps_hevc_slice(&c->pic.hevc, nal, n, &s, out, total - slices, &why);
+ 			if (!n)
+ 				goto refuse;
+@@ -2131,6 +2456,7 @@ static bool nal_picture(struct context *c, struct picture *p)
+ 		refs |= h264 ? !(c->pic.h264.ReferenceFrames[i].flags & VA_PICTURE_H264_INVALID) :
+ 			i < 15 && !(c->pic.hevc.ReferenceFrames[i].flags & VA_PICTURE_HEVC_INVALID);
+ 	p->start = idr || (intra && !refs);
++	p->leading = type >= 6 && type <= 9;	/* RADL and RASL */
+ 
+ 	if (h264) {
+ 		const VAIQMatrixBufferH264 *iq = c->have_iq ? &c->iq.h264 : NULL;
+@@ -2162,6 +2488,8 @@ static bool nal_picture(struct context *c, struct picture *p)
+ 	if (p->start) {
+ 		c->pps_len = 0;
+ 		n = sps_len;
++	} else if (c->history.point && !p->leading) {
++		c->pps_len = 0;		/* history_point() may drop the picture that had it */
+ 	}
+ 	if (pps_len != c->pps_len || memcmp(pps, c->pps, pps_len))
+ 		n += pps_len;
+@@ -2171,6 +2499,12 @@ static bool nal_picture(struct context *c, struct picture *p)
+ 		memcpy(c->es + 2 * PS_MAX - n, sps, sps_len);
+ 	if (n > (p->start ? sps_len : 0))
+ 		memcpy(c->es + 2 * PS_MAX - pps_len, pps, pps_len);
++	if (type == 21 && !p->start) {
++		p->cra_len = sps_len + pps_len + slices;
++		p->cra = c->es + 2 * PS_MAX - pps_len - sps_len;
++		memcpy(c->es + 2 * PS_MAX - pps_len - sps_len, sps, sps_len);
++		memcpy(c->es + 2 * PS_MAX - pps_len, pps, pps_len);
++	}
+ 	memcpy(c->sps, sps, sps_len);
+ 	memcpy(c->pps, pps, pps_len);
+ 	c->sps_len = sps_len;
+@@ -2330,6 +2664,26 @@ refuse:
+ 	return false;
+ }
+ 
++/* Whether the picture that was put together surely needs nothing from before. "No" costs only time */
++static bool picture_starts(const struct context *c)
++{
++	const VADecPictureParameterBufferAV1 *av1 = &c->pic.av1;
++	struct vp9_head h;
++	const uint8_t *nal;
++	size_t len;
++
++	if (c->fourcc == V4L2_PIX_FMT_VP9)
++		return !vp9_parse(c->au, c->au_len, &h) && !h.show_existing && h.key;
++	if (!c->have_pic || !c->nslices || c->slices_filled != c->nslices)
++		return false;
++	if (c->fourcc == V4L2_PIX_FMT_AV1)
++		return !av1->pic_info_fields.bits.frame_type && av1->pic_info_fields.bits.show_frame;
++	nal = slice_nal(c, &c->slices[0], &len);
++	if (!len)
++		return false;
++	return c->fourcc == V4L2_PIX_FMT_H264 ? (nal[0] & 31) == 5 : (nal[0] >> 1 & 63) == 19 || (nal[0] >> 1 & 63) == 20;
++}
++
+ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ {
+ 	struct driver *d = drv(ctx);
+@@ -2337,10 +2691,10 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	struct picture p = { .st = VA_STATUS_ERROR_DECODING_ERROR };
+ 	struct context *c;
+ 	struct surface *s;
+-	uint64_t cookie, end;
++	uint64_t cookie;
+ 	unsigned int gen;
+-	int ci, k;
+-	bool vp9, ok;
++	int ci;
++	bool vp9, ok, again;
+ 
+ 	pthread_mutex_lock(&d->lock);
+ 	c = get_context(d, context);
+@@ -2357,6 +2711,11 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 			s->state = S_FAILED;
+ 		goto out;
+ 	}
++	if (c->parked && context_unpark(d, c) < 0) {
++		s->state = S_FAILED;
++		goto out;
++	}
++	c->last_use = now_ms();
+ 	if (c->fourcc == V4L2_PIX_FMT_AV1)
+ 		ok = av1_picture(d, c, &p);
+ 	else
+@@ -2382,10 +2741,21 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 		s->state = S_FAILED;
+ 		goto out;
+ 	}
+-	if (c->capturing && (c->drain != D_NO || p.other) && context_restart(d, c) < 0) {
++	/* A key frame is the chance to go back from software, or from copies after old pictures */
++	again = c->soft ? p.start && make_room(d, c) :
++		c->drain != D_NO || p.other || (p.start && c->replayed && s->own);
++	if (c->capturing && again && context_restart(d, c) < 0) {
+ 		s->state = S_FAILED;
+ 		goto out;
+ 	}
++	if (history_point(c, &p) && c->soft && make_room(d, c)) {
++		context_detach(d, c);
++		c->parked = true;
++		if (context_unpark(d, c) < 0) {
++			s->state = S_FAILED;
++			goto out;
++		}
++	}
+ 	s->ctx = ci;
+ 	s->ctx_gen = gen = c->gen;
+ 	c->first = s - d->surfaces;
+@@ -2407,7 +2777,9 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 			goto out;
+ 		}
+ 	}
+-	if (submit(d, c, p.data, p.len, cookie) < 0) {
++	if (p.start)
++		history_clear(c);
++	if (submit(d, c, &p, p.data, p.len, cookie) < 0) {
+ 		/* The pictures after it would refer to it, or get into the memory queued for it */
+ 		if (!vp9 || c->import)
+ 			c->failed = true;
+@@ -2416,33 +2788,15 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	}
+ 	if (p.again) {
+ 		/* Decoded and not shown: have the decoder put it out all the same */
+-		if (submit(d, c, &p.again, 1, cookie) < 0) {
++		if (submit(d, c, &p, &p.again, 1, cookie) < 0) {
+ 			c->failed |= c->import;
+ 			s->state = S_FAILED;
+ 			goto out;
+ 		}
+ 	}
+-	/* The first picture: wait until the decoder has read the headers and frames can flow */
+-	end = now_ms() + HEADER_WAIT_MS;
+-	while (!c->capturing && !c->failed) {
+-		bool busy = false;
+-
+-		if (now_ms() >= end) {
+-			dbg("the decoder did not find the headers in time");
+-			c->failed = true;
+-			break;
+-		}
+-		if (pump(d, c, 50, true) < 0)
+-			usleep(1000);
+-		for (k = 0; k < c->nout; k++)
+-			busy |= c->out_busy[k];
+-		if (!c->capturing && !busy) {
+-			dbg("no headers in the first picture");
+-			s->state = S_FAILED;
+-			goto out;
+-		}
+-	}
+-	if (c->failed) {
++	if (c->soft && s->state == S_PENDING)	/* damaged: there will be no frame */
++		s->state = S_FAILED;
++	if (wait_headers(d, c) < 0) {
+ 		s->state = S_FAILED;
+ 		goto out;
+ 	}
+@@ -2458,6 +2812,7 @@ wait:
+ 		st = VA_STATUS_ERROR_DECODING_ERROR;
+ 	}
+ out:
++	c->last_use = now_ms();
+ 	pthread_mutex_unlock(&d->lock);
+ 	return st;
+ }
+@@ -2637,6 +2992,7 @@ static VAStatus driver_init(VADriverContextP ctx)
+ 		return VA_STATUS_ERROR_UNKNOWN;
+ 	}
+ 	pthread_mutex_init(&d->lock, NULL);
++	d->va = ctx;
+ 
+ 	vt->vaTerminate = va_Terminate;
+ 	vt->vaQueryConfigProfiles = va_QueryConfigProfiles;
+diff --git a/bsp/lenovo-tb375fc/vaapi/session-test.py b/bsp/lenovo-tb375fc/vaapi/session-test.py
+new file mode 100644
+index 0000000..bc8c110
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/vaapi/session-test.py
+@@ -0,0 +1,122 @@
++#!/usr/bin/env python3
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: MIT
++"""Two videos in one Chromium-based browser, while the decoder has room for one: which player gets the hardware?
++
++session-test.py <first video> <second video> [case...] -- <browser> [browser options...]
++
++One line for each case and player: decoder, hardware or not, frames shown, errors. It needs the built-in screen, and stops
++the browser at once when that goes off. The cases are in CASES below.
++"""
++import glob, http.server, importlib.util, json, os, shutil, signal, subprocess, sys, tempfile, threading, time
++import urllib.request
++
++here = os.path.dirname(os.path.abspath(__file__))
++spec = importlib.util.spec_from_file_location("bt", here + "/browser-test.py")
++bt = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(bt)
++
++JS = """document.body.innerHTML='';window.add=(n,u)=>{const v=document.createElement('video');v.id=n;v.muted=true;v.loop=true;
++v.width=640;v.height=360;v.src=u;document.body.append(v);v.play().catch(()=>{});return n};window.el=n=>document.getElementById(n);
++window.gone=n=>{const v=el(n);v.pause();v.removeAttribute('src');v.load();v.remove()};0"""
++# steps: a string runs in the page (A and B are the addresses of the videos), a number waits so many seconds
++CASES = {
++    "same": ["add('a',A)", 3, "el('a').src=B;el('a').play();0", 3],
++    "replaced": ["add('a',A)", 3, "gone('a');add('b',B)", 3],
++    "ended": ["add('a',A);el('a').loop=false;el('a').currentTime=1e6;0", 3, "add('b',B)", 3],
++    "paused": ["add('a',A)", 3, "el('a').pause()", 2, "add('b',B)", 3],
++    "resumed": ["add('a',A)", 3, "el('a').pause()", 1, "add('b',B)", 3, "el('b').pause()", 1, "el('a').play();0", 3, "el('a').pause()", 1,
++                "el('b').play();0", 3],
++    "resumed-both": ["add('a',A)", 3, "el('a').pause()", 1, "add('b',B)", 3, "el('a').play();0", 3],
++    "long": ["add('a',A)", 10, "el('a').pause()", 1, "add('b',B)", 3, "el('b').pause()", 1, "el('a').play();0", 3],
++    "preview": ["add('a',A)", 3, "add('b',B)", 3, "gone('b')", 3],
++}
++
++
++def main():
++    args = sys.argv[1:]
++    if "--" not in args or args.index("--") < 2:
++        sys.exit(__doc__)
++    what, browser = args[:args.index("--")], args[args.index("--") + 1:]
++    if not bt.panel_on():
++        sys.exit("the built-in screen is off: no test, a decoder that starts now can reset the tablet")
++    a, b = what[:2]
++    bt.Files.files = {"a" + os.path.splitext(a)[1]: a, "b" + os.path.splitext(b)[1]: b, "none": "/dev/null"}
++    http.server.ThreadingHTTPServer.handle_error = lambda *x: None
++    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), bt.Files)
++    threading.Thread(target=srv.serve_forever, daemon=True).start()
++    signal.signal(signal.SIGTERM, lambda *x: sys.exit("stopped"))
++    prof = tempfile.mkdtemp(prefix="session-test-")
++    log = open(os.environ.get("BROWSER_LOG", os.devnull), "w")
++    p = subprocess.Popen(browser + [f"--user-data-dir={prof}", "--remote-debugging-port=0", "--no-first-run",
++                                    "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required",
++                                    "--password-store=basic", "about:blank"], stdout=log, stderr=log, start_new_session=True)
++    done, bad = threading.Event(), 0
++
++    def kill():
++        try:
++            os.killpg(p.pid, signal.SIGKILL)
++        except ProcessLookupError:
++            pass
++
++    def guard():
++        while not done.wait(0.1):
++            if not bt.panel_on():
++                print("the built-in screen went off: browser killed", flush=True)
++                kill()
++                return
++
++    threading.Thread(target=guard, daemon=True).start()
++    try:
++        for _ in range(200):
++            try:
++                port = open(prof + "/DevToolsActivePort").read().split()[0]
++                break
++            except (OSError, IndexError):
++                time.sleep(0.1)
++        page = [t for t in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=10)) if t["type"] == "page"][0]
++        c = bt.CDP(page["webSocketDebuggerUrl"])
++        c.call("Page.enable")
++        c.call("Media.enable")
++        base = f"http://127.0.0.1:{srv.server_port}"
++        names = [f"{base}/f/{n}" for n in list(bt.Files.files)[:2]]
++        for case in what[2:] or CASES:
++            c.call("Page.navigate", url=base + "/p/none")
++            time.sleep(1)
++            c.events.clear()
++            c.js(JS)
++            for s in CASES[case]:
++                if isinstance(s, str):
++                    c.js(f"((A,B)=>{{return {s.replace(';', ',').rstrip(',')}}})({json.dumps(names[0])},{json.dumps(names[1])})")
++                else:
++                    time.sleep(s)
++            q = c.js("""JSON.stringify([...document.querySelectorAll('video')].map(v=>{const q=v.getVideoPlaybackQuality();
++                return `${v.id}: ${v.paused?'paused':'plays'} at ${v.currentTime.toFixed(1)}, ${q.totalVideoFrames} frames, ${q.droppedVideoFrames} dropped`
++                +(v.error?' ERROR '+v.error.message:'')}))""")
++            players = {}
++            for e in c.events:
++                x = e.get("params", {})
++                pl = players.setdefault(x.get("playerId"), [[], []]) if x.get("playerId") else None
++                if e.get("method") == "Media.playerPropertiesChanged":
++                    for y in x["properties"]:
++                        if y["name"] == "kVideoDecoderName" and y["value"] and pl[0][-1:] != [y["value"]]:
++                            pl[0].append(y["value"])
++                elif e.get("method") == "Media.playerErrorsRaised":
++                    pl[1] += [json.dumps(y)[:200] for y in x["errors"]]
++            dec = [" then ".join(v[0]) + (" ERROR " + v[1][0] if v[1] else "") for v in players.values() if v[0] or v[1]]
++            bad += any("ERROR" in x for x in dec + json.loads(q))
++            print(f"{case}: decoders {' | '.join(dec)}\n    " + "\n    ".join(json.loads(q)), flush=True)
++    except (EOFError, ConnectionError, TimeoutError) as e:
++        print("lost the browser:", e)
++        bad += 1
++    finally:
++        done.set()
++        kill()
++        p.wait()
++        time.sleep(0.3)
++        shutil.rmtree(prof, ignore_errors=True)
++    sys.exit(1 if bad else 0)
++
++
++if __name__ == "__main__":
++    main()
+-- 
+2.54.0 (Apple Git-157)
+
