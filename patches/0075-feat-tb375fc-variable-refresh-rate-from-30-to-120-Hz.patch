@@ -1,7 +1,7 @@
 From 84b846c757c6fc58a86f0060c4f89c20816bf9af Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 12:08:45 +1100
-Subject: [PATCH 75/79] feat(tb375fc): variable refresh rate from 30 to 120 Hz
+Subject: [PATCH 75/81] feat(tb375fc): variable refresh rate from 30 to 120 Hz
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>

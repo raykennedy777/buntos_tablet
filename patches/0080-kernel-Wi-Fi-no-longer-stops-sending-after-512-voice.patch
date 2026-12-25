@@ -1,0 +1,123 @@
+From 8fa51443a5f3c0770ddebe071c8bc1809a3f79b8 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:29:07 +1100
+Subject: [PATCH 80/81] kernel: Wi-Fi no longer stops sending after 512 voice
+ frames
+
+The DMA scheduler of the MT6897 took the pages of a voice frame from one
+group and gave them back to another. sshd marks its packets as voice, so
+about 31 SSH sessions stopped Wi-Fi until the watch restarted the firmware.
+Patch 0395 puts all queues in the group of the one data ring.
+
+The same setting, written by hand, was tested on the tablet. The patch
+itself is only compiled.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...up-they-came-from-in-the-SoC-variant.patch | 82 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 84 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
+
+diff --git a/kernel/tb375fc/patches/0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch b/kernel/tb375fc/patches/0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
+new file mode 100644
+index 0000000..d256bd8
+--- /dev/null
++++ b/kernel/tb375fc/patches/0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
+@@ -0,0 +1,82 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: give the pages back to the group they came from in the SoC variant
++
++On the MT6897 sending stops now and then while the firmware goes on
++receiving and answering commands. The journal of a TB375FC has 24 cases in
++four days, and the TX watch restarts the firmware each time.
++
++The DMA scheduler takes the pages of a frame from the group of its ring and
++gives them back to the group its LMAC queue is mapped to. The vendor driver
++has three data rings, puts voice frames on the third, and maps the voice
++queues to group 2. This driver has the same map, but one ring for all
++frames. So each voice frame moves a page from group 0 to group 2 for good.
++At the maximum of group 0, 512 pages, nothing on the ring gets through.
++
++The firmware prints the registers of the scheduler from time to time. In 77
++dumps the pages in use by group 0 and group 2 add up to 0 but for a few on
++their way, for instance 491 and -491, 8 minutes before a stall. sshd marks
++interactive sessions with EF, which is voice, and one short session costs
++about 16 pages: on the busiest day all 18 stalls came after 28 to 33 of them
++since the start of the firmware, and no firmware got past 33.
++
++Map all queues to group 0. The quotas stay those of the vendor driver, and
++groups 1 to 3 go unused.
++
++Affected were frames in the voice class: EF, VOICE-ADMIT, CS6 and CS7, so
++SSH, calls with marked audio (50 frames a second would last 10 seconds),
++DHCP, the key exchange and action frames. Going by the code, also every data
++frame of a second interface, whose queues were in groups 1 and 2. Video,
++best effort and background of the first interface were in group 0 already.
++
++Seen on the device with the same map written through debugfs: before, 30
++voice frames moved 30 pages from group 0 to group 2. After, 650 of them
++moved none, with 54 pages left in group 0, and Wi-Fi went on. This patch
++itself is compiled with W=1 and has not run on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -711,18 +711,18 @@
++  * The WFDMA pours commands into the buffers of the chip as fast as it reads
++  * them unless this keeps count. With those full the firmware has nowhere to put
++  * its events, stops reading commands to make room, and all of it stays that way.
++- * So it stays on, with the values of the vendor driver: group 15 has the
++- * commands, the others the LMAC queues as per this table.
+++ * So it stays on, with the quotas of the vendor driver, and group 15 has the
+++ * commands.
+++ *
+++ * A frame takes its pages from the group of its ring, group n for data ring n,
+++ * and gives them back to the group its LMAC queue is mapped to. Those have to be
+++ * the same. The vendor driver has a ring for voice and maps the voice queues to
+++ * group 2. All frames go through data ring 0 here, so all queues are in group 0.
+++ * Any other group gets the pages that group 0 then lacks, until it has none left
+++ * and nothing is sent.
++  */
++ void mt7921_soc_dmashdl_init(struct mt792x_dev *dev)
++ {
++-	static const u8 queue_group[] = {
++-		0, 0, 0, 2, 1, 1, 1, 2,	/* AC0x, AC1x */
++-		0, 0, 0, 2, 1, 1, 1, 2,	/* AC2x, AC3x */
++-		0, 0, 0, 1, 1, 1, 1, 1,	/* ALTX, BMC, BCN, reserved */
++-		0, 0, 0, 1, 1, 1, 1, 1,	/* NAF, NBCN, FIXFID, reserved */
++-	};
++-	u32 val = 0;
++ 	int i;
++ 
++ 	mt76_rmw(dev, MT_DMASHDL_PKT_MAX_SIZE,
++@@ -749,13 +749,8 @@
++ 			FIELD_PREP(MT_DMASHDL_GROUP_QUOTA_MAX, max));
++ 	}
++ 
++-	for (i = 0; i < ARRAY_SIZE(queue_group); i++) {
++-		val |= queue_group[i] << MT_DMASHDL_Q_MAP_SHIFT(i);
++-		if (i % 8 == 7) {
++-			mt76_wr(dev, MT_DMASHDL_Q_MAP(i / 8), val);
++-			val = 0;
++-		}
++-	}
+++	for (i = 0; i < 4; i++)
+++		mt76_wr(dev, MT_DMASHDL_Q_MAP(i), 0);
++ 
++ 	/* Priority n is group n */
++ 	mt76_wr(dev, MT_DMASHDL_SCHED_SET(0), 0x76543210);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 4f2e81a..58b83c2 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -473,3 +473,5 @@
+ 0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
+ # 0392: does that for some seconds (/sys/kernel/debug/mt7921soc/runtime_test) and counts what happens (runtime_report)
+ 0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
++# 0395: Wi-Fi stopped sending after 512 voice frames (each SSH session has about 16): the pages went back to the wrong group
++0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
+-- 
+2.54.0 (Apple Git-157)
+

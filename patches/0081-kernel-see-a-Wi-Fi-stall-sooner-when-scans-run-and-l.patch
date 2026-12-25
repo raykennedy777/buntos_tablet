@@ -1,0 +1,158 @@
+From 6eeeea1748af410f3c15338aebf31f2ddef2877a Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 17:29:07 +1100
+Subject: [PATCH 81/81] kernel: see a Wi-Fi stall sooner when scans run, and
+ log the pages
+
+Patch 0396. Compiled with W=1, not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-a-TX-stall-and-log-the-pages-in-use.patch | 123 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 125 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch
+
+diff --git a/kernel/tb375fc/patches/0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch b/kernel/tb375fc/patches/0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch
+new file mode 100644
+index 0000000..5a65502
+--- /dev/null
++++ b/kernel/tb375fc/patches/0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch
+@@ -0,0 +1,123 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: let scans not hide a TX stall, and log the pages in use
++
++The TX watch starts to count again with each scan. When sending stops,
++mac80211 gives up on the access point after about 10 seconds, and
++wpa_supplicant scans and tries the next one every few seconds from then on.
++Seen once on a TB375FC: 30 seconds from the first sign to the restart
++instead of 10.
++
++Only leave out the time spent scanning, as the RX watch does. The limit
++stays at 10 seconds without a frame back: how long a healthy firmware can
++hold frames in a bad place has not been measured.
++
++The warning now has the pages in use by group 0 of the DMA scheduler, which
++all frames go through. Each frame takes one. Near the maximum of 512 with few
++tokens, pages were lost. About as many as tokens, or fewer, and it is
++something else.
++
++A restart for another reason now starts the count again, as in the RX
++watch.
++
++Compiled with W=1. Not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -1842,10 +1842,12 @@
++ };
++ 
++ /*
++- * The firmware can stop sending and go on receiving and answering commands,
++- * with nothing in the log, and only a restart brings it back. Seen twice within
++- * minutes of the charge pump of the TB375FC starting, cause unknown. It comes to
++- * light only if frames wait and none come back. A scan may hold them for longer.
+++ * Sending can stop while the firmware goes on receiving and answering commands,
+++ * with nothing in the log, and only a restart brings it back. The one known
+++ * cause is a DMA scheduler that has lost its pages, so the log says how many are
+++ * in use. It comes to light only if frames wait and none come back. A scan
+++ * may hold them for longer, and scans come every few seconds once the access
+++ * point has gone, so time spent on one only doesn't count.
++  */
++ static void mt7921_soc_tx_watch(struct mt792x_dev *dev)
++ {
++@@ -1853,19 +1855,26 @@
++ 	struct mt76_queue *psd = dev->mphy.q_tx[MT_TXQ_PSD];
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	u16 tokens = READ_ONCE(dev->mt76.token_count);
+++	unsigned long freed = READ_ONCE(dev->last_tx_free);
++ 	unsigned long now = jiffies;
++-	unsigned long since;
+++	unsigned long step = min(now - soc->tx_watch_round, (unsigned long)HZ);
++ 
++-	if (test_bit(MT76_HW_SCANNING, &dev->mphy.state) ||
+++	soc->tx_watch_round = now;
+++
+++	if (freed != soc->tx_watch_free ||
+++	    test_bit(MT76_RESET, &dev->mphy.state) ||
++ 	    (!tokens && !be->queued && !psd->queued)) {
+++		soc->tx_watch_free = freed;
++ 		soc->tx_watch_start = now;
+++		soc->tx_watch_quiet = 0;
++ 		return;
++ 	}
++ 
++-	since = READ_ONCE(dev->last_tx_free);
++-	if (time_before(since, soc->tx_watch_start))
++-		since = soc->tx_watch_start;
++-	if (time_before(now, since + MT_SOC_TX_STALL_TIME))
+++	if (test_bit(MT76_HW_SCANNING, &dev->mphy.state))
+++		return;
+++
+++	soc->tx_watch_quiet += step;
+++	if (soc->tx_watch_quiet < MT_SOC_TX_STALL_TIME)
++ 		return;
++ 
++ 	if (soc->tx_stall_restart &&
++@@ -1874,8 +1883,11 @@
++ 	soc->tx_stall_restart = now;
++ 
++ 	dev_warn(dev->mt76.dev,
++-		 "TX stalled: none back in %u ms, %u tokens, %d and %d queued\n",
++-		 jiffies_to_msecs(now - since), tokens, be->queued, psd->queued);
+++		 "TX stalled: none back in %u ms, %u tokens, %d and %d queued, %lu pages in use\n",
+++		 jiffies_to_msecs(now - soc->tx_watch_start), tokens,
+++		 be->queued, psd->queued,
+++		 mt76_get_field(dev, MT_DMASHDL_GROUP_STATUS(0),
+++				MT_DMASHDL_GROUP_USED));
++ 	mt792x_reset(&dev->mt76);
++ }
++ 
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -105,8 +105,15 @@
++ 	/* The firmware decides on block ack and these say what it decided */
++ 	struct sk_buff_head ba_events;
++ 	struct work_struct ba_work;
++-	/* When no frames were waiting, and the last restart for a stall */
+++	/*
+++	 * When frames last came back, as the watch saw it, or none waited, the
+++	 * last round, the time on the channel since then, and the last restart
+++	 * for a stall
+++	 */
+++	unsigned long tx_watch_free;
++ 	unsigned long tx_watch_start;
+++	unsigned long tx_watch_round;
+++	unsigned long tx_watch_quiet;
++ 	unsigned long tx_stall_restart;
++ 	/*
++ 	 * Where the data ring stood and since when, the frames acknowledged
++diff --git a/drivers/net/wireless/mediatek/mt76/mt792x_regs.h b/drivers/net/wireless/mediatek/mt76/mt792x_regs.h
++--- a/drivers/net/wireless/mediatek/mt76/mt792x_regs.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt792x_regs.h
++@@ -443,6 +443,9 @@
++ 
++ #define MT_DMASHDL_SCHED_SET(_n)	MT_DMA_SHDL(0x070 + ((_n) << 2))
++ 
+++#define MT_DMASHDL_GROUP_STATUS(_n)	MT_DMA_SHDL(0x140 + ((_n) << 2))
+++#define MT_DMASHDL_GROUP_USED		GENMASK(11, 0)
+++
++ #define MT_WFDMA_HOST_CONFIG		0x7c027030
++ #define MT_WFDMA_HOST_CONFIG_USB_RXEVT_EP4_EN	BIT(6)
++ 
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 58b83c2..2ec9b2a 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -475,3 +475,5 @@
+ 0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
+ # 0395: Wi-Fi stopped sending after 512 voice frames (each SSH session has about 16): the pages went back to the wrong group
+ 0395-wifi-mt76-mt7921-give-the-pages-back-to-the-group-they-came-from-in-the-SoC-variant.patch
++# 0396: the watch for that no longer starts again with each scan, and logs the pages
++0396-wifi-mt76-mt7921-let-scans-not-hide-a-TX-stall-and-log-the-pages-in-use.patch
+-- 
+2.54.0 (Apple Git-157)
+
