@@ -121,7 +121,9 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    **Do not turn it on: the tablet restarted by itself at the start of a deep sleep (2026-12-25 17:37:38, kernel `-17`, `scale=2 scale_dram=6`).** The dock was out, so this was the
    first sleep in stage 3 on battery with `-17`. The journal ends at `PM: suspend entry`. The boot loader says `buntos.lk_bootreason=ocp` (over-current protection of a supply),
    the only one in 45 starts. Suspect, not proven: the `START` call of DVFSRC (0375) leaves the firmware in a state that the deepest sleep does not expect, also after the way back
-   to the top level. Not excluded: kernel `-17` itself. Next: the same sleep with a fresh start and `scale` never used.
+   to the top level. Not excluded: kernel `-17` itself. Done: a fresh start of `-17`,
+   `scale` never used, no dock, on battery (17:43:27 to 17:44:20): good, 53 s in stage 3 on all 8 cores, 0 refused. One good sleep does not clear `-17`: before the restart a
+   sleep had also failed with the dock and the monitor connected. Next: that same order again with `scale` never used (monitor on, power key, dock out, power key).
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
 3. Pen, touch and scrolling with `idle_hz` 60, then 30.
