@@ -37,7 +37,7 @@ User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order 
 | 30 Hz instead of 120 Hz | **187 mA** | 8 |
 | Light 41 instead of 100 | **1226 mA** | 7 |
 | Light 10 instead of 41 | **143 mA** | 9 |
-| Wi-Fi off, against connected and quiet | **93 mA** | 7 |
+| Wi-Fi off, against connected and quiet | **86 mA** (93 in an earlier block) | 3 (7) |
 | All browsers stopped (24 processes, no video) | 16 mA | 7 |
 | All helper programs stopped too: shell, Tailscale, USB watcher, sensors, file services | 4 mA: no gain | 4 |
 | A paused video in a Chromium window removed | 24 mA (38 without one unsteady block) | 14 |
@@ -47,9 +47,36 @@ User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order 
 **Programs are not the cost.** With all of them stopped, about 820 mA stay: the CPUs are 99 % idle, the GPU is off, and the
 screen still shows a still picture at 120 Hz.
 
+**Where about 825 mA go** (120 Hz, light 41, browsers stopped, totals with the 119 mA of the cable added):
+
+| Part | mA |
+|---|---|
+| 120 Hz instead of 30 Hz | 187 |
+| Light at 41 | 176 |
+| Wi-Fi chip | 86 |
+| All the rest: memory and core voltage at the top level, the panel and display at 30 Hz, rails that are always on | about 375 |
+
+**Light** (one pass upwards, 6 readings for each level, about +-30 mA; totals, with the 119 mA added):
+
+| Level | 1 | 10 | 20 | 30 | 41 | 50 | 60 | 70 | 80 | 90 | 100 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| mA | 658 | 669 | 699 | 774 | 834 | 911 | 1036 | 1206 | 1406 | 1708 | 2073 |
+
+The levels follow the eye, so the top costs most: from 100 to 80 saves about 670 mA, from 41 to 20 about 135 mA.
+
 ## Cuts, best first
 
-Follows when all blocks are measured. The first one: a lower rate for a still picture, below.
+| # | Cut | Saves | Risk | Work left | State |
+|---|---|---|---|---|---|
+| 1 | Less light: automatic brightness ([desktop.md](desktop.md)), or by hand | 670 mA from 100 to 80 | none | none | ready, another thread |
+| 2 | Lower rate for a still picture: 0380 (variable rate), 0370 as the second way | up to 187 mA on a still desktop | flicker or a change of brightness | test on the tablet | next kernel, off by default |
+| 3 | 60 Hz while the power mode is "saver" (`scripts/saver-rate`) | 133 mA, also while things move | none seen; scrolling is less smooth | install | works on the tablet, not installed |
+| 4 | Low-power state of the Wi-Fi chip | at most about 86 mA | lost connection, slow first packet | driver patch | another thread |
+| 5 | Memory clock and core voltage below the top (0375) | not known, a part of the 375 mA | late frames, slower programs | test on the tablet | next kernel, off by default |
+| 6 | Decoder off while a video is paused | 25 to 40 mA | a short delay at "play" | driver patch | idea |
+| 7 | Compressed pictures for the overlays (0381) | not known | faults in the picture | test on the tablet | thread "frames" |
+
+2 and 3 do not add up on a still picture: both lower the same rate.
 
 ## Memory clock and core voltage never go down
 
@@ -108,7 +135,11 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 - **State:** open. The thread "Wi-Fi: low-power state while connected and quiet" prepares the driver patch.
 - **Seen:** only the power saving of 802.11 is on. In `/sys/kernel/debug/ieee80211/phy*/mt76`, `runtime-pm` and `deep-sleep` are 0, the
-  doze time is 0 and there were 0 low-power wake-ups. A connected, quiet radio costs 93 mA against the radio off.
+  doze time is 0 and there were 0 low-power wake-ups.
+- **Split** (2026-12-25, browsers stopped, no SSH): radio off saves 86 +-3 mA against connected and quiet. Interface up but not connected
+  saves 16 +-9 mA. So about 70 mA go to a chip that is only awake.
+- **The power saving of 802.11 makes no useful difference:** off, it took 12 +-6 mA less, and one unsteady block makes half of that. The chip
+  sends 2 interrupts/s with it and 28 without it.
 - **Cause:** `mt7921_soc_fw_own()` (patch 0060) returns without an action, so the driver cannot hand the chip to its firmware.
   `runtime-pm` = 1 therefore changes nothing in the chip.
 
