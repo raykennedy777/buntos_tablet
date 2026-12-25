@@ -73,7 +73,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 | 3 | 60 Hz while the power mode is "saver" (`scripts/saver-rate`) | 133 mA on a still desktop; not measured while things move | none seen; scrolling is less smooth | install | works on the tablet, not installed |
 | 4 | Low-power state of the Wi-Fi chip | at most about 86 mA | lost connection, slow first packet | driver patch | another thread |
 | 5 | Memory clock and core voltage below the top (0375) | not known, a part of the 375 mA | late frames, slower programs | test on the tablet | next kernel, off by default |
-| 6 | Decoder off while a video is paused | 25 to 40 mA | a short delay at "play" | driver patch | idea |
+| 6 | Decoder off while a video is paused | 25 to 40 mA | a short delay at "play" | none | installed on 2026-12-25 |
 | 7 | Compressed pictures for the overlays (0381) | not known | faults in the picture | test on the tablet | thread "frames" |
 
 2 and 3 do not add up on a still picture: both lower the same rate.
@@ -124,12 +124,10 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## A paused video keeps the decoder on
 
-- **State:** open. Work for the decoder driver.
-- **Seen:** while a video is paused, the decoder device is `active` and Chromium holds `/dev/video0`. 6 s after the page removes the
-  video, both are free. It costs 25 to 40 mA.
-- **It gets worse with memory scaling:** patch 0375 holds the top level while the decoder has power, so one paused video in any tab
-  takes that saving away.
-- **Idea:** the driver gives the power back after some seconds without a picture and keeps the session.
+- **State:** solved on 2026-12-25 at 13:10 with the video driver `cd635e31…`: after 10 s without a picture it gives the decoder back. Checked in
+  Chromium: the decoder is `suspended` during the pause, and the video goes on in hardware.
+- **It counts from the next start of each browser.** A browser that was open before still uses the old driver.
+- **Before:** a paused video cost 25 to 40 mA, and would have held the memory of patch 0375 at the top level.
 
 ## The Wi-Fi chip never goes to its low-power state
 
