@@ -1,0 +1,15 @@
+# Reads the files of the login screen and the desktop while the drivers still load, so that both find them in memory.
+# install.sh makes the list from the running desktop. A file that is gone after an update is skipped (123).
+[Unit]
+Description=Read the files of the login screen and the desktop ahead
+DefaultDependencies=no
+Conflicts=shutdown.target
+Before=shutdown.target
+ConditionPathExists=/etc/tb375fc-readahead.list
+
+[Service]
+Type=exec
+SuccessExitStatus=123
+StandardError=null
+# The bunt programs: only the start of the file, the rest is data for a debugger
+ExecStart=/bin/sh -c 'head -q -c 12M /usr/bin/bunt-comp /usr/bin/bunt-shell /usr/bin/bunt-greeter > /dev/null & exec xargs -a /etc/tb375fc-readahead.list -d "\\n" -P 6 -n 8 cat -- > /dev/null'
