@@ -3,13 +3,15 @@
 # cold.py <runs> <app>[,<app>...] <condition>...      conditions: words joined with +
 #   warm  nothing        cold  drop the clean file cache first (libraries that a running program maps stay in memory)
 #   raN   read the list of files of the app first (made by a "learn" run), with N at the same time
+# BUNT_SHELL=<file> tests another build of the shell.
+#   ownbus  a new session bus for this run, so that the portal starts again, as at login
 #   noboost  leave the clocks alone       X=Y  environment variable
-# cold.py 1 <app> learn writes /run/cold-<app>.list. Prints the median time to the first picture, and MB read from the disk.
+# cold.py 1 <app> learn writes /run/cold-<app>.list. Prints the median time to the first picture (of the shell: its first surface), and MB read from the disk.
 import os,pwd,re,shutil,signal,statistics as st,subprocess,sys,threading,time
 U=pwd.getpwnam("ray"); RIG="/home/ray/buntos-build/speed"; RT="/run/user/%d"%U.pw_uid; T="/run/cold"
 G="/sys/class/devfreq/13000000.gpu/min_freq"; C="/sys/devices/system/cpu/cpufreq/policy%d/scaling_min_freq"
 BOOST={C%0:1800000,C%4:2800000,C%7:2800000,G:800000000}
-APPS={"files":["nautilus","--new-window"],"editor":["gnome-text-editor","-s"],"foot":["foot"],"calc":["gnome-calculator"],"settings":["bunt-settings"],
+APPS={"files":["nautilus","--new-window"],"editor":["gnome-text-editor","-s"],"foot":["foot"],"calc":["gnome-calculator"],"shell":[os.environ.get("BUNT_SHELL","bunt-shell")],"settings":["bunt-settings"],
  "firefox":["firefox-esr","--no-remote","--profile",T+"/ff","about:blank"],
  "chromium":["chromium","--user-data-dir="+T+"/cr","--no-first-run","--ozone-platform=wayland","about:blank"],
  "t3code":["/opt/T3 Code (Nightly)/t3code","--ozone-platform=wayland","--password-store=basic"]}
@@ -34,6 +36,8 @@ def ra(lst,n):
 def run(app,cond,disp):
     c=cond.split("+"); e=base(); e.update(BUS); e.update(WAYLAND_DISPLAY=disp,WAYLAND_DEBUG="client"); e.update(x.split("=",1) for x in c if "=" in x)
     if "cold" in c: os.sync(); put("/proc/sys/vm/drop_caches",3); time.sleep(.3)
+    own=bus(disp) if "ownbus" in c else None
+    if own: e["DBUS_SESSION_BUS_ADDRESS"]=own[1]
     old={f:open(f).read().strip() for f in BOOST}
     if "noboost" not in c: [put(f,v) for f,v in BOOST.items()]
     d0=disk(); t0=time.monotonic()
@@ -51,7 +55,11 @@ def run(app,cond,disp):
     os.killpg(p.pid,15); killer.cancel()
     try: p.wait(4)
     except subprocess.TimeoutExpired: os.killpg(p.pid,9); p.wait()
+    if own: own[0].terminate(); own[0].wait()
     time.sleep(.5); return ms or 0,d1-d0
+def bus(disp):
+    b=subprocess.Popen(["dbus-daemon","--session","--nofork","--print-address"],env=dict(base(),WAYLAND_DISPLAY=disp),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,preexec_fn=demote)
+    return b,b.stdout.readline().decode().strip()
 def learn(app,pid):
     kids=[pid]; fs=set()
     for q in kids:
@@ -74,12 +82,12 @@ if __name__=="__main__":
             if new: break
         disp=new[0]
         # one session bus for all runs, as in a real session: the portal and accessibility services start once
-        bus=subprocess.Popen(["dbus-daemon","--session","--nofork","--print-address"],env=dict(base(),WAYLAND_DISPLAY=disp),stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,preexec_fn=demote)
-        BUS["DBUS_SESSION_BUS_ADDRESS"]=bus.stdout.readline().decode().strip()
+        main,BUS["DBUS_SESSION_BUS_ADDRESS"]=bus(disp)
         for app in apps:
-            run(app,"warm",disp); R={c:[] for c in conds}
+            for c in {"+".join(x for x in c.split("+") if "=" in x) or "warm" for c in conds}: run(app,c,disp)	# fills the shader cache
+            R={c:[] for c in conds}
             for i in range(n):
                 for c in conds[i%len(conds):]+conds[:i%len(conds)]: R[c].append(run(app,c,disp))
             for c in conds: print(f"{app:9}{c:14} {st.median(x[0] for x in R[c]):5.0f} ms  {st.median(x[1] for x in R[c]):4.0f} MB |",*[round(x[0]) for x in R[c]],flush=True)
     finally:
-        os.killpg(bus.pid,15); os.killpg(sway.pid,15); sway.wait(); shutil.rmtree(T,ignore_errors=True)
+        main.terminate(); os.killpg(sway.pid,15); sway.wait(); shutil.rmtree(T,ignore_errors=True)

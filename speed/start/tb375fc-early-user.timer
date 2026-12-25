@@ -1,0 +1,7 @@
+[Unit]
+Description=Start the user manager before the login, so that the login does not wait for it
+
+[Timer]
+OnBootSec=10
+AccuracySec=1s
+Unit=user@1000.service
