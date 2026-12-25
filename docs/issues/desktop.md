@@ -520,8 +520,8 @@ hardware bring-up and sleep are done:
 
 ## Fast pen lines have gaps
 
-- **State:** open (2026-12-25). The mechanism is known, the reason for the bad pressure is not proven. Patch 0420, a test and a fallback are ready;
-  nothing of it is on the tablet. There is no flicker with the variable refresh rate.
+- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.
+  Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
   less is "pen up", 5 % or more is "pen down". The recording with exactly these limits gives 119 contacts. It is as random in slow lines; there a
@@ -548,4 +548,12 @@ hardware bring-up and sleep are done:
   - Loss: the line width still jumps at random in an app that uses pressure. With `pen_fixed_pressure=2048` too, the width is steady, but no app gets a pressure.
 - **The user with the fallback, kernel `-21` (2026-12-25 20:10):** "fast lines look better now". By eye, not recorded. Left: the pressure itself is still
   random, so the line width jumps in apps that use it. The four-round test above finds the cause.
-- **Data:** `~/buntos-pen-0/` on the Mac, not in git.
+- **Four rounds on `-21` (2026-12-25 20:15, pen not paired):** `RANDOM` in `default`, `none` and `on-1`, so the start command is not the cause. In hover the
+  pressure is 0 in each report, as it should be. Strokes of `BTN_TOUCH` = contacts with the fallback in each of the 12 tasks; the default limits give up to 38 for 1.
+  `fixed` gives one steady value and no gap.
+- **The probe read the wrong RAM:** the 22 bytes at `0x120200` and `0x11640a` stay the same in 16639 of 16643 records, also during strokes. So the radio words and
+  their checksum are still not seen, and "taken with a wrong checksum" is still only read from the code.
+- **The random values have a pattern** (5659 values): the high 6 bits are `000000`, `101010`, `000101`, `010000`, `010101` 3 to 5 times more often than chance,
+  the low 6 bits `010000`, `000000`, `100000`, `110000` 2 to 3 times.
+- **Next:** find the right RAM addresses, and the same test with the pen paired over Bluetooth.
+- **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
