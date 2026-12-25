@@ -3,6 +3,7 @@
 Work of 2026-12-25 on kernel `-14`. Power numbers: [screen-on-power.md](screen-on-power.md).
 
 **Ready to merge:** `source/` branch `job/frames`, on top of `next15`: `aa92a8a` (compositor), `e17a950` (patch 0380), `4559b0b` (patch 0381).
+Taken over in `source/` branch `next16`, with one change: `variable-refresh` is **off** by default until a person has tested it. An independent review runs (2026-12-25).
 Nothing is installed. The method of 0380 is proven on the panel with a test program. The kernel code itself has not run on the tablet.
 
 ## Ranked
@@ -55,7 +56,7 @@ scaler of the display (MML), so it is not worth it now.
 
 ## Test after the installation
 
-Kernel with 0380 and the `bunt-comp` of `job/frames`. A person has to look and touch:
+Kernel with 0380 and the `bunt-comp` of `job/frames`. Set `variable-refresh = true` in `[display]` of `comp.toml` and log in again. A person has to look and touch:
 
 1. Still desktop: `scripts/measure-power.sh run 30 vrr`. It must be about 187 mA under the value with `variable-refresh = false`.
 2. Touch, pen and scrolling directly after a pause of some seconds. The pen must still be seen when it comes near.
