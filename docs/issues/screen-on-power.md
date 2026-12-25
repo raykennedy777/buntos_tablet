@@ -137,7 +137,8 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    (2026-12-25 18:54, 40 of 40 rounds): it never changed the bank. `-20` repairs the bank (20 of 20), but two notes of the power controller stayed different in 6 of 20 rounds under load.
    `-21` corrects them too: **40 of 40 rounds good** (19:54). **24 of 24 deep sleeps with it on were good** (2026-12-25 21:09 to 21:29, 3 of them after a repair of the bank).
    The order of the restart with the dock is good too (21:57, step 5 there).
-   **Next:** ten sleeps and a night. Ask the user. Until then it stays off for daily use.
+   Ten more sleeps at 22:00, 8 of them after a repair: all good, so 35 of 35.
+   **Next:** a night. Ask the user. Until then it stays off for daily use.
    On `-19` and `-20`, no sleep with `scale`.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
