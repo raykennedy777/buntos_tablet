@@ -17,6 +17,7 @@ Start here after a break. Details are in the linked files.
 | Fingerprints, also for several users, and face unlock with the front camera | Work |
 | Video decode in Firefox, Chromium and Helium | Works in hardware |
 | Automatic brightness, variable refresh rate (30 to 120 Hz) | On |
+| Slower memory while little happens (`mtk_dvfsrc.scale`), about 57 mA less with the screen on | **On since 2026-12-26 06:17, as a test over a holiday.** 36 of 36 deep sleeps with it are good. Left: a day of use with a video, the camera and a monitor. After a restart by itself it stays off: `systemctl status tb375fc-memory-scale` says so. Read `buntos.lk_bootreason` in `/proc/cmdline` before the next restart ([screen-on-power.md](issues/screen-on-power.md)) |
 | Pen | Works. The pressure is random, so the line width jumps in apps that use it ([desktop.md](issues/desktop.md)) |
 | Rear camera | Gives frames. Nobody has judged a picture; no autofocus and no colour tuning |
 
@@ -24,11 +25,9 @@ Start here after a break. Details are in the linked files.
 
 Each one needs the user's yes.
 
-1. **Slower memory while little happens** (`mtk_dvfsrc.scale`): about 57 mA less with the screen on. 36 of 36 deep sleeps with it are good, a night too. Not tested: a day of use, a video, the camera.
-   Turn it on for good: `scripts/memory-scale/install.sh install` as root. [screen-on-power.md](issues/screen-on-power.md)
-2. **Compositor fix** for a monitor that comes on by itself at a closed cover. Built on the Mac: `~/buntos-comp-next/bunt-comp.new`. [power.md](issues/power.md)
-3. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
-4. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
+1. **Compositor fix** for a monitor that comes on by itself at a closed cover. Built on the Mac: `~/buntos-comp-next/bunt-comp.new`. [power.md](issues/power.md)
+2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
+3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 
 ## Open
 

@@ -78,7 +78,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 | 2 | Lower rate for a still picture: 0380 (variable rate), 0370 as the second way | up to 187 mA on a still desktop | flicker or a change of brightness | none | installed, on since 2026-12-25 17:07: 170 to 185 mA less on a still desktop |
 | 3 | 60 Hz while the power mode is "saver" (`scripts/saver-rate`) | 133 mA on a still desktop; not measured while things move | none seen; scrolling is less smooth | none | installed on 2026-12-25 |
 | 4 | Low-power state of the Wi-Fi chip | at most about 86 mA | lost connection, slow first packet | test on the tablet | patches 0390 to 0392 are in the kernel, off |
-| 5 | Memory clock and core voltage below the top (0375) | 57 mA with memory floor 6, 76 mA with floor 4 | late frames, slower programs | a day of use | in the kernel, off. 36 of 36 deep sleeps good |
+| 5 | Memory clock and core voltage below the top (0375) | 57 mA with memory floor 6, 76 mA with floor 4 | late frames, slower programs | result of some days of use | on since 2026-12-26. 36 of 36 deep sleeps good |
 | 6 | Decoder off while a video is paused | 25 to 40 mA | a short delay at "play" | none | installed on 2026-12-25 |
 | 7 | Compressed pictures for the overlays (0381) | not known | faults in the picture | test on the tablet | thread "frames" |
 
@@ -86,7 +86,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 
 ## Memory clock and core voltage never go down
 
-- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix, with 0410 for the sleep. In the kernel since `-17`, off. **Measured on 2026-12-25: 76 mA less (error 3), and 57 mA with the floor at memory level 6.** My own patch
+- **State:** patch 0375 of `job/kernel-tuning` (parameter `mtk_dvfsrc.scale`) is the fix, with 0410 for the sleep. In the kernel since `-17`, on since 2026-12-26. **Measured on 2026-12-25: 76 mA less (error 3), and 57 mA with the floor at memory level 6.** My own patch
   0371 for the same is gone.
 - **Seen:** the level register of DVFSRC (the block that sets both) gave the top level in 500 of 500 readings in 2 s:
   memory 8533 Mbit/s, core 0.775 V, also with a still picture.
@@ -124,7 +124,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    | `scale=2 scale_dram=6` | core 4, memory 6 | 57 mA less (19 ± 3 more than memory 4) | 166 / 118 ns | 11.5 / 12.6 GB/s | 88.8 ms |
 
    Program starts spread by 3 %, so they show no difference. **Choice: floor 6,** far from the level where the screen could suffer, and with almost the normal delay.
-   **Do not turn it on: the tablet restarted by itself at the start of a deep sleep (2026-12-25 17:37:38, kernel `-17`, `scale=2 scale_dram=6`).** The dock was out, so this was the
+   **Do not turn it on without patch 0410 (kernel `-21`): the tablet restarted by itself at the start of a deep sleep (2026-12-25 17:37:38, kernel `-17`, `scale=2 scale_dram=6`).** The dock was out, so this was the
    first sleep in stage 3 on battery with `-17`. The journal ends at `PM: suspend entry`. The boot loader says `buntos.lk_bootreason=ocp` (over-current protection of a supply),
    the only one in 45 starts. Suspect, not proven: the `START` call of DVFSRC (0375) leaves the firmware in a state that the deepest sleep does not expect, also after the way back
    to the top level. Not excluded: kernel `-17` itself. Done: a fresh start of `-17`,
@@ -138,7 +138,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    `-21` corrects them too: **40 of 40 rounds good** (19:54). **24 of 24 deep sleeps with it on were good** (2026-12-25 21:09 to 21:29, 3 of them after a repair of the bank).
    The order of the restart with the dock is good too (21:57, step 5 there).
    Ten more sleeps at 22:00, 8 of them after a repair: all good, so 35 of 35. A night of 8 hours in one piece is good too (2026-12-26).
-   **Next:** a day of use. Ask the user. Until then it stays off for daily use.
+   **On at each start since 2026-12-26 06:17** (`scripts/memory-scale/`, the user's decision). **Next:** the result of some days of use.
    On `-19` and `-20`, no sleep with `scale`.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
