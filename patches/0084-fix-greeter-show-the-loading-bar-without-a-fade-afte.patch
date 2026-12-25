@@ -1,0 +1,35 @@
+From 66f74092aef36a2084ba3d6007758167e6658ef6 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 18:20:18 +1100
+Subject: [PATCH 84/84] fix(greeter): show the loading bar without a fade after
+ the password
+
+The login screen now ends 100 ms after a successful sign-in, and its last
+picture stays until the session draws. The change from the password field to
+the loading bar was a cross-fade of 150 ms, so that last picture had both of
+them, half visible, over each other. Change them at once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ greeter/src/login.rs | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/greeter/src/login.rs b/greeter/src/login.rs
+index bedbd54..70d3e1c 100644
+--- a/greeter/src/login.rs
++++ b/greeter/src/login.rs
+@@ -362,6 +362,10 @@ impl Login {
+     /// 암호가 맞았다. 암호 칸과 단추를 치우고 칸 자리에 로딩 막대를 띄운 뒤 끝난다
+     fn signed_in(&self) {
+         self.spinner.set_spinning(false);
++        // No fade: the login screen ends before it would (LOADING_TIME), and its last picture stays on the screen until the
++        // session draws. A fade left the password field and the bar half visible over each other
++        self.slot
++            .set_transition_type(gtk::StackTransitionType::None);
+         self.slot.set_visible_child(&self.loading);
+         self.power.set_opacity(0.0);
+         self.power.set_can_target(false);
+-- 
+2.54.0 (Apple Git-157)
+

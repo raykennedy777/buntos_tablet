@@ -1,7 +1,7 @@
 From 9cd3081a1789a4818b4cf1c2ef37f8a6174b1b8b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:29:25 +1100
-Subject: [PATCH 45/83] comp: turn the built-in screen with the device
+Subject: [PATCH 45/84] comp: turn the built-in screen with the device
 
 The compositor follows iio-sensor-proxy and turns the built-in screen.
 Touch and pen use the rotation of the output, so they turn too. With the

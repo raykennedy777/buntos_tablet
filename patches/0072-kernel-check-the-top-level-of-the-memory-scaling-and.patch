@@ -1,7 +1,7 @@
 From aed1dc48249a3c498fea5549e87b1d5ba658e852 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 12:28:24 +1100
-Subject: [PATCH 72/83] kernel: check the top level of the memory scaling, and
+Subject: [PATCH 72/84] kernel: check the top level of the memory scaling, and
  give it back cleanly
 
 A review found five faults in patch 0375, none of them run on a tablet:

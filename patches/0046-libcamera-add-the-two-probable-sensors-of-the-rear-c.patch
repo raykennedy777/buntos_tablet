@@ -1,7 +1,7 @@
 From ba8127685c4ac9d4db62aad4f67787ff5fc8afa3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:29:58 +1100
-Subject: [PATCH 46/83] libcamera: add the two probable sensors of the rear
+Subject: [PATCH 46/84] libcamera: add the two probable sensors of the rear
  camera
 
 Sensor helpers and properties for the GC13A0 and the OV13B10. Without a

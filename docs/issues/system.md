@@ -53,6 +53,8 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
 - **"Startup finished in 1 min 20 s" is harmless:** only the Wi-Fi watch and the boot check still wait then.
 - **Login: 1.3 to 2.3 s** from the accepted finger or password to the first line of the shell:
   - **450 ms were a fixed wait** for the loading bar. Now 100 ms, or 300 ms with the on-screen keyboard open.
+    That had a side effect: the field changed to the bar with a fade of 150 ms, so the last picture had both over each other. The change is now
+    at once (installed 18:22, to look at in the next login).
   - **The user manager takes 0.55–0.7 s** before the desktop may start. Two logins came within 10 s of a logout, while it still ran:
     0.67 and 0.73 s in all. Opening a session of the login screen's user (median of 5, normal clocks): 926 ms, and 254 ms with its manager
     running.

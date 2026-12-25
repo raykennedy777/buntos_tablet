@@ -1,7 +1,7 @@
 From 0b4e5d41b736e1a05989e21daa8c1e1f5d2504e9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:59:21 +1100
-Subject: [PATCH 62/83] kernel: a still picture at a lower rate, and a counter
+Subject: [PATCH 62/84] kernel: a still picture at a lower rate, and a counter
  of late frames
 
 - 0370: a still picture on the built-in screen goes out at 60 or 30 Hz,

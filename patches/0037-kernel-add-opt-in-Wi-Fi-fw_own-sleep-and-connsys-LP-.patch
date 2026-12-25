@@ -1,7 +1,7 @@
 From 744fff062a2fb18f3f64ed2a0cacd845fadf0cd0 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:38:22 +0000
-Subject: [PATCH 37/83] kernel: add opt-in Wi-Fi fw_own sleep and connsys LP
+Subject: [PATCH 37/84] kernel: add opt-in Wi-Fi fw_own sleep and connsys LP
  rail mode
 
 Add two opt-in test switches for keeping radios loaded across MT6897 deep
