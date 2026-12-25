@@ -1,7 +1,7 @@
 From fb58b09274981f49f9f07bb6310c8fbc34bba82d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:25:47 +0000
-Subject: [PATCH 09/77] shell: follow volume changes with pw-dump --monitor
+Subject: [PATCH 09/78] shell: follow volume changes with pw-dump --monitor
 
 The shell read the volume again every 3 seconds to notice changes from
 elsewhere. Each read starts wpctl and pw-dump, also when nothing changed

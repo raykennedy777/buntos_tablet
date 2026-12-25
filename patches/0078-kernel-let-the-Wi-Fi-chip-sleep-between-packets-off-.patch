@@ -1,0 +1,1613 @@
+From 6e8df5d15bf90084fde5dd44eb1669d4f54f888a Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 13:36:01 +1100
+Subject: [PATCH 78/78] kernel: let the Wi-Fi chip sleep between packets, off
+ by default
+
+The firmware never got the chip while the tablet was awake, which costs
+about 70 mA. Patches 0390 to 0392 give it the chip after 80 ms without
+work, with the module parameter mt7921soc.runtime_pm, and add a test that
+ends by itself.
+
+Compiled with W=1 and sparse, and run against a model of the chip. Not
+tested on a tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ant-say-that-it-is-too-busy-to-sleep.patch |   52 +
+ ...e-SoC-firmware-sleep-between-packets.patch | 1329 +++++++++++++++++
+ ...eep-between-packets-for-some-seconds.patch |  172 +++
+ kernel/tb375fc/patches/series                 |    5 +
+ 4 files changed, 1558 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
+ create mode 100644 kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
+ create mode 100644 kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
+
+diff --git a/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch b/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
+new file mode 100644
+index 0000000..564450e
+--- /dev/null
++++ b/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
+@@ -0,0 +1,52 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt792x: let a variant say that it is too busy to sleep
++
++A variant that has to look at its hardware before it gives the ownership
++to the firmware can find work there. Any error from .fw_own restarts the
++chip now, and 0 stops the MAC work and the tries for good. So -EAGAIN now
++means: still awake, try again after the idle time. No variant returns it
++yet.
++
++Also keep the beacon filter away from a firmware that the bootloader has
++loaded. The debugfs file runtime-pm sends it as a unified command. That
++firmware does not answer those, so after a timeout the chip would
++restart, and mac80211 would stop asking the access point if it is still
++there.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/main.c b/drivers/net/wireless/mediatek/mt76/mt7921/main.c
++index 4f64150..088af56 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/main.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/main.c
++@@ -647,9 +647,15 @@ void mt7921_set_runtime_pm(struct mt792x_dev *dev)
++ 	bool monitor = !!(hw->conf.flags & IEEE80211_CONF_MONITOR);
++ 
++ 	pm->enable = pm->enable_user && !monitor;
++-	ieee80211_iterate_active_interfaces(hw,
++-					    IEEE80211_IFACE_ITER_RESUME_ALL,
++-					    mt7921_pm_interface_iter, dev);
+++	/*
+++	 * The beacon filter is a unified command. A firmware that the
+++	 * bootloader has loaded doesn't answer those.
+++	 */
+++	if (!dev->hif_ops->load_firmware)
+++		ieee80211_iterate_active_interfaces(hw,
+++						    IEEE80211_IFACE_ITER_RESUME_ALL,
+++						    mt7921_pm_interface_iter,
+++						    dev);
++ 	pm->ds_enable = pm->ds_enable_user && !monitor;
++ 	mt76_connac_mcu_set_deep_sleep(&dev->mt76, pm->ds_enable);
++ }
++diff --git a/drivers/net/wireless/mediatek/mt76/mt792x_core.c b/drivers/net/wireless/mediatek/mt76/mt792x_core.c
++index f3e7656..2f8c9ea 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt792x_core.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt792x_core.c
++@@ -898,7 +898,8 @@ int mt792x_mcu_fw_pmctrl(struct mt792x_dev *dev)
++ out:
++ 	mutex_unlock(&pm->mutex);
++ 
++-	if (err)
+++	/* -EAGAIN: the variant is busy, and still awake. ps_work tries again */
+++	if (err && err != -EAGAIN)
++ 		mt792x_reset(&dev->mt76);
++ 
++ 	return err;
+diff --git a/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch b/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
+new file mode 100644
+index 0000000..4c1041a
+--- /dev/null
++++ b/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
+@@ -0,0 +1,1329 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: let the SoC firmware sleep between packets
++
++.fw_own of the MT6897 variant did nothing, so the chip stays awake all
++the time. On a TB375FC the interface costs about 70 mA with nothing
++connected, and how much of it a sleep saves is not known. Now .fw_own
++gives the ownership to the firmware after the idle time of the common
++code (80 ms), as the vendor driver does.
++
++Off by default: module parameter runtime_pm. With it at load time all is
++on. Later it also takes a 1 in runtime-pm and deep-sleep in debugfs.
++
++A read of the WF side or the WFDMA without the ownership can hang the
++bus, and that stops the whole tablet. So while the firmware has it:
++
++- The bus ops refuse these registers. A lock is held over the check and
++  the access, and to change the state.
++- The ring registers, which go around the bus ops, point at memory.
++- The interrupt handler reads nothing. It takes the line down and starts
++  the wake work, as the vendor driver does.
++- NAPI and TX need a reference and get none. A command holds the MCU
++  lock, which the way to sleep needs too, and wakes the chip itself if
++  the common code has not.
++
++The chip stays awake with a frame or a command out, for 5 s after a scan,
++a step of a login or a change of the connection, in a restart, in a
++system sleep and in a removal.
++
++After a wake-up the RX rings stay as they are if their registers are
++right, and only the places in the TX rings move, as in the vendor driver.
++The common code would start all rings over and lose the frame that ended
++the sleep.
++
++If the ownership does not come back, or the WFDMA does not start again,
++the registers stay shut, and the driver restarts the chip and keeps it
++awake until the module loads again. The same goes for any
++other restart with this on. 64 interrupts in a row with nothing behind
++them also end it, without a restart.
++
++With runtime power management the MAC work hardly runs. A work of its own
++runs the watch for stalls and reads the counters. While the chip sleeps it
++also looks for frames in memory whose interrupt got lost.
++
++The system sleep with sleep_fw_own shuts the registers in the same way
++now, so a chip that does not come back from it is safe until the restart.
++No work for a wake-up is left over in that sleep.
++
++Compiled with W=1 and sparse. The code for the ownership passes a model
++of the chip. Not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index 88d3595..bf0086a 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -88,6 +88,7 @@
++ #define MT_SOC_CCIF_WF2AP_SWIRQ		0x1803c008
++ #define MT_SOC_WF2AP_CCIF_ACK		0x1803d014
++ #define MT_SOC_WF_B0_IRQ_STAT		0x18060014
+++#define MT_SOC_WF_B0_IRQ_FW_CLR_OWN	BIT(0)
++ #define MT_SOC_INFRA_WAKEUP_WF		0x180601a4
++ /* The secure firmware starts these counters at each power on */
++ #define MT_SOC_SLP_CNT_CTL		0x18060380
++@@ -179,6 +180,18 @@
++ #define MT_SOC_SCAN_DEAF_TIME		(15 * HZ)
++ #define MT_SOC_SCAN_DEAF_GAP		(10 * 60 * HZ)
++ 
+++/*
+++ * Sleeps between packets: not this soon after a scan, a step of a login or a
+++ * change of the connection, as the firmware may have to come back to a channel.
+++ * This many interrupts in a row with nothing behind them end the sleeps. Then
+++ * how often the watch runs, and how many of its rounds may find the chip asleep
+++ * before it wakes it for the counters.
+++ */
+++#define MT_SOC_RT_SETTLE		(5 * HZ)
+++#define MT_SOC_RT_EMPTY_MAX		64
+++#define MT_SOC_RT_WATCH_TIME		HZ
+++#define MT_SOC_RT_WATCH_ROUNDS		5
+++
++ static const struct mt76_connac_reg_map mt7921_soc_map[] = {
++ 	{ 0x830c0000, 0x400000, 0x1000 },	/* WF_MCU_BUS_CR_REMAP */
++ 	{ 0x54000000, 0x402000, 0x1000 },	/* WFDMA PCIE0 MCU DMA0 */
++@@ -281,32 +294,50 @@ static u32 mt7921_soc_reg_addr(struct mt792x_dev *dev, u32 addr)
++ /* U32_MAX for what must not be touched now: it would hang the bus */
++ static u32 mt7921_soc_reg_addr_now(struct mt792x_dev *dev, u32 offset)
++ {
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	u32 addr = mt7921_soc_reg_addr(dev, offset);
++ 	bool wf_side = addr >= MT_SOC_WF_OFS ||
++ 		       (addr >= MT_SOC_WFDMA && addr < MT_SOC_WFDMA + 0x10000);
++ 
++-	if (addr == U32_MAX || !wf_side || READ_ONCE(mt7921_soc_of(dev)->wf_on))
+++	if (addr == U32_MAX || !wf_side)
++ 		return addr;
++ 
++-	dev_err_ratelimited(dev->mt76.dev, "%08x while the WF part is off\n",
++-			    offset);
+++	if (!READ_ONCE(soc->wf_on)) {
+++		dev_err_ratelimited(dev->mt76.dev,
+++				    "%08x while the WF part is off\n", offset);
+++		return U32_MAX;
+++	}
++ 
++-	return U32_MAX;
+++	if (soc->asleep) {
+++		atomic_inc(&soc->rt.stray);
+++		dev_err_ratelimited(dev->mt76.dev,
+++				    "%08x while the WF part sleeps\n", offset);
+++		return U32_MAX;
+++	}
+++
+++	return addr;
++ }
++ 
++ static u32 mt7921_soc_rr(struct mt76_dev *mdev, u32 offset)
++ {
++ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++-	u32 addr = mt7921_soc_reg_addr_now(dev, offset);
+++	u32 addr, val = 0;
+++
+++	guard(read_lock_irqsave)(&mt7921_soc_of(dev)->gate);
+++	addr = mt7921_soc_reg_addr_now(dev, offset);
+++	if (addr != U32_MAX)
+++		val = dev->bus_ops->rr(mdev, addr);
++ 
++-	return addr == U32_MAX ? 0 : dev->bus_ops->rr(mdev, addr);
+++	return val;
++ }
++ 
++ static void mt7921_soc_wr(struct mt76_dev *mdev, u32 offset, u32 val)
++ {
++ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++-	u32 addr = mt7921_soc_reg_addr_now(dev, offset);
+++	u32 addr;
++ 
+++	guard(read_lock_irqsave)(&mt7921_soc_of(dev)->gate);
+++	addr = mt7921_soc_reg_addr_now(dev, offset);
++ 	if (addr != U32_MAX)
++ 		dev->bus_ops->wr(mdev, addr, val);
++ }
++@@ -314,9 +345,39 @@ static void mt7921_soc_wr(struct mt76_dev *mdev, u32 offset, u32 val)
++ static u32 mt7921_soc_rmw(struct mt76_dev *mdev, u32 offset, u32 mask, u32 val)
++ {
++ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++-	u32 addr = mt7921_soc_reg_addr_now(dev, offset);
+++	u32 addr, ret = 0;
+++
+++	guard(read_lock_irqsave)(&mt7921_soc_of(dev)->gate);
+++	addr = mt7921_soc_reg_addr_now(dev, offset);
+++	if (addr != U32_MAX)
+++		ret = dev->bus_ops->rmw(mdev, addr, mask, val);
++ 
++-	return addr == U32_MAX ? 0 : dev->bus_ops->rmw(mdev, addr, mask, val);
+++	return ret;
+++}
+++
+++/* The caller has the interrupt line off when this changes */
+++static void mt7921_soc_set_asleep(struct mt7921_soc *soc, bool asleep)
+++{
+++	guard(write_lock_irqsave)(&soc->gate);
+++	WRITE_ONCE(soc->asleep, asleep);
+++}
+++
+++/* On return the handler does not run either */
+++static void mt7921_soc_irq_line_off(struct mt7921_soc *soc)
+++{
+++	if (!soc->irq_requested)
+++		return;
+++
+++	if (!test_and_set_bit(0, &soc->irq_off))
+++		disable_irq(soc->irq);
+++	else
+++		synchronize_irq(soc->irq);
+++}
+++
+++static void mt7921_soc_irq_line_on(struct mt7921_soc *soc)
+++{
+++	if (test_and_clear_bit(0, &soc->irq_off))
+++		enable_irq(soc->irq);
++ }
++ 
++ /* Waits as long as the vendor driver does, all of it in process context */
++@@ -503,12 +564,10 @@ static void mt7921_soc_wf_gone(struct mt792x_dev *dev)
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 
++ 	/* First: without the register the handler can't take the line down */
++-	if (soc->irq_requested && !soc->irq_off) {
++-		disable_irq(soc->irq);
++-		soc->irq_off = true;
++-	}
+++	mt7921_soc_irq_line_off(soc);
++ 
++ 	WRITE_ONCE(soc->wf_on, false);
+++	mt7921_soc_set_asleep(soc, false);
++ 	/* A tasklet that isn't seen running here must see that above */
++ 	smp_mb();
++ 	tasklet_unlock_wait(&dev->mt76.irq_tasklet);
++@@ -594,30 +653,6 @@ static int mt7921_soc_force_host_csr_irq(struct mt792x_dev *dev)
++ 	return ret;
++ }
++ 
++-static int mt7921_soc_drv_own(struct mt792x_dev *dev)
++-{
++-	int ret;
++-
++-	if (!READ_ONCE(mt7921_soc_of(dev)->wf_on))
++-		return -EIO;
++-
++-	ret = mt7921_soc_force_host_csr_irq(dev);
++-	if (ret)
++-		return ret;
++-
++-	return mt792xe_mcu_drv_pmctrl(dev);
++-}
++-
++-/*
++- * Runtime power management is off, so this only gets here from its debugfs
++- * switch, and what the WFDMA does for a host without the ownership on this bus
++- * isn't known: the handler writes to it from the interrupt.
++- */
++-static int mt7921_soc_fw_own(struct mt792x_dev *dev)
++-{
++-	return 0;
++-}
++-
++ /*
++  * The vendor driver writes this after each power on and before each power off
++  * of the WF MCU. It also tells the modem, which does not run here.
++@@ -655,11 +690,7 @@ static int mt7921_soc_wf_start(struct mt792x_dev *dev)
++ 		goto err;
++ 
++ 	mt7921_soc_ring_regs(dev, true);
++-
++-	if (soc->irq_off) {
++-		soc->irq_off = false;
++-		enable_irq(soc->irq);
++-	}
+++	mt7921_soc_irq_line_on(soc);
++ 
++ 	return 0;
++ 
++@@ -737,6 +768,478 @@ void mt7921_soc_dmashdl_init(struct mt792x_dev *dev)
++ 	mt76_set(dev, MT_WFDMA0_GLO_CFG_EXT0, MT_WFDMA0_CSR_TX_DMASHDL_ENABLE);
++ }
++ 
+++static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
+++{
+++	mt76_connac_irq_enable(&dev->mt76,
+++			       dev->irq_map->tx.all_complete_mask |
+++			       dev->irq_map->rx.data_complete_mask |
+++			       dev->irq_map->rx.wm2_complete_mask |
+++			       dev->irq_map->rx.wm_complete_mask |
+++			       MT_INT_MCU_CMD);
+++	mt76_set(dev, MT_MCU2HOST_SW_INT_ENA, MT_MCU_CMD_WAKE_RX_PCIE);
+++}
+++
+++static bool runtime_pm;
+++module_param(runtime_pm, bool, 0644);
+++MODULE_PARM_DESC(runtime_pm,
+++		 "Let the Wi-Fi firmware sleep between packets (default: off)");
+++
+++/*
+++ * Runtime power management, only with the parameter or in a test.
+++ *
+++ * The common code decides when: nothing sent, received or asked for during the
+++ * idle time, and no frame out. Then the firmware gets the ownership, and the WF
+++ * side and the WFDMA are off limits, as a read of them can hang the bus.
+++ *
+++ *  - Registers: the bus ops refuse them, under the lock that shuts them off.
+++ *  - Ring registers go around the bus ops, so they point at memory.
+++ *  - Interrupt: the handler touches nothing, takes the line down and starts the
+++ *    wake work.
+++ *  - NAPI, TX: they need a reference, and get none with MT76_STATE_PM set.
+++ *  - Commands: they hold mcu.mutex, and one that comes wakes the chip.
+++ *
+++ * A chip that does not come back is restarted once and stays awake from then
+++ * on, until the driver is loaded again.
+++ */
+++static bool mt7921_soc_rt_allowed(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
+++	return (READ_ONCE(runtime_pm) || READ_ONCE(soc->rt_test)) &&
+++	       dev->pm.enable && !dev->pm.suspended && dev->hw_init_done &&
+++	       READ_ONCE(soc->wf_on) && !READ_ONCE(soc->rt_blocked) &&
+++	       !READ_ONCE(soc->removing);
+++}
+++
+++static bool mt7921_soc_rt_ready(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	unsigned long *state = &dev->mphy.state;
+++
+++	/* Connected or not: the vendor driver makes no difference either */
+++	if (!test_bit(MT76_STATE_RUNNING, state) ||
+++	    time_before(jiffies, READ_ONCE(soc->rt_settle) + MT_SOC_RT_SETTLE))
+++		return false;
+++
+++	return !dev->fw_assert && !dev->hw_full_reset &&
+++	       !test_bit(MT76_RESET, state) &&
+++	       !test_bit(MT76_MCU_RESET, state) &&
+++	       !test_bit(MT76_HW_SCANNING, state) &&
+++	       !test_bit(MT76_STATE_ROC, state) &&
+++	       !timer_pending(&soc->rx_retry) &&
+++	       !work_pending(&dev->reset_work) &&
+++	       !work_pending(&dev->pm.wake_work);
+++}
+++
+++/* In memory, so also for a chip asleep */
+++static bool mt7921_soc_rx_done(struct mt76_queue *q, int idx)
+++{
+++	return READ_ONCE(q->desc[idx].ctrl) & cpu_to_le32(MT_DMA_CTL_DMA_DONE);
+++}
+++
+++static bool mt7921_soc_rt_rx_waits(struct mt792x_dev *dev)
+++{
+++	struct mt76_queue *q;
+++	int i;
+++
+++	mt76_for_each_q_rx(&dev->mt76, i) {
+++		q = &dev->mt76.q_rx[i];
+++		if (q->queued && mt7921_soc_rx_done(q, q->tail))
+++			return true;
+++	}
+++
+++	return false;
+++}
+++
+++/* The line is off, no NAPI runs, and no command can come */
+++static bool mt7921_soc_rt_idle(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_dev *mdev = &dev->mt76;
+++	struct mt76_queue *q;
+++	u32 tx = dev->irq_map->tx.all_complete_mask;
+++	int i;
+++
+++	for (i = 0; i < ARRAY_SIZE(dev->mphy.q_tx); i++) {
+++		q = dev->mphy.q_tx[i];
+++		mt76_queue_tx_cleanup(dev, q, false);
+++		if (q && q->queued)
+++			goto busy_tx;
+++	}
+++
+++	for (i = 0; i < ARRAY_SIZE(mdev->q_mcu); i++) {
+++		q = mdev->q_mcu[i];
+++		mt76_queue_tx_cleanup(dev, q, false);
+++		if (q && q->queued)
+++			goto busy_tx;
+++	}
+++
+++	if (mdev->token_count)
+++		goto busy_tx;
+++
+++	/* Taken care of above, and it would end the sleep at once */
+++	mt76_wr(dev, MT_WFDMA0_HOST_INT_STA, tx);
+++
+++	if (mt76_rr(dev, MT_WFDMA0_HOST_INT_STA) &
+++	    (dev->irq_map->rx.data_complete_mask |
+++	     dev->irq_map->rx.wm_complete_mask |
+++	     dev->irq_map->rx.wm2_complete_mask | MT_INT_MCU_CMD))
+++		goto busy_rx;
+++
+++	mt76_for_each_q_rx(mdev, i) {
+++		q = &mdev->q_rx[i];
+++		if (readl(&q->regs->dma_idx) != q->tail)
+++			goto busy_rx;
+++	}
+++
+++	if (mt7921_soc_rt_rx_waits(dev) || work_pending(&dev->pm.wake_work))
+++		goto busy_rx;
+++
+++	return true;
+++
+++busy_tx:
+++	soc->rt.busy_tx++;
+++	return false;
+++busy_rx:
+++	soc->rt.busy_rx++;
+++	return false;
+++}
+++
+++/*
+++ * The registers stay shut and the line stays off: only the restart, or the
+++ * removal, gets the ownership now. Without the bit nobody waits for it.
+++ */
+++static void mt7921_soc_rt_fail(struct mt792x_dev *dev, const char *what)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
+++	WRITE_ONCE(soc->rt_blocked, true);
+++	soc->rt.failed++;
+++	clear_bit_unlock(MT76_STATE_PM, &dev->mphy.state);
+++	dev_err(dev->mt76.dev, "WF: %s: no more sleeps between packets\n",
+++		what);
+++}
+++
+++/* From the restart, which has mt76.mutex */
+++static void mt7921_soc_rt_off(struct mt792x_dev *dev, const char *why)
+++{
+++	WRITE_ONCE(mt7921_soc_of(dev)->rt_blocked, true);
+++	dev->pm.enable_user = false;
+++	dev->pm.enable = false;
+++	dev->pm.ds_enable_user = false;
+++	dev->pm.ds_enable = false;
+++	dev_warn(dev->mt76.dev,
+++		 "WF: %s: runtime power management is off until the driver loads again\n",
+++		 why);
+++}
+++
+++/* The caller holds pm->mutex and has set MT76_STATE_PM with no reference out */
+++static int mt7921_soc_fw_own(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_dev *mdev = &dev->mt76;
+++	int ret;
+++
+++	if (!mt7921_soc_rt_allowed(dev)) {
+++		clear_bit(MT76_STATE_PM, &dev->mphy.state);
+++		/* The caller stops the MAC work now, and this starts it */
+++		queue_work(mdev->wq, &dev->pm.wake_work);
+++		return 0;
+++	}
+++
+++	if (!mt7921_soc_rt_ready(dev)) {
+++		soc->rt.busy_state++;
+++		goto busy;
+++	}
+++
+++	/* Whoever has it waits for an answer */
+++	if (!mutex_trylock(&mdev->mcu.mutex)) {
+++		soc->rt.busy_command++;
+++		goto busy;
+++	}
+++
+++	mt7921_soc_irq_line_off(soc);
+++	tasklet_kill(&mdev->irq_tasklet);
+++
+++	if (!mt7921_soc_rt_idle(dev)) {
+++		mt7921_soc_irq_line_on(soc);
+++		mutex_unlock(&mdev->mcu.mutex);
+++		goto busy;
+++	}
+++
+++	WRITE_ONCE(soc->rt_by_irq, false);
+++	mt7921_soc_ring_regs(dev, false);
+++	mt7921_soc_set_asleep(soc, true);
+++
+++	ret = mt792xe_mcu_fw_pmctrl(dev);
+++	if (ret) {
+++		mt7921_soc_rt_fail(dev, "the firmware doesn't take the ownership");
+++		mutex_unlock(&mdev->mcu.mutex);
+++		return ret;
+++	}
+++
+++	soc->rt.sleeps++;
+++	mt7921_soc_irq_line_on(soc);
+++
+++	/* It came after the check, and its interrupt may be gone */
+++	if (mt7921_soc_rt_rx_waits(dev)) {
+++		soc->rt.late_frames++;
+++		queue_work(mdev->wq, &dev->pm.wake_work);
+++	}
+++	mutex_unlock(&mdev->mcu.mutex);
+++
+++	return 0;
+++
+++busy:
+++	clear_bit(MT76_STATE_PM, &dev->mphy.state);
+++
+++	return -EAGAIN;
+++}
+++
+++static bool mt7921_soc_ring_intact(struct mt76_queue *q)
+++{
+++	return readl(&q->regs->desc_base) == lower_32_bits(q->desc_dma) &&
+++	       (readl(&q->regs->ring_size) & GENMASK(15, 0)) == q->ndesc;
+++}
+++
+++/* All TX rings are empty, so a new place in them is as good as the old one */
+++static bool mt7921_soc_rt_sync_tx(struct mt792x_dev *dev, struct mt76_queue *q)
+++{
+++	u32 cpu_idx, dma_idx;
+++
+++	if (!q)
+++		return true;
+++
+++	if (!mt7921_soc_ring_intact(q))
+++		return false;
+++
+++	cpu_idx = readl(&q->regs->cpu_idx);
+++	dma_idx = readl(&q->regs->dma_idx);
+++	if (cpu_idx != dma_idx || dma_idx >= q->ndesc)
+++		return false;
+++
+++	guard(spinlock_bh)(&q->lock);
+++	if (q->head != dma_idx) {
+++		q->head = dma_idx;
+++		q->tail = dma_idx;
+++		mt7921_soc_of(dev)->rt.tx_synced++;
+++	}
+++
+++	return true;
+++}
+++
+++static bool mt7921_soc_rt_rx_intact(struct mt76_queue *q)
+++{
+++	u32 dma_idx = readl(&q->regs->dma_idx);
+++
+++	if (!mt7921_soc_ring_intact(q) || dma_idx >= q->ndesc ||
+++	    readl(&q->regs->cpu_idx) != q->head)
+++		return false;
+++
+++	/* What it moved past has to be frames */
+++	return dma_idx == q->tail ||
+++	       (mt7921_soc_rx_done(q, q->tail) &&
+++		mt7921_soc_rx_done(q, (dma_idx + q->ndesc - 1) % q->ndesc));
+++}
+++
+++static bool mt7921_soc_rt_dma_intact(struct mt792x_dev *dev)
+++{
+++	u32 en = MT_WFDMA0_GLO_CFG_TX_DMA_EN | MT_WFDMA0_GLO_CFG_RX_DMA_EN;
+++	int i;
+++
+++	if ((mt76_rr(dev, MT_WFDMA0_GLO_CFG) & en) != en ||
+++	    !(mt76_rr(dev, MT_WFDMA0_GLO_CFG_EXT0) &
+++	      MT_WFDMA0_CSR_TX_DMASHDL_ENABLE))
+++		return false;
+++
+++	for (i = 0; i < ARRAY_SIZE(dev->mphy.q_tx); i++)
+++		if (!mt7921_soc_rt_sync_tx(dev, dev->mphy.q_tx[i]))
+++			return false;
+++
+++	/* Nothing uses the ring for a firmware download here */
+++	if (!mt7921_soc_rt_sync_tx(dev, dev->mt76.q_mcu[MT_MCUQ_WM]))
+++		return false;
+++
+++	mt76_for_each_q_rx(&dev->mt76, i)
+++		if (!mt7921_soc_rt_rx_intact(&dev->mt76.q_rx[i]))
+++			return false;
+++
+++	return true;
+++}
+++
+++/*
+++ * The firmware puts the WFDMA back as it was if it has been off, but for the
+++ * places in the TX rings. The common code would start all rings over, and lose
+++ * the frame that ended the sleep, so that is for when the registers look wrong.
+++ */
+++static int mt7921_soc_rt_dma_resume(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	bool lost = mt792x_dma_need_reinit(dev);
+++	bool intact = mt7921_soc_rt_dma_intact(dev);
+++	int err;
+++
+++	if (lost)
+++		soc->rt.dma_lost++;
+++	if (intact && !lost)
+++		return 0;
+++
+++	if (!intact) {
+++		soc->rt.dma_reinit++;
+++		mt76_wr(dev, dev->irq_map->host_irq_enable, 0);
+++		/* First, as the reset gives the RX buffers back before it does */
+++		err = mt792x_dma_disable(dev, false);
+++		if (!err)
+++			err = mt792x_wpdma_reset(dev, false);
+++		if (err)
+++			return err;
+++	}
+++
+++	mt76_clear(dev, MT_DMASHDL_SW_CONTROL, MT_DMASHDL_DMASHDL_BYPASS);
+++	mt7921_soc_dmashdl_init(dev);
+++	mt76_set(dev, MT_WFDMA_DUMMY_CR, MT_WFDMA_NEED_REINIT);
+++	dev->pm.stats.lp_wake++;
+++
+++	return 0;
+++}
+++
+++/* The caller holds pm->mutex */
+++static int mt7921_soc_rt_wake(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_connac_pm *pm = &dev->pm;
+++	ktime_t start = ktime_get();
+++	u32 us;
+++	int err;
+++
+++	mt7921_soc_irq_line_off(soc);
+++
+++	err = mt7921_soc_force_host_csr_irq(dev);
+++	if (!err)
+++		err = __mt792xe_mcu_drv_pmctrl(dev);
+++	if (err) {
+++		mt7921_soc_rt_fail(dev, "it does not wake up");
+++		return err;
+++	}
+++
+++	/* As the vendor driver does. This one is not behind the gate */
+++	mt76_wr(dev, MT_SOC_WF_B0_IRQ_STAT, MT_SOC_WF_B0_IRQ_FW_CLR_OWN);
+++
+++	mt7921_soc_set_asleep(soc, false);
+++	mt7921_soc_ring_regs(dev, true);
+++
+++	if (soc->rt_by_irq) {
+++		soc->rt.wakes_irq++;
+++		if (mt7921_soc_rt_rx_waits(dev) ||
+++		    mt76_rr(dev, MT_WFDMA0_HOST_INT_STA) &
+++		    dev->mt76.mmio.irqmask) {
+++			soc->rt_empty = 0;
+++		} else {
+++			soc->rt.wakes_irq_empty++;
+++			soc->rt_empty++;
+++		}
+++	} else {
+++		soc->rt.wakes_host++;
+++	}
+++
+++	err = mt7921_soc_rt_dma_resume(dev);
+++	if (err) {
+++		/* Shut again, so that all see a chip that needs a restart */
+++		mt7921_soc_ring_regs(dev, false);
+++		mt7921_soc_set_asleep(soc, true);
+++		mt7921_soc_rt_fail(dev, "the WFDMA does not start again");
+++		return err;
+++	}
+++
+++	pm->stats.last_wake_event = jiffies;
+++	pm->stats.doze_time += pm->stats.last_wake_event -
+++			       pm->stats.last_doze_event;
+++
+++	us = ktime_us_delta(ktime_get(), start);
+++	soc->rt.wake_us_sum += us;
+++	soc->rt.wake_us_max = max(soc->rt.wake_us_max, us);
+++
+++	if (soc->rt_empty >= MT_SOC_RT_EMPTY_MAX &&
+++	    !READ_ONCE(soc->rt_blocked)) {
+++		WRITE_ONCE(soc->rt_blocked, true);
+++		dev_err(dev->mt76.dev,
+++			"WF: %u interrupts for nothing: no more sleeps between packets\n",
+++			soc->rt_empty);
+++		/* The rest is for the watch, which can take mt76.mutex */
+++	}
+++
+++	clear_bit_unlock(MT76_STATE_PM, &dev->mphy.state);
+++	mt7921_soc_irq_enable_all(dev);
+++	mt7921_soc_irq_line_on(soc);
+++
+++	return 0;
+++}
+++
+++static int mt7921_soc_drv_own(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	int ret;
+++
+++	if (!READ_ONCE(soc->wf_on))
+++		return -EIO;
+++
+++	if (READ_ONCE(soc->asleep))
+++		return mt7921_soc_rt_wake(dev);
+++
+++	ret = mt7921_soc_force_host_csr_irq(dev);
+++	if (ret)
+++		return ret;
+++
+++	return mt792xe_mcu_drv_pmctrl(dev);
+++}
+++
+++/* For a caller that has made sure that no new sleep can start */
+++static void mt7921_soc_rt_end(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
+++	guard(mutex)(&dev->pm.mutex);
+++	if (READ_ONCE(soc->asleep) && !READ_ONCE(soc->rt_blocked))
+++		mt7921_soc_rt_wake(dev);
+++}
+++
+++/*
+++ * The common code wakes the chip before a command, but for a few that it sends
+++ * without its lock, from the queue that the wake work needs. The caller holds
+++ * mcu.mutex, so the chip stays awake until the answer is here.
+++ */
+++static int mt7921_soc_rt_wake_for_cmd(struct mt792x_dev *dev)
+++{
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	int err;
+++
+++	/* With the bit still set, another wake-up may not have the rings ready */
+++	if (!test_bit_acquire(MT76_STATE_PM, &dev->mphy.state) &&
+++	    !READ_ONCE(soc->asleep))
+++		return 0;
+++
+++	/* It has failed, and a .stop can have taken the restart off the queue */
+++	if (READ_ONCE(soc->asleep) && READ_ONCE(soc->rt_blocked)) {
+++		mt792x_reset(&dev->mt76);
+++		return -EIO;
+++	}
+++
+++	err = mt792x_mcu_drv_pmctrl(dev);
+++	if (err)
+++		return err;
+++
+++	/* A system sleep that it did not come back from */
+++	if (READ_ONCE(soc->asleep)) {
+++		mt792x_reset(&dev->mt76);
+++		return -EIO;
+++	}
+++
+++	/* For all else that a wake-up starts, and the next sleep */
+++	queue_work(dev->mt76.wq, &dev->pm.wake_work);
+++
+++	return 0;
+++}
+++
++ #define PREFETCH(base, depth)	((base) << 16 | (depth))
++ 
++ /* The rings of the host and of the modem, in the vendor's order */
++@@ -848,11 +1351,22 @@ static int mt7921_soc_mcu_send_message(struct mt76_dev *mdev,
++ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++ 	int ret;
++ 
++-	if (!READ_ONCE(mt7921_soc_of(dev)->wf_on)) {
+++	if (!READ_ONCE(mt7921_soc_of(dev)->wf_on) ||
+++	    mt7921_soc_rt_wake_for_cmd(dev)) {
++ 		dev_kfree_skb(skb);
++ 		return -EIO;
++ 	}
++ 
+++	if (cmd == MCU_CE_CMD(START_HW_SCAN) ||
+++	    cmd == MCU_CE_CMD(CANCEL_HW_SCAN) || cmd == MCU_CE_CMD(SET_ROC))
+++		WRITE_ONCE(mt7921_soc_of(dev)->rt_settle, jiffies);
+++
+++	/* The switches all come with a command, and packets stop the MAC work */
+++	if (dev->pm.enable)
+++		queue_delayed_work(system_freezable_wq,
+++				   &mt7921_soc_of(dev)->rt_watch,
+++				   MT_SOC_RT_WATCH_TIME);
+++
++ 	if (cmd == MCU_CE_CMD(START_HW_SCAN))
++ 		mt7921_soc_scan_req_fixup(skb);
++ 
++@@ -1001,18 +1515,23 @@ static void mt7921_soc_rx_hdr_trans_off(struct mt792x_dev *dev)
++ 
++ static int mt7921_soc_mac_reset(struct mt792x_dev *dev)
++ {
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	/* After a restart that failed, there is nothing left to talk to */
++-	bool powered = READ_ONCE(mt7921_soc_of(dev)->wf_on);
+++	bool powered = READ_ONCE(soc->wf_on);
++ 	bool owned = powered;
++ 	int i, err;
++ 
++ 	/* The power cycle below takes it from the firmware */
++-	mt7921_soc_of(dev)->fw_sta = false;
+++	soc->fw_sta = false;
+++
+++	/* Whatever the reason, not twice: these sleeps may be behind it */
+++	if (dev->pm.enable)
+++		mt7921_soc_rt_off(dev, "a restart of the firmware");
++ 
++ 	/*
++ 	 * With this set the NAPI leaves all replies to the wake work, which has
++-	 * to wait for this work on the same queue. And here it stands for
++-	 * nothing in the hardware: .fw_own doesn't give up the ownership.
+++	 * to wait for this work on the same queue. If it does stand for a chip
+++	 * asleep, that ends here or with the power cycle below.
++ 	 */
++ 	clear_bit(MT76_STATE_PM, &dev->mphy.state);
++ 
++@@ -1021,6 +1540,12 @@ static int mt7921_soc_mac_reset(struct mt792x_dev *dev)
++ 		owned = !__mt792xe_mcu_drv_pmctrl(dev);
++ 	}
++ 
+++	if (owned && READ_ONCE(soc->asleep)) {
+++		mt7921_soc_irq_line_off(soc);
+++		mt7921_soc_set_asleep(soc, false);
+++		mt7921_soc_ring_regs(dev, true);
+++	}
+++
++ 	/* A hung MCU does not give up the ownership, which the WFDMA needs */
++ 	if (owned)
++ 		mt76_wr(dev, dev->irq_map->host_irq_enable, 0);
++@@ -1183,8 +1708,24 @@ static int mt7921_soc_parse_fem(struct mt7921_soc *soc, struct device *dev)
++ static irqreturn_t mt7921_soc_irq_handler(int irq, void *data)
++ {
++ 	struct mt792x_dev *dev = data;
++-	u32 enabled = dev->mt76.mmio.irqmask |
++-		      mt76_rr(dev, dev->irq_map->host_irq_enable);
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	u32 enabled;
+++
+++	/*
+++	 * No register says what this is before the chip is awake. The line goes
+++	 * off instead, which is all the vendor driver does here at any time,
+++	 * and comes back on with the ownership.
+++	 */
+++	if (READ_ONCE(soc->asleep)) {
+++		if (!test_and_set_bit(0, &soc->irq_off))
+++			disable_irq_nosync(irq);
+++		WRITE_ONCE(soc->rt_by_irq, true);
+++		queue_work(dev->mt76.wq, &dev->pm.wake_work);
+++		return IRQ_HANDLED;
+++	}
+++
+++	enabled = dev->mt76.mmio.irqmask |
+++		  mt76_rr(dev, dev->irq_map->host_irq_enable);
++ 
++ 	if (!(mt76_rr(dev, MT_WFDMA0_HOST_INT_STA) & enabled))
++ 		return IRQ_NONE;
++@@ -1195,8 +1736,9 @@ static irqreturn_t mt7921_soc_irq_handler(int irq, void *data)
++ static void mt7921_soc_irq_tasklet(unsigned long data)
++ {
++ 	struct mt792x_dev *dev = (struct mt792x_dev *)data;
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 
++-	if (READ_ONCE(mt7921_soc_of(dev)->wf_on))
+++	if (READ_ONCE(soc->wf_on) && !READ_ONCE(soc->asleep))
++ 		mt792x_irq_tasklet(data);
++ }
++ 
++@@ -1231,7 +1773,11 @@ void mt7921_soc_dma_full(struct device *d)
++ 
++ static int mt7921_soc_start(struct ieee80211_hw *hw)
++ {
++-	mt7921_soc_rx_hdr_trans_off(mt792x_hw_dev(hw));
+++	struct mt792x_dev *dev = mt792x_hw_dev(hw);
+++
+++	mt792x_mutex_acquire(dev);
+++	mt7921_soc_rx_hdr_trans_off(dev);
+++	mt792x_mutex_release(dev);
++ 
++ 	return mt7921_ops.start(hw);
++ }
++@@ -1337,6 +1883,18 @@ static void mt7921_soc_tx_watch(struct mt792x_dev *dev)
++ 	mt792x_reset(&dev->mt76);
++ }
++ 
+++/* For the log only. The gate, as this goes by without the ownership */
+++static u32 mt7921_soc_ring_reg(struct mt792x_dev *dev, struct mt76_queue *q,
+++			       size_t ofs)
+++{
+++	guard(read_lock_irqsave)(&mt7921_soc_of(dev)->gate);
+++
+++	return readl((void __iomem *)q->regs + ofs);
+++}
+++
+++#define mt7921_soc_ring_idx(dev, q, idx)				\
+++	mt7921_soc_ring_reg(dev, q, offsetof(struct mt76_queue_regs, idx))
+++
++ static void mt7921_soc_rx_watch_rebase(struct mt7921_soc *soc,
++ 				       unsigned long now)
++ {
++@@ -1406,7 +1964,8 @@ static void mt7921_soc_rx_watch(struct mt792x_dev *dev)
++ 		 jiffies_to_msecs(now - soc->rx_watch_last),
++ 		 acked - soc->rx_watch_acked,
++ 		 READ_ONCE(mib->rx_mpdu_cnt) - soc->rx_watch_mpdu, tail,
++-		 readl(&q->regs->dma_idx), readl(&q->regs->cpu_idx));
+++		 mt7921_soc_ring_idx(dev, q, dma_idx),
+++		 mt7921_soc_ring_idx(dev, q, cpu_idx));
++ 	mt7921_soc_rx_watch_rebase(soc, now);
++ 	mt792x_reset(&dev->mt76);
++ }
++@@ -1465,20 +2024,92 @@ static void mt7921_soc_scan_watch(struct mt792x_dev *dev)
++ 		 "RX stalled: none in %u ms of scanning, %u received by the MAC, data ring at %u (DMA %u, CPU %u), event ring at %u (DMA %u, CPU %u)\n",
++ 		 jiffies_to_msecs(soc->scan_watch_deaf),
++ 		 READ_ONCE(mib->rx_mpdu_cnt) - soc->scan_watch_mpdu,
++-		 READ_ONCE(data->tail), readl(&data->regs->dma_idx),
++-		 readl(&data->regs->cpu_idx), READ_ONCE(events->tail),
++-		 readl(&events->regs->dma_idx), readl(&events->regs->cpu_idx));
+++		 READ_ONCE(data->tail),
+++		 mt7921_soc_ring_idx(dev, data, dma_idx),
+++		 mt7921_soc_ring_idx(dev, data, cpu_idx),
+++		 READ_ONCE(events->tail),
+++		 mt7921_soc_ring_idx(dev, events, dma_idx),
+++		 mt7921_soc_ring_idx(dev, events, cpu_idx));
++ 	mt792x_reset(&dev->mt76);
++ }
++ 
++ /* All three, one restart a minute at most between them */
++ static void mt7921_soc_watch(struct mt792x_dev *dev)
++ {
+++	guard(mutex)(&mt7921_soc_of(dev)->watch_lock);
+++
++ 	mt7921_soc_tx_watch(dev);
++ 	mt7921_soc_rx_watch(dev);
++ 	mt7921_soc_scan_watch(dev);
++ }
++ 
+++/*
+++ * With runtime power management each packet cancels the MAC work, and so does a
+++ * chip going to sleep. The watch and the counters it reads go on from here. Not
+++ * on the queue of the wake work, which this waits for.
+++ */
+++static void mt7921_soc_rt_watch(struct work_struct *work)
+++{
+++	struct mt7921_soc *soc = container_of(work, struct mt7921_soc,
+++					      rt_watch.work);
+++	struct mt792x_dev *dev = &soc->dev;
+++	struct mt76_phy *mphy = &dev->mphy;
+++	bool running = test_bit(MT76_STATE_RUNNING, &mphy->state);
+++
+++	/* A restart does this too, but not all that blocks it leads to one */
+++	if (READ_ONCE(soc->rt_blocked)) {
+++		guard(mutex)(&dev->mt76.mutex);
+++		if (dev->pm.enable && !READ_ONCE(soc->asleep)) {
+++			mt7921_soc_rt_off(dev, "blocked");
+++			mt76_connac_mcu_set_deep_sleep(&dev->mt76, false);
+++		}
+++	}
+++
+++	if (dev->pm.enable) {
+++		queue_delayed_work(system_freezable_wq, &soc->rt_watch,
+++				   MT_SOC_RT_WATCH_TIME);
+++	} else {
+++		/* Nobody else starts it again if the chip is awake */
+++		if (running)
+++			ieee80211_queue_delayed_work(mphy->hw, &mphy->mac_work,
+++						     MT792x_WATCHDOG_TIME);
+++		return;
+++	}
+++
+++	if (!running)
+++		return;
+++
+++	/* Its interrupt got lost, or the chip has none to give while asleep */
+++	if (READ_ONCE(soc->asleep) && !READ_ONCE(soc->rt_blocked) &&
+++	    mt7921_soc_rt_rx_waits(dev)) {
+++		soc->rt.missed_frames++;
+++		queue_work(dev->mt76.wq, &dev->pm.wake_work);
+++	}
+++
+++	if (!READ_ONCE(soc->asleep) ||
+++	    ++soc->rt_watch_round >= MT_SOC_RT_WATCH_ROUNDS) {
+++		soc->rt_watch_round = 0;
+++
+++		/*
+++		 * Not by the wake work: a restart on its queue can wait for
+++		 * the mutex in front of it.
+++		 */
+++		mutex_lock(&dev->mt76.mutex);
+++		cancel_delayed_work_sync(&dev->pm.ps_work);
+++		if (READ_ONCE(soc->asleep) && !mt792x_mcu_drv_pmctrl(dev))
+++			queue_work(dev->mt76.wq, &dev->pm.wake_work);
+++		if (!READ_ONCE(soc->asleep)) {
+++			mt76_update_survey(mphy);
+++			mt792x_mac_update_mib_stats(&dev->phy);
+++		}
+++		mt792x_mutex_release(dev);
+++
+++		mt76_tx_status_check(&dev->mt76, false);
+++	}
+++
+++	mt7921_soc_watch(dev);
+++}
+++
++ /* The firmware says itself how it wants to hear of a sleeping host */
++ static void mt7921_soc_nic_cap(struct mt792x_dev *dev, u32 type, const u8 *data,
++ 			       u32 len)
++@@ -1636,6 +2267,9 @@ static int mt7921_soc_probe(struct platform_device *pdev)
++ 	timer_setup(&soc->rx_retry, mt7921_soc_rx_retry, 0);
++ 	skb_queue_head_init(&soc->ba_events);
++ 	INIT_WORK(&soc->ba_work, mt7921_soc_ba_work);
+++	rwlock_init(&soc->gate);
+++	mutex_init(&soc->watch_lock);
+++	INIT_DELAYED_WORK(&soc->rt_watch, mt7921_soc_rt_watch);
++ 
++ 	ret = mt7921_soc_parse_fem(soc, d);
++ 	if (ret)
++@@ -1706,6 +2340,14 @@ static int mt7921_soc_probe(struct platform_device *pdev)
++ 	if (ret)
++ 		goto err_stop_dma;
++ 
+++	if (READ_ONCE(runtime_pm)) {
+++		dev->pm.enable_user = true;
+++		dev->pm.enable = true;
+++		dev->pm.ds_enable_user = true;
+++		dev->pm.ds_enable = true;
+++		dev_info(d, "the firmware may sleep between packets\n");
+++	}
+++
++ 	ret = mt7921_register_device(dev);
++ 	if (ret)
++ 		goto err_cleanup_dma;
++@@ -1757,6 +2399,13 @@ static void mt7921_soc_remove(struct platform_device *pdev)
++ 	WRITE_ONCE(soc->removing, true);
++ 	disable_work_sync(&dev->reset_work);
++ 
+++	/*
+++	 * No new sleep from here on. One that has begun is over with the lock,
+++	 * and a chip that doesn't come back meets the retry below.
+++	 */
+++	mt7921_soc_rt_end(dev);
+++	disable_delayed_work_sync(&soc->rt_watch);
+++
++ 	/*
++ 	 * These go by timers that would outlive the workqueues and the device.
++ 	 * An interface that is down gets no .stop, and a reset starts them all
++@@ -1889,6 +2538,15 @@ static void mt7921_soc_wake_sources(struct mt792x_dev *dev, bool sleeps)
++ 	}
++ }
++ 
+++/*
+++ * For what looks like a part of the WFDMA to the gate, but is conninfra. The
+++ * caller has asked it to wake up, and the firmware can have the ownership.
+++ */
+++static u32 mt7921_soc_infra_rr(struct mt792x_dev *dev, u32 addr)
+++{
+++	return dev->bus_ops->rr(&dev->mt76, mt7921_soc_reg_addr(dev, addr));
+++}
+++
++ /*
++  * @wake: also read what needs conninfra awake. This wakes it up, so it is only
++  * for the end of a sleep.
++@@ -1927,23 +2585,13 @@ static void mt7921_soc_report(struct mt792x_dev *dev, const char *when,
++ 
++ 	if (!mt7921_soc_wake_infra(dev))
++ 		dev_info(d, "WF: %s: wake-up lines %08x, interrupt lines %08x, wf2ap %#x\n",
++-			 when, mt76_rr(dev, MT_SOC_EINT_FOR_APMCU_STAT),
++-			 mt76_rr(dev, MT_SOC_IRQ_FOR_APMCU_STAT),
+++			 when,
+++			 mt7921_soc_infra_rr(dev, MT_SOC_EINT_FOR_APMCU_STAT),
+++			 mt7921_soc_infra_rr(dev, MT_SOC_IRQ_FOR_APMCU_STAT),
++ 			 mt76_rr(dev, MT_SOC_CCIF_WF2AP_SWIRQ));
++ 	mt76_clear(dev, MT_SOC_INFRA_WAKEUP_WF, BIT(0));
++ }
++ 
++-static void mt7921_soc_irq_enable_all(struct mt792x_dev *dev)
++-{
++-	mt76_connac_irq_enable(&dev->mt76,
++-			       dev->irq_map->tx.all_complete_mask |
++-			       dev->irq_map->rx.data_complete_mask |
++-			       dev->irq_map->rx.wm2_complete_mask |
++-			       dev->irq_map->rx.wm_complete_mask |
++-			       MT_INT_MCU_CMD);
++-	mt76_set(dev, MT_MCU2HOST_SW_INT_ENA, MT_MCU_CMD_WAKE_RX_PCIE);
++-}
++-
++ /* The caller has set pm->suspended, so no reset can start */
++ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ {
++@@ -1956,9 +2604,11 @@ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ 	cancel_delayed_work_sync(&pm->ps_work);
++ 	cancel_work_sync(&pm->wake_work);
++ 	timer_delete_sync(&soc->rx_retry);
+++	/* What follows needs the registers. The resume restarts a dead chip */
+++	mt7921_soc_rt_end(dev);
++ 	mt7921_roc_abort_sync(dev);
++ 
++-	if (!READ_ONCE(soc->wf_on)) {
+++	if (!READ_ONCE(soc->wf_on) || READ_ONCE(soc->asleep)) {
++ 		soc->fw_owned_sleep = false;
++ 		return;
++ 	}
++@@ -1974,6 +2624,10 @@ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ 	mt76_for_each_q_rx(mdev, i)
++ 		napi_disable(&mdev->napi[i]);
++ 
+++	/* An interrupt can have started them again before the wake-up above */
+++	cancel_delayed_work_sync(&pm->ps_work);
+++	cancel_work_sync(&pm->wake_work);
+++
++ 	/* Drain WFDMA and stop TX/RX DMA without setting DMASHDL bypass */
++ 	if (!mt76_poll_msec_tick(dev, MT_WFDMA0_GLO_CFG,
++ 				 MT_WFDMA0_GLO_CFG_TX_DMA_BUSY |
++@@ -1989,10 +2643,7 @@ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ 	 * unsafe once the host no longer owns the WF side.
++ 	 */
++ 	mt76_wr(dev, dev->irq_map->host_irq_enable, 0);
++-	if (soc->irq_requested && !soc->irq_off) {
++-		disable_irq(soc->irq);
++-		soc->irq_off = true;
++-	}
+++	mt7921_soc_irq_line_off(soc);
++ 	tasklet_kill(&mdev->irq_tasklet);
++ 
++ 	if (soc->slept_with & MT_SOC_PREP_ACK)
++@@ -2000,19 +2651,21 @@ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ 	if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
++ 		mt7921_soc_host_flag(dev, true);
++ 
+++	mt7921_soc_ring_regs(dev, false);
+++	mt7921_soc_set_asleep(soc, true);
+++
++ 	err = mt792xe_mcu_fw_pmctrl(dev);
++ 	if (err) {
++ 		dev_warn(d, "WF: firmware own for sleep failed: %d\n", err);
+++		mt7921_soc_set_asleep(soc, false);
+++		mt7921_soc_ring_regs(dev, true);
++ 		if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
++ 			mt7921_soc_host_flag(dev, false);
++ 		mt7921_soc_irq_enable_all(dev);
++ 		mt76_set(dev, MT_WFDMA0_GLO_CFG,
++ 			 MT_WFDMA0_GLO_CFG_TX_DMA_EN |
++ 			 MT_WFDMA0_GLO_CFG_RX_DMA_EN);
++-		if (soc->irq_off) {
++-			soc->irq_off = false;
++-			enable_irq(soc->irq);
++-		}
+++		mt7921_soc_irq_line_on(soc);
++ 		mt76_worker_enable(&mdev->tx_worker);
++ 		mt76_for_each_q_rx(mdev, i)
++ 			napi_enable(&mdev->napi[i]);
++@@ -2028,7 +2681,7 @@ static void mt7921_soc_sleep(struct mt792x_dev *dev)
++ 	mt7921_soc_report(dev, "asleep", false);
++ }
++ 
++-static void mt7921_soc_wake(struct mt792x_dev *dev)
+++static int mt7921_soc_wake(struct mt792x_dev *dev)
++ {
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	struct mt76_connac_pm *pm = &dev->pm;
++@@ -2039,7 +2692,10 @@ static void mt7921_soc_wake(struct mt792x_dev *dev)
++ 
++ 	if (!soc->fw_owned_sleep) {
++ 		pm->suspended = false;
++-		return;
+++		if (!READ_ONCE(soc->asleep))
+++			return 0;
+++		mt792x_reset(&dev->mt76);
+++		return -EIO;
++ 	}
++ 	soc->fw_owned_sleep = false;
++ 
++@@ -2061,9 +2717,12 @@ static void mt7921_soc_wake(struct mt792x_dev *dev)
++ 		napi_enable(&mdev->tx_napi);
++ 		pm->suspended = false;
++ 		mt792x_reset(&dev->mt76);
++-		return;
+++		return err;
++ 	}
++ 
+++	mt7921_soc_set_asleep(soc, false);
+++	mt7921_soc_ring_regs(dev, true);
+++
++ 	if (soc->slept_with & MT_SOC_PREP_HOST_FLAG)
++ 		mt7921_soc_host_flag(dev, false);
++ 
++@@ -2084,10 +2743,7 @@ static void mt7921_soc_wake(struct mt792x_dev *dev)
++ 
++ 	clear_bit(MT76_STATE_PM, &dev->mphy.state);
++ 
++-	if (soc->irq_off) {
++-		soc->irq_off = false;
++-		enable_irq(soc->irq);
++-	}
+++	mt7921_soc_irq_line_on(soc);
++ 
++ 	mt76_worker_enable(&mdev->tx_worker);
++ 	mt76_for_each_q_rx(mdev, i)
++@@ -2108,10 +2764,12 @@ static void mt7921_soc_wake(struct mt792x_dev *dev)
++ 	if (err) {
++ 		dev_err(d, "WF: WFDMA reinit after sleep failed: %d\n", err);
++ 		mt792x_reset(&dev->mt76);
++-		return;
+++		return err;
++ 	}
++ 
++ 	dev_info(d, "WF: driver own after sleep (reinit=%d)\n", reinit);
+++
+++	return 0;
++ }
++ 
++ static int mt7921_soc_suspend(struct device *d)
++@@ -2119,12 +2777,23 @@ static int mt7921_soc_suspend(struct device *d)
++ 	struct mt76_dev *mdev = dev_get_drvdata(d);
++ 	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
++ 
++-	if (!READ_ONCE(sleep_fw_own))
+++	if (!READ_ONCE(sleep_fw_own) && !dev->pm.enable)
++ 		return 0;
++ 
++ 	dev->pm.suspended = true;
++ 	flush_work(&dev->reset_work);
++-	mt7921_soc_sleep(dev);
+++	/* A reset that was on its way has cleared it at its end */
+++	dev->pm.suspended = true;
+++
+++	if (READ_ONCE(sleep_fw_own)) {
+++		mt7921_soc_sleep(dev);
+++		return 0;
+++	}
+++
+++	/* As without runtime power management: the driver keeps the chip */
+++	cancel_delayed_work_sync(&dev->pm.ps_work);
+++	cancel_work_sync(&dev->pm.wake_work);
+++	mt7921_soc_rt_end(dev);
++ 
++ 	return 0;
++ }
++@@ -2133,7 +2802,12 @@ static int mt7921_soc_resume(struct device *d)
++ {
++ 	struct mt76_dev *mdev = dev_get_drvdata(d);
++ 
++-	mt7921_soc_wake(container_of(mdev, struct mt792x_dev, mt76));
+++	struct mt792x_dev *dev = container_of(mdev, struct mt792x_dev, mt76);
+++
+++	mt7921_soc_wake(dev);
+++	/* What the suspend took off the queue, and the next runtime sleep */
+++	if (dev->pm.enable)
+++		queue_work(mdev->wq, &dev->pm.wake_work);
++ 
++ 	return 0;
++ }
++@@ -2149,7 +2823,7 @@ static int mt7921_soc_sleep_test(void *data, u64 ms)
++ 	struct mt792x_dev *dev = data;
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++ 	struct wiphy *wiphy = mt76_hw(dev)->wiphy;
++-	int ret = 0;
+++	int ret = 0, err;
++ 
++ 	if (!ms || ms > MT_SOC_SLEEP_TEST_MAX)
++ 		return -EINVAL;
++@@ -2180,9 +2854,9 @@ static int mt7921_soc_sleep_test(void *data, u64 ms)
++ 	} else {
++ 		ret = -EIO;
++ 	}
++-	mt7921_soc_wake(dev);
+++	err = mt7921_soc_wake(dev);
++ 
++-	return ret;
+++	return ret ?: err;
++ }
++ 
++ DEFINE_DEBUGFS_ATTRIBUTE(mt7921_soc_sleep_test_fops, NULL,
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++index f76a31c..e6cdbaf 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.h
++@@ -46,11 +46,56 @@ struct mt7921_soc_suspend_info {
++ 	u8 rsv[3];
++ } __packed;
++ 
+++/* What /sys/kernel/debug/mt7921soc/runtime_report shows */
+++struct mt7921_soc_rt_stats {
+++	u32 sleeps;
+++	u32 wakes_irq;
+++	u32 wakes_irq_empty;
+++	u32 wakes_host;
+++	u32 late_frames;
+++	u32 missed_frames;
+++	u32 busy_state;
+++	u32 busy_command;
+++	u32 busy_tx;
+++	u32 busy_rx;
+++	u32 tx_synced;
+++	u32 dma_lost;
+++	u32 dma_reinit;
+++	u32 failed;
+++	u32 wake_us_max;
+++	u64 wake_us_sum;
+++	/* These two come from any context */
+++	atomic_t stray;
+++	atomic_t fw_idle;
+++};
+++
++ struct mt7921_soc {
++ 	struct mt792x_dev dev; /* must be first */
++ 	struct mtk_connsys *connsys;
++ 	/* The WF side and the WFDMA hang the bus if touched without this */
++ 	bool wf_on;
+++	/*
+++	 * The firmware has the ownership between packets, and the same goes
+++	 * for the registers. The lock is held over each access, and to shut
+++	 * them off, so none gets past the check and comes too late.
+++	 */
+++	bool asleep;
+++	rwlock_t gate;
+++	/* No more of that until the driver is loaded again */
+++	bool rt_blocked;
+++	/* A test allows it without the module parameter */
+++	bool rt_test;
+++	/* The interrupt ended the sleep, and how often in a row for nothing */
+++	bool rt_by_irq;
+++	unsigned int rt_empty;
+++	/* When the connection last changed, or began to */
+++	unsigned long rt_settle;
+++	/* In place of the MAC work, which hardly runs with these sleeps */
+++	struct delayed_work rt_watch;
+++	unsigned int rt_watch_round;
+++	struct mt7921_soc_rt_stats rt;
+++	/* Two works can run the watch below */
+++	struct mutex watch_lock;
++ 	/* Whether the running firmware has been told about the access point */
++ 	bool fw_sta;
++ 	/* Where the ring registers point meanwhile */
++@@ -96,7 +141,8 @@ struct mt7921_soc {
++ 	bool removing;
++ 	int irq;
++ 	bool irq_requested;
++-	bool irq_off;
+++	/* Bit 0: the line is off in the interrupt controller */
+++	unsigned long irq_off;
++ 	bool fw_owned_sleep;
++ 	struct dentry *debugfs;
++ 	/* The sleep_prep of the current sleep */
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc_main.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc_main.c
++index 91416c0..c8ee9ae 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc_main.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc_main.c
++@@ -133,6 +133,13 @@ bool mt7921_soc_rx_event(struct mt792x_dev *dev, struct sk_buff *skb)
++ 		skb_queue_tail(&soc->ba_events, skb);
++ 		ieee80211_queue_work(mt76_hw(dev), &soc->ba_work);
++ 		return true;
+++	case MCU_EVENT_SCAN_DONE:
+++		WRITE_ONCE(soc->rt_settle, jiffies);
+++		return false;
+++	case MCU_EVENT_LP_INFO:
+++		/* The vendor driver only sleeps after this one. For the report */
+++		atomic_inc(&soc->rt.fw_idle);
+++		return false;
++ 	default:
++ 		return false;
++ 	}
++@@ -202,8 +209,12 @@ static void mt7921_soc_bss_info_changed(struct ieee80211_hw *hw,
++ 			BSS_CHANGED_BANDWIDTH)))
++ 		mt7921_soc_mcu_set_bss(dev, vif, true);
++ 
++-	if (changed & BSS_CHANGED_ASSOC)
+++	if (changed & BSS_CHANGED_ASSOC) {
+++		struct mt7921_soc *soc = mt7921_soc_of(dev);
+++
++ 		mt7921_mcu_set_bss_pm(dev, vif, vif->cfg.assoc);
+++		WRITE_ONCE(soc->rt_settle, jiffies);
+++	}
++ 
++ 	mt792x_mutex_release(dev);
++ }
+diff --git a/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch b/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
+new file mode 100644
+index 0000000..5bb6588
+--- /dev/null
++++ b/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
+@@ -0,0 +1,172 @@
++From: buntOS contributors
++Subject: [PATCH] wifi: mt76: mt7921: test the sleep between packets for some seconds
++
++A test over Wi-Fi of something that can end Wi-Fi has to stop by itself:
++
++  echo 10 > /sys/kernel/debug/mt7921soc/runtime_test
++  cat /sys/kernel/debug/mt7921soc/runtime_report
++
++The first lets the firmware sleep between packets for this many seconds,
++60 at most, without the module parameter. The interface has to be up. It
++fails if the chip did not come back. The second shows how often and why
++it slept, woke up or stayed awake, and how long a wake-up took.
++
++Compiled with W=1 and sparse. Not tested on hardware yet.
++---
++diff --git a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++index bf0086a..7cde7d0 100644
++--- a/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
+++++ b/drivers/net/wireless/mediatek/mt76/mt7921/soc.c
++@@ -19,6 +19,7 @@
++ #include <linux/of.h>
++ #include <linux/platform_device.h>
++ #include <linux/pm.h>
+++#include <linux/seq_file.h>
++ #include <linux/soc/mediatek/mtk-connsys.h>
++ 
++ #include "mt7921.h"
++@@ -2862,6 +2863,133 @@ static int mt7921_soc_sleep_test(void *data, u64 ms)
++ DEFINE_DEBUGFS_ATTRIBUTE(mt7921_soc_sleep_test_fops, NULL,
++ 			 mt7921_soc_sleep_test, "%llu\n");
++ 
+++static int mt7921_soc_runtime_report_show(struct seq_file *s, void *data)
+++{
+++	struct mt792x_dev *dev = s->private;
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt7921_soc_rt_stats *rt = &soc->rt;
+++	u32 wakes = rt->wakes_irq + rt->wakes_host;
+++
+++	seq_printf(s, "state: %s%s, deep sleep %s, idle time %u ms\n",
+++		   dev->pm.enable ? "on" : "off",
+++		   READ_ONCE(soc->rt_blocked) ? " (blocked)" : "",
+++		   dev->pm.ds_enable ? "on" : "off",
+++		   jiffies_to_msecs(dev->pm.idle_timeout));
+++	seq_printf(s, "sleeps: %u\n", rt->sleeps);
+++	seq_printf(s, "wakes by interrupt: %u, for nothing: %u\n",
+++		   rt->wakes_irq, rt->wakes_irq_empty);
+++	seq_printf(s, "wakes by the host: %u\n", rt->wakes_host);
+++	seq_printf(s, "wake-up time: %llu us on average, %u us at most\n",
+++		   wakes ? div_u64(rt->wake_us_sum, wakes) : 0,
+++		   rt->wake_us_max);
+++	seq_printf(s, "no sleep: %u state, %u command, %u TX, %u RX\n",
+++		   rt->busy_state, rt->busy_command, rt->busy_tx, rt->busy_rx);
+++	seq_printf(s, "frames on the way to sleep: %u, without an interrupt: %u\n",
+++		   rt->late_frames, rt->missed_frames);
+++	seq_printf(s, "WFDMA: %u lost, %u TX places moved, %u started over\n",
+++		   rt->dma_lost, rt->tx_synced, rt->dma_reinit);
+++	seq_printf(s, "failed: %u\n", rt->failed);
+++	seq_printf(s, "registers refused while asleep: %u\n",
+++		   atomic_read(&rt->stray));
+++	seq_printf(s, "low power events: %u\n", atomic_read(&rt->fw_idle));
+++
+++	return 0;
+++}
+++DEFINE_SHOW_ATTRIBUTE(mt7921_soc_runtime_report);
+++
+++/* The caller holds mt76.mutex */
+++static int mt7921_soc_rt_set(struct mt792x_dev *dev, bool on, bool ds)
+++{
+++	struct mt76_connac_pm *pm = &dev->pm;
+++	int err;
+++
+++	pm->enable = false;
+++	err = mt76_connac_pm_wake(&dev->mphy, pm);
+++	if (!err)
+++		err = mt76_connac_mcu_set_deep_sleep(&dev->mt76, ds);
+++
+++	pm->ds_enable_user = ds;
+++	pm->ds_enable = ds;
+++	pm->enable_user = on && !err;
+++	pm->enable = on && !err;
+++
+++	if (pm->enable) {
+++		pm->stats.last_wake_event = jiffies;
+++		pm->stats.last_doze_event = jiffies;
+++		queue_delayed_work(system_freezable_wq,
+++				   &mt7921_soc_of(dev)->rt_watch,
+++				   MT_SOC_RT_WATCH_TIME);
+++		mt76_connac_power_save_sched(&dev->mphy, pm);
+++	}
+++
+++	return err;
+++}
+++
+++#define MT_SOC_RUNTIME_TEST_MAX		60
+++
+++/*
+++ * Sleeps between packets for this many seconds, with the interface up. It ends
+++ * by itself, also when the one who started it over Wi-Fi is gone, and puts back
+++ * the settings from before it, whatever else has changed them meanwhile.
+++ */
+++static int mt7921_soc_runtime_test(void *data, u64 seconds)
+++{
+++	struct mt792x_dev *dev = data;
+++	struct mt7921_soc *soc = mt7921_soc_of(dev);
+++	struct mt76_connac_pm *pm = &dev->pm;
+++	u32 sleeps, failed;
+++	bool ds;
+++	int ret;
+++
+++	if (!seconds || seconds > MT_SOC_RUNTIME_TEST_MAX)
+++		return -EINVAL;
+++
+++	scoped_guard(mutex, &dev->mt76.mutex) {
+++		if (!dev->hw_init_done ||
+++		    !test_bit(MT76_STATE_RUNNING, &dev->mphy.state))
+++			return -EAGAIN;
+++		if (READ_ONCE(soc->rt_blocked))
+++			return -EIO;
+++		if (pm->enable || pm->suspended || dev->hw_full_reset ||
+++		    work_busy(&dev->reset_work))
+++			return -EBUSY;
+++
+++		ds = pm->ds_enable_user;
+++		sleeps = soc->rt.sleeps;
+++		failed = soc->rt.failed;
+++		WRITE_ONCE(soc->rt_test, true);
+++		ret = mt7921_soc_rt_set(dev, true, true);
+++	}
+++
+++	if (!ret && msleep_interruptible(seconds * MSEC_PER_SEC))
+++		ret = -EINTR;
+++
+++	scoped_guard(mutex, &dev->mt76.mutex) {
+++		int err = 0;
+++
+++		/* A restart has turned it off already */
+++		if (!READ_ONCE(soc->rt_blocked) || pm->enable)
+++			err = mt7921_soc_rt_set(dev, false, ds);
+++		WRITE_ONCE(soc->rt_test, false);
+++		if (!ret)
+++			ret = err;
+++	}
+++
+++	if (!ret && (READ_ONCE(soc->rt_blocked) || soc->rt.failed != failed))
+++		ret = -EIO;
+++	/* A scan or a login not long ago, or never quiet for the idle time */
+++	if (!ret && soc->rt.sleeps == sleeps)
+++		ret = -ENODATA;
+++
+++	dev_info(dev->mt76.dev, "WF: runtime test: %u sleeps, result %d\n",
+++		 soc->rt.sleeps - sleeps, ret);
+++
+++	return ret;
+++}
+++
+++DEFINE_DEBUGFS_ATTRIBUTE(mt7921_soc_runtime_test_fops, NULL,
+++			 mt7921_soc_runtime_test, "%llu\n");
+++
++ static void mt7921_soc_debugfs_init(struct mt792x_dev *dev)
++ {
++ 	struct mt7921_soc *soc = mt7921_soc_of(dev);
++@@ -2869,6 +2997,10 @@ static void mt7921_soc_debugfs_init(struct mt792x_dev *dev)
++ 	soc->debugfs = debugfs_create_dir(KBUILD_MODNAME, NULL);
++ 	debugfs_create_file_unsafe("sleep_test", 0200, soc->debugfs, dev,
++ 				   &mt7921_soc_sleep_test_fops);
+++	debugfs_create_file("runtime_test", 0200, soc->debugfs, dev,
+++			    &mt7921_soc_runtime_test_fops);
+++	debugfs_create_file("runtime_report", 0400, soc->debugfs, dev,
+++			    &mt7921_soc_runtime_report_fops);
++ }
++ 
++ static DEFINE_SIMPLE_DEV_PM_OPS(mt7921_soc_pm_ops, mt7921_soc_suspend,
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index fb9b98f..4f2e81a 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -468,3 +468,8 @@
+ 0380-drm-mediatek-let-the-TB375FC-wait-for-the-next-picture.patch
+ # 0381: the overlays read a picture that the GPU has compressed. Not tested on the tablet. Off by default (mediatek_drm.afbc). mediatek_drm.underruns shows late frames
+ 0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
++# 0390: 0390 to 0392 let the Wi-Fi chip sleep between packets while the tablet is awake (mt7921soc.runtime_pm). Off by default
++0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
++0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
++# 0392: does that for some seconds (/sys/kernel/debug/mt7921soc/runtime_test) and counts what happens (runtime_report)
++0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
+-- 
+2.54.0 (Apple Git-157)
+

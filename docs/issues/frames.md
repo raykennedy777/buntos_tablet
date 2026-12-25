@@ -2,7 +2,7 @@
 
 Work of 2026-12-25 on kernel `-14`. Power numbers: [screen-on-power.md](screen-on-power.md).
 
-**State:** merged into `source/` branch `tablet` and `patches/`, in kernel `-16` and its desktop packages. Not installed. The method of 0380 is
+**State:** merged into `source/` branch `tablet` and `patches/`, in kernel `-17` and its desktop packages. Not installed. The method of 0380 is
 proven on the panel with a test program; the kernel code itself has not run on the tablet. `variable-refresh` is off by default until a person has tested it.
 
 **Two independent reviews** (2026-12-25): 9 findings, all fixed, then one rare race between `idle_hz` and the variable rate, also fixed. Verdict: both

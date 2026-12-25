@@ -13,7 +13,7 @@ and the matching `docs/issues/*.md` file after each change.
 
 ## Speed and power work of 2026-12-25: install and test
 
-Everything is built and tested off the tablet, nothing of it is installed. `source/` branch `next16`. Each step needs the user's yes.
+Everything is built and tested off the tablet, nothing of it is installed. `source/` branch `tablet`. Each step needs the user's yes.
 
 **Step 1: no restart, closes nothing** (about 00:02:00)
 - [ ] Pin file against packages of upstream: `docs/issues/system.md`, "An upstream release will replace our desktop and kernel".
@@ -21,10 +21,10 @@ Everything is built and tested off the tablet, nothing of it is installed. `sour
 - [ ] 60 Hz in the power mode "saver": `scripts/saver-rate/install.sh install` as the user.
 
 **Step 2: one restart, the user is there to log in** (about 00:05:00)
-- [ ] Kernel `-16` and the four desktop packages, files already on the tablet in `~/buntos-build/k16/`. As root:
-  `scripts/install-16.sh install ~ray/buntos-build/k16`. It also puts the fingerprint modules and the line in `greeter-session` in place.
-  Back: previous kernel in the recovery menu; desktop: `install-16.sh undo-desktop ~ray/buntos-build/debs`.
-- [ ] `~ray/buntos-build/k16/speed/start/install.sh install`, then `install readahead rcu`, with the desktop open.
+- [ ] Kernel `-17` (`-16` and the Wi-Fi patches 0390 to 0392) and the four desktop packages, files already on the tablet in `~/buntos-build/k17/`. As root:
+  `scripts/install-17.sh install ~ray/buntos-build/k17`. It also puts the fingerprint modules and the line in `greeter-session` in place.
+  Back: previous kernel in the recovery menu; desktop: `install-17.sh undo-desktop ~ray/buntos-build/debs`.
+- [ ] `~ray/buntos-build/k17/speed/start/install.sh install`, then `install readahead rcu`, with the desktop open.
 - [ ] After it: login, touch, sound, Wi-Fi, one video, one sleep, dock. `journalctl -b -o short-monotonic | grep -E "bunt-greeter: ready|sysinit.target"`
   (before: 7.34 s and 4.7 s).
 
@@ -33,7 +33,8 @@ Everything is built and tested off the tablet, nothing of it is installed. `sour
   `screen-power-test.sh memory` (00:12:00, also with the user away). If good: `options mtk_dvfsrc scale=2 scale_dram=<lowest good level>`.
 - [ ] Variable refresh rate: `docs/issues/frames.md`, "Test after the installation". A new login, and a person who looks and touches.
 - [ ] Only if that fails: `idle_hz` (`docs/issues/screen-on-power.md`), `screen-power-test.sh still`.
-- [ ] Later and alone: compressed pictures (0381), Wi-Fi low-power state (0390).
+- [ ] Wi-Fi low-power state (0390 to 0392): `docs/research/tb375fc-wifi-runtime-pm.md`, step 2 onwards, over USB. It can stop the tablet, so save all work first.
+- [ ] Later and alone: compressed pictures (0381).
 
 **Step 4: a second restart, the user is there**
 - [ ] `speed/start/install.sh install manager`. Login once with the password, once with a finger. Watch for a question of the keyring.

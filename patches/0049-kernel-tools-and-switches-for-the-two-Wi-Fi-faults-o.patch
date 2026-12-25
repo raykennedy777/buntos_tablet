@@ -1,7 +1,7 @@
 From f073f7a3c5894c8039be27b0bbc3cdb48185e2bc Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:25:39 +1100
-Subject: [PATCH 49/77] kernel: tools and switches for the two Wi-Fi faults of
+Subject: [PATCH 49/78] kernel: tools and switches for the two Wi-Fi faults of
  the TB375FC
 
 Add kernel patches 0350 to 0356. All switches are off by default.

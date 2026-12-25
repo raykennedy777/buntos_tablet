@@ -1,7 +1,7 @@
 From 51ca4f6595bf40863b54a4bd8e7d19bfd1df6b33 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 10:57:27 +1100
-Subject: [PATCH 67/77] kernel: start 0.55 s faster without the RAID6
+Subject: [PATCH 67/78] kernel: start 0.55 s faster without the RAID6
  measurement
 
 btrfs pulls in raid6_pq, which measures eight ways to compute RAID6 for

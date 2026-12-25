@@ -1,7 +1,7 @@
 From e7f2603c2b00895182fec096fd32bcc0ff1b9a13 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:27:51 +1100
-Subject: [PATCH 44/77] comp, lock: keep the music on with a closed lid
+Subject: [PATCH 44/78] comp, lock: keep the music on with a closed lid
 
 While a media player plays (MPRIS PlaybackStatus on the session bus), the
 closed lid, the power key and the time without input turn only the screen
