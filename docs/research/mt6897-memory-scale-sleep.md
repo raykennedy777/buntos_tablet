@@ -69,6 +69,26 @@ and up again, and a wrong order or level is a supply out of its range. A wrong P
 **The fallback is not a daily setting.** A sleep at stage 1 took 136 mA on the old kernel `-2`, the deepest one takes 12 mA. If that is still so, one hour of light sleep
 costs what two hours of scaling save. Not measured with the settings of now. Scaling is worth it only when `scale_deep=1` has passed.
 
+## Results of steps 1, 2 and 4 (2026-12-25 18:14 to 18:19, kernel `-18`, awake, 4K monitor connected)
+
+- **Step 1:** no PMIC line in `expdb`. The supply stays unknown.
+- **Step 2:** 0 different in 18 s, also with `dram=1`. Only `DEBUG_STA` `0x2a4` moves.
+- **Step 4, no load:** ten times `scale` 2 and 0, five with memory level 4 and five with 6: 0 different each time. On and off is an even number of level changes.
+- **Step 4 with short processor load while it is on:** 6 runs, and in 3 of them the memory stayed on the other clock after the way back to the top level:
+
+  | State | `DRAM_PLL`, all 4 channels |
+  |---|---|
+  | Never used, and top level after an even number of changes | `02080100` |
+  | Top level after an uneven number of changes | `00884100` (bits 23 and 14 set, bit 25 clear) |
+  | Level 4, the two banks | `02280500`, `00a84500` |
+  | Level 6 (one bank seen) | `02180300` |
+
+  Nothing else is different: all registers of the SPM and of DVFSRC are the same as before.
+
+**So candidate 1 has its evidence:** each level change swaps the clock and the register bank, `suspend_late` brings back the level and not the bank, and a sleep without `scale` never
+starts from the second bank. About half of all sleeps after use would start from it. Still not proven: that the sleep firmware cannot handle that bank. The assumption of 0410 (each
+change swaps) is right.
+
 ## Test plan
 
 Lowest risk first. Steps 1 to 5 are with the tablet awake and find a difference before any sleep. Ask the user, take `scripts/tablet-lock.sh`, save all files.
