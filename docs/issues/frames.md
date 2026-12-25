@@ -75,6 +75,10 @@ Kernel with 0380 and the `bunt-comp` of `job/frames-2`. Set `variable-refresh = 
 4. `dmesg | grep -E "controller was reset|links are at lines"` must stay empty. One line of either kind: turn it off and report it.
 5. Later and alone: `mediatek_drm.afbc=1`, with `mediatek_drm.count_underruns` on.
 
+**Result on the tablet (2026-12-25 16:56, kernel `-17`, one login with it on):** the user saw no flicker and no delay. The still desktop draws 30 to 41 pictures a second, not 120.
+No line of a fault in `dmesg`. Still desktop at light 41 %: 550 mA + 119 = about 670 mA, against 837 mA (14:00, kernel `-14`) and 855 mA (morning) at 120 Hz. This is not a direct
+comparison: the switch counts only from a login, and other windows were open. It agrees with the 187 mA of the test program. Not tested: the pen, a sleep and the dark screen for music with it on.
+
 **Take back:** `variable-refresh = false` in `[display]` of `comp.toml`, then a new login. The kernel then works as before, and `idle_hz` counts again. Or the old kernel in the recovery menu.
 
 ## Test tools (`speed/measure/porch/`)

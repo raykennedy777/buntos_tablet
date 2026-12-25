@@ -282,7 +282,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 ## Automatic brightness
 
 - **State:** installed on 2026-12-25 16:38. The user turned it on and tested by hand: it works, but the steps of the fade were visible.
-  Changed at 17:00: one smooth movement (`patches/0079-*`), 60 writes a second of 1 or 2 levels of 400. Up about 3 s, down 7 to 12 s. The look is not confirmed yet.
+  Changed at 17:00: one smooth movement (`patches/0079-*`), 60 writes a second of 1 or 2 levels of 400. Up about 3 s, down 7 to 12 s. The user confirms that it looks much better.
 - **Cause:** upstream has the function: a service of the user (`/usr/libexec/buntos/auto-brightness`), a switch in Settings › Displays, and a tile
   that only the editor of the control center adds. The switch was never on, so the service never ran. It also had faults, see below.
 - **Sensor:** `tb375fc-als`, whole lux, one new value each second. `iio-sensor-proxy` offers it (`HasAmbientLight` is true, unit lux), but the
