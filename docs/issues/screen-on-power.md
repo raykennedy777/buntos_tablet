@@ -70,7 +70,7 @@ The levels follow the eye, so the top costs most: from 100 to 80 saves about 670
 |---|---|---|---|---|---|
 | 1 | Less light: automatic brightness ([desktop.md](desktop.md)), or by hand | 670 mA from 100 to 80 | none | none | ready, another thread |
 | 2 | Lower rate for a still picture: 0380 (variable rate), 0370 as the second way | up to 187 mA on a still desktop | flicker or a change of brightness | test on the tablet | next kernel, off by default |
-| 3 | 60 Hz while the power mode is "saver" (`scripts/saver-rate`) | 133 mA, also while things move | none seen; scrolling is less smooth | install | works on the tablet, not installed |
+| 3 | 60 Hz while the power mode is "saver" (`scripts/saver-rate`) | 133 mA on a still desktop; not measured while things move | none seen; scrolling is less smooth | install | works on the tablet, not installed |
 | 4 | Low-power state of the Wi-Fi chip | at most about 86 mA | lost connection, slow first packet | driver patch | another thread |
 | 5 | Memory clock and core voltage below the top (0375) | not known, a part of the 375 mA | late frames, slower programs | test on the tablet | next kernel, off by default |
 | 6 | Decoder off while a video is paused | 25 to 40 mA | a short delay at "play" | driver patch | idea |
