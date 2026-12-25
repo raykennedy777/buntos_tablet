@@ -27,6 +27,12 @@ It does not start under 35 % battery, or when charging is off already (the guard
 - One block of 25 s moves by 10 to 40 mA with the load of the desktop. A-B-B-A with 2 pairs gives an error of about 8 mA.
 - A difference under about 15 mA needs more pairs, or is "no gain".
 
+## Total with everything that is installed now (2026-12-25 20:58, kernel `-21`, packages `r1100`)
+
+On battery, nobody at the tablet, automatic brightness at light 10 of 100, Helium and Settings open, variable refresh rate, memory at full speed: **379 mA** (median of 45 s, 374 to 552).
+Not the same conditions as the 855 mA below (light 41, 120 Hz, a cable). With the measured steps of light and refresh rate, about 525 mA were to be expected; the rest is not explained.
+Settings with an open window looks for Wi-Fi networks each 15 s: 0.6 % of one CPU, plus 0.5 % for NetworkManager. The screen never goes off by itself: no time is set.
+
 ## What costs power
 
 User's desktop, light 41 of 100, browsers open, no video, CPUs 96 % idle. Order A-B-B-A, 25 s blocks. Total at 120 Hz: about 855 mA.
