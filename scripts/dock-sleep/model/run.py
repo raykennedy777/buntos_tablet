@@ -10,7 +10,7 @@ def fn(name):
     if not m: raise SystemExit('no '+name)
     return m.group(0)
 names=['mtk_dp_swirq_get_clear','mtk_dp_hwirq_get_clear','mtk_dp_aux_panel_poweron','mtk_dp_power_disable']
-if new: names+=['mtk_dp_link_up','mtk_dp_usbc_repair_later','mtk_dp_usbc_repair_work']
+if new: names+=['mtk_dp_link_up','mtk_dp_usbc_repair_slowly','mtk_dp_usbc_repair_later','mtk_dp_usbc_relink','mtk_dp_usbc_link_is_down','mtk_dp_usbc_repair_work']
 names+=['mtk_dp_hpd_event_thread','mtk_dp_hpd_level','mtk_dp_hpd_event','mtk_dp_bdg_detect','mtk_dp_edid_read']
 if new: names+=['mtk_dp_usbc_restore_link','mtk_dp_usbc_set_hpd','mtk_dp_usbc_raise_hpd']
 names+=['mtk_dp_bridge_hpd_notify']

@@ -649,11 +649,17 @@ in `dmesg`, also when it voted again with success.
 - **Fix, kernel:** the driver powers the monitor down before it cuts the link, so that the dock has nothing to report.
 - **Fix, `charge-sleep`:** a wake-up by the USB-C port alone stays in the job. The screens stay off, the job waits until the port is quiet (1.5 s to 10 s) and sleeps again.
   Three such wake-ups in a row, each within a minute, mute the port for 10 s, then 20 s, up to 10 minutes. The power key and the cover always work.
+  - A port that stops each suspend before it begins: after 5 of them every second suspend is one that it cannot stop.
   - Also new: a charger that is plugged in or pulled out in a sleep no longer turns the screen on.
   - As before: a timer, the fingerprint sensor and the charger's complaints end the job. A new dock ends it when the cover is closed (clamshell).
-  - `/run/buntos/woke` says `person` or `other`. `bunt-lock` starts the face check only for `person`.
+  - The job clears only its own alarm. An alarm that another program has set in the clock is kept.
+  - Known limits: a muted port also does not see a new charger, for 10 minutes at most. A systemd timer that is due while the job waits for a quiet port runs, but does not end
+    the job.
+  - `/run/buntos/woke` says `person` (also for a finger) or `other`. `bunt-lock` starts the face check only for `person`.
 - **Fix, compositor:** input, a closing cover or a monitor cannot turn screens on while the tablet is up for a moment in a sleep. Before, a mouse that moved in such a
   moment turned them on, and the tablet slept again with the screens on, which can reset it.
+- **Fix, compositor, EDID:** a monitor whose EDID cannot be read for a moment keeps its modes. One that came without an EDID is set up again with its saved mode, place and scale when
+  the EDID is there.
 
 ### The monitor is lost: the hot-plug level is gone after the sleep (proven)
 
@@ -663,10 +669,11 @@ in `dmesg`, also when it voted again with success.
   set by hand: "Link trained" after 60 ms, and the picture came back.
 - It came back with 640x480: the EDID was read while AUX failed, and nobody read it again.
 - **Fix (0400):** the resume sets the level from what USB-C says then: 0 if the dock is out. The link is trained for the first picture, not in each resume, so the monitor stays dark when
-  the tablet looks at its charger every 10 s. After a failed EDID read the driver tries again each second, 10 times at most, and tells the compositor when the monitor answers.
+  the tablet looks at its charger every 10 s. After a failed EDID read the driver tries again each second, 10 times, and tells the compositor when the monitor answers. After that it tries each 30 s, only while the
+  output is on, and at once when the monitor sends a message. It also trains the link again when the monitor lost it, or when it came back with fewer lanes.
 - The DRM resume comes after the resume of all devices (`complete`), and programs are frozen until then. So nothing reads the EDID before the level is set.
 - **Tests without the tablet:** [`scripts/dock-sleep/model/run.py`](../../scripts/dock-sleep/model/run.py) runs the real functions of the driver against a simulated transmitter and dock. It shows the
-  fault without 0400 and none in 24 checks with it. `source/tests/unit/charge-sleep-test.py`: 26 cases with a simulated tablet and clock. A dock with 5 messages a second for 2 h:
+  fault without 0400 and none in 35 checks with it. `source/tests/unit/charge-sleep-test.py`: 36 cases with a simulated tablet and clock. A dock with 5 messages a second for 2 h:
   awake for 1.3 % of the time on battery, 4.0 % with a charger (3 % without the messages).
 
 ### Hand test for the dock in a sleep
@@ -681,6 +688,12 @@ Kernel `-19` with 0400 and the new packages. Copy `charge-sleep` by hand, the pa
 6. Sleep without the dock, then plug the charger in. **Good:** the screen stays off, the battery charges.
 
 If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log/buntos-charge/sleep.log`.
+
+### Cover closed, screens dark for no use: a monitor that reports itself anew comes on and stays on
+
+- **State:** found in the code by the re-check, not seen on the tablet, not changed. It was so before these fixes and is outside a system sleep.
+- **Cause:** with a closed cover a new monitor comes on, because it can make a clamshell (`plug_stays_dark` in `idle.rs`). `blanked` stays true, so the idle clock does not turn it off
+  again. Input cures it.
 
 ### A USB mouse or keyboard at the dock cannot wake the tablet
 
