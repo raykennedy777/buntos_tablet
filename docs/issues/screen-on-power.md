@@ -104,8 +104,15 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
   takes that saving away.
 - **Idea:** the driver gives the power back after some seconds without a picture and keeps the session.
 
+## The Wi-Fi chip never goes to its low-power state
+
+- **State:** open. The thread "Wi-Fi: low-power state while connected and quiet" prepares the driver patch.
+- **Seen:** only the power saving of 802.11 is on. In `/sys/kernel/debug/ieee80211/phy*/mt76`, `runtime-pm` and `deep-sleep` are 0, the
+  doze time is 0 and there were 0 low-power wake-ups. A connected, quiet radio costs 93 mA against the radio off.
+- **Cause:** `mt7921_soc_fw_own()` (patch 0060) returns without an action, so the driver cannot hand the chip to its firmware.
+  `runtime-pm` = 1 therefore changes nothing in the chip.
+
 ## Looked at, no gain
 
 - **GPU:** it powers off by itself after 50 ms. It was off for 80 % of the first 72 minutes. Awake it stays at 265 MHz, the lowest clock.
 - **Display voltage (VMM):** already 0.6 V, the lowest level.
-- **Wi-Fi power saving:** already on.
