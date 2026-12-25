@@ -1,0 +1,13 @@
+[Unit]
+Description=Slower memory while little happens
+# Late: a start must work without it
+After=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/tb375fc-memory-scale start
+ExecStop=/usr/local/libexec/tb375fc-memory-scale stop
+
+[Install]
+WantedBy=graphical.target

@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# tb375fc-memory-scale start|stop: the memory of the MT6897 runs slower while little happens (mtk_dvfsrc.scale, patch 0375).
+# If the tablet went down without a shutdown while it was on, it stays off until "rm /var/lib/tb375fc-memory-scale/on".
+P=${P:-/sys/module/mtk_dvfsrc/parameters} D=${D:-/var/lib/tb375fc-memory-scale} FLOOR=${FLOOR:-6}
+case $1 in
+start)
+	[ -w "$P/scale" ] || { echo "this kernel cannot do it"; exit 0; }
+	[ ! -e "$D/on" ] || { echo "the last run did not end with a shutdown: stays off. To try again: rm $D/on, then start"; exit 0; }
+	mkdir -p "$D" && : >"$D/on" && sync || exit 1
+	echo 0 >"$P/scale" && echo "$FLOOR" >"$P/scale_dram" && echo 2 >"$P/scale" || { echo 0 >"$P/scale"; rm -f "$D/on"; exit 1; }
+	echo "on, lowest level $FLOOR" ;;
+stop)
+	[ -w "$P/scale" ] && echo 0 >"$P/scale"
+	rm -f "$D/on" ;;
+*) sed -n 3,4p "$0"; exit 2 ;;
+esac
