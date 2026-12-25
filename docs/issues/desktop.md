@@ -296,7 +296,7 @@ monitors have no backlight here and stay as they are.
 | Test | Result |
 |---|---|
 | Light of the screen itself, at 1, 41 and 100 % | 24, 24 and 25 lux: it cannot drive itself |
-| Simulated light, real backlight, up | 28 to 1000 lux: 41 to 78 % after 1.2 to 1.7 s. 100 to 3000 lux range: at most 3 % in one step |
+| Simulated light, real backlight, up | 28 to 1000 lux: 41 to 78 %, done after 1.7 s. 30 to 3000 lux: 41 to 90 %, done after 2.8 s. At most 3 % in one step |
 | The same, down | 78 to 5 %: starts after 5.2 s, ends after 8.9 s, all 73 changes by 1 % |
 | Slider to 30 % at 100 lux, then 5 lux, then 100 lux | 30 % again |
 | Real sensor for 25 s | No change of the screen. 1.2 ms CPU time per second, 15 MB |
