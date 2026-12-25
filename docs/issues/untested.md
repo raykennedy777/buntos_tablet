@@ -10,7 +10,7 @@
 
 ## Security: the tablet runs the `dev` start-up image
 
-- **State (2026-12-26):** open. The kernel command line has `buntos.usbdebug=1`, `buntos.usbshell=1` and `buntos.telnet=1`.
+- **State (2026-12-26):** open, and it stays so for now (user's decision). The kernel command line has `buntos.usbdebug=1`, `buntos.usbshell=1` and `buntos.telnet=1`.
 - **Effect:** whoever connects a computer to the USB port gets a root shell without a password, also while the screen is locked. A charger that only gives power gets nothing.
 - **Over the network:** SSH takes keys only.
 - **Way out, small:** `systemctl mask --now buntos-usb-shell buntos-usb-sshd`. Cost: no rescue over USB if the desktop does not start. `telnet` listens only in the start-up phase and only on the USB network, when the start-up image finds no system.
