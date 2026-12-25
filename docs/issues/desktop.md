@@ -517,3 +517,14 @@ hardware bring-up and sleep are done:
     usual apps before `install`.
   - Optional: an A/B second btrfs subvolume sharing the same kernel/modules/firmware if
     testing another userspace.
+
+## Fast pen lines have gaps
+
+- **State:** open (2026-12-25), a thread works on it. Slow writing is good, and there is no flicker with the variable refresh rate.
+- **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
+- **Cause of the gaps:** the pressure that the kernel reports is not real while the pen moves fast. It changes at random every 8.3 ms (3441, 27, 3117) over the
+  whole range. libinput ignores `BTN_TOUCH` and takes a pressure below about 1 % as "pen up", so each low value cuts the line for one or two reports.
+- **Not the cause:** the refresh rate (the same with a steady 120 Hz: 46 false pairs, 54 without), lost reports (61 of 5578, mostly one report), the browser.
+- **Lead:** `source/docs/tb375fc/pen-investigation.md`, section 2: our driver sends `0x7b 0x01` and `0x7b 0x03` at the start ("pen-link" mode, where the force does not
+  follow the pressure). Android leaves that at 0.
+- **Data:** `~/buntos-pen-0/` on the Mac, not in git.
