@@ -249,6 +249,8 @@ simulated upgrade.
 - **Mounts in a chroot can hide the VM's own `/run`.** Use `unshare -m` first.
 - **One compositor test can hang.** `a_client_that_reads_late_is_kept_through_a_burst_of_events` used a whole CPU for
   9 minutes, one time (2026-12-23). 120 runs after that passed. Give `cargo test` a `timeout`, and run it again.
+  On 2026-12-25 at 18:40 it hung in 9 of 9 runs, also with a build that passed at 17:59: the state of the VM, not the code (a loop in the test reads a closed
+  socket for ever). Skip it with `-- --skip a_client_that_reads_late` then, and run the rest.
 - **`prepare` resets the kernel tree.** Edits made there are lost; use a patch.
 - **QEMU cannot open a disk file that `root` owns.** `chown` it after `sudo cp`.
 - **greetd logs the test user in once per start.** Remove `/run/greetd.run`
