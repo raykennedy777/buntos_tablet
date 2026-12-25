@@ -9,6 +9,7 @@ and its state.
 | [desktop.md](desktop.md) | Compositor, windows, speed |
 | [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
 | [power.md](power.md) | Sleep and battery |
+| [frames.md](frames.md) | Frames and refresh rate of the built-in screen: what the panel can do, variable refresh rate |
 | [screen-on-power.md](screen-on-power.md) | Power with the screen on: costs, cuts, how to measure |
 | [kernel-tuning.md](kernel-tuning.md) | Speed and efficiency of the kernel: memory clock, CPU, options, what gives no gain |
 | [apps.md](apps.md) | Problems in one app |
