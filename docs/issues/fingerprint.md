@@ -45,8 +45,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   after a logout could read the next password. `systemd-logind` opens the screen and the camera for the user at the tablet.
   *Cost:* a standard account has no power menu by the long press of the power button.
 - **Without the reader or its service** nothing of this shows.
-- **Review:** an independent one found 1 high, 4 medium and 5 low points, all fixed with a test (commit `360ef7c`, and in
-  `source/` "a standard account gets no device groups").
+- **Review:** an independent one found 1 high, 4 medium and 5 low points. A second one checked the fixes and found 3 medium and 3 low
+  ones: a full disk gave one free guess after each start, the keyring switch took the reader from the background, the undo of the
+  installation could give an old finger to a new account, and smaller ones. All are fixed, with tests.
 - **Left:** a test with the real reader, with two fingers and with two users.
 
 ## Five rejected scans at the login screen

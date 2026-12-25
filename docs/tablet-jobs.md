@@ -48,11 +48,25 @@ Steps 1 and 2 are installed since 2026-12-25 16:40. `source/` branch `tablet`. E
 ## Fingerprints in Settings, "Add User", login by finger for all users (ready, not installed)
 
 `docs/issues/fingerprint.md`, "No way to add a finger without a command line". The packages are upstream `1.0.5` with all our
-patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 6 commits on `up105b`. Tests: 803 workspace, 402 compositor and 92 package tests pass; install and undo were tested in a QEMU guest with the packages of the tablet.
+patches (`up105b`), so they also bring what section 0 lists. Files: on the Mac in `~/Documents/buntos-fingerprint-gui/` (`give/` with `debs/`, `host/` and `SHA256SUMS`; pictures in `screens/`), also in the build VM in `~/buntos-build/jobs/fpgui/give/`. Source: branch `job/fingerprint-gui` in `source/`, 7 commits on `up105b`. Tests: 803 workspace, 402 compositor and 92 package tests pass; install and undo were tested in a QEMU guest with the packages of the tablet.
 
-- [ ] Ask the user. Copy `give/` and `install-fingerprint-gui.sh` to `~ray/buntos-build/fpgui/` on the tablet. Take the lock.
-- [ ] As root: `install-fingerprint-gui.sh install ~ray/buntos-build/fpgui/give` (about 00:01:00). No restart. Then log out and log in: open apps close.
-  Back: `install-fingerprint-gui.sh undo ~ray/buntos-build/k17/debs-16`, log out and log in. Fingers that were added stay valid.
+- [ ] Ask the user. Take the lock. On the Mac: `scp -r ~/Documents/buntos-fingerprint-gui/give ray@xiaoxin-pad:buntos-build/fpgui`.
+- [ ] Install, on the Mac in this repository (about 00:01:00, no restart). The script comes from the Mac and compares the files with the checksum, so
+  no program of the user can change what runs as root:
+
+  ```sh
+  { echo "set -- install ~ray/buntos-build/fpgui 9f56dc9aeb2ab50adc08c250352474bec54a66f6267a8d37e9bb0446325cf7d5"
+    cat scripts/install-fingerprint-gui.sh; } | scripts/tablet-root.sh
+  ```
+
+  Then log out and log in: open apps close. Back, also with a new login:
+
+  ```sh
+  { echo "set -- undo ~ray/buntos-build/k17/debs-16 9e9ac4f6f9941f42a6ad7f2ab03ea04fad3ab3816343630bc92def375137da1c"
+    cat scripts/install-fingerprint-gui.sh; } | scripts/tablet-root.sh
+  ```
+
+  The undo keeps the fingers of accounts that had one before the install. The reader forgets those of the others.
 - [ ] **Hand test, own finger** (about 00:03:00): Settings › Users & Groups › Fingerprint › Add. Type a wrong password one time, then the right one.
   Touch the power button about 20 times without a push. Lock the screen and open it with the new finger.
 - [ ] The switch "Open saved passwords at login" is now off: turn it on (password, two touches). Log out, log in with the finger: no keyring window comes.
