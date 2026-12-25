@@ -9,6 +9,7 @@ and its state.
 | [desktop.md](desktop.md) | Compositor, windows, speed |
 | [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
 | [power.md](power.md) | Sleep and battery |
+| [screen-on-power.md](screen-on-power.md) | Power with the screen on: costs, cuts, how to measure |
 | [apps.md](apps.md) | Problems in one app |
 | [system.md](system.md) | Packages, updates, network, start-up |
 | [untested.md](untested.md) | Parts that nobody has checked on this tablet |
