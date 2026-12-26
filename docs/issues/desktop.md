@@ -698,8 +698,11 @@ hardware bring-up and sleep are done:
       the output is smooth. A finer table (code by quarter of a level) and other limits for jumps give no gain.
   - **On the pen (2026-12-27 08:59):** `load-driver.sh` changed the driver without a restart, touch and pen came back. First recorded slow stroke: `REAL`, median step 17, one contact with the default limits of libinput too. One stretch
     of 0.35 s was wrong (2520, 1800 around it). The recording is short, because the page of an earlier run was still open and ended it; the recorder now refuses such a page.
-  - **Next: test on the pen**, no restart: `scripts/pen-test/load-driver.sh`, then `python3 scripts/pen-test/rec.py --dev /nonexistent --open`. If it is good: the patch goes into the kernel as 0421, and the fallback in
-    `local-overrides.quirks` can be looked at again.
+  - **Second test (09:03), complete:** all strokes `REAL` (median step 17 slow, 25 press, 96 fast), no pressure in hover, no extra breaks in libinput with its default limits. One break at full force: 4080, contact lost for 17 ms, then 416.
+    - **Cause:** when the firmware misses a word, it reports 7/8 of the last value, then 7/8 of that, then a hover. This was there before the decoder too: 26 breaks under 50 ms in the older recordings.
+    - **Repair in the second version of the driver:** the 7/8 values are not words; the pressure fades for 5 reports (21 ms) before a contact ends; a contact after less than 50 ms goes on from the state before. In the recordings
+      7 of the 26 breaks are left, and 3.1 % instead of 3.4 % of the slow values are wrong. Each stroke now ends about 21 ms later, with a thin end. Module: `~/buntos-build/pen/mod2/novatek-nvt-spi.ko`.
+  - **Next: test the second version on the pen:** `scripts/pen-test/load-driver.sh`, then writing and drawing in an app. If it is good, the patch goes into the kernel as 0421.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. (Too coarse: it mixes the two words. In word 1 the low 6 bits are clean, see the end of this section.)

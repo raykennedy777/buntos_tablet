@@ -3,7 +3,7 @@
 # desktop. It asks for the sudo password. Touch and pen are off for about 2 s. "back", or a restart, brings the installed driver.
 # Compare without a new load: echo 0 | sudo tee /sys/module/novatek_nvt_spi/parameters/pen_decode (1 = decoded pressure)
 set -euo pipefail
-ko=${KO:-$HOME/buntos-build/pen/mod/novatek-nvt-spi.ko}
+ko=${KO:-$HOME/buntos-build/pen/mod2/novatek-nvt-spi.ko}
 [ "${1-}" = back ] && ko=
 [ -z "$ko" ] || [ -f "$ko" ] || { echo "No module at $ko (docs/build.md, section 8)." >&2; exit 1; }
 sudo bash -s -- "$ko" <<'R'

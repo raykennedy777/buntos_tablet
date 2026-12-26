@@ -3,10 +3,13 @@ struct nvt_pen_decoder {
 	int cost[2][NVT_PEN_LEVELS];	/* by order of the words, and level */
 	int low[2];			/* low bits of the last first word, or -1 */
 	unsigned int slot;
-	unsigned int word;
+	unsigned int raw;		/* as reported */
+	unsigned int faded;		/* reports without contact */
+	bool contact;
 	s64 time_us;
 	int pressure;			/* -1 before the first word */
 	unsigned int held;
+	int shown;			/* the last output */
 };
 
 static inline void nvt_pen_reset(struct nvt_pen_decoder *dec)
@@ -23,6 +26,7 @@ static inline void nvt_pen_reset(struct nvt_pen_decoder *dec)
 	dec->slot = 0;
 	dec->pressure = -1;
 	dec->held = 0;
+	dec->raw = 0;
 }
 
 static inline int nvt_pen_code_cost(int level, int code)
@@ -93,21 +97,25 @@ static inline void nvt_pen_add_word(struct nvt_pen_decoder *dec, int order,
 		dec->low[order] = low;
 }
 
-/* Takes each report with a contact, returns the pressure, 0 to 4095 */
-static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
+/* Takes each report with a contact, returns the pressure */
+static inline int nvt_pen_add_report(struct nvt_pen_decoder *dec,
 				 unsigned int word, s64 time_us)
 {
 	int i, order, level = 0, best = INT_MAX, other = INT_MAX, value, jump;
 	int code = (word >> 6) & 0x3f, low = word & 0x3f;
 
-	/* A word comes in two reports or more */
 	if (dec->pressure >= 0) {
-		if (word == dec->word)
+		unsigned int raw = dec->raw;
+
+		/* A word comes in two reports or more, or the firmware missed one */
+		dec->raw = word;
+		if (word == raw || (raw && word == raw * 7 / 8))
 			return dec->pressure;
+
 		dec->slot += clamp((int)(time_us - dec->time_us + NVT_PEN_WORD_US / 2) /
 				   NVT_PEN_WORD_US, 1, 1000);
 	}
-	dec->word = word;
+	dec->raw = word;
 	dec->time_us = time_us;
 
 	for (order = 0; order < 2; order++)
@@ -159,6 +167,36 @@ static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
 	}
 
 	return dec->pressure;
+}
+
+/*
+ * Takes each report of the pen, returns the pressure, 0 to 4095. It is 0 only
+ * without contact.
+ */
+static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
+				 unsigned int word, s64 time_us)
+{
+	if (!word) {
+		if (dec->contact && dec->faded < NVT_PEN_FADE_REPORTS) {
+			dec->faded++;
+			dec->shown = dec->shown * 3 / 4;
+			return max(dec->shown, 1);
+		}
+		dec->contact = false;
+		return 0;
+	}
+
+	/* dec->time_us is 0 before the first contact */
+	if (!dec->contact || dec->faded) {
+		if (!dec->time_us || time_us - dec->time_us > NVT_PEN_RESUME_US)
+			nvt_pen_reset(dec);
+		dec->contact = true;
+		dec->faded = 0;
+	}
+
+	dec->shown = nvt_pen_add_report(dec, word, time_us);
+
+	return dec->shown;
 }
 
 #endif /* _NOVATEK_NVT_PEN_H */

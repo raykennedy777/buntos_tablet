@@ -7,16 +7,17 @@ not know, so the pressure looks random. Decode it in the driver: the head of
 novatek-nvt-pen.h describes the format.
 
 The module parameter pen_decode=0 reports the words as they are. pen_log always
-holds the raw report. A word can be zero inside a contact, so a contact now ends
-at a distance, at the end of the pen reports, or after more than 3 zero reports.
+holds the raw report. The firmware reports no contact for about 17 ms when it
+misses two words, so the pressure now fades for 5 reports before a contact
+ends, and a contact after less than 50 ms goes on from the state before.
 
 Compiled with W=1. The decoder is tested with recorded strokes: steps of more
 than 300 of 4095 between two reports go from 55 % to 0.3 % in slow strokes and
 from 42 % to 1.3 % in fast ones.
 ---
 --- a/drivers/input/touchscreen/novatek-nvt-pen.h	1970-01-01 11:00:00.000000000 +1100
-+++ b/drivers/input/touchscreen/novatek-nvt-pen.h	2026-12-27 08:55:40.285374408 +1100
-@@ -0,0 +1,307 @@
++++ b/drivers/input/touchscreen/novatek-nvt-pen.h	2026-12-27 09:05:49.221019579 +1100
+@@ -0,0 +1,353 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Pressure of the Lenovo Tab Pen Plus on the Novatek NT36532
@@ -29,6 +30,9 @@ from 42 % to 1.3 % in fast ones.
 + *   6 are a code for the high 6 bits, the level.
 + * - Second word: bits 9 to 6 are 0000, 0101, 1010 or 1111, each for a block of
 + *   levels. The other bits are not used here.
++ *
++ * When the firmware misses a word, it reports 7/8 of the value before, then 7/8
++ * of that, and then no contact, also while the pen still touches.
 + *
 + * Several levels share a code, and a report does not say which word it holds.
 + * So follow both possible orders of the words and all levels, and take the
@@ -67,6 +71,11 @@ from 42 % to 1.3 % in fast ones.
 +#define NVT_PEN_JUMP		200
 +#define NVT_PEN_SLEW		120
 +#define NVT_PEN_HOLD		6
++
++/* A gap in a contact: the pressure fades in this many reports, about 21 ms */
++#define NVT_PEN_FADE_REPORTS	5
++/* A contact after a shorter gap goes on from the state before */
++#define NVT_PEN_RESUME_US	50000
 +
 +/* Cost of each code at each level: { code, cost }, a missing code costs NVT_PEN_COST_MISS */
 +static const u8 nvt_pen_codes[NVT_PEN_LEVELS][NVT_PEN_CODES][2] = {
@@ -165,10 +174,13 @@ from 42 % to 1.3 % in fast ones.
 +	int cost[2][NVT_PEN_LEVELS];	/* by order of the words, and level */
 +	int low[2];			/* low bits of the last first word, or -1 */
 +	unsigned int slot;
-+	unsigned int word;
++	unsigned int raw;		/* as reported */
++	unsigned int faded;		/* reports without contact */
++	bool contact;
 +	s64 time_us;
 +	int pressure;			/* -1 before the first word */
 +	unsigned int held;
++	int shown;			/* the last output */
 +};
 +
 +static inline void nvt_pen_reset(struct nvt_pen_decoder *dec)
@@ -185,6 +197,7 @@ from 42 % to 1.3 % in fast ones.
 +	dec->slot = 0;
 +	dec->pressure = -1;
 +	dec->held = 0;
++	dec->raw = 0;
 +}
 +
 +static inline int nvt_pen_code_cost(int level, int code)
@@ -255,21 +268,25 @@ from 42 % to 1.3 % in fast ones.
 +		dec->low[order] = low;
 +}
 +
-+/* Takes each report with a contact, returns the pressure, 0 to 4095 */
-+static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
++/* Takes each report with a contact, returns the pressure */
++static inline int nvt_pen_add_report(struct nvt_pen_decoder *dec,
 +				 unsigned int word, s64 time_us)
 +{
 +	int i, order, level = 0, best = INT_MAX, other = INT_MAX, value, jump;
 +	int code = (word >> 6) & 0x3f, low = word & 0x3f;
 +
-+	/* A word comes in two reports or more */
 +	if (dec->pressure >= 0) {
-+		if (word == dec->word)
++		unsigned int raw = dec->raw;
++
++		/* A word comes in two reports or more, or the firmware missed one */
++		dec->raw = word;
++		if (word == raw || (raw && word == raw * 7 / 8))
 +			return dec->pressure;
++
 +		dec->slot += clamp((int)(time_us - dec->time_us + NVT_PEN_WORD_US / 2) /
 +				   NVT_PEN_WORD_US, 1, 1000);
 +	}
-+	dec->word = word;
++	dec->raw = word;
 +	dec->time_us = time_us;
 +
 +	for (order = 0; order < 2; order++)
@@ -323,9 +340,39 @@ from 42 % to 1.3 % in fast ones.
 +	return dec->pressure;
 +}
 +
++/*
++ * Takes each report of the pen, returns the pressure, 0 to 4095. It is 0 only
++ * without contact.
++ */
++static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
++				 unsigned int word, s64 time_us)
++{
++	if (!word) {
++		if (dec->contact && dec->faded < NVT_PEN_FADE_REPORTS) {
++			dec->faded++;
++			dec->shown = dec->shown * 3 / 4;
++			return max(dec->shown, 1);
++		}
++		dec->contact = false;
++		return 0;
++	}
++
++	/* dec->time_us is 0 before the first contact */
++	if (!dec->contact || dec->faded) {
++		if (!dec->time_us || time_us - dec->time_us > NVT_PEN_RESUME_US)
++			nvt_pen_reset(dec);
++		dec->contact = true;
++		dec->faded = 0;
++	}
++
++	dec->shown = nvt_pen_add_report(dec, word, time_us);
++
++	return dec->shown;
++}
++
 +#endif /* _NOVATEK_NVT_PEN_H */
---- a/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 08:55:03.672895693 +1100
-+++ b/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 08:55:40.329619292 +1100
+--- a/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 09:05:53.828930650 +1100
++++ b/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 09:05:49.275184380 +1100
 @@ -37,6 +37,8 @@
  #include <linux/unaligned.h>
  #include <linux/workqueue.h>
@@ -335,26 +382,16 @@ from 42 % to 1.3 % in fast ones.
  #include <drm/drm_panel.h>
  
  /*
-@@ -93,6 +95,7 @@
- #define NVT_PEN_DISTANCE_MAX	1
- #define NVT_PEN_TILT_MAX	60	/* degrees */
- #define NVT_PEN_TILT_RES	57	/* units per radian */
-+#define NVT_PEN_ZERO_REPORTS	3	/* zero pressure inside a contact, about 12 ms */
- 
- /* A firmware that the controller's watchdog has reset reports 0xfd or 0xfe */
- #define NVT_WDT_REPORTS		10
-@@ -198,6 +201,10 @@
+@@ -198,6 +200,8 @@
  	/* Changes only with the IRQ off */
  	struct nvt_pen_probe pen_probes[NVT_PEN_PROBES];
  	bool pen_logging;
 +	/* Used in the IRQ thread, and with the IRQ off */
 +	struct nvt_pen_decoder pen_dec;
-+	bool pen_contact;
-+	unsigned int pen_zeros;
  	struct mutex pen_log_lock;	/* readers of pen_log_fifo */
  	DECLARE_KFIFO_PTR(pen_log_fifo, struct nvt_pen_log);
  	u8 report[NVT_REPORT_LEN];
-@@ -205,6 +212,11 @@
+@@ -205,6 +209,11 @@
  	u8 *rx;
  };
  
@@ -366,43 +403,19 @@ from 42 % to 1.3 % in fast ones.
  static ushort pen_fixed_pressure;
  module_param(pen_fixed_pressure, ushort, 0644);
  MODULE_PARM_DESC(pen_fixed_pressure,
-@@ -750,6 +762,29 @@
- 	input_sync(ts->input);
- }
- 
-+/* Turns the low bits of the last radio word into the pressure */
-+static unsigned int nvt_spi_decode_pen(struct nvt_spi_ts *ts, unsigned int word,
-+				       unsigned int distance)
-+{
-+	/* A word can be zero inside a contact. A lifted pen has a distance. */
-+	if (word) {
-+		ts->pen_zeros = 0;
-+	} else if (!ts->pen_contact || distance ||
-+		   ++ts->pen_zeros > NVT_PEN_ZERO_REPORTS) {
-+		ts->pen_contact = false;
-+		return 0;
-+	}
-+
-+	if (!ts->pen_contact) {
-+		nvt_pen_reset(&ts->pen_dec);
-+		ts->pen_contact = true;
-+	}
-+
-+	return clamp(nvt_pen_decode(&ts->pen_dec, word & NVT_PEN_PRESSURE_MAX,
-+				    ktime_to_us(ktime_get())),
-+		     1, NVT_PEN_PRESSURE_MAX);
-+}
-+
- static void nvt_spi_report_pen(struct nvt_spi_ts *ts, const u8 *pen)
- {
- 	struct input_dev *input = ts->pen;
-@@ -764,12 +799,14 @@
+@@ -764,12 +773,20 @@
  			return;
  
  		pressure = get_unaligned_be16(&pen[5]);
 +		distance = get_unaligned_be16(&pen[9]);
-+		if (READ_ONCE(pen_decode))
-+			pressure = nvt_spi_decode_pen(ts, pressure, distance);
++		if (READ_ONCE(pen_decode)) {
++			pressure = nvt_pen_decode(&ts->pen_dec,
++						  pressure & NVT_PEN_PRESSURE_MAX,
++						  ktime_to_us(ktime_get()));
++			/* The firmware sees a hover in a short gap of a contact */
++			if (pressure)
++				distance = 0;
++		}
  		fixed = READ_ONCE(pen_fixed_pressure);
  		if (pressure && fixed)
  			pressure = min(fixed, NVT_PEN_PRESSURE_MAX);
@@ -412,11 +425,11 @@ from 42 % to 1.3 % in fast ones.
  
  		/* Turn the tilt as touchscreen_report_pos() turns the position */
  		if (ts->prop.invert_x)
-@@ -791,6 +828,7 @@
+@@ -791,6 +808,7 @@
  		break;
  
  	case NVT_PEN_NONE:
-+		ts->pen_contact = false;
++		ts->pen_dec.contact = false;
  		input_report_abs(input, ABS_PRESSURE, 0);
  		input_report_abs(input, ABS_DISTANCE, 0);
  		input_report_key(input, BTN_TOUCH, 0);

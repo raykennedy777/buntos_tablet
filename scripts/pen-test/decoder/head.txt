@@ -11,6 +11,9 @@
  * - Second word: bits 9 to 6 are 0000, 0101, 1010 or 1111, each for a block of
  *   levels. The other bits are not used here.
  *
+ * When the firmware misses a word, it reports 7/8 of the value before, then 7/8
+ * of that, and then no contact, also while the pen still touches.
+ *
  * Several levels share a code, and a report does not say which word it holds.
  * So follow both possible orders of the words and all levels, and take the
  * cheapest path (Viterbi). A cost is -8 * ln(probability). The tables are
@@ -48,4 +51,9 @@
 #define NVT_PEN_JUMP		200
 #define NVT_PEN_SLEW		120
 #define NVT_PEN_HOLD		6
+
+/* A gap in a contact: the pressure fades in this many reports, about 21 ms */
+#define NVT_PEN_FADE_REPORTS	5
+/* A contact after a shorter gap goes on from the state before */
+#define NVT_PEN_RESUME_US	50000
 

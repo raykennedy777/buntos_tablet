@@ -9,7 +9,7 @@ typedef uint8_t u8; typedef int64_t s64;
 #define min(a,b) ((a)<(b)?(a):(b))
 #define max(a,b) ((a)>(b)?(a):(b))
 #define clamp(v,l,h) min(max(v,l),h)
-#include "novatek-nvt-pen.h"
+#include HDR
 /* in: "<contact id> <time us> <word>", out: the same with the pressure */
-int main(void){ struct nvt_pen_decoder d; long id,last=-1; long long t; unsigned w;
- while(scanf("%ld %lld %u",&id,&t,&w)==3){ if(id!=last) nvt_pen_reset(&d); last=id; printf("%ld %lld %d\n",id,t,nvt_pen_decode(&d,w,t)); } }
+int main(void){ static struct nvt_pen_decoder d; long id,last=-1; long long t; unsigned w;
+ while(scanf("%ld %lld %u",&id,&t,&w)==3){ if(id!=last) memset(&d,0,sizeof(d)); last=id; printf("%ld %lld %d\n",id,t,nvt_pen_decode(&d,w,t)); } }
