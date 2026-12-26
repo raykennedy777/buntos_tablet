@@ -30,6 +30,7 @@ Each one needs the user's yes.
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 4. **Back key as Escape:** a switch in Settings › Keyboard, off at first. Built, not installed. It brings item 1 with it. [desktop.md](issues/desktop.md)
 5. **Brightness keys:** they work as the slider, and automatic brightness learns from them. Built and tested, not installed; goes in together with item 4. [desktop.md](issues/desktop.md)
+6. **On-screen keyboard in T3 Code, Helium and Chromium:** a tap on a text field brings it up. Built and tested, not installed; the program also has the compositor parts of the items above. [desktop.md](issues/desktop.md)
 
 ## Open
 

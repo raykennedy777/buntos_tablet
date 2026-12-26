@@ -1,0 +1,381 @@
+From 3eb90c59c787962e7f7cb206459759108a1bf6f6 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 22:17:43 +1100
+Subject: [PATCH] fix(comp): the on-screen keyboard comes up in Chromium and
+ Electron apps
+
+A tap on a field that has the focus already makes Chromium send nothing, and a
+field that a tap turns on comes without a text cursor, which the compositor
+waited for. So the keyboard never came up in T3 Code, Helium and Chromium.
+
+A Chromium field now counts as tapped if it turns on within 80 ms after the
+release, or if it is still on 100 ms after it: a tap beside the field turns it
+off after 5 to 16 ms (measured with Electron 44 and Chromium 156).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/ime.rs |   5 +-
+ comp/src/osk.rs | 205 +++++++++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 190 insertions(+), 20 deletions(-)
+
+diff --git a/comp/src/ime.rs b/comp/src/ime.rs
+index a0888bf..c0f9dee 100644
+--- a/comp/src/ime.rs
++++ b/comp/src/ime.rs
+@@ -439,7 +439,10 @@ impl Dispatch<ZwpTextInputV3, TextInputUserData> for BuntState {
+                     state.preedit.reset();
+                     state.enable_requested(resource);
+                 }
+-                zwp_text_input_v3::Request::Disable => state.preedit.reset(),
++                zwp_text_input_v3::Request::Disable => {
++                    state.preedit.reset();
++                    state.disable_requested();
++                }
+                 zwp_text_input_v3::Request::SetCursorRectangle {
+                     x,
+                     y,
+diff --git a/comp/src/osk.rs b/comp/src/osk.rs
+index e881b00..82c1965 100644
+--- a/comp/src/osk.rs
++++ b/comp/src/osk.rs
+@@ -40,6 +40,7 @@ use smithay::{
+     input::keyboard::{FilterResult, Keycode, Keysym, xkb},
+     output::Output,
+     reexports::{
++        calloop::timer::{TimeoutAction, Timer},
+         wayland_protocols::wp::text_input::zv3::server::zwp_text_input_v3::{
+             ContentHint, ContentPurpose, ZwpTextInputV3,
+         },
+@@ -107,6 +108,13 @@ const TURN_ON_WINDOW: Duration = Duration::from_millis(1000);
+ /// 늦으면(TURN_ON_WINDOW까지) 글 커서가 누른 자리에 나올 때만 누른 칸이다. TB375FC에서 즐겨찾기나 링크를 누른 뒤 뜬
+ /// 페이지(네이버)가 0.47~0.52초 만에 검색 칸을 스스로 켜 키보드가 먼저 떴다(2026-12-13)
+ const TURN_ON_FAST: Duration = Duration::from_millis(300);
++/// The same as [`TURN_ON_FAST`] for apps built on Chromium. They turn a tapped field on 8 to 23 ms after the release (TB375FC,
++/// 2026-12-26, Electron 44 and Chromium 156), so a page that moves the focus by itself after a tap is mostly later than this.
++/// If a busy app is later too, a second tap brings the keyboard up ([`HELD_CHECK`])
++const CHROMIUM_TURN_ON: Duration = Duration::from_millis(80);
++/// How long after the release the text input of an app built on Chromium must still be on to count as a tapped field. A tap
++/// beside the field turns it off after 5 to 16 ms (measured as above)
++const HELD_CHECK: Duration = Duration::from_millis(100);
+ /// 글 칸의 위아래 여백 (논리 픽셀). 글 커서는 줄 하나의 높이이고 칸은 더 크다. 이보다 위는 칸이 아니다: Firefox의 탭 줄과 창
+ /// 닫기 단추는 글 커서 위 32px다
+ const CURSOR_MARGIN: i32 = 20;
+@@ -358,6 +366,8 @@ struct Pressing {
+     enabled_again: bool,
+     /// 글 칸을 누른 것으로 알아봤다. 뗀 뒤에 알린다
+     on_field: bool,
++    /// The app is built on Chromium, its text input was on at the release and was not turned off since ([`HELD_CHECK`])
++    held: bool,
+ }
+ 
+ /// 사람이 글 칸을 눌렀는지 안다. 앱은 칸의 자리를 알리지 않으므로(text-input-v3는 글 커서 자리뿐이다) 누르기와 앱의 글
+@@ -377,6 +387,10 @@ struct Pressing {
+ ///   눌러도 다시 켠다(입력기 모듈의 released_cb). 그래서 칸 위의 창 닫기 단추와 탭 줄, 칸 옆의 단추, 먼 곳은 칸을 누른 것이
+ ///   아니다.
+ /// - 터미널(foot): 창 전체가 글 칸이고 다시 켜지 않는다. 글 입력이 켜진 창을 누르면 칸을 누른 것이다.
++/// - Apps built on Chromium (Electron too): they send nothing at all for a tap on a field that has the focus already, and no
++///   text cursor when a tap turns a field on. A field turned on within [`CHROMIUM_TURN_ON`] is a tapped field, and so is one
++///   that is still on [`HELD_CHECK`] after the release: a tap beside the field takes the focus away and turns it off. A button
++///   that leaves the focus in the field looks the same as the field. Chromium after 156 enables again on a tap, as GTK3 does.
+ ///
+ /// 한 누르기에 여러 번 알려도 된다. Firefox는 다른 칸을 누르면 먼저 다시 켜고, 칸을 옮기며 끈 뒤 또 켠다(숨으려던 키보드를
+ /// 돌려놓는다).
+@@ -406,6 +420,7 @@ impl TapWatch {
+                 reset: false,
+                 enabled_again: false,
+                 on_field: false,
++                held: false,
+             })
+         };
+     }
+@@ -452,11 +467,11 @@ impl TapWatch {
+         }
+     }
+ 
+-    /// 누른 표면이 꺼진 글 입력을 켰다. `trust_fast`면 뗀 뒤 곧(TURN_ON_FAST) 켠 것을 글 커서 없이 누른 칸으로 본다:
+-    /// Firefox만 그렇다. 칸을 누르면 뗀 뒤에 켜고 글 커서를 옛 자리나 0으로 알리기 때문이다. GTK 앱은 누른 칸을 누르는
++    /// 누른 표면이 꺼진 글 입력을 켰다. 뗀 뒤 `trusted`보다 빨리 켠 것은 글 커서 없이 누른 칸으로 본다:
++    /// Firefox(TURN_ON_FAST)와 Chromium(CHROMIUM_TURN_ON)만 그렇다. 칸을 누르면 뗀 뒤에 켜고 글 커서를 옛 자리나 0으로 알리기 때문이다. GTK 앱은 누른 칸을 누르는
+     /// 동안 켜므로, 뗀 뒤에 켠 칸은 앱이 스스로 옮긴 포커스일 수 있다(소프트웨어 앱은 탭을 누르면 4~50ms 뒤 검색 칸을
+     /// 켰다, TB375FC 2026-12-13): 글 커서가 누른 자리에 나올 때만 누른 칸이다
+-    fn enabled(&mut self, now: Instant, trust_fast: bool) {
++    fn enabled(&mut self, now: Instant, trusted: Duration) {
+         let Some(press) = self.press.as_mut() else {
+             return;
+         };
+@@ -465,7 +480,7 @@ impl TapWatch {
+             Some(released) => {
+                 let after = now.duration_since(released);
+                 tracing::debug!(?after, "tap: field turned on after the release");
+-                if after <= TURN_ON_FAST && trust_fast {
++                if after < trusted {
+                     self.tapped = true;
+                 } else if after <= TURN_ON_WINDOW {
+                     // 늦게 켰다: 페이지가 스스로 옮긴 포커스일 수 있다. 글 커서가 누른 자리에 나오는지 본다
+@@ -475,6 +490,32 @@ impl TapWatch {
+         }
+     }
+ 
++    /// The press was released on an app built on Chromium whose text input is on. Returns the release to pass to
++    /// [`Self::check_held`] after [`HELD_CHECK`]; none if it was not a tap
++    fn hold(&mut self) -> Option<Instant> {
++        let press = self.press.as_mut()?;
++        press.held = press.released.is_some();
++        press.released
++    }
++
++    /// The app turned its text input off
++    fn disabled(&mut self) {
++        if let Some(press) = self.press.as_mut() {
++            press.held = false;
++        }
++    }
++
++    /// The text input stayed on since that release: the tap was on the field. A newer press has its own check
++    fn check_held(&mut self, released: Instant) {
++        if let Some(press) = self.press.as_mut()
++            && press.released == Some(released)
++            && std::mem::take(&mut press.held)
++        {
++            tracing::debug!("tap: the field kept the focus");
++            self.tapped = true;
++        }
++    }
++
+     /// 앱이 글 상태를 보냈다(commit). `pressed_app`이면 눌린 앱이다
+     fn committed(&mut self, pressed_app: bool) {
+         let enabled = std::mem::take(&mut self.enable_in_cycle);
+@@ -660,6 +701,21 @@ fn send_commands(watcher: &BuntOskV1, commands: EditCommands) {
+     );
+ }
+ 
++/// Whether the program of the process is built on Chromium: Chromium, Helium, Chrome and every Electron app keep this file
++/// beside the program. The app id does not tell (T3 Code is "t3code"). Looks through the root of the process, for a Flatpak app
++fn built_on_chromium(pid: u32) -> bool {
++    std::fs::read_link(format!("/proc/{pid}/exe")).is_ok_and(|exe| has_chromium_files(pid, &exe))
++}
++
++fn has_chromium_files(pid: u32, exe: &std::path::Path) -> bool {
++    let beside = exe.with_file_name("chrome_100_percent.pak");
++    beside.strip_prefix("/").is_ok_and(|beside| {
++        std::path::Path::new(&format!("/proc/{pid}/root"))
++            .join(beside)
++            .exists()
++    })
++}
++
+ /// 같은 표면이거나 부표면까지 같은 뿌리인지. 앱은 창의 내용을 부표면에 그리기도 한다(Firefox). 팝업은 다른 표면이다
+ fn same_surface(left: &WlSurface, right: &WlSurface) -> bool {
+     let root = |surface: &WlSurface| {
+@@ -850,6 +906,33 @@ impl BuntState {
+     pub(crate) fn note_release(&mut self, end: Point<f64, Logical>) {
+         let whole_field = self.pressed_terminal();
+         self.osk.tap.release(end, whole_field, Instant::now());
++        if self.pressed_text_input().is_some()
++            && self.pressed_chromium()
++            && let Some(released) = self.osk.tap.hold()
++        {
++            let timer = Timer::from_duration(HELD_CHECK);
++            let source = self.loop_handle.insert_source(timer, move |_, _, state| {
++                if state.pressed_text_input().is_some() {
++                    state.osk.tap.check_held(released);
++                }
++                TimeoutAction::Drop
++            });
++            if let Err(err) = source {
++                tracing::warn!("failed to time the check of a tapped field: {err}");
++            }
++        }
++    }
++
++    /// The pressed app turned its text input off (ime.rs)
++    pub(crate) fn disable_requested(&mut self) {
++        self.osk.tap.disabled();
++    }
++
++    fn pressed_chromium(&self) -> bool {
++        self.osk
++            .pressed
++            .as_ref()
++            .is_some_and(|pressed| built_on_chromium(self.surface_pid(pressed)))
+     }
+ 
+     /// 누르기를 그만뒀다
+@@ -859,17 +942,19 @@ impl BuntState {
+ 
+     /// 누른 표면이 켜진 터미널의 글 입력을 가졌는지
+     fn pressed_terminal(&self) -> bool {
+-        let Some(terminal) = &self.osk.terminal else {
+-            return false;
+-        };
+-        let Some(pressed) = self.osk.pressed.as_ref() else {
+-            return false;
+-        };
+-        let mut found = false;
++        self.osk.terminal.is_some() && self.pressed_text_input() == self.osk.terminal
++    }
++
++    /// The text input that is on, if the pressed surface has it
++    fn pressed_text_input(&self) -> Option<ObjectId> {
++        let pressed = self.osk.pressed.as_ref()?;
++        let mut found = None;
+         self.seat
+             .text_input()
+             .with_active_text_input(|text_input, focus| {
+-                found = text_input.id() == *terminal && same_surface(pressed, focus);
++                if same_surface(pressed, focus) {
++                    found = Some(text_input.id());
++                }
+             });
+         found
+     }
+@@ -896,13 +981,20 @@ impl BuntState {
+             .focus()
+             .is_some_and(|focus| same_surface(pressed, &focus))
+         {
+-            let trust_fast = self
++            let firefox = self
+                 .window_for_surface(&self.root_surface(pressed))
+                 .is_some_and(|window| {
+                     let (_, app_id) = crate::toplevels::title_and_app_id(&window);
+                     app_id.starts_with("firefox")
+                 });
+-            self.osk.tap.enabled(Instant::now(), trust_fast);
++            let trusted = if firefox {
++                TURN_ON_FAST
++            } else if self.pressed_chromium() {
++                CHROMIUM_TURN_ON
++            } else {
++                Duration::ZERO
++            };
++            self.osk.tap.enabled(Instant::now(), trusted);
+         }
+     }
+ 
+@@ -1379,8 +1471,8 @@ mod tests {
+     struct Tap {
+         watch: TapWatch,
+         now: Instant,
+-        /// 눌린 앱이 Firefox다 (뗀 뒤 곧 켠 칸을 믿는다)
+-        firefox: bool,
++        /// 뗀 뒤 이보다 빨리 켠 칸을 믿는다 (눌린 앱마다 다르다)
++        trusted: Duration,
+     }
+ 
+     impl Tap {
+@@ -1388,18 +1480,37 @@ mod tests {
+             Self {
+                 watch: TapWatch::default(),
+                 now: Instant::now(),
+-                firefox: true,
++                trusted: TURN_ON_FAST,
+             }
+         }
+ 
+         /// 눌린 앱이 GTK 앱이다
+         fn gtk() -> Self {
+             Self {
+-                firefox: false,
++                trusted: Duration::ZERO,
+                 ..Self::new()
+             }
+         }
+ 
++        /// The pressed app is built on Chromium
++        fn chromium() -> Self {
++            Self {
++                trusted: CHROMIUM_TURN_ON,
++                ..Self::new()
++            }
++        }
++
++        /// The finger leaves an app built on Chromium whose text input is on; `then` happens before the check
++        fn release_held(&mut self, then: impl FnOnce(&mut Self)) -> bool {
++            self.release();
++            let released = self.watch.hold();
++            then(self);
++            if let Some(released) = released {
++                self.watch.check_held(released);
++            }
++            self.tapped()
++        }
++
+         /// y 300을 누른다
+         fn press(&mut self) -> &mut Self {
+             self.watch.press(Point::from((100.0, 300.0)), false);
+@@ -1426,7 +1537,7 @@ mod tests {
+         /// 꺼진 글 입력을 켠다
+         fn enable(&mut self) -> &mut Self {
+             self.watch.enable_in_cycle = true;
+-            self.watch.enabled(self.now, self.firefox);
++            self.watch.enabled(self.now, self.trusted);
+             self
+         }
+ 
+@@ -1635,6 +1746,62 @@ mod tests {
+         assert!(!tap.press().release().commit().cursor(290).tapped());
+     }
+ 
++    /// Chromium sends nothing for a tap on a field that has the focus, and turns it off for a tap beside the field
++    #[test]
++    fn a_chromium_field_that_stays_on_after_a_tap_is_a_tapped_field() {
++        let mut tap = Tap::chromium();
++        assert!(tap.press().release_held(|_| {}));
++        // A tap that brought the window its focus turns the old field on during the press
++        assert!(
++            tap.press_bringing_focus()
++                .enable()
++                .commit()
++                .release_held(|_| {})
++        );
++        assert!(!tap.press().release_held(|tap| tap.watch.disabled()));
++        // A scroll is not a tap
++        tap.press();
++        tap.watch
++            .release(Point::from((100.0, 360.0)), false, tap.now);
++        assert_eq!(tap.watch.hold(), None);
++        // A new press before the check: the old release says nothing about it
++        assert!(!tap.press().release_held(|tap| {
++            tap.press();
++        }));
++        assert!(!tap.press().release_held(|tap| tap.watch.cancel()));
++    }
++
++    /// Chromium turns a tapped field on soon after the release, without a text cursor. A page that moves the focus is later
++    #[test]
++    fn a_chromium_field_turned_on_right_after_a_tap_is_a_tapped_field() {
++        let mut tap = Tap::chromium();
++        tap.press().release().wait(Duration::from_millis(23));
++        assert!(tap.enable().commit().tapped());
++        // From one field to another: off, then on
++        assert!(tap.press().release_held(|tap| {
++            tap.wait(Duration::from_millis(14));
++            tap.watch.disabled();
++            tap.commit().enable().commit();
++        }));
++        tap.press().release().wait(Duration::from_millis(101));
++        assert!(!tap.enable().commit().tapped());
++    }
++
++    #[test]
++    fn programs_built_on_chromium_have_its_files() {
++        let dir = std::env::temp_dir().join(format!("bunt-osk-chromium-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let exe = dir.join("t3code");
++        let pid = std::process::id();
++        assert!(!has_chromium_files(pid, &exe));
++        std::fs::write(dir.join("chrome_100_percent.pak"), "").unwrap();
++        assert!(has_chromium_files(pid, &exe));
++        std::fs::remove_dir_all(&dir).unwrap();
++        // This test program is not, and process 0 does not exist
++        assert!(!built_on_chromium(pid));
++        assert!(!built_on_chromium(0));
++    }
++
+     /// 누르기 없이 창이 열리며 칸이 포커스를 받거나 앱이 스스로 다시 켠 것은 누른 것이 아니다
+     #[test]
+     fn enabling_without_a_tap_is_not_a_tapped_field() {
+-- 
+2.53.0
+

@@ -111,6 +111,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | `~/buntos-build/frames` (2026-12-25, 12 MB): the test program for the front porch and a `bunt-comp` of `job/frames`, not installed ([frames.md](issues/frames.md)) | Delete the folder |
 | Speaker level: the four `Amp` values in `/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf` are 0, not 144 (2026-12-23, `docs/issues/desktop.md`). No package owns the file | `sudo cp /var/lib/bunt-sound-old/HiFi.conf /usr/share/alsa/ucm2/conf.d/TB375FC/`, then restart |
 | `~/buntos-build/back-escape` (2026-12-26): source clone and builds for the Back key as Escape, not installed. `in.sh` runs a command in the build chroot without `sudo`, while its mounts are up | Delete the folder |
+| `~/buntos-build/osk-chromium` (2026-12-26): source clone and builds for the on-screen keyboard in Chromium apps, not installed | Delete the folder |
 | `~/buntos-build/brightness-keys` (2026-12-26): source clone and test builds for the brightness keys, not installed | Delete the folder |
 | `~/buntos-build/alt-tab` (2026-12-23): source worktree on branch `alt-tab` (Alt+Tab and the speaker level), and a `bunt-comp` build in `ready/`, not installed | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/alt-tab/src`, delete the folder |
 | More packages in the build chroot only (2026-12-23): `ffmpeg`, `vainfo`, video encoders, `btrfs-progs`, `vmtouch`, `systemd`, build tools of Mesa with LLVM 21 | None needed; gone with the build folder |
