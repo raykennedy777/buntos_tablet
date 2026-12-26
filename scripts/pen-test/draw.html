@@ -1,0 +1,33 @@
+<!doctype html><meta charset="utf-8"><title>Pen: draw and write</title>
+<!-- Free drawing for a test of the pen, without a recorder: xdg-open scripts/pen-test/draw.html. Nothing is stored or sent. -->
+<style>*{box-sizing:border-box}html,body{margin:0;height:100%;overflow:hidden;background:#fdfcf8;font:16px system-ui;color:#222;user-select:none}
+body{display:flex;flex-direction:column}#bar{display:flex;gap:14px;align-items:center;padding:8px 12px;border-bottom:1px solid #ccc;flex-wrap:wrap}
+button{font:inherit;padding:10px 18px;border:1px solid #999;border-radius:8px;background:#fff}label{display:flex;gap:8px;align-items:center}
+#now{font-variant-numeric:tabular-nums;min-width:8em}#breaks{font-variant-numeric:tabular-nums}
+#c{flex:1;min-height:0;width:100%;touch-action:none;cursor:crosshair}#g{height:110px;width:100%;border-top:1px solid #ccc;background:#fff}</style>
+<div id="bar"><button id="clear">Clear</button><button id="lines">Writing lines</button><label>Width <input id="w" type="range" min="2" max="30" value="10"></label>
+<span id="now">Pressure –</span><span id="breaks">Short breaks: 0</span></div>
+<canvas id="c"></canvas><canvas id="g"></canvas><script>
+const $=i=>document.getElementById(i),c=$('c'),g=$('g'),x=c.getContext('2d'),y=g.getContext('2d');
+let last=null,up=null,breaks=0,ruled=false,strokes=[],hist=[];
+function fit(k,ctx){const d=devicePixelRatio||1,r=k.getBoundingClientRect();k.width=r.width*d;k.height=r.height*d;ctx.setTransform(d,0,0,d,0,0);ctx.lineCap='round'}
+function seg(a,b){x.strokeStyle='#1b3a8a';x.lineWidth=.6+b[2]*b[3];x.beginPath();x.moveTo(a[0],a[1]);x.lineTo(b[0],b[1]);x.stroke()}
+function redraw(){fit(c,x);const r=c.getBoundingClientRect();x.clearRect(0,0,r.width,r.height);
+if(ruled){x.strokeStyle='#cdd8e8';x.lineWidth=1;for(let h=60;h<r.height;h+=60){x.beginPath();x.moveTo(0,h);x.lineTo(r.width,h);x.stroke()}}
+for(const s of strokes)s.forEach((p,i)=>seg(s[i-1]??p,p));
+x.strokeStyle='#d22';x.lineWidth=2;for(const s of strokes)if(s.mark){x.beginPath();x.arc(s[0][0],s[0][1],14,0,7);x.stroke()}}
+function graph(){const r=g.getBoundingClientRect();y.clearRect(0,0,r.width,r.height);y.fillStyle='#666';y.font='13px system-ui';y.fillText('Pressure over time: full force is at the top',8,16);
+hist=hist.slice(-Math.floor(r.width/2));y.strokeStyle='#c2410c';y.lineWidth=2;y.beginPath();
+hist.forEach((p,i)=>{const h=r.height-3-p*(r.height-24);i&&p&&hist[i-1]?y.lineTo(i*2,h):y.moveTo(i*2,h)});y.stroke()}
+const point=e=>[e.offsetX,e.offsetY,e.pressure,+$('w').value];
+c.onpointerdown=e=>{if(e.pointerType==='touch')return;c.setPointerCapture(e.pointerId);last=point(e);const s=[last];
+if(up&&e.timeStamp-up.t<60&&Math.hypot(last[0]-up.p[0],last[1]-up.p[1])<80){breaks++;s.mark=true;$('breaks').textContent='Short breaks: '+breaks}
+strokes.push(s);seg(last,last);if(s.mark)redraw()};
+c.onpointermove=e=>{if(!last||e.pointerType==='touch')return;const l=e.getCoalescedEvents?.()??[];
+for(const q of l.length?l:[e]){const p=point(q);seg(last,p);strokes.at(-1).push(p);last=p;hist.push(p[2])}
+$('now').textContent='Pressure '+Math.round(last[2]*100)+' %';graph()};
+c.onpointerup=c.onpointercancel=e=>{if(!last||e.pointerType==='touch')return;up={t:e.timeStamp,p:last};last=null;hist.push(0,0,0);$('now').textContent='Pressure –';graph()};
+$('clear').onclick=()=>{strokes=[];hist=[];breaks=0;up=null;$('breaks').textContent='Short breaks: 0';redraw();graph()};
+$('lines').onclick=()=>{ruled=!ruled;redraw()};
+oncontextmenu=e=>e.preventDefault();onresize=()=>{redraw();fit(g,y);graph()};onresize();
+</script>

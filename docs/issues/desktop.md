@@ -702,7 +702,7 @@ hardware bring-up and sleep are done:
     - **Cause:** when the firmware misses a word, it reports 7/8 of the last value, then 7/8 of that, then a hover. This was there before the decoder too: 26 breaks under 50 ms in the older recordings.
     - **Repair in the second version of the driver:** the 7/8 values are not words; the pressure fades for 5 reports (21 ms) before a contact ends; a contact after less than 50 ms goes on from the state before. In the recordings
       7 of the 26 breaks are left, and 3.1 % instead of 3.4 % of the slow values are wrong. Each stroke now ends about 21 ms later, with a thin end. Module: `~/buntos-build/pen/mod2/novatek-nvt-spi.ko`.
-  - **Next: test the second version on the pen:** `scripts/pen-test/load-driver.sh`, then writing and drawing in an app. If it is good, the patch goes into the kernel as 0421.
+  - **Next: test the second version on the pen:** `scripts/pen-test/load-driver.sh`, then writing and drawing in an app or on `scripts/pen-test/draw.html` (marks breaks under 60 ms). If it is good, the patch goes into the kernel as 0421.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. (Too coarse: it mixes the two words. In word 1 the low 6 bits are clean, see the end of this section.)
