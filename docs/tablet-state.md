@@ -128,6 +128,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | APU build and test files only (2026-12-26): `~/buntos-build/apu/` (copy of the `-21` build output, `apuwarm.ko`) and `/var/lib/apu-test/` (logs). Nothing is installed or loaded | Delete both folders |
 | `~/buntos-build/sleep-30ma/` (2026-12-27): list of regulators, gauge and modules before a restart. Has voltages of this chip: not for git | Delete the folder |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
+| Touch driver with the pen decoder, only loaded, not installed (2026-12-27 09:09, second version), by `scripts/pen-test/load-driver.sh` | A restart, or `scripts/pen-test/load-driver.sh back` |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change
 to the release start-up image.

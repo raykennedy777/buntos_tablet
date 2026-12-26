@@ -35,9 +35,9 @@ Each one needs the user's yes.
 
 ## Open
 
-- **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0007` and `0008` apply without it.
+- **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0007` and `0008` apply without it. `0009` (pen, kernel) applies after `0002` and `0008`; no fingerprint, sleep or boot part changes.
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
-- **Pen pressure:** the pen sends it in a format that the touch firmware does not know. The code is solved, and a touch driver that decodes it works on the pen (slow strokes exact, fast ones only smooth). It is not installed. Next: test its second version with `scripts/pen-test/load-driver.sh`, then add the patch to the kernel ([desktop.md](issues/desktop.md)).
+- **Pen pressure:** solved, waits for the next kernel (`patches/to-apply/0009`, kernel patch 0421). The touch driver decodes the format of the pen. Slow strokes are good, fast ones smooth but not exact; sometimes a wrong level for a moment. Until then a restart brings the random pressure back; `scripts/pen-test/load-driver.sh` loads the decoder again ([desktop.md](issues/desktop.md)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
 - **AI processor for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([apu.md](issues/apu.md)).

@@ -1,0 +1,478 @@
+From ee489d9ff00121a862533d5b8573acb1418b4c2c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 09:12:25 +1100
+Subject: [PATCH] kernel: decode the pressure of the Lenovo Tab Pen Plus
+
+The touch firmware does not know the word format of this pen, so its pressure
+looked random. The driver decodes the words now. Slow strokes are good, fast
+ones get a smooth but not exact pressure.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-pressure-of-the-Lenovo-Tab-Pen-Plus.patch | 442 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 444 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+
+diff --git a/kernel/tb375fc/patches/0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch b/kernel/tb375fc/patches/0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+new file mode 100644
+index 0000000..57c4dc7
+--- /dev/null
++++ b/kernel/tb375fc/patches/0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+@@ -0,0 +1,442 @@
++From: buntOS contributors
++Subject: [PATCH] Input: novatek-nvt-spi - decode the pressure of the Lenovo Tab Pen Plus
++
++The touch firmware reports the low 12 bits of the last radio word of the pen as
++its pressure. The Lenovo Tab Pen Plus uses a word format that this firmware does
++not know, so the pressure looks random. Decode it in the driver: the head of
++novatek-nvt-pen.h describes the format.
++
++The module parameter pen_decode=0 reports the words as they are. pen_log always
++holds the raw report. The firmware reports no contact for about 17 ms when it
++misses two words, so the pressure now fades for 5 reports before a contact
++ends, and a contact after less than 50 ms goes on from the state before.
++
++Limits: the pen sends 60 pressures a second and several levels share a code.
++Against the best estimate over whole recorded strokes, 3 % of the values are
++off by more than 250 of 4095 in slow strokes, and about 60 % in fast ones. The
++output is smooth there, not exact. In use, the pressure sometimes jumps to a
++wrong level for a moment.
++
++Compiled with W=1. Tested on the tablet as a module for 7.2.12-tb375fc-21: the
++module loads, drawing and writing work, no breaks seen in long, hard lines.
++
++Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
++---
++--- a/drivers/input/touchscreen/novatek-nvt-pen.h	1970-01-01 11:00:00.000000000 +1100
+++++ b/drivers/input/touchscreen/novatek-nvt-pen.h	2026-12-27 09:05:49.221019579 +1100
++@@ -0,0 +1,353 @@
+++/* SPDX-License-Identifier: GPL-2.0-only */
+++/*
+++ * Pressure of the Lenovo Tab Pen Plus on the Novatek NT36532
+++ *
+++ * The pen sends its pressure in two words that take turns, one each 8.36 ms.
+++ * The touch firmware does not know their format and reports the low 12 bits of
+++ * the last word as the pressure:
+++ *
+++ * - First word: bits 5 to 0 are the low bits of the pressure, plain. Bits 11 to
+++ *   6 are a code for the high 6 bits, the level.
+++ * - Second word: bits 9 to 6 are 0000, 0101, 1010 or 1111, each for a block of
+++ *   levels. The other bits are not used here.
+++ *
+++ * When the firmware misses a word, it reports 7/8 of the value before, then 7/8
+++ * of that, and then no contact, also while the pen still touches.
+++ *
+++ * Several levels share a code, and a report does not say which word it holds.
+++ * So follow both possible orders of the words and all levels, and take the
+++ * cheapest path (Viterbi). A cost is -8 * ln(probability). The tables are
+++ * measured from strokes with one pen; no documentation of the format is known.
+++ *
+++ * Copyright (c) 2026 buntOS contributors
+++ */
+++
+++#ifndef _NOVATEK_NVT_PEN_H
+++#define _NOVATEK_NVT_PEN_H
+++
+++#define NVT_PEN_LEVELS		64
+++#define NVT_PEN_LEVEL_MIN	6	/* the lowest level that a stroke showed */
+++#define NVT_PEN_LEVEL_MAX	63
+++#define NVT_PEN_LOW_MAX		63
+++#define NVT_PEN_CODES		5
+++#define NVT_PEN_WORD_US		8360
+++
+++#define NVT_PEN_COST_MISS	42
+++#define NVT_PEN_COST_BLOCK	28
+++#define NVT_PEN_COST_ORDER	45	/* the words changed their order */
+++#define NVT_PEN_COST_MAX	2000
+++
+++/*
+++ * All forces above the range give the highest value. Its low bits are then
+++ * certain, where 64 values are possible in other places: a negative cost.
+++ */
+++#define NVT_PEN_COST_FULL_STAY	(-31)
+++#define NVT_PEN_COST_FULL_NEAR	(-23)
+++#define NVT_PEN_COST_FULL_FAR	4
+++#define NVT_PEN_FULL_NEAR	150
+++
+++/* An unsure result moves the output only by a small step, for some words */
+++#define NVT_PEN_SURE		24
+++#define NVT_PEN_JUMP		200
+++#define NVT_PEN_SLEW		120
+++#define NVT_PEN_HOLD		6
+++
+++/* A gap in a contact: the pressure fades in this many reports, about 21 ms */
+++#define NVT_PEN_FADE_REPORTS	5
+++/* A contact after a shorter gap goes on from the state before */
+++#define NVT_PEN_RESUME_US	50000
+++
+++/* Cost of each code at each level: { code, cost }, a missing code costs NVT_PEN_COST_MISS */
+++static const u8 nvt_pen_codes[NVT_PEN_LEVELS][NVT_PEN_CODES][2] = {
+++	[6] = { { 0x28, 8 }, { 0x18, 18 }, { 0x2a, 19 }, { 0x20, 19 }, { 0x00, 24 } },
+++	[7] = { { 0x14, 6 }, { 0x10, 18 }, { 0x28, 21 }, { 0x3e, 23 }, { 0x3d, 24 } },
+++	[8] = { { 0x3f, 8 }, { 0x14, 13 }, { 0x29, 16 }, { 0x28, 16 }, { 0x2d, 23 } },
+++	[9] = { { 0x01, 6 }, { 0x05, 10 }, { 0x20, 14 } },
+++	[10] = { { 0x20, 7 }, { 0x17, 9 }, { 0x16, 15 } },
+++	[11] = { { 0x38, 4 }, { 0x28, 10 } },
+++	[12] = { { 0x08, 4 }, { 0x0a, 11 }, { 0x38, 24 } },
+++	[13] = { { 0x2a, 4 }, { 0x28, 12 }, { 0x2b, 20 } },
+++	[14] = { { 0x10, 1 } },
+++	[15] = { { 0x3d, 1 } },
+++	[16] = { { 0x09, 4 }, { 0x0b, 12 }, { 0x0d, 17 } },
+++	[17] = { { 0x2d, 1 }, { 0x29, 18 } },
+++	[18] = { { 0x1a, 4 }, { 0x12, 12 }, { 0x2d, 24 }, { 0x25, 28 }, { 0x0a, 28 } },
+++	[19] = { { 0x34, 2 }, { 0x25, 18 }, { 0x10, 21 } },
+++	[20] = { { 0x14, 2 }, { 0x10, 13 } },
+++	[21] = { { 0x00, 0 } },
+++	[22] = { { 0x34, 0 } },
+++	[23] = { { 0x2b, 2 }, { 0x09, 18 }, { 0x29, 23 } },
+++	[24] = { { 0x15, 1 }, { 0x00, 22 } },
+++	[25] = { { 0x00, 2 }, { 0x36, 25 }, { 0x3e, 25 }, { 0x3f, 27 } },
+++	[26] = { { 0x3f, 2 }, { 0x28, 19 }, { 0x00, 27 } },
+++	[27] = { { 0x28, 5 }, { 0x18, 11 }, { 0x1c, 25 }, { 0x00, 27 }, { 0x1e, 29 } },
+++	[28] = { { 0x38, 11 }, { 0x0e, 11 }, { 0x0c, 16 }, { 0x06, 20 }, { 0x18, 22 } },
+++	[29] = { { 0x25, 5 }, { 0x21, 11 }, { 0x05, 21 }, { 0x29, 24 }, { 0x38, 27 } },
+++	[30] = { { 0x1d, 1 }, { 0x1f, 17 } },
+++	[31] = { { 0x05, 0 } },
+++	[32] = { { 0x3e, 0 } },
+++	[33] = { { 0x20, 1 }, { 0x01, 20 }, { 0x00, 27 } },
+++	[34] = { { 0x38, 0 } },
+++	[35] = { { 0x20, 2 }, { 0x00, 17 }, { 0x38, 21 } },
+++	[36] = { { 0x1f, 2 }, { 0x1d, 20 }, { 0x3d, 26 } },
+++	[37] = { { 0x30, 8 }, { 0x25, 12 }, { 0x21, 14 }, { 0x38, 16 } },
+++	[38] = { { 0x27, 3 }, { 0x03, 15 }, { 0x30, 21 }, { 0x07, 29 } },
+++	[39] = { { 0x18, 3 }, { 0x1c, 14 }, { 0x30, 28 } },
+++	[40] = { { 0x28, 3 }, { 0x2a, 12 }, { 0x3c, 26 } },
+++	[41] = { { 0x3e, 4 }, { 0x3c, 10 } },
+++	[42] = { { 0x20, 4 }, { 0x2a, 19 }, { 0x00, 20 }, { 0x3d, 24 }, { 0x3e, 29 } },
+++	[43] = { { 0x15, 2 }, { 0x20, 27 }, { 0x3d, 27 } },
+++	[44] = { { 0x2b, 8 }, { 0x29, 9 }, { 0x2d, 11 } },
+++	[45] = { { 0x3d, 0 } },
+++	[46] = { { 0x2a, 2 }, { 0x0a, 21 }, { 0x3d, 23 }, { 0x2d, 28 }, { 0x34, 29 } },
+++	[47] = { { 0x14, 1 }, { 0x15, 23 }, { 0x35, 25 } },
+++	[48] = { { 0x34, 3 }, { 0x30, 12 } },
+++	[49] = { { 0x10, 2 }, { 0x14, 17 } },
+++	[50] = { { 0x24, 3 }, { 0x2c, 11 } },
+++	[51] = { { 0x0b, 7 }, { 0x19, 16 }, { 0x09, 20 }, { 0x3f, 24 }, { 0x29, 27 } },
+++	[52] = { { 0x35, 1 } },
+++	[53] = { { 0x14, 1 }, { 0x34, 24 } },
+++	[54] = { { 0x2f, 2 }, { 0x2e, 15 } },
+++	[55] = { { 0x00, 2 }, { 0x10, 15 } },
+++	[56] = { { 0x3e, 8 }, { 0x38, 8 }, { 0x3c, 13 }, { 0x28, 29 } },
+++	[57] = { { 0x1e, 2 }, { 0x1c, 14 }, { 0x1f, 28 } },
+++	[58] = { { 0x28, 0 } },
+++	[59] = { { 0x05, 2 }, { 0x15, 16 } },
+++	[60] = { { 0x3d, 1 }, { 0x3f, 17 } },
+++	[61] = { { 0x15, 1 } },
+++	[62] = { { 0x2a, 4 }, { 0x2e, 9 }, { 0x10, 25 } },
+++	[63] = { { 0x00, 3 }, { 0x15, 17 }, { 0x10, 17 } },
+++};
+++
+++/* Cost of the four patterns of the second word at each level */
+++static const u8 nvt_pen_blocks[NVT_PEN_LEVELS][4] = {
+++	{ 28, 28, 28, 28 }, { 28, 28, 28, 28 }, { 28, 28, 28, 28 }, { 28, 28, 28, 28 },
+++	{ 28, 28, 28, 28 }, { 28, 28, 28, 28 }, { 2, 23, 17, 20 }, { 6, 6, 26, 21 },
+++	{ 2, 28, 15, 28 }, { 24, 28, 1, 28 }, { 28, 28, 0, 28 }, { 28, 19, 1, 28 },
+++	{ 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 28, 2, 28, 14 },
+++	{ 28, 23, 28, 1 }, { 28, 28, 28, 0 }, { 28, 28, 28, 0 }, { 28, 12, 28, 2 },
+++	{ 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 16, 1, 28, 28 },
+++	{ 0, 24, 28, 28 }, { 0, 28, 28, 28 }, { 0, 28, 28, 28 }, { 6, 28, 28, 5 },
+++	{ 28, 28, 28, 0 }, { 28, 28, 20, 1 }, { 28, 28, 0, 26 }, { 28, 28, 0, 28 },
+++	{ 28, 28, 0, 28 }, { 28, 28, 0, 28 }, { 28, 28, 0, 28 }, { 28, 28, 0, 28 },
+++	{ 28, 28, 1, 16 }, { 28, 28, 19, 1 }, { 28, 28, 28, 0 }, { 18, 28, 28, 1 },
+++	{ 1, 28, 28, 22 }, { 0, 28, 28, 28 }, { 0, 27, 28, 28 }, { 2, 14, 28, 28 },
+++	{ 19, 1, 28, 28 }, { 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 28, 1, 28, 18 },
+++	{ 28, 21, 28, 1 }, { 28, 28, 28, 0 }, { 28, 28, 28, 0 }, { 28, 15, 28, 2 },
+++	{ 28, 1, 28, 20 }, { 28, 0, 28, 28 }, { 28, 0, 28, 28 }, { 28, 1, 17, 28 },
+++	{ 28, 20, 1, 28 }, { 28, 28, 0, 28 }, { 28, 28, 0, 28 }, { 21, 28, 1, 28 },
+++	{ 0, 28, 26, 28 }, { 0, 28, 28, 28 }, { 2, 28, 12, 28 }, { 0, 28, 28, 28 },
+++};
+++
+++/* Cost of a change of the pressure by 8 * n between two words */
+++static const u8 nvt_pen_step_cost[] = {
+++	0, 1, 5, 8, 12, 15, 19, 22, 24, 27, 29, 30,
+++	32, 33, 34, 35, 36, 36, 37, 38, 39, 39, 40, 41,
+++	41, 42, 43, 43, 44, 45, 45, 46, 47, 47, 48, 49,
+++	49, 50, 50, 51, 52, 52, 53, 53, 54, 54, 55, 55,
+++	56, 56, 57, 57, 58, 58, 58, 59, 59, 59, 60, 60,
+++	60, 61, 61, 61, 61, 62, 62, 62, 62, 62, 63, 63,
+++	63, 63, 63, 63, 63, 63, 64,
+++};
+++
+++struct nvt_pen_decoder {
+++	int cost[2][NVT_PEN_LEVELS];	/* by order of the words, and level */
+++	int low[2];			/* low bits of the last first word, or -1 */
+++	unsigned int slot;
+++	unsigned int raw;		/* as reported */
+++	unsigned int faded;		/* reports without contact */
+++	bool contact;
+++	s64 time_us;
+++	int pressure;			/* -1 before the first word */
+++	unsigned int held;
+++	int shown;			/* the last output */
+++};
+++
+++static inline void nvt_pen_reset(struct nvt_pen_decoder *dec)
+++{
+++	int i;
+++
+++	/* A stroke starts light more often than hard */
+++	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+++		dec->cost[0][i] = i - NVT_PEN_LEVEL_MIN;
+++		dec->cost[1][i] = i - NVT_PEN_LEVEL_MIN;
+++	}
+++	dec->low[0] = -1;
+++	dec->low[1] = -1;
+++	dec->slot = 0;
+++	dec->pressure = -1;
+++	dec->held = 0;
+++	dec->raw = 0;
+++}
+++
+++static inline int nvt_pen_code_cost(int level, int code)
+++{
+++	int i;
+++
+++	for (i = 0; i < NVT_PEN_CODES; i++) {
+++		if (i && !nvt_pen_codes[level][i][1])
+++			break;
+++		if (nvt_pen_codes[level][i][0] == code)
+++			return nvt_pen_codes[level][i][1];
+++	}
+++
+++	return NVT_PEN_COST_MISS;
+++}
+++
+++/* The cheapest way to come from any level to this one */
+++static inline int nvt_pen_step(const int *cost, int level, int low, int last)
+++{
+++	int i, step, full, best = INT_MAX;
+++
+++	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+++		step = abs((level - i) * 64 + low - last) / 8;
+++		if (step >= ARRAY_SIZE(nvt_pen_step_cost))
+++			step = ARRAY_SIZE(nvt_pen_step_cost) - 1;
+++		best = min(best, cost[i] + nvt_pen_step_cost[step]);
+++
+++		if (level != NVT_PEN_LEVEL_MAX || low != NVT_PEN_LOW_MAX)
+++			continue;
+++
+++		if (i == level && last == low)
+++			full = NVT_PEN_COST_FULL_STAY;
+++		else if ((level - i) * 64 + low - last < NVT_PEN_FULL_NEAR)
+++			full = NVT_PEN_COST_FULL_NEAR;
+++		else
+++			full = NVT_PEN_COST_FULL_FAR;
+++		best = min(best, cost[i] + full);
+++	}
+++
+++	return best;
+++}
+++
+++static inline void nvt_pen_add_word(struct nvt_pen_decoder *dec, int order,
+++				    bool first, int code, int low)
+++{
+++	int *cost = dec->cost[order];
+++	int old[NVT_PEN_LEVELS];
+++	int i;
+++
+++	memcpy(old, cost, sizeof(old));
+++
+++	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+++		if (!first) {
+++			/* Bits 1 and 0 repeat in bits 3 and 2 */
+++			if ((code & 3) == ((code >> 2) & 3))
+++				cost[i] += nvt_pen_blocks[i][code & 3];
+++			else
+++				cost[i] += NVT_PEN_COST_BLOCK;
+++			continue;
+++		}
+++
+++		if (dec->low[order] >= 0)
+++			cost[i] = nvt_pen_step(old, i, low, dec->low[order]);
+++		cost[i] += nvt_pen_code_cost(i, code);
+++	}
+++
+++	if (first)
+++		dec->low[order] = low;
+++}
+++
+++/* Takes each report with a contact, returns the pressure */
+++static inline int nvt_pen_add_report(struct nvt_pen_decoder *dec,
+++				 unsigned int word, s64 time_us)
+++{
+++	int i, order, level = 0, best = INT_MAX, other = INT_MAX, value, jump;
+++	int code = (word >> 6) & 0x3f, low = word & 0x3f;
+++
+++	if (dec->pressure >= 0) {
+++		unsigned int raw = dec->raw;
+++
+++		/* A word comes in two reports or more, or the firmware missed one */
+++		dec->raw = word;
+++		if (word == raw || (raw && word == raw * 7 / 8))
+++			return dec->pressure;
+++
+++		dec->slot += clamp((int)(time_us - dec->time_us + NVT_PEN_WORD_US / 2) /
+++				   NVT_PEN_WORD_US, 1, 1000);
+++	}
+++	dec->raw = word;
+++	dec->time_us = time_us;
+++
+++	for (order = 0; order < 2; order++)
+++		nvt_pen_add_word(dec, order, (dec->slot & 1) == order, code, low);
+++
+++	for (order = 0; order < 2; order++)
+++		for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++)
+++			best = min(best, dec->cost[order][i]);
+++
+++	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+++		int a = min(dec->cost[0][i] - best, NVT_PEN_COST_MAX);
+++		int b = min(dec->cost[1][i] - best, NVT_PEN_COST_MAX);
+++
+++		dec->cost[0][i] = min(a, b + NVT_PEN_COST_ORDER);
+++		dec->cost[1][i] = min(b, a + NVT_PEN_COST_ORDER);
+++	}
+++
+++	/* The best result has cost 0 now. Order 0 wins a tie. */
+++	for (order = 1; order >= 0; order--)
+++		for (i = NVT_PEN_LEVEL_MAX; i >= NVT_PEN_LEVEL_MIN; i--)
+++			if (!dec->cost[order][i])
+++				level = order * NVT_PEN_LEVELS + i;
+++	order = level / NVT_PEN_LEVELS;
+++	level %= NVT_PEN_LEVELS;
+++
+++	if ((dec->slot & 1) != order) {
+++		/* A second word: it has no low bits */
+++		if (dec->pressure < 0)
+++			dec->pressure = level * 64 + 32;
+++		return dec->pressure;
+++	}
+++
+++	value = level * 64 + low;
+++	jump = value - dec->pressure;
+++
+++	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+++		other = min(other, dec->cost[!order][i]);
+++		if (abs(i - level) > 1)
+++			other = min(other, dec->cost[order][i]);
+++	}
+++
+++	if (dec->pressure >= 0 && other < NVT_PEN_SURE &&
+++	    abs(jump) > NVT_PEN_JUMP && dec->held < NVT_PEN_HOLD) {
+++		dec->pressure += clamp(jump, -NVT_PEN_SLEW, NVT_PEN_SLEW);
+++		dec->held++;
+++	} else {
+++		dec->pressure = value;
+++		dec->held = 0;
+++	}
+++
+++	return dec->pressure;
+++}
+++
+++/*
+++ * Takes each report of the pen, returns the pressure, 0 to 4095. It is 0 only
+++ * without contact.
+++ */
+++static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
+++				 unsigned int word, s64 time_us)
+++{
+++	if (!word) {
+++		if (dec->contact && dec->faded < NVT_PEN_FADE_REPORTS) {
+++			dec->faded++;
+++			dec->shown = dec->shown * 3 / 4;
+++			return max(dec->shown, 1);
+++		}
+++		dec->contact = false;
+++		return 0;
+++	}
+++
+++	/* dec->time_us is 0 before the first contact */
+++	if (!dec->contact || dec->faded) {
+++		if (!dec->time_us || time_us - dec->time_us > NVT_PEN_RESUME_US)
+++			nvt_pen_reset(dec);
+++		dec->contact = true;
+++		dec->faded = 0;
+++	}
+++
+++	dec->shown = nvt_pen_add_report(dec, word, time_us);
+++
+++	return dec->shown;
+++}
+++
+++#endif /* _NOVATEK_NVT_PEN_H */
++--- a/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 09:05:53.828930650 +1100
+++++ b/drivers/input/touchscreen/novatek-nvt-spi.c	2026-12-27 09:05:49.275184380 +1100
++@@ -37,6 +37,8 @@
++ #include <linux/unaligned.h>
++ #include <linux/workqueue.h>
++ 
+++#include "novatek-nvt-pen.h"
+++
++ #include <drm/drm_panel.h>
++ 
++ /*
++@@ -198,6 +200,8 @@
++ 	/* Changes only with the IRQ off */
++ 	struct nvt_pen_probe pen_probes[NVT_PEN_PROBES];
++ 	bool pen_logging;
+++	/* Used in the IRQ thread, and with the IRQ off */
+++	struct nvt_pen_decoder pen_dec;
++ 	struct mutex pen_log_lock;	/* readers of pen_log_fifo */
++ 	DECLARE_KFIFO_PTR(pen_log_fifo, struct nvt_pen_log);
++ 	u8 report[NVT_REPORT_LEN];
++@@ -205,6 +209,11 @@
++ 	u8 *rx;
++ };
++ 
+++static bool pen_decode = true;
+++module_param(pen_decode, bool, 0644);
+++MODULE_PARM_DESC(pen_decode,
+++		 "Decode the pressure words of the Lenovo Tab Pen Plus (default), or report them as they are");
+++
++ static ushort pen_fixed_pressure;
++ module_param(pen_fixed_pressure, ushort, 0644);
++ MODULE_PARM_DESC(pen_fixed_pressure,
++@@ -764,12 +773,20 @@
++ 			return;
++ 
++ 		pressure = get_unaligned_be16(&pen[5]);
+++		distance = get_unaligned_be16(&pen[9]);
+++		if (READ_ONCE(pen_decode)) {
+++			pressure = nvt_pen_decode(&ts->pen_dec,
+++						  pressure & NVT_PEN_PRESSURE_MAX,
+++						  ktime_to_us(ktime_get()));
+++			/* The firmware sees a hover in a short gap of a contact */
+++			if (pressure)
+++				distance = 0;
+++		}
++ 		fixed = READ_ONCE(pen_fixed_pressure);
++ 		if (pressure && fixed)
++ 			pressure = min(fixed, NVT_PEN_PRESSURE_MAX);
++ 		tilt_x = (s8)pen[7];
++ 		tilt_y = (s8)pen[8];
++-		distance = get_unaligned_be16(&pen[9]);
++ 
++ 		/* Turn the tilt as touchscreen_report_pos() turns the position */
++ 		if (ts->prop.invert_x)
++@@ -791,6 +808,7 @@
++ 		break;
++ 
++ 	case NVT_PEN_NONE:
+++		ts->pen_dec.contact = false;
++ 		input_report_abs(input, ABS_PRESSURE, 0);
++ 		input_report_abs(input, ABS_DISTANCE, 0);
++ 		input_report_key(input, BTN_TOUCH, 0);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 478ab15..3073ffd 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -489,3 +489,5 @@
+ 0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
+ # 0440: AV1 videos whose width is no multiple of 64 (YouTube Shorts at 720x1280) came out as shifted bands. Not tested on the tablet. With it, revert "vaapi: decode AV1 in software where the kernel driver reads the width wrongly"
+ 0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
++# 0421: decodes the pressure of the Lenovo Tab Pen Plus, which the touch firmware does not know; needs 0420. On by default, off with novatek_nvt_spi.pen_decode=0. Tested on the tablet as a module for -21
++0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+-- 
+2.53.0
+

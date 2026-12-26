@@ -603,7 +603,7 @@ hardware bring-up and sleep are done:
 
 ## Fast pen lines have gaps
 
-- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random: the pen sends it in a format that the touch firmware does not know. A driver that decodes it is built, not yet tested on the pen (2026-12-27).
+- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is random with the installed driver: the pen sends it in a format that the touch firmware does not know. A driver that decodes it works on the pen and waits for the next kernel (2026-12-27).
   The RAM scan is done (2026-12-27) and gives no answer; a paired pen changes nothing. The next step is a way to read the second chip. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
@@ -702,7 +702,10 @@ hardware bring-up and sleep are done:
     - **Cause:** when the firmware misses a word, it reports 7/8 of the last value, then 7/8 of that, then a hover. This was there before the decoder too: 26 breaks under 50 ms in the older recordings.
     - **Repair in the second version of the driver:** the 7/8 values are not words; the pressure fades for 5 reports (21 ms) before a contact ends; a contact after less than 50 ms goes on from the state before. In the recordings
       7 of the 26 breaks are left, and 3.1 % instead of 3.4 % of the slow values are wrong. Each stroke now ends about 21 ms later, with a thin end. Module: `~/buntos-build/pen/mod2/novatek-nvt-spi.ko`.
-  - **Next: test the second version on the pen:** `scripts/pen-test/load-driver.sh`, then writing and drawing in an app or on `scripts/pen-test/draw.html` (marks breaks under 60 ms). If it is good, the patch goes into the kernel as 0421.
+  - **Third test (09:09), second version, by hand on `scripts/pen-test/draw.html`:** the user says that it seems better, and wants it in the next kernel. Handwriting is readable. The page counted 11 short breaks, most at the start of a
+    new stroke (probably quick lifts, which look 21 ms shorter now), none inside a long, hard line. Two at the light ends of a zigzag can be real.
+    - **Left:** in one stroke the pressure fell from about 80 % to 30 % and came back, both in one step: a wrong level for a moment. No proven repair. A recording with the raw words (`pen_decode` = 0) of such strokes can help the table.
+  - **Next:** the kernel with patch 0421 (`patches/to-apply/0009`). After its installation: draw on `draw.html` once, then test without the fallback in `local-overrides.quirks`.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. (Too coarse: it mixes the two words. In word 1 the low 6 bits are clean, see the end of this section.)
