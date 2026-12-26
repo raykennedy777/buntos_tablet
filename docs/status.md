@@ -15,7 +15,7 @@ Start here after a break. Details are in the linked files.
 | Cover, power key, music with a dark screen | Work |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
 | Fingerprints, also for several users, and face unlock with the front camera | Work |
-| Video decode in Firefox, Chromium and Helium | Works in hardware. **Open: AV1 at some widths, as in YouTube Shorts, gives shifted bands.** Cause known ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
+| Video decode in Firefox, Chromium and Helium | Works in hardware. **Open: AV1 at some widths, as in YouTube Shorts, gives shifted bands.** Two fixes ready, not installed ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
 | Automatic brightness, variable refresh rate (30 to 120 Hz) | On |
 | Slower memory while little happens (`mtk_dvfsrc.scale`), about 57 mA less with the screen on | **On since 2026-12-26 06:17, as a test over a holiday.** 36 of 36 deep sleeps with it are good. Left: a day of use with a video, the camera and a monitor. After a restart by itself it stays off: `systemctl status tb375fc-memory-scale` says so. Read `buntos.lk_bootreason` in `/proc/cmdline` before the next restart ([screen-on-power.md](issues/screen-on-power.md)) |
 | On-screen keyboard in T3 Code, Helium and Chromium | Works, since 2026-12-26 ([desktop.md](issues/desktop.md)) |
@@ -31,9 +31,11 @@ Each one needs the user's yes.
 2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Built and tested without fingers; needs a logout. [desktop.md](issues/desktop.md)
+5. **AV1 in YouTube Shorts:** a VA-API driver that decodes these videos in software, built and tested. Needs a restart of the browsers. The kernel fix comes with the next kernel from the Mac. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 
 ## Open
 
+- **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0007` and `0008` apply without it.
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
 - **Pen pressure:** still random after a charge. The RAM scan (2026-12-27) gives no answer. Pairing over Bluetooth changes nothing. The controller runs the BOE firmware. Next: `scripts/pen-test/panel-check.sh` shows if the panel is BOE too ([desktop.md](issues/desktop.md)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.

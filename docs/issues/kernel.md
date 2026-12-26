@@ -381,7 +381,10 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## AV1 pictures are cut into shifted bands at some widths
 
-- **State (2026-12-27):** cause found, no fix made. Seen by the user in a YouTube Short in Helium.
+- **State (2026-12-27):** two fixes made, none installed. Seen by the user in a YouTube Short in Helium.
+  1. **VA-API driver** (`patches/to-apply/0007`): decodes AV1 of these widths in software. Built (md5 `cdb62f7e`) and tested. Install:
+     `sudo ~/buntos-build/vaapi-av1/install.sh`, then close and open the browsers. Way back: the same with `undo`.
+  2. **Kernel** (`patches/to-apply/0008`, kernel patch 0440): the real fix. It compiles without a warning. It has not run on the tablet: it waits for the next build on the Mac.
 - **What it looks like:** bands of 32 lines, each one moved further to the left, and green at the bottom.
 - **Cause:** for AV1 the firmware writes its 16×32 blocks with a width rounded up to 16 pixels, but reports a buffer width rounded up to 64. `vdec_detile()` in
   `mt6897-vdec.c` (kernel patch 0222) uses the reported width. At 720×1280 it reads 768 pixels for each row of blocks where the memory holds 720.
@@ -398,8 +401,23 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   | 1080×1920 and 1280×720 | 1088 and 1280 | the same | exact | not needed |
 
   VP9, HEVC and H.264 are exact at 720×1280 and 1080×1920. So the browser and the VA-API driver are not the cause.
-- **Fix, in the kernel:** for AV1, read the blocks with `ALIGN(pic_w, 16)` and keep the reported width for the lines that go out. Needs a new kernel and a restart.
-- **Until then, in the VA-API driver:** refuse AV1 in `vaCreateContext()` when the two widths differ. The browser then decodes in software. Needs a restart of the browser only.
+- **Kernel fix:** `vdec_detile()` reads the rows of blocks with the crop width rounded up to 16, and writes lines of the reported width as before. The crop
+  rectangle holds the exact frame width for AV1 (checked at 360, 608, 720, 854 and 1080). On three real wrong frames of 720×1280 the formula gives each comparable
+  block back, luma and chroma.
+- **After the kernel is installed:** revert the commit of `0007`, build the VA-API driver and install it. Otherwise these videos stay in software. Then test AV1 at 360×640,
+  480×854, 608×1080, 720×1280 and 854×480 with `ffmpeg` against software: each frame must be the same.
+- **Tests of the VA-API driver:** `ffmpeg`, 12 or 24 frames each: AV1 at the five wrong sizes, AV1 1080×1920 and 1280×720, and VP9, H.264 and HEVC at 720×1280 are all exact.
+  Helium with an empty profile, AV1:
+
+  | Video | Installed driver | New driver |
+  |---|---|---|
+  | 720×1280 | Shifted bands, 1008 ms CPU per second | Right, 1310 ms |
+  | 1080×1920 | 522 ms | 477 ms |
+  | Media Source, 1080×1920 and 720×1280 in turns of 2 s | 528 ms | 731 ms, plays through |
+
+  Seeks work at both sizes. Not tested: Firefox, and YouTube itself.
+- **Trap:** do not just refuse the context. At the start of a video Chromium then uses its own decoder, but at a change to such a size it stops with
+  `PIPELINE_ERROR_DECODE`. Chromium opens the driver anew for each size, so the driver does not know that a video was playing (`d->ended` is lost).
 - **Not explained:** short test files sometimes lose their last 1 or 2 frames with `Failed to sync surface: invalid VASurfaceID`, with VP9 too. The frames that come out are right.
 - **Not possible in hardware:** 1440×2560, because the driver allows 2176 lines at most.
 

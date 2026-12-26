@@ -1,0 +1,76 @@
+From 799c7d676259465f4959936b5de53afd7a6bb1bf Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 08:11:43 +1100
+Subject: [PATCH 7/8] vaapi: decode AV1 in software where the kernel driver
+ reads the width wrongly
+
+The firmware writes AV1 frames with a width that goes up to a multiple of
+16, but reports one that goes up to 64. Where the two differ (720x1280,
+608x1080, 854x480), the kernel driver gives out shifted bands. YouTube
+Shorts look like that.
+
+Decode these in software in the driver. To refuse the context is not
+enough: Chromium stops with an error when a video changes to such a size.
+
+Revert this once the kernel has patch 0440.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c | 21 ++++++++++++++++++++-
+ 1 file changed, 20 insertions(+), 1 deletion(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index e389912..b63ed3b 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -56,6 +56,10 @@
+  * reset the tablet (docs/tb375fc/video-decode.md 7.4). So no session begins then:
+  * the application or the software decoder here does the work.
+  *
++ * AV1 is decoded in software here at widths where the kernel driver reads the frames
++ * wrongly (av1_width_wrong()). A refusal would do for the start of a video, but
++ * Chromium stops with an error if a video changes to such a size and gets no context.
++ *
+  * MT6897_VA_DEBUG=1 writes messages, MT6897_VA_NODE names the video device,
+  * MT6897_VA_REORDER the reorder depth in the parameter sets (0), and
+  * MT6897_VA_COPY=1 copies every frame of a surface that owns its memory, and
+@@ -1469,11 +1473,25 @@ static void idle_watch(struct driver *d)
+ 	pthread_cond_signal(&d->opened);
+ }
+ 
++/*
++ * The firmware writes AV1 frames with a width that goes up to a multiple of 16, but
++ * reports one that goes up to 64. Where the two differ, the kernel driver reads the
++ * frame wrongly: each row of blocks moves to the left (seen with 720x1280).
++ */
++static bool av1_width_wrong(const struct context *c)
++{
++	return c->fourcc == V4L2_PIX_FMT_AV1 && up(c->width, 16) != up(c->width, 64);
++}
++
+ /* Whether the one session is free for @want, as far as this driver has it */
+ static bool make_room(struct driver *d, struct context *want)
+ {
+ 	int i;
+ 
++	if (av1_width_wrong(want)) {
++		dbg("AV1 with a width of %d: the kernel driver reads these frames wrongly, no session", want->width);
++		return false;
++	}
+ 	if (!panel_on(d)) {
+ 		dbg("the built-in screen is off: no session now");
+ 		return false;
+@@ -2099,7 +2117,8 @@ static VAStatus va_CreateContext(VADriverContextP ctx, VAConfigID config, int wi
+ 		c->target = c->first = -1;
+ 		st = make_room(d, c) ? context_open(d, c) : VA_STATUS_ERROR_HW_BUSY;
+ 		if (st == VA_STATUS_ERROR_HW_BUSY &&
+-		    (cfg->profile == VAProfileHEVCMain || now_ms() < d->ended + CHANGE_MS) && context_soft(d, c))
++		    (cfg->profile == VAProfileHEVCMain || av1_width_wrong(c) || now_ms() < d->ended + CHANGE_MS) &&
++		    context_soft(d, c))
+ 			st = VA_STATUS_SUCCESS;
+ 		if (st != VA_STATUS_SUCCESS)
+ 			break;
+-- 
+2.53.0
+
