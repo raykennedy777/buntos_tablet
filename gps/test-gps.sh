@@ -29,8 +29,13 @@ fi
 cmd="${1:-run}"
 
 do_undo() {
-	rmmod mtk_gps_dl 2>/dev/null || true
-	rmmod tb375fc_gps_hw 2>/dev/null || true
+	set +e +o pipefail
+	if grep -q '^mtk_gps_dl ' /proc/modules; then
+		rmmod mtk_gps_dl || true
+	fi
+	if grep -q '^tb375fc_gps_hw ' /proc/modules; then
+		rmmod tb375fc_gps_hw || true
+	fi
 }
 
 check_radios() {
@@ -89,7 +94,7 @@ for ko in "$MOD_DIR/tb375fc_gps_hw.ko" "$MOD_DIR/mtk_gps_dl.ko"; do
 	fi
 done
 
-UPTIME_BEFORE="$(awk '{printf "%.0f", $1}' /proc/uptime)"
+DMESG_BEFORE="$(dmesg | awk '{ s=$0; if (sub(/^\[[[:space:]]*/, "", s)) { split(s, a, /\]/); last=a[1] } } END { printf "%.6f", last+0 }')"
 
 echo "=== Step 1: Load DT overlay tb375fc_gps_hw.ko ==="
 insmod "$MOD_DIR/tb375fc_gps_hw.ko"
@@ -105,28 +110,38 @@ cat /sys/kernel/debug/mtk_gps_dl/probe_test
 echo "=== Step 4: Post-proof status (must be off) ==="
 cat /sys/kernel/debug/mtk_gps_dl/status
 
-echo "=== Step 5: Verify /dev/gpsdl0 open/ioctl/close ==="
+echo "=== Step 5: Verify /dev/gpsdl0 and /dev/gpsdl1 open/ioctl/poll/close ==="
 python3 - <<'PY'
-import fcntl, struct
-fd = open("/dev/gpsdl0", "rb+", buffering=0)
-clk = fcntl.ioctl(fd, 11, 0)
-print(f"/dev/gpsdl0 open ok, GPSDL_IOC_CO_CLOCK_FLAG = {clk:#x}")
-buf = bytearray(20)
-try:
-    fcntl.ioctl(fd, 23, buf, True)
-    code_size, start_addr, exec_addr, cipher_key, frag_num = struct.unpack("<5I", buf)
-    print(f"GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO: frags={frag_num} size={code_size} start={start_addr:#x} exec={exec_addr:#x} key={cipher_key:#x}")
-except OSError as e:
-    print(f"GPSDL_IOC_GPS_GET_DSP_BOOTUP_INFO: {e}")
-fd.close()
-print("/dev/gpsdl0 closed ok")
+import fcntl, select, struct, time
+
+for dev in ("/dev/gpsdl0", "/dev/gpsdl1"):
+    fd = open(dev, "rb+", buffering=0)
+    try:
+        clk = fcntl.ioctl(fd, 11, 0)
+        pfreq = fcntl.ioctl(fd, 30, 0)
+        qstat = fcntl.ioctl(fd, 13, 0)
+        bt = bytearray(16)
+        fcntl.ioctl(fd, 28, bt, True)
+        now_ns, cntvct = struct.unpack("<qq", bt)
+        buf = bytearray(20)
+        fcntl.ioctl(fd, 23, buf, True)
+        code_size, start_addr, exec_addr, cipher_key, frag_num = struct.unpack("<5I", buf)
+        r, w, _ = select.select([fd], [fd], [], 0.05)
+        time.sleep(0.05)
+        print(f"{dev}: open ok, clk={clk:#x} pfreq={pfreq} status={qstat} "
+              f"boot_time=({now_ns},{cntvct}) poll_rw=({bool(r)},{bool(w)})")
+        print(f"  MVCD: frags={frag_num} size={code_size} start={start_addr:#x} "
+              f"exec={exec_addr:#x} key={cipher_key:#x}")
+    finally:
+        fd.close()
+    print(f"{dev}: closed ok")
 PY
 
 echo "=== Step 6: Post-close status (must be off) ==="
 cat /sys/kernel/debug/mtk_gps_dl/status
 
 echo "=== Step 7: Kernel log lines added during test ==="
-dmesg | awk -v t="$UPTIME_BEFORE" '/^\[[[:space:]]*[0-9]+\.[0-9]+\]/{ts=$1; gsub(/[\[\]]/,"",ts); if (ts+0 >= t+0) print}'
+dmesg | awk -v t="$DMESG_BEFORE" '{ s=$0; if (sub(/^\[[[:space:]]*/, "", s)) { split(s, a, /\]/); if (a[1]+0 > t+0) print $0 } }'
 
 echo "=== Step 8: Unload modules ==="
 rmmod mtk_gps_dl
