@@ -660,6 +660,14 @@ hardware bring-up and sleep are done:
   - Parts of the firmware file are at offset 0, so the load address is right. This agrees with the second chip as the place of the pen structure.
 - **With the pen paired and connected over Bluetooth (2026-12-27 07:27 to 07:30, battery of the pen 100 %): still `RANDOM`** in `default`, `pair` and `pair-end`,
   in all 7 drawing tasks that were recorded. So pairing and the two commands of Android do not repair it. Next: a way to read the second chip, or `pen_fixed_pressure`.
+- **The controller runs the BOE firmware, not the Tianma one** (found by [Neon](../research/nt36532-pen-pressure-neon.md), checked 2026-12-27): of 8086 bytes that differ between the two files, the RAM
+  equals `novatek_ts_fw_boe.bin` in 7904 and `novatek_ts_fw_tm.bin` in 4. So each address from the Tianma file in this section is `0x48` too high in the RAM from about `0x115d00`, and `scan.py` still has the
+  Tianma ones. The pen structure of BOE (`0x117ba4`) is 0 as well, so the scan still gives `no answer`.
+  - **Open: is that the wrong firmware?** Only if this tablet has a Tianma panel. The driver picks BOE when GPIO184 is 0. The Tianma tablet in the upstream notes is the one of its author.
+    `scripts/pen-test/panel-check.sh` (reads only, sudo password) shows the pin and the panel names in the bootloader log.
+  - Panel Tianma: load the Tianma firmware without a new kernel (experiment 1 of the report). Panel BOE: the firmware is right, do not load the other one; next is the read of the second chip (experiment 3).
+  - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
+    tasks both streams are near chance. That does not support "clean low bits of the pressure".
 - **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
   - On this tablet Android only writes `/proc/support_pen`, 1 and then 3. The firmware does not treat that in a new way. The touch driver only sends the address of the pen to Android.
   - Sister models send the pen data of the touch panel (`TOUCH_INFORMATION`), screen on or off, sleep, and gesture switches. No command for the pressure, a key or a
