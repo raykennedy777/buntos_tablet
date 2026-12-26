@@ -557,7 +557,7 @@ hardware bring-up and sleep are done:
 
 ## The keyboard cover has no Escape
 
-- **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, counts from the next login. Not yet tried by hand. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, in use since the logout at 22:27. The user says that all seems to work. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.
 - **Cause:** the key in the Escape position sends `KEY_BACK` (158), one press and one release. The keyboard has no Fn key, and no other Escape is known.
 - **Fix:** Settings › Keyboard has the switch "Use Back Key as Escape", off at first. The compositor changes the code before the keyboard state
   (`comp/src/keyboard_kind.rs`), as it does for the globe key. It counts for the Back key of each keyboard, from the next press on.
@@ -565,7 +565,7 @@ hardware bring-up and sleep are done:
 - **Lock screen:** follows the setting (same compositor). **Login screen:** does not. Its compositor runs as `_greetd` and does not read the settings of an account.
 - **Tested:** all 407 tests of `bunt-comp` and 112 of `bunt-settings` (the random recording test alone). New ones: the change of the key, a key that is
   held while the switch changes, the saved value, the D-Bus calls.
-- **Not tested:** the real key, the page on the tablet, the lock screen.
+- **By hand:** the user had a list with Settings, a menu, the lock screen, the next login and the brightness keys, and reports no fault.
 - **Install and undo:** `scripts/install-keys.sh`. The programs are `up105b` with patches 0003 and 0004. This `bunt-comp` also has the fix for a monitor at a
   closed cover ([power.md](power.md)). The patch for deleted users (above) is not in this `bunt-settings`.
 
