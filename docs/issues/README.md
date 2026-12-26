@@ -9,6 +9,7 @@ and its state.
 | [desktop.md](desktop.md) | Compositor, windows, speed |
 | [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
 | [gps.md](gps.md) | Built-in GPS receiver (MT6897 / MT6637) |
+| [apu.md](apu.md) | AI processor (MT6897 APU): restart, driver, models |
 | [power.md](power.md) | Sleep and battery |
 | [frames.md](frames.md) | Frames and refresh rate of the built-in screen: what the panel can do, variable refresh rate |
 | [screen-on-power.md](screen-on-power.md) | Power with the screen on: costs, cuts, how to measure |

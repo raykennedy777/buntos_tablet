@@ -30,7 +30,8 @@ Sources: `L` = `~/buntos-build/ref/lmod/drivers` (public Lenovo kernel modules f
 
 1. **IOMMU data for the APU.** Two IOMMUs, `0x19010000` and `0x19015000`, share table 1. Ranges: data 0x1000 to 16 GB, secure 0 to 512 MB, code 1 to 4 GB, reserved 32 MB at
    `0x106000000` (fact, `L/iommu/mtk_iommu.c:568`). `mtk_iommu_hyp_sync()` always names table 0 and `MTK_IOMMU_SEC_CMD` always type 0: both need a 1 here (fact).
-   The registers go off with the APU, so they must be written again before each restart (inference).
+   Stock writes no IOMMU register at a restart, only a flush of the translation cache (`PM_OPS_SKIP` in `mtk_iommu.c`, fact). So the registers must
+   survive the power off, or the secure firmware puts them back (inference). `apu/warm/apuwarm.c` reads them after each start.
 2. **A driver for the firmware:** messages by interrupt in place of polling, power off when idle, restart when work comes.
    The stock restart only writes the time again, switches the power on and waits for the start message. It does **not** repeat the reset and start calls
    (fact, `apusys_rv/apu_deepidle.c`, `apu_deepidle_power_on_aputop()`). `apuboot` repeats them, probably the cause of the reset (inference).
@@ -64,7 +65,8 @@ Each step ends with a test. Ask the user before each load. A fault can reset the
 
 ## Traps
 
-- **`apuboot` has already started the APU in a normal start.** A test needs a restart without it: move `/var/lib/deep-sleep/infra` away before the restart. The service then
+- **`apuboot` has already started the APU in a normal start.** The restart test (`apu/test-warm.sh`) needs no restart of the
+  tablet: it takes over the buffers of `apuboot`. A new cold start needs one without it: move `/var/lib/deep-sleep/infra` away before the restart. The service then
   stays on and leaves INFRA on. Never turn the service off.
 - **The new driver takes over the job of `apuboot`:** `sleep/deep/deep-sleep` reads `apuboot/parameters/result`. Change both together.
 - **Never write to `0x190f0000`** (power controller): SError and reset.
