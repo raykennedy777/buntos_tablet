@@ -5,7 +5,7 @@ E[63]=.02/64; E[63,0]+=.74; E[63,16]+=.12; E[63,21]+=.12; F[63]=.04/64; F[63,[0,
 E=.98*E+.02/64; F=.96*F+.04/64
 def contacts():
     for d in sorted(glob.glob(os.path.expanduser('~/pen-test/results/*'))):
-        if d.endswith('083526') or not os.path.exists(d+'/marks.jsonl'): continue
+        if d.endswith('083526') or not os.path.exists(d+'/events.txt') or '"decoded": true' in open(d+'/info.json').read(): continue
         ev=[l.split() for l in open(d+'/events.txt') if l[0]!='#']; ev=[(float(e[0]),int(e[3])) for e in ev if len(e)==10]; st={}
         for l in open(d+'/marks.jsonl'):
             m=json.loads(l)

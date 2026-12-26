@@ -22,9 +22,11 @@ a = argparse.ArgumentParser()
 a.add_argument('rounds', nargs='*'); a.add_argument('--event'); a.add_argument('--dev'); a.add_argument('--param'); a.add_argument('--out')
 a.add_argument('--ramp', action='store_true'); a.add_argument('--images'); a.add_argument('--active'); a.add_argument('--port', type=int, default=8765); a.add_argument('--open', action='store_true')
 a = a.parse_args()
+DECODE = '/sys/module/novatek_nvt_spi/parameters/pen_decode'
 event = a.event or stylus()
 dev = a.dev or (glob.glob('/sys/bus/spi/drivers/novatek-nvt-spi/spi*') or [''])[0]
 param = a.param or '/sys/module/novatek_nvt_spi/parameters/pen_fixed_pressure'
+decoded = os.path.exists(DECODE) and open(DECODE).read().strip() == 'Y'  # the driver decodes the pressure (patch 0421)
 patched = os.path.exists(dev + '/pen_mode')
 rounds = (a.rounds or ['scan']) if patched else ['as-it-is']
 out = a.out or os.path.expanduser('~/pen-test/results/' + time.strftime('%Y-%m-%d_%H%M%S'))
@@ -71,11 +73,12 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         if self.path == '/': self.reply(open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
-        elif self.path == '/plan': self.reply(json.dumps([[r, RAMP if a.ramp else VALUE if a.images else SCAN if r == 'scan' else TASKS] for r in rounds]).encode())
+        elif self.path == '/plan': self.reply(json.dumps({'run': out, 'plan': [[r, RAMP if a.ramp else VALUE if a.images else SCAN if r == 'scan' else TASKS] for r in rounds]}).encode())
         else: self.reply(b'', code=404)
     def do_POST(self):
         if self.headers.get('X-Pen-Test') != '1': return self.reply(b'', code=403)  # another web page cannot send this header
         m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if m.pop('run', None) != out: return self.reply(json.dumps({'error': 'This page is from an earlier run. Close it.', 'old': True}).encode())
         answer = {}
         try:
             if m['what'] == 'round': set_round(m['round'])
@@ -92,7 +95,7 @@ class H(http.server.BaseHTTPRequestHandler):
 def finish():
     text = analyse.report(out); put(out + '/summary.txt', text); return text
 
-put(out + '/info.json', json.dumps({'kernel': os.uname().release, 'patched': patched, 'rounds': rounds, 'values': bool(a.images)}))
+put(out + '/info.json', json.dumps({'kernel': os.uname().release, 'patched': patched, 'rounds': rounds, 'values': bool(a.images), 'decoded': decoded}))
 if patched: ram = scan.Scan(dev, out, stop, mark, 'scan' in rounds); ram.start()
 threading.Thread(target=events, daemon=True).start()
 class Server(socketserver.ThreadingTCPServer):  # not HTTPServer: that one looks up the host name first, which can take seconds

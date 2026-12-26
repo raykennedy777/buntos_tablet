@@ -6,15 +6,15 @@ canvas{position:fixed;inset:0;touch-action:none;cursor:crosshair}
 <canvas id="c"></canvas><div id="bar"><div id="info">Start…</div><div id="left"></div></div><script>
 const c=document.getElementById('c'),x=c.getContext('2d'),info=document.getElementById('info'),left=document.getElementById('left');
 const wait=ms=>new Promise(r=>setTimeout(r,ms));
-const post=async m=>{const r=await(await fetch('/',{method:'POST',headers:{'X-Pen-Test':'1'},body:JSON.stringify(m)})).json();if(r.error)info.textContent='Error: '+r.error;return r};
-let last=null,contacts=0,down=null;
+const post=async m=>{const r=await(await fetch('/',{method:'POST',headers:{'X-Pen-Test':'1'},body:JSON.stringify({...m,run})})).json();if(r.old)throw r.error;if(r.error)info.textContent='Error: '+r.error;return r};
+let run=null,last=null,contacts=0,down=null;
 function size(){const d=devicePixelRatio||1;c.width=innerWidth*d;c.height=innerHeight*d;c.style.width=innerWidth+'px';c.style.height=innerHeight+'px';x.scale(d,d);x.lineCap='round';x.strokeStyle='#1b3a8a'}
 size();addEventListener('resize',size);
 c.onpointerdown=e=>{if(e.pointerType!=='pen')return;contacts++;last=[e.offsetX,e.offsetY];down?.()};
 c.onpointermove=e=>{if(!last||e.pointerType!=='pen')return;const l=e.getCoalescedEvents?.()??[];
 for(const p of l.length?l:[e]){x.lineWidth=1+7*p.pressure;x.beginPath();x.moveTo(...last);x.lineTo(p.offsetX,p.offsetY);x.stroke();last=[p.offsetX,p.offsetY]}};
 c.onpointerup=c.onpointercancel=()=>{last=null};
-async function main(){const plan=await(await fetch('/plan')).json();
+async function main(){const p=await(await fetch('/plan')).json(),plan=p.plan;run=p.run;
 for(const[i,[round,tasks]]of plan.entries()){left.style.width='100%';info.textContent=`Round ${i+1} of ${plan.length} (${round}). Lift the pen.`;
 const r=await post({what:'round',round});await wait(r.error?3000:1000);if(r.error)continue;
 for(const[task,text,secs,patience]of tasks){x.clearRect(0,0,innerWidth,innerHeight);last=null;left.style.width='100%';

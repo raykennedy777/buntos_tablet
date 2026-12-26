@@ -6,6 +6,7 @@ The format is in the head of `novatek-nvt-pen.h`, which the patch here adds to t
 |---|---|
 | `seg.py`, `fit.py` | Read the recordings in `~/pen-test/results` and fit the table level ↔ code. `fit.py 6`: 6 puts full force at level 63 |
 | `online.py`, `tune.py`, `vit.py`, `sparse.py` | The decoder in Python, step by step to the integer form. `sparse.py <time of a recording>` keeps that recording out of the fit and tests with it |
+| `fine.py`, `sweep.py` | A finer table, and other limits for jumps: both no gain (2026-12-27) |
 | `gen.py` | Prints the tables in C. The header is `head.txt` + tables + `tail.txt` |
 | `test.c`, `run-test.py` | Run the C decoder on the recordings (program `./t`) |
 | `ch.sh`, `mk.sh` | Build chroot without root, and the build of the module for kernel `-21`, in `~/buntos-build/pen` |

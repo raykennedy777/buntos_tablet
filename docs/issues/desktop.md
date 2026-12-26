@@ -694,6 +694,10 @@ hardware bring-up and sleep are done:
       With a recording kept out of the fit of the costs, the result is the same, but the order of the levels came by eye from the 08:47 recording.
     - **Limit:** the pen sends 60 values a second. In fast strokes 72 % of the values are not certain, and the output then moves by at most 120 per word for up to 6 words. It is smooth there, not exact.
     - The driver patch, the fit and the tests are in `scripts/pen-test/decoder/`. The module for `-21` is `~/buntos-build/pen/mod/novatek-nvt-spi.ko`. The same build without the patch gives the code of the installed module.
+    - **How exact:** against the best estimate that also uses the later words, 3 % of the values in slow strokes are off by more than 250, and about half of them in fast strokes. The few jumps in fast strokes above show only that
+      the output is smooth. A finer table (code by quarter of a level) and other limits for jumps give no gain.
+  - **On the pen (2026-12-27 08:59):** `load-driver.sh` changed the driver without a restart, touch and pen came back. First recorded slow stroke: `REAL`, median step 17, one contact with the default limits of libinput too. One stretch
+    of 0.35 s was wrong (2520, 1800 around it). The recording is short, because the page of an earlier run was still open and ended it; the recorder now refuses such a page.
   - **Next: test on the pen**, no restart: `scripts/pen-test/load-driver.sh`, then `python3 scripts/pen-test/rec.py --dev /nonexistent --open`. If it is good: the patch goes into the kernel as 0421, and the fallback in
     `local-overrides.quirks` can be looked at again.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.

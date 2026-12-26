@@ -3,7 +3,7 @@ def circ(a,b): return abs((a-b+32)%64-32)
 def segments():  # one per contact: words of 8.36 ms in two streams, word 1 is the one with the smooth low bits
     out=[]
     for d in sorted(glob.glob(os.path.expanduser('~/pen-test/results/*'))):
-        if d.endswith('083526') or not os.path.exists(d+'/marks.jsonl'): continue
+        if d.endswith('083526') or not os.path.exists(d+'/events.txt') or '"decoded": true' in open(d+'/info.json').read(): continue
         ev=[l.split() for l in open(d+'/events.txt') if l[0]!='#']; ev=[(float(e[0]),int(e[3])) for e in ev if len(e)==10]; st={}
         for l in open(d+'/marks.jsonl'):
             m=json.loads(l)
