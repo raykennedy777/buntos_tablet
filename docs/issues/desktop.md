@@ -665,9 +665,14 @@ hardware bring-up and sleep are done:
   The start marker `a5 ff` is at its BOE address too. The pen structure of BOE (`0x117ba4`) is 0 as well, so the scan still gives `no answer`.
   - **It is the right firmware: this tablet has a BOE panel** (`panel-check.sh`, 2026-12-27 08:12). The bootloader log names `boe_lcm_drv` 34 times, and each Tianma driver one time (most probably a list
     of all panels). GPIO184 itself was busy, but the driver read 0 there, which is BOE. So experiments 1 and 2 of the report are out: do not load the Tianma firmware.
-  - Upstream's notes report a pressure that works in Linux on a tablet with a Tianma panel. So a fault of this pen, or something special to BOE, is possible. Not known: if this pen ever gave a real
-    pressure on this tablet in Android.
-  - Next, one of: this pen on another Lenovo tablet, or the pen in Android on slot A (a restart, and a first setup, its data is erased), then experiment 3 (read the second chip, needs a new driver).
+  - **The pen was good in Android on this tablet** (the user, 2026-12-27), so the fault is most probably on the Linux side. Which Android version that was is not known.
+  - Upstream's `pen-investigation.md` says that the pressure is right in Linux on Tianma, but only from the range (0 to 4088). It also has 7 contacts that became about 60 in libinput, the same as ours. So it
+    can be random there too. Its raw recordings are not public any more.
+  - The commands, modes and timings of the BOE panel in our driver are the same as in the vendor source.
+- **Next: a newer touch firmware.** Ours is version `0x09`, from ZUI 16.0.20.091. The LineageOS vendor files for this tablet (`etnperlong/android_vendor_lenovo_TB375FC` on GitHub) have `0x0b` for both panels:
+  the same partitions, the data differs only in the version, the code is 520 bytes longer. The added code compares measured values with limits; that it changes the pressure is not known.
+  - Test, about 00:01:00, no restart: `scripts/pen-test/fw-test.sh`. The file is in `~/pen-test/fw-0b` on the tablet, not in git. It is only in the RAM of the controller, and the script loads the installed one again.
+  - `REAL`: install `0x0b`. `RANDOM`: the firmware version is out, next is the read of the second chip.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. That does not support "clean low bits of the pressure".
 - **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
