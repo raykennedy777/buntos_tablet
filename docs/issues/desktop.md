@@ -389,7 +389,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The on-screen keyboard does not come up in Chromium and Electron apps
 
-- **State:** fixed, not installed (2026-12-26). The patch waits in `patches/to-apply/` (0005) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-26, counts from the next login. Not confirmed by the user yet. The patch waits in `patches/to-apply/` (0005) for the branches `tablet` and `up105b`.
 - **Seen by the user:** T3 Code, with the keyboard case off: a tap on a text field brings no keyboard.
 - **Cause:** the compositor learns of a tapped field from what the app sends after the tap (`comp/src/osk.rs`). Chromium gives it too little:
   - The field has the focus already (T3 Code gives it to its message field): Chromium sends nothing at all.
@@ -401,8 +401,7 @@ Move the slider one time, or let the automatic do it.
 - **Upstream:** the main branch of Chromium (after 156) sends a request at each tap, as GTK does.
 - **Tested:** the 411 tests of `bunt-comp`. Two of them fail now and then, also without this patch: the recording test and `the_thread_follows_a_proxy_on_a_bus`.
 - **Not tested:** a real finger in T3 Code and Helium.
-- **Install:** `scripts/comp-swap.sh ~/buntos-build/osk-chromium/ready/bunt-comp <name for the old one>`, then log out and in. This program also has the compositor parts of the
-  Back key, the brightness keys and the monitor at a closed cover.
+- **Go back:** `sudo sh speed/install.sh undo-comp`, then log out. The Back key and the brightness keys stay.
 
 ## The app switcher shows late
 
