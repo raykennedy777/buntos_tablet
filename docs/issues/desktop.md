@@ -572,6 +572,21 @@ hardware bring-up and sleep are done:
 - **Not tested:** the page itself on the tablet.
 - **Without the fix:** quit Settings and open it again.
 
+## Gestures on the trackpad and the touch screen
+
+- **State:** built and tested on 2026-12-27, **not installed**. It needs a yes from the user and a logout. The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
+- **Cause:** `bunt-comp` dropped each gesture that libinput reported, so a pinch on the trackpad reached no app. The trackpad reports up to 4 fingers. On the touch screen the apps already got their fingers, so a pinch worked there.
+- **Pinch:** `bunt-comp` offers the protocol `zwp_pointer_gestures_v1`. Firefox, Chromium, Helium, T3 Code and GTK 4 contain the client side.
+- **Swipes with three fingers**, on both: left or right switches apps, up shows all apps, down minimizes the window. Settings › Trackpad › More Gestures has a menu for each, and a switch for the touch screen. Three fingers only, because the trackpad is small (`comp/src/gestures.rs`, `comp/src/touch.rs`).
+- **Swipe down from the menu bar**, one finger on the touch screen: the left half opens Notification Center, the right half opens Control Center. Settings › Menu Bar has a menu for each half (`shell/src/bar_swipe.rs`).
+- **Values:** `[gestures]` in `~/.config/buntos/comp-state.toml`, over D-Bus `GetGestures` and `SetGestures`; `menu-bar-swipe-left` and `menu-bar-swipe-right` in the GSettings schema `org.buntos.shell`. The new programs need the new schema, so the install script puts both in.
+- **Tested:** all 418 tests of `bunt-comp`, 113 of `bunt-settings`, 168 of `bunt-shell`. Both Settings pages opened on a screenless Weston. **Not tested:** real fingers, so the distances are a guess: `TRACKPAD` and `TOUCH_SCREEN` in `gestures.rs`, `DISTANCE` in `bar_swipe.rs`. libinput does not know the size of this trackpad.
+- **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`, then `restart` (logs out); `undo` puts back the desktop of 2026-12-26. Install and undo were tested in a copy.
+- **Later, agreed with the user, in this order:**
+  1. An agent terminal that drops from the top of the screen: own command (`claude`, `agy`…), start folder and height. It starts at the first opening and keeps running while hidden. Then it is a choice for each swipe. The model is the "Quake console" of Omarchy (`default/hypr/qconsole.lua`).
+  2. Workspaces: a fixed number, 3 at first, shown in the menu bar. A swipe to the left goes to the next one, as on a Mac.
+  3. An overview of all windows for the swipe up.
+
 ## The keyboard cover has no Escape
 
 - **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, in use since the logout at 22:27. The user says that all seems to work. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.

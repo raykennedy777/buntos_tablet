@@ -30,6 +30,7 @@ Each one needs the user's yes.
 1. **Compositor fix** for a monitor that comes on by itself at a closed cover: installed since 2026-12-26 22:27. Left: a test with a dock. [power.md](issues/power.md)
 2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
+4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Built and tested without fingers; needs a logout. [desktop.md](issues/desktop.md)
 
 ## Open
 

@@ -1,0 +1,2109 @@
+From a4f61d835913f69f80df0e2327b27ff0a6e5980a Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 07:20:48 +1100
+Subject: [PATCH] feat: gestures with several fingers, and a swipe down from
+ the menu bar
+
+The compositor dropped each gesture of the trackpad, so a pinch did nothing in
+an app. It now offers pointer-gestures and sends pinch and hold to the app
+under the pointer.
+
+A swipe with three fingers is for the system, on the trackpad and on the touch
+screen: left or right switches apps, up opens the apps, down minimizes the
+window. On the touch screen the app keeps the fingers until all three went the
+same way for 50 px, and it keeps a pinch and a tap with three fingers. Fingers
+on the on-screen keyboard do not count. System Settings > Trackpad picks what
+each swipe does, and can turn them off for the touch screen alone.
+
+One finger that goes down from the menu bar opens Notification Center from the
+left half and Control Center from the right half, as on an iPad. System
+Settings > Menu Bar picks the panel of each half.
+
+The distances are not tuned by hand yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs                        |  78 ++++-
+ comp/src/gestures.rs                    | 440 ++++++++++++++++++++++++
+ comp/src/input.rs                       |  31 +-
+ comp/src/main.rs                        |   1 +
+ comp/src/prefs.rs                       | 123 +++++++
+ comp/src/state.rs                       |  14 +-
+ comp/src/touch.rs                       | 247 ++++++++++++-
+ docs/design/DESIGN-SPEC.md              |  18 +-
+ i18n/en/bunt-settings.ftl               |  27 +-
+ i18n/ko/bunt-settings.ftl               |  27 +-
+ i18n/zh-Hans/bunt-settings.ftl          |  27 +-
+ settings/src/pages/menu_bar.rs          |  22 ++
+ settings/src/pages/trackpad.rs          | 218 +++++++++++-
+ shell/data/org.buntos.shell.gschema.xml |  20 ++
+ shell/src/bar_swipe.rs                  | 136 ++++++++
+ shell/src/main.rs                       |   1 +
+ shell/src/menubar.rs                    |   9 +-
+ 17 files changed, 1403 insertions(+), 36 deletions(-)
+ create mode 100644 comp/src/gestures.rs
+ create mode 100644 shell/src/bar_swipe.rs
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 7adc2aa..8a72b98 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -33,7 +33,9 @@ use crate::{
+     cursor,
+     minimize::{self, Effect},
+     panels::{Autohide, Panels},
+-    prefs::{PointerPrefs, SecondaryClick, TouchpadPrefs},
++    prefs::{
++        GesturePrefs, PointerPrefs, SecondaryClick, SidewaysAction, TouchpadPrefs, VerticalAction,
++    },
+     recording,
+     session::SessionRequest,
+     shortcuts::{self, Category, ShortcutInfo},
+@@ -193,6 +195,8 @@ pub struct Snapshot {
+     pub back_is_escape: bool,
+     pub pointer: PointerPrefs,
+     pub touchpad: TouchpadPrefs,
++    /// Pinch and the swipes with three fingers (gestures.rs)
++    pub gestures: GesturePrefs,
+     pub pointer_devices: Vec<PointerDevice>,
+     pub focus: Option<Focus>,
+     pub shortcuts: Vec<ShortcutInfo>,
+@@ -616,6 +620,8 @@ pub enum Request {
+         prefs: TouchpadPrefs,
+         natural_scroll: bool,
+     },
++    /// Pinch and the swipes with three fingers (gestures.rs)
++    Gestures(GesturePrefs),
+     /// 단축키 하나를 바꾼다 (가속기는 확인해 바르게 썼다. 비면 키가 없다)
+     Shortcut {
+         id: String,
+@@ -2028,6 +2034,50 @@ impl Api {
+         })
+     }
+ 
++    /// Gestures: (pinch on the trackpad goes to apps, the swipes also work on the touch screen, what a swipe with three
++    /// fingers does to the left or right, up, down)
++    fn get_gestures(&self) -> (bool, bool, String, String, String) {
++        let gestures = self.snapshot.lock().unwrap().gestures;
++        (
++            gestures.pinch,
++            gestures.touch_screen,
++            gestures.sideways.name().to_owned(),
++            gestures.up.name().to_owned(),
++            gestures.down.name().to_owned(),
++        )
++    }
++
++    /// Change the gestures. They stay for the next login. Left and right: "switch-apps", "halves" or "off". Up and down:
++    /// "all-apps", "maximize", "minimize" or "off"
++    fn set_gestures(
++        &self,
++        pinch: bool,
++        touch_screen: bool,
++        sideways: &str,
++        up: &str,
++        down: &str,
++    ) -> fdo::Result<()> {
++        let Some(sideways) = SidewaysAction::from_name(sideways) else {
++            return Err(fdo::Error::InvalidArgs(format!(
++                "left and right must be switch-apps, halves or off (got {sideways})"
++            )));
++        };
++        let vertical = |name: &str| {
++            VerticalAction::from_name(name).ok_or_else(|| {
++                fdo::Error::InvalidArgs(format!(
++                    "up and down must be all-apps, maximize, minimize or off (got {name})"
++                ))
++            })
++        };
++        self.request(Request::Gestures(GesturePrefs {
++            pinch,
++            touch_screen,
++            sideways,
++            up: vertical(up)?,
++            down: vertical(down)?,
++        }))
++    }
++
+     /// 연결된 포인터 장치. 물리 장치마다 하나이고, name(s), vendor(u), product(u), bus(s: usb, bluetooth 등.
+     /// 모르면 빈 문자열), touchpad(b)
+     fn get_pointer_devices(&self) -> Vec<HashMap<String, Value<'static>>> {
+@@ -3083,6 +3133,32 @@ mod tests {
+         proxy.call::<_, _, ()>("SetBackIsEscape", &(true,)).unwrap();
+         assert!(matches!(next(), Request::BackIsEscape(true)));
+ 
++        // The gestures: the defaults, a change, and a name that does not exist
++        type Gestures = (bool, bool, String, String, String);
++        let (pinch, touch_screen, sideways, up, down) =
++            proxy.call::<_, _, Gestures>("GetGestures", &()).unwrap();
++        assert!(pinch && touch_screen);
++        assert_eq!(
++            [sideways, up, down],
++            ["switch-apps", "all-apps", "minimize"]
++        );
++        let set = |sideways: &str, up: &str| {
++            proxy.call::<_, _, ()>("SetGestures", &(false, true, sideways, up, "off"))
++        };
++        set("halves", "maximize").unwrap();
++        assert!(matches!(
++            next(),
++            Request::Gestures(GesturePrefs {
++                pinch: false,
++                touch_screen: true,
++                sideways: SidewaysAction::Halves,
++                up: VerticalAction::Maximize,
++                down: VerticalAction::Off,
++            })
++        ));
++        assert!(set("halves", "halves").is_err());
++        assert!(set("minimize", "off").is_err());
++
+         // The automatic rotation: the copy, the signal, and the switch
+         let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
+         assert_eq!(auto_rotate().unwrap(), (false, false));
+diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
+new file mode 100644
+index 0000000..28f2e78
+--- /dev/null
++++ b/comp/src/gestures.rs
+@@ -0,0 +1,440 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Gestures of several fingers, on the trackpad and on the touch screen.
++//!
++//! - Pinch and hold on the trackpad go to the app under the pointer (the protocol pointer-gestures), as scrolling does.
++//!   On the touch screen the app gets the fingers themselves (touch.rs) and finds the pinch on its own.
++//! - A swipe with three fingers is for the system. libinput reports it on the trackpad, touch.rs finds it on the screen.
++//!   Both end in [`Tracker`] and `swipe_moved`, so they do the same. No app gets the swipe.
++//! - System Settings > Trackpad picks what each direction does ([`GesturePrefs`]).
++//!
++//! The login screen has no gestures: it has one window and no account whose settings count.
++
++use smithay::{
++    backend::input::{
++        GestureBeginEvent, GestureEndEvent, GesturePinchUpdateEvent, GestureSwipeUpdateEvent,
++        InputBackend,
++    },
++    input::pointer,
++    utils::{Logical, Point, SERIAL_COUNTER},
++};
++
++use crate::{
++    prefs::{GesturePrefs, SidewaysAction, VerticalAction},
++    shortcuts::{Builtin, SwitcherKey},
++    state::BuntState,
++    windows::Side,
++};
++
++/// Fingers of a swipe that is for the system
++const FINGERS: u32 = 3;
++
++/// How far the fingers move until the swipe counts, and from one app to the next
++#[derive(Clone, Copy, Debug)]
++pub struct Distances {
++    pub first: f64,
++    pub step: f64,
++}
++
++/// In the units of libinput (a mouse of 1000 dpi, slowed down as a trackpad). Chosen by reading, not yet by feel: about
++/// 5 mm and 7 mm of a trackpad that tells its size
++pub const TRACKPAD: Distances = Distances {
++    first: 60.0,
++    step: 80.0,
++};
++
++/// In logical pixels of the screen: about 1 cm and 1.7 cm on the TB375FC
++pub const TOUCH_SCREEN: Distances = Distances {
++    first: 50.0,
++    step: 80.0,
++};
++
++/// The next thing that a swipe does
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Moved {
++    /// Steps to the right, negative to the left. `first` is the moment at which the swipe becomes one
++    Sideways {
++        steps: i32,
++        first: bool,
++    },
++    Up,
++    Down,
++}
++
++/// Follows the middle of the fingers. The first direction that is far enough holds until the fingers lift
++#[derive(Clone, Copy, Debug)]
++pub struct Tracker {
++    distances: Distances,
++    total: Point<f64, Logical>,
++    course: Option<Course>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Course {
++    /// The step that the fingers are at: 0 is where they started
++    Sideways(i32),
++    Vertical,
++}
++
++impl Tracker {
++    pub fn new(distances: Distances) -> Self {
++        Self {
++            distances,
++            total: Point::default(),
++            course: None,
++        }
++    }
++
++    /// The fingers moved by `delta` since the last time
++    pub fn moved_by(&mut self, delta: Point<f64, Logical>) -> Option<Moved> {
++        self.moved_to(self.total + delta)
++    }
++
++    /// The fingers are at `total` now, measured from where they started
++    pub fn moved_to(&mut self, total: Point<f64, Logical>) -> Option<Moved> {
++        self.total = total;
++        match self.course {
++            None => {
++                if total.x.abs().max(total.y.abs()) < self.distances.first {
++                    return None;
++                }
++                if total.x.abs() > total.y.abs() {
++                    let steps = self.step_at(total.x);
++                    self.course = Some(Course::Sideways(steps));
++                    Some(Moved::Sideways { steps, first: true })
++                } else {
++                    self.course = Some(Course::Vertical);
++                    Some(if total.y < 0.0 {
++                        Moved::Up
++                    } else {
++                        Moved::Down
++                    })
++                }
++            }
++            Some(Course::Sideways(at)) => {
++                let now = self.step_at(total.x);
++                self.course = Some(Course::Sideways(now));
++                (now != at).then_some(Moved::Sideways {
++                    steps: now - at,
++                    first: false,
++                })
++            }
++            // Up and down do one thing for each swipe
++            Some(Course::Vertical) => None,
++        }
++    }
++
++    fn step_at(&self, x: f64) -> i32 {
++        let beyond = x.abs() - self.distances.first;
++        if beyond < 0.0 {
++            return 0;
++        }
++        let steps = 1 + (beyond / self.distances.step) as i32;
++        if x < 0.0 { -steps } else { steps }
++    }
++}
++
++/// State of the gestures (BuntState::gestures)
++#[derive(Debug, Default)]
++pub struct Gestures {
++    /// Three fingers swipe on the trackpad
++    swipe: Option<Tracker>,
++    /// The app under the pointer got the begin of a pinch or a hold, so it gets the end too
++    pinching: bool,
++    holding: bool,
++    /// This swipe opened the app switcher. It closes when the fingers lift
++    switching: bool,
++}
++
++impl GesturePrefs {
++    /// Whether a swipe in this direction does something
++    pub fn uses(&self, moved: Moved) -> bool {
++        match moved {
++            Moved::Sideways { .. } => self.sideways != SidewaysAction::Off,
++            Moved::Up => self.up != VerticalAction::Off,
++            Moved::Down => self.down != VerticalAction::Off,
++        }
++    }
++}
++
++fn vertical(action: VerticalAction) -> Option<Builtin> {
++    match action {
++        VerticalAction::AllApps => Some(Builtin::ShowLauncher),
++        VerticalAction::Maximize => Some(Builtin::ToggleMaximized),
++        VerticalAction::Minimize => Some(Builtin::Minimize),
++        VerticalAction::Off => None,
++    }
++}
++
++impl BuntState {
++    pub fn gesture_prefs(&self) -> GesturePrefs {
++        self.prefs.gestures.unwrap_or_default()
++    }
++
++    pub fn set_gesture_prefs(&mut self, prefs: GesturePrefs) {
++        self.prefs.gestures = Some(prefs);
++        self.prefs.save();
++        self.dbus.update(|snapshot| snapshot.gestures = prefs);
++        tracing::info!("gestures: {prefs:?}");
++    }
++
++    /// Whether swipes are for the system now: not on the login screen, not while the screen is locked or a person picks
++    /// the area of a screenshot
++    pub(crate) fn swipes_work(&self) -> bool {
++        !self.config.session.exit_with_shell
++            && !self.session_lock.is_locked()
++            && self.screenshot_area.is_none()
++    }
++
++    /// The swipe came this far
++    pub(crate) fn swipe_moved(&mut self, moved: Moved) {
++        let prefs = self.gesture_prefs();
++        match (moved, prefs.sideways) {
++            // The mark in the switcher follows the fingers
++            (Moved::Sideways { steps, .. }, SidewaysAction::SwitchApps) => {
++                let open = self.switching_apps();
++                let step = if steps < 0 {
++                    Builtin::PreviousApp
++                } else {
++                    Builtin::NextApp
++                };
++                for _ in 0..steps.unsigned_abs() {
++                    self.run(step);
++                }
++                // A switcher that ⌘⇥ opened stays until ⌘ is up
++                self.gestures.switching |= !open && self.switching_apps();
++            }
++            (Moved::Sideways { steps, first: true }, SidewaysAction::Halves) => {
++                self.run(Builtin::Snap(if steps < 0 {
++                    Side::Left
++                } else {
++                    Side::Right
++                }));
++            }
++            (Moved::Sideways { .. }, _) => {}
++            (Moved::Up, _) => self.run_vertical(prefs.up),
++            (Moved::Down, _) => self.run_vertical(prefs.down),
++        }
++    }
++
++    fn run_vertical(&mut self, action: VerticalAction) {
++        if let Some(builtin) = vertical(action) {
++            self.run(builtin);
++        }
++    }
++
++    /// The fingers are up: the marked app comes to the front
++    pub(crate) fn swipe_ended(&mut self) {
++        if !std::mem::take(&mut self.gestures.switching) {
++            return;
++        }
++        if self.session_lock.is_locked() {
++            self.switcher_key_pressed(SwitcherKey::Cancel);
++        } else {
++            self.finish_switching();
++        }
++    }
++
++    /// The swipe ends without a choice: the screen locks, or the touch screen is gone
++    pub(crate) fn swipe_abandoned(&mut self) {
++        if std::mem::take(&mut self.gestures.switching) {
++            self.switcher_key_pressed(SwitcherKey::Cancel);
++        }
++    }
++
++    pub(crate) fn on_swipe_begin<I: InputBackend>(&mut self, event: impl GestureBeginEvent<I>) {
++        self.gestures.swipe =
++            (event.fingers() == FINGERS && self.swipes_work()).then(|| Tracker::new(TRACKPAD));
++    }
++
++    pub(crate) fn on_swipe_update<I: InputBackend>(
++        &mut self,
++        event: impl GestureSwipeUpdateEvent<I>,
++    ) {
++        if !self.swipes_work() {
++            self.gestures.swipe = None;
++        }
++        let moved = self
++            .gestures
++            .swipe
++            .as_mut()
++            .and_then(|swipe| swipe.moved_by(event.delta()));
++        if let Some(moved) = moved {
++            self.swipe_moved(moved);
++        }
++    }
++
++    /// libinput also calls a swipe cancelled when the fingers do not lift at the same time. The app that is marked then
++    /// is still the one that the person saw last
++    pub(crate) fn on_swipe_end(&mut self) {
++        self.gestures.swipe = None;
++        self.swipe_ended();
++    }
++
++    pub(crate) fn on_pinch_begin<I: InputBackend>(&mut self, event: impl GestureBeginEvent<I>) {
++        if !self.gesture_prefs().pinch {
++            return;
++        }
++        self.pointer_reenters(event.time_msec());
++        let Some(pointer) = self.seat.get_pointer() else {
++            return;
++        };
++        self.gestures.pinching = true;
++        pointer.gesture_pinch_begin(
++            self,
++            &pointer::GesturePinchBeginEvent {
++                serial: SERIAL_COUNTER.next_serial(),
++                time: event.time_msec(),
++                fingers: event.fingers(),
++            },
++        );
++    }
++
++    pub(crate) fn on_pinch_update<I: InputBackend>(
++        &mut self,
++        event: impl GesturePinchUpdateEvent<I>,
++    ) {
++        if !self.gestures.pinching {
++            return;
++        }
++        if let Some(pointer) = self.seat.get_pointer() {
++            pointer.gesture_pinch_update(
++                self,
++                &pointer::GesturePinchUpdateEvent {
++                    time: event.time_msec(),
++                    delta: event.delta(),
++                    scale: event.scale(),
++                    rotation: event.rotation(),
++                },
++            );
++        }
++    }
++
++    pub(crate) fn on_pinch_end<I: InputBackend>(&mut self, event: impl GestureEndEvent<I>) {
++        if !std::mem::take(&mut self.gestures.pinching) {
++            return;
++        }
++        if let Some(pointer) = self.seat.get_pointer() {
++            pointer.gesture_pinch_end(
++                self,
++                &pointer::GesturePinchEndEvent {
++                    serial: SERIAL_COUNTER.next_serial(),
++                    time: event.time_msec(),
++                    cancelled: event.cancelled(),
++                },
++            );
++        }
++    }
++
++    /// Fingers that rest on the trackpad stop a page that still scrolls by itself. Three fingers are the start of a swipe
++    pub(crate) fn on_hold_begin<I: InputBackend>(&mut self, event: impl GestureBeginEvent<I>) {
++        if event.fingers() >= FINGERS {
++            return;
++        }
++        let Some(pointer) = self.seat.get_pointer() else {
++            return;
++        };
++        self.gestures.holding = true;
++        pointer.gesture_hold_begin(
++            self,
++            &pointer::GestureHoldBeginEvent {
++                serial: SERIAL_COUNTER.next_serial(),
++                time: event.time_msec(),
++                fingers: event.fingers(),
++            },
++        );
++    }
++
++    pub(crate) fn on_hold_end<I: InputBackend>(&mut self, event: impl GestureEndEvent<I>) {
++        if !std::mem::take(&mut self.gestures.holding) {
++            return;
++        }
++        if let Some(pointer) = self.seat.get_pointer() {
++            pointer.gesture_hold_end(
++                self,
++                &pointer::GestureHoldEndEvent {
++                    serial: SERIAL_COUNTER.next_serial(),
++                    time: event.time_msec(),
++                    cancelled: event.cancelled(),
++                },
++            );
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    const HERE: Distances = Distances {
++        first: 50.0,
++        step: 80.0,
++    };
++
++    fn swipe(path: &[(f64, f64)]) -> Vec<Moved> {
++        let mut tracker = Tracker::new(HERE);
++        path.iter()
++            .filter_map(|at| tracker.moved_to((*at).into()))
++            .collect()
++    }
++
++    #[test]
++    fn up_and_down_count_once() {
++        assert_eq!(swipe(&[(0.0, -49.0)]), []);
++        assert_eq!(
++            swipe(&[(5.0, -50.0), (5.0, -300.0), (0.0, 0.0), (0.0, 200.0)]),
++            [Moved::Up]
++        );
++        assert_eq!(swipe(&[(0.0, 60.0), (300.0, 60.0)]), [Moved::Down]);
++    }
++
++    #[test]
++    fn sideways_steps_follow_the_fingers_there_and_back() {
++        let side = |steps, first| Moved::Sideways { steps, first };
++        assert_eq!(
++            swipe(&[
++                (49.0, 0.0),
++                (50.0, 0.0),
++                (129.0, 0.0),
++                (130.0, 200.0),
++                (60.0, 0.0),
++                (10.0, 0.0),
++                (-50.0, 0.0),
++            ]),
++            [
++                side(1, true),
++                side(1, false),
++                side(-1, false),
++                side(-1, false),
++                side(-1, false),
++            ]
++        );
++        // A quick swipe jumps over several steps at once
++        assert_eq!(swipe(&[(-210.0, 0.0)]), [side(-3, true)]);
++    }
++
++    #[test]
++    fn small_movements_add_up() {
++        let mut tracker = Tracker::new(HERE);
++        let moved: Vec<Moved> = (0..10)
++            .filter_map(|_| tracker.moved_by((0.0, -9.0).into()))
++            .collect();
++        assert_eq!(moved, [Moved::Up]);
++    }
++
++    #[test]
++    fn a_direction_that_is_off_is_not_used() {
++        let prefs = GesturePrefs {
++            sideways: SidewaysAction::Off,
++            down: VerticalAction::Off,
++            ..GesturePrefs::default()
++        };
++        assert!(prefs.uses(Moved::Up));
++        assert!(!prefs.uses(Moved::Down));
++        assert!(!prefs.uses(Moved::Sideways {
++            steps: 1,
++            first: true
++        }));
++    }
++}
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 31144cf..b8fd503 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -137,6 +137,27 @@ impl BuntState {
+                 self.pointer_device_used();
+                 self.on_axis::<I>(event);
+             }
++            // Swipes, pinch and hold on the trackpad (gestures.rs)
++            InputEvent::GestureSwipeBegin { event } => {
++                self.trackpad_gesture(now);
++                self.on_swipe_begin::<I>(event);
++            }
++            InputEvent::GestureSwipeUpdate { event } => {
++                self.trackpad_gesture(now);
++                self.on_swipe_update::<I>(event);
++            }
++            InputEvent::GestureSwipeEnd { .. } => self.on_swipe_end(),
++            InputEvent::GesturePinchBegin { event } => {
++                self.trackpad_gesture(now);
++                self.on_pinch_begin::<I>(event);
++            }
++            InputEvent::GesturePinchUpdate { event } => {
++                self.trackpad_gesture(now);
++                self.on_pinch_update::<I>(event);
++            }
++            InputEvent::GesturePinchEnd { event } => self.on_pinch_end::<I>(event),
++            InputEvent::GestureHoldBegin { event } => self.on_hold_begin::<I>(event),
++            InputEvent::GestureHoldEnd { event } => self.on_hold_end::<I>(event),
+             // 터치 화면. 입력 모드와 상관없이 늘 받는다 (touch.rs)
+             InputEvent::TouchDown { event } => {
+                 self.agent_guard.human.touch_down(now);
+@@ -206,6 +227,12 @@ impl BuntState {
+         }
+     }
+ 
++    /// A person moves several fingers on the trackpad
++    fn trackpad_gesture(&mut self, now: std::time::Instant) {
++        self.agent_guard.human.pointer(now);
++        self.pointer_device_used();
++    }
++
+     /// 포인터 장치에서 온 이벤트다. 에이전트가 옮긴 포인터는 여기로 오지 않아 커서를 꺼내지 않는다
+     fn pointer_device_used(&mut self) {
+         if self.input_devices.pointer_used() {
+@@ -532,7 +559,7 @@ impl BuntState {
+         }
+     }
+ 
+-    fn run(&mut self, builtin: Builtin) {
++    pub(crate) fn run(&mut self, builtin: Builtin) {
+         // 잠긴 동안에는 입력 소스 전환, 가상 터미널 전환, 세션 끝내기만 한다 (session_lock.rs)
+         if self.session_lock.is_locked() && !session_lock::runs_while_locked(builtin) {
+             return;
+@@ -805,7 +832,7 @@ impl BuntState {
+     /// (touch.rs의 pointer_leaves_after_touch). 마우스를 움직이지 않고 단추를 누르거나 굴리면 먼저 그 자리의 표면에
+     /// 다시 들여보내, 누르기가 아무 데도 가지 않거나 옛 자리로 가지 않게 한다. 사람의 장치에서 온 단추와 휠만 이 길로
+     /// 온다(에이전트의 누르기는 press_button을 바로 부르고 그 앞에 포인터를 옮긴다)
+-    fn pointer_reenters(&mut self, time: u32) {
++    pub(crate) fn pointer_reenters(&mut self, time: u32) {
+         // 사람이 포인터 장치를 썼다. 손가락을 뗀 뒤의 빼내기(touch.rs)를 하지 않는다
+         self.touch.stop_following();
+         let Some(pointer) = self.seat.get_pointer() else {
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 811c334..e9c447f 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -22,6 +22,7 @@ mod dmabuf;
+ mod dnd;
+ // 프레임이 떨어지면 GPU의 최소 클럭을 올린다
+ mod frame_floor;
++mod gestures;
+ mod gpu;
+ mod grabs;
+ // 컴포지터끼리 화면을 끄지 않고 넘겨주고 넘겨받기
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index f95ace5..9db3821 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -48,6 +48,8 @@ pub struct Prefs {
+     pub pointer: Option<PointerPrefs>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub touchpad: Option<TouchpadPrefs>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub gestures: Option<GesturePrefs>,
+     #[serde(default, rename = "output", skip_serializing_if = "Vec::is_empty")]
+     pub outputs: Vec<OutputPrefs>,
+     /// 기본값과 다르게 바꾼 단축키 (단축키 ID → 값)
+@@ -155,6 +157,88 @@ impl SecondaryClick {
+     }
+ }
+ 
++/// Gestures (gestures.rs): pinch on the trackpad for apps, and what a swipe with three fingers does. A missing field has
++/// its default
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct GesturePrefs {
++    pub pinch: bool,
++    /// The swipes also work on the touch screen
++    pub touch_screen: bool,
++    pub sideways: SidewaysAction,
++    pub up: VerticalAction,
++    pub down: VerticalAction,
++}
++
++impl Default for GesturePrefs {
++    fn default() -> Self {
++        Self {
++            pinch: true,
++            touch_screen: true,
++            sideways: SidewaysAction::SwitchApps,
++            up: VerticalAction::AllApps,
++            down: VerticalAction::Minimize,
++        }
++    }
++}
++
++/// What a swipe to the left or right does. A name that this version does not know (saved by a newer one) is Off, so the
++/// other settings in the file still count
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "kebab-case")]
++pub enum SidewaysAction {
++    SwitchApps,
++    /// The window goes to the left or right half of the screen
++    Halves,
++    #[serde(other)]
++    Off,
++}
++
++impl SidewaysAction {
++    /// The name on D-Bus and in the file
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::SwitchApps => "switch-apps",
++            Self::Halves => "halves",
++            Self::Off => "off",
++        }
++    }
++
++    pub fn from_name(name: &str) -> Option<Self> {
++        [Self::SwitchApps, Self::Halves, Self::Off]
++            .into_iter()
++            .find(|choice| choice.name() == name)
++    }
++}
++
++/// What a swipe up or down does
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "kebab-case")]
++pub enum VerticalAction {
++    AllApps,
++    Maximize,
++    Minimize,
++    #[serde(other)]
++    Off,
++}
++
++impl VerticalAction {
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::AllApps => "all-apps",
++            Self::Maximize => "maximize",
++            Self::Minimize => "minimize",
++            Self::Off => "off",
++        }
++    }
++
++    pub fn from_name(name: &str) -> Option<Self> {
++        [Self::AllApps, Self::Maximize, Self::Minimize, Self::Off]
++            .into_iter()
++            .find(|choice| choice.name() == name)
++    }
++}
++
+ #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+ pub struct OutputPrefs {
+     /// 커넥터 이름 (예: eDP-1)
+@@ -382,6 +466,45 @@ mod tests {
+         assert!(TouchpadPrefs::default().tap_to_click);
+     }
+ 
++    #[test]
++    fn gestures_round_trip_and_an_unknown_action_is_off() {
++        let gestures = GesturePrefs {
++            pinch: false,
++            touch_screen: false,
++            sideways: SidewaysAction::Halves,
++            up: VerticalAction::Off,
++            down: VerticalAction::AllApps,
++        };
++        let prefs = Prefs {
++            gestures: Some(gestures),
++            ..Prefs::default()
++        };
++        let text = toml::to_string(&prefs).unwrap();
++        assert!(text.contains("down = \"all-apps\""), "{text}");
++        assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
++
++        // From a newer version. The other settings in the file stay
++        let newer = "clamshell = false\n[gestures]\nsideways = \"workspaces\"\nup = \"overview\"\n";
++        let prefs: Prefs = toml::from_str(newer).unwrap();
++        assert_eq!(prefs.clamshell, Some(false));
++        assert_eq!(
++            prefs.gestures,
++            Some(GesturePrefs {
++                sideways: SidewaysAction::Off,
++                up: VerticalAction::Off,
++                ..GesturePrefs::default()
++            })
++        );
++        for choice in [
++            SidewaysAction::SwitchApps,
++            SidewaysAction::Halves,
++            SidewaysAction::Off,
++        ] {
++            assert_eq!(SidewaysAction::from_name(choice.name()), Some(choice));
++        }
++        assert_eq!(VerticalAction::from_name("overview"), None);
++    }
++
+     #[test]
+     fn secondary_click_names() {
+         for choice in [SecondaryClick::TwoFingers, SecondaryClick::BottomRight] {
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 837daad..cdb1d63 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -26,8 +26,9 @@ use smithay::{
+     },
+     delegate_compositor, delegate_cursor_shape, delegate_data_control, delegate_data_device,
+     delegate_ext_data_control, delegate_fractional_scale, delegate_keyboard_shortcuts_inhibit,
+-    delegate_output, delegate_presentation, delegate_seat, delegate_security_context, delegate_shm,
+-    delegate_tablet_manager, delegate_viewporter, delegate_xdg_dialog, delegate_xdg_shell,
++    delegate_output, delegate_pointer_gestures, delegate_presentation, delegate_seat,
++    delegate_security_context, delegate_shm, delegate_tablet_manager, delegate_viewporter,
++    delegate_xdg_dialog, delegate_xdg_shell,
+     desktop::{
+         LayerSurface, PopupKeyboardGrab, PopupKind, PopupManager, PopupPointerGrab,
+         PopupUngrabStrategy, Space, Window, WindowSurfaceType, find_popup_root_surface,
+@@ -79,6 +80,7 @@ use smithay::{
+             KeyboardShortcutsInhibitor,
+         },
+         output::{OutputHandler, OutputManagerState},
++        pointer_gestures::PointerGesturesState,
+         presentation::PresentationState,
+         selection::{
+             SelectionHandler, SelectionTarget,
+@@ -252,6 +254,8 @@ pub struct BuntState {
+     pub session: Session,
+     /// 화면에 닿은 손가락, 가장자리 스와이프, 손가락으로 꺼낸 막대 (touch.rs)
+     pub touch: crate::touch::Touch,
++    /// Swipes, pinch and hold (gestures.rs)
++    pub gestures: crate::gestures::Gestures,
+     /// The active pen (pen.rs)
+     pub pen: crate::pen::Pen,
+     /// 붙은 입력 장치와 입력 모드 (input_mode.rs)
+@@ -295,6 +299,8 @@ impl BuntState {
+         CursorShapeManagerState::new::<Self>(&dh);
+         // The active pen (pen.rs)
+         TabletManagerState::new::<Self>(&dh);
++        // Pinch and hold on the trackpad (gestures.rs)
++        PointerGesturesState::new::<Self>(&dh);
+         // 앱(영상 재생기 등)이 화면을 끄지 말라고 알린다 (idle.rs)
+         smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<Self>(&dh);
+         let layer_shell_state = WlrLayerShellState::new::<Self>(&dh);
+@@ -352,6 +358,7 @@ impl BuntState {
+             snapshot.repeat_delay = repeat.delay;
+             snapshot.repeat_rate = repeat.rate;
+             snapshot.back_is_escape = back_is_escape;
++            snapshot.gestures = prefs.gestures.unwrap_or_default();
+             snapshot.shortcuts = shortcuts.info();
+         });
+         let (input_method_exited, exited_channel) = channel::channel();
+@@ -460,6 +467,7 @@ impl BuntState {
+             session_lock,
+             session,
+             touch: crate::touch::Touch::default(),
++            gestures: crate::gestures::Gestures::default(),
+             pen: crate::pen::Pen::default(),
+             input_devices,
+             osk,
+@@ -2640,6 +2648,7 @@ impl BuntState {
+                 prefs,
+                 natural_scroll,
+             } => self.set_touchpad_prefs(prefs, natural_scroll),
++            Request::Gestures(prefs) => self.set_gesture_prefs(prefs),
+             Request::Shortcut {
+                 id,
+                 accelerator,
+@@ -2784,6 +2793,7 @@ impl TabletSeatHandler for BuntState {
+     }
+ }
+ delegate_tablet_manager!(BuntState);
++delegate_pointer_gestures!(BuntState);
+ delegate_cursor_shape!(BuntState);
+ // 레이어 셸은 smithay의 처리에 맡기고, 레이어 표면 객체가 없어질 때만 손본다
+ delegate_dispatch!(BuntState: [ZwlrLayerShellV1: ()] => WlrLayerShellState);
+diff --git a/comp/src/touch.rs b/comp/src/touch.rs
+index d33ef27..1831882 100644
+--- a/comp/src/touch.rs
++++ b/comp/src/touch.rs
+@@ -14,6 +14,8 @@
+ //! - 숨은 메뉴 막대는 위 가장자리에서 아래로, 숨은 Dock은 아래 가장자리에서 위로 밀어 꺼낸다(EdgeSwipe, iPadOS 26과
+ //!   같다). 제스처로 잡은 손가락은 받던 앱에서 거둔다(wl_touch.cancel). 꺼낸 막대는 그 막대 밖을 누르거나, 막대를 누른
+ //!   손가락을 떼거나, 포인터를 움직일 때까지 둔다(iPadOS의 Dock처럼 손을 떼도 남는다).
++//! - Three fingers that move together are a swipe for the system (ThreeFingers, gestures.rs). Until they moved far enough
++//!   the apps get them, so an app that uses three fingers itself keeps a pinch or a tap with them.
+ 
+ use std::time::Duration;
+ 
+@@ -38,6 +40,7 @@ use smithay::{
+ };
+ 
+ use crate::{
++    gestures::{Moved, TOUCH_SCREEN, Tracker},
+     grabs::{ResizeEdges, TouchMoveSurfaceGrab, TouchResizeSurfaceGrab},
+     panels::Bar,
+     state::BuntState,
+@@ -65,6 +68,9 @@ const SWIPE_VELOCITY: f64 = 0.5;
+ /// (UILongPressGestureRecognizer의 기본 minimumPressDuration 0.5초)
+ const REST_LIMIT_MS: u32 = 500;
+ 
++/// The third finger lands at most this long after the first. Later it is a hand that does something else
++const THREE_FINGERS_MS: u32 = 300;
++
+ /// 기기에 붙은 화면의 커넥터 이름 앞부분 (udev.rs가 `<커넥터 종류>-<번호>`로 이름 짓는다)
+ const BUILTIN_CONNECTORS: [&str; 3] = ["eDP-", "DSI-", "LVDS-"];
+ 
+@@ -186,6 +192,77 @@ impl EdgeSwipe {
+     }
+ }
+ 
++/// Finds and follows a swipe with three fingers
++#[derive(Clone, Copy, Debug)]
++pub struct ThreeFingers {
++    /// Where each finger was when the third one landed, and where it is now
++    fingers: [(TouchSlot, Point<f64, Logical>, Point<f64, Logical>); 3],
++    tracker: Tracker,
++    /// It is a swipe: the apps do not get these fingers any more
++    claimed: bool,
++}
++
++/// What a movement of one of the three fingers means
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Three {
++    Undecided,
++    Swipe(Moved),
++    /// The fingers move apart, together or in different directions: that is for the app
++    Failed,
++}
++
++impl ThreeFingers {
++    pub fn begin(fingers: [(TouchSlot, Point<f64, Logical>); 3]) -> Self {
++        Self {
++            fingers: fingers.map(|(slot, pos)| (slot, pos, pos)),
++            tracker: Tracker::new(TOUCH_SCREEN),
++            claimed: false,
++        }
++    }
++
++    fn has(&self, slot: TouchSlot) -> bool {
++        self.fingers.iter().any(|(other, ..)| *other == slot)
++    }
++
++    pub fn update(&mut self, slot: TouchSlot, pos: Point<f64, Logical>) -> Three {
++        for finger in &mut self.fingers {
++            if finger.0 == slot {
++                finger.2 = pos;
++            }
++        }
++        let moved = self.fingers.map(|(_, start, now)| now - start);
++        let middle: Point<f64, Logical> = (
++            moved.iter().map(|by| by.x).sum::<f64>() / 3.0,
++            moved.iter().map(|by| by.y).sum::<f64>() / 3.0,
++        )
++            .into();
++        if self.claimed {
++            return self
++                .tracker
++                .moved_to(middle)
++                .map_or(Three::Undecided, Three::Swipe);
++        }
++        let length = |by: Point<f64, Logical>| by.x.hypot(by.y);
++        if length(middle) < TOUCH_SCREEN.first {
++            // A pinch: the fingers go far while their middle stays
++            let farthest = moved.iter().map(|by| length(*by)).fold(0.0, f64::max);
++            return if farthest > 2.0 * TOUCH_SCREEN.first {
++                Three::Failed
++            } else {
++                Three::Undecided
++            };
++        }
++        // Each finger went at least half of the way in the direction of the middle
++        let along = |by: Point<f64, Logical>| (by.x * middle.x + by.y * middle.y) / length(middle);
++        if moved.iter().any(|by| along(*by) < length(middle) / 2.0) {
++            return Three::Failed;
++        }
++        self.tracker
++            .moved_to(middle)
++            .map_or(Three::Undecided, Three::Swipe)
++    }
++}
++
+ /// 손가락 하나가 가는 곳
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Route {
+@@ -208,6 +285,8 @@ struct Finger {
+     /// 누른 serial. 앱이 이 serial로 창 옮기기·크기 조절(xdg_toplevel.move, resize)을 청한다
+     serial: Serial,
+     route: Route,
++    /// When it landed, in the time of the device (ms)
++    landed_at: u32,
+     /// 누른 자리와 지금 자리 (전역 논리 좌표)
+     start: Point<f64, Logical>,
+     position: Point<f64, Logical>,
+@@ -226,6 +305,7 @@ pub struct Touch {
+     devices: Vec<String>,
+     fingers: Vec<Finger>,
+     swipe: Option<EdgeSwipe>,
++    three: Option<ThreeFingers>,
+     /// 손가락으로 꺼내 둔 막대 (Bar::index 순서)
+     held: [bool; 2],
+     /// 손가락을 쓴 뒤로 포인터를 움직이지 않았다. 그동안 포인터 자리로는 막대를 꺼내거나 붙들지 않는다
+@@ -858,6 +938,11 @@ impl BuntState {
+         self.touch.pointer_idle = true;
+         // 다른 손가락이 닿으면 가장자리 스와이프가 아니다. 여러 손가락의 제스처는 앱의 것이다
+         self.touch.swipe = None;
++        // A fourth finger: not a swipe with three. One that is already going on ignores it
++        let swiping = self.touch.three.is_some_and(|three| three.claimed);
++        if !swiping {
++            self.touch.three = None;
++        }
+         self.queue_redraw_all();
+         let focus_before = self.keyboard_focus();
+         let serial = SERIAL_COUNTER.next_serial();
+@@ -865,6 +950,7 @@ impl BuntState {
+             slot,
+             serial,
+             route: Route::Client,
++            landed_at: time,
+             start: pos,
+             position: pos,
+             focus: self.surface_under(pos),
+@@ -874,7 +960,7 @@ impl BuntState {
+         if self.session_lock.is_locked() {
+             // 잠긴 동안에는 잠금 표면만 받는다(surface_under). 누른 화면의 잠금 표면에 키보드를 준다
+             self.focus_lock_surface_at(pos);
+-        } else if is_window_grab(&touch) {
++        } else if swiping || is_window_grab(&touch) {
+             // 손가락으로 창을 옮기거나 크기를 바꾸는 동안 새로 닿은 손가락은 받지 않는다
+             finger.route = Route::Ignored;
+         } else {
+@@ -914,6 +1000,79 @@ impl BuntState {
+             self.note_press_cancelled();
+         }
+         self.touch.fingers.push(finger);
++        self.touch.three = self.touch.three.or_else(|| self.begin_three_fingers(time));
++    }
++
++    /// The third finger landed. The swipe can start if all three belong to apps, came at the same time, and none is on the
++    /// on-screen keyboard: two hands that type fast put three fingers there
++    fn begin_three_fingers(&self, time: u32) -> Option<ThreeFingers> {
++        let [first, second, third] = self.touch.fingers.as_slice() else {
++            return None;
++        };
++        let fingers = [first, second, third];
++        if !self.gesture_prefs().touch_screen
++            || !self.swipes_work()
++            || fingers.iter().any(|finger| finger.route != Route::Client)
++            || time.wrapping_sub(first.landed_at) > THREE_FINGERS_MS
++            || self
++                .seat
++                .get_touch()
++                .is_some_and(|touch| is_window_grab(&touch) || is_foreign_grab(&touch))
++        {
++            return None;
++        }
++        let keyboard = self
++            .touch_output()
++            .and_then(|output| self.keyboard_top(&output));
++        if keyboard.is_some_and(|top| {
++            fingers
++                .iter()
++                .any(|finger| finger.start.y >= f64::from(top))
++        }) {
++            return None;
++        }
++        Some(ThreeFingers::begin(
++            fingers.map(|finger| (finger.slot, finger.position)),
++        ))
++    }
++
++    /// One of the three fingers moved. True if the movement is not for an app
++    fn three_fingers_moved(&mut self, slot: TouchSlot, pos: Point<f64, Logical>) -> bool {
++        let Some(three) = self.touch.three.as_mut().filter(|three| three.has(slot)) else {
++            return false;
++        };
++        let verdict = three.update(slot, pos);
++        let claimed = three.claimed;
++        match verdict {
++            Three::Undecided => claimed,
++            Three::Failed => {
++                self.touch.three = None;
++                false
++            }
++            Three::Swipe(moved) => {
++                if !claimed {
++                    if !self.gesture_prefs().uses(moved) {
++                        self.touch.three = None;
++                        return false;
++                    }
++                    self.claim_three_fingers();
++                }
++                self.swipe_moved(moved);
++                true
++            }
++        }
++    }
++
++    /// The apps lose the three fingers, as with an edge swipe
++    fn claim_three_fingers(&mut self) {
++        self.cancel_fingers(|_| true);
++        for finger in &mut self.touch.fingers {
++            finger.route = Route::Gesture;
++        }
++        if let Some(three) = &mut self.touch.three {
++            three.claimed = true;
++        }
++        self.queue_redraw_all();
+     }
+ 
+     /// 앱이 받을 손가락이 닿았다. 꺼내 둔 막대를 정리하고, 포인터로 누를 때처럼 키보드 포커스를 주고, 첫 손가락이면
+@@ -950,9 +1109,11 @@ impl BuntState {
+         if self.dnd_icon.as_ref().is_some_and(|icon| icon.by_touch()) {
+             self.queue_redraw_all();
+         }
+-        let finger = &mut self.touch.fingers[index];
+-        finger.position = pos;
+-        match finger.route {
++        self.touch.fingers[index].position = pos;
++        if self.three_fingers_moved(slot, pos) {
++            return;
++        }
++        match self.touch.fingers[index].route {
+             Route::Client => {}
+             Route::Screenshot => {
+                 self.screenshot_touch_motion(pos);
+@@ -1039,6 +1200,10 @@ impl BuntState {
+ 
+     /// 그 손가락으로 알아보던 가장자리 스와이프를 그만둔다
+     fn forget_swipe(&mut self, slot: TouchSlot) {
++        // The first of the three fingers that lifts ends the swipe
++        if self.touch.three.take_if(|three| three.has(slot)).is_some() {
++            self.swipe_ended();
++        }
+         if self.touch.swipe.is_some_and(|swipe| swipe.slot == slot) {
+             self.touch.swipe = None;
+         }
+@@ -1139,6 +1304,9 @@ impl BuntState {
+             finger.held_bar = None;
+         }
+         self.touch.swipe = None;
++        if self.touch.three.take().is_some() {
++            self.swipe_abandoned();
++        }
+         self.touch.held = [false; 2];
+     }
+ 
+@@ -1487,6 +1655,77 @@ mod tests {
+         assert!(!is_builtin("DP-1"));
+     }
+ 
++    /// Three fingers side by side, 60 px apart
++    fn three() -> ThreeFingers {
++        ThreeFingers::begin([0, 1, 2].map(|n| (slot(n), three_start(n))))
++    }
++
++    fn three_start(n: u32) -> Point<f64, Logical> {
++        point(400.0 + 60.0 * f64::from(n), 400.0)
++    }
++
++    /// Moves all fingers in `steps` equal parts to `by`. The verdicts other than Undecided
++    fn move_three(three: &mut ThreeFingers, by: [(f64, f64); 3], steps: u32) -> Vec<Three> {
++        let mut verdicts = Vec::new();
++        for step in 1..=steps {
++            let part = f64::from(step) / f64::from(steps);
++            for (n, (x, y)) in (0..).zip(by) {
++                let start = three_start(n);
++                let verdict = three.update(slot(n), point(start.x + x * part, start.y + y * part));
++                if verdict != Three::Undecided {
++                    verdicts.push(verdict);
++                    if verdict == Three::Failed {
++                        return verdicts;
++                    }
++                    three.claimed = true;
++                }
++            }
++        }
++        verdicts
++    }
++
++    #[test]
++    fn three_fingers_that_move_together_swipe() {
++        assert_eq!(
++            move_three(
++                &mut three(),
++                [(5.0, -90.0), (0.0, -100.0), (-5.0, -80.0)],
++                10
++            ),
++            [Three::Swipe(Moved::Up)]
++        );
++        // One finger is slower than the others, but goes the same way
++        assert_eq!(
++            move_three(&mut three(), [(0.0, 60.0), (0.0, 100.0), (0.0, 100.0)], 10),
++            [Three::Swipe(Moved::Down)]
++        );
++        let sideways = move_three(&mut three(), [(-140.0, 10.0); 3], 14);
++        assert_eq!(
++            sideways,
++            [true, false].map(|first| Three::Swipe(Moved::Sideways { steps: -1, first }))
++        );
++    }
++
++    #[test]
++    fn a_pinch_or_a_resting_finger_is_not_a_swipe() {
++        // The fingers go apart
++        assert_eq!(
++            move_three(
++                &mut three(),
++                [(-150.0, 0.0), (0.0, -10.0), (150.0, 0.0)],
++                20
++            ),
++            [Three::Failed]
++        );
++        // Two fingers scroll while the third one rests
++        assert_eq!(
++            move_three(&mut three(), [(0.0, 200.0), (0.0, 200.0), (0.0, 0.0)], 20),
++            [Three::Failed]
++        );
++        // A tap that shakes
++        assert_eq!(move_three(&mut three(), [(6.0, 8.0); 3], 3), []);
++    }
++
+     fn hidden(dock: bool, menu_bar: bool) -> impl Fn(Bar) -> bool {
+         move |bar| match bar {
+             Bar::Dock => dock,
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6917c5f..d0f0859 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -59,6 +59,7 @@
+   - v0.6.48 (2026-12-23): 시스템 설정의 소프트웨어 업데이트 페이지와 하루 한 번의 알림(9장), 용어(12장), macOS와 다른 점(15장)
+   - v0.6.49 (2026-12-23): 입력기가 다시 뜨는 동안 짧게 누른 Caps Lock은 아무 일도 하지 않는다(11장)
+   - v0.6.50 (2026-12-24): 제어 항목 편집 갤러리의 스크롤 막대는 둥근 모서리 아래에서 시작한다(6.1절)
++  - v0.6.51 (2026-12-27): Swipes with three fingers on the trackpad and the touch screen (section 11), a swipe down from the menu bar (section 4), and their settings (section 9). Differences from macOS (section 15)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -278,6 +279,10 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **아이콘.** 16px 기호(symbolic) 아이콘이다. 메뉴 막대에서는 흰색과 그림자로 그린다.
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
++**Swipe down.** One finger that starts on the menu bar and goes 44px down opens a panel, as on an iPad: Notification Center from the left half, Control Center from the right half. System Settings picks the panel of each half (section 9).
++- The panel opens under its item in the menu bar, so both are at the right. It opens while the finger is down and stays when it lifts. It does not slide with the finger.
++- A tap opens the item under the finger, as before. The mouse does not swipe. While the menu bar is hidden, the first swipe shows it (section 3.2) and a second one opens the panel.
++
+ ## 5. 메뉴와 메뉴 막대 항목
+ 
+ ### 5.1 메뉴 (로고 메뉴, 앱 메뉴)
+@@ -846,6 +851,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ **메뉴 막대 페이지.** macOS 26의 메뉴 막대를 따른다.
+ - 맨 위 묶음: "자동으로 메뉴 막대 가리기 및 보기"(항상, 최대화하거나 전체 화면일 때, 전체 화면일 때, 안 함)와 "메뉴 막대 배경 보기".
++- "Swipe Down from the Menu Bar": one menu for the left half (default Notification Center) and one for the right half (default Control Center), each with Notification Center, Control Center and Off (section 4).
+ - 그 아래 메뉴 막대 컨트롤과 앱의 메뉴 막대 항목.
+ 
+ **데스크탑 및 Dock 페이지.** macOS 26의 이름과 순서를 따른다. 자동 가리기만 다르다(3.2절).
+@@ -894,11 +900,12 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 두 번 클릭 속도는 GTK가 읽는 공용 설정에 쓰고, 나머지는 컴포지터가 연결된 장치(libinput)와 커서에 쓴다. 다음 로그인에도 남는다.
+ 
+ **트랙패드 페이지.** macOS 26의 트랙패드를 따른다.
+-- 위에 분할 단추 "포인트 및 클릭 | 스크롤 및 확대/축소"를 두고 묶음을 오간다(사운드 페이지의 출력·입력과 같다). macOS의 "추가 제스처"는 아직 없다.
++- 위에 분할 단추 "포인트 및 클릭 | 스크롤 및 확대/축소 | 추가 제스처"를 두고 묶음을 오간다(사운드 페이지의 출력·입력과 같다). The third segment is "More Gestures" (추가 제스처).
+ - 포인트 및 클릭: 이동 속도(느리게 ↔ 빠르게, 마우스와 따로), 보조 클릭(두 손가락으로 클릭 또는 탭하기, 오른쪽 아래 모서리 클릭), 탭하여 클릭하기("한 손가락으로 탭하기").
+   - 탭하여 클릭하기는 기본으로 켠다. macOS와 iPadOS는 꺼 두지만, 키보드 덮개의 트랙패드를 두고 사용자가 골랐다(2026-11-11). 두 손가락 탭은 보조 클릭, 세 손가락 탭은 가운데 클릭이다.
+   - 누르는 트랙패드(clickpad)는 두 손가락으로 누르면 보조 클릭이다. "오른쪽 아래 모서리 클릭"을 고르면 오른쪽 아래를 눌러야 보조 클릭이다(두 손가락 탭은 그대로 보조 클릭이다).
+-- 스크롤 및 확대/축소: 자연스러운 스크롤("손가락 움직임에 따라 콘텐츠 이동"). macOS처럼 마우스 페이지와 같은 값이다.
++- 스크롤 및 확대/축소: 자연스러운 스크롤("손가락 움직임에 따라 콘텐츠 이동"). macOS처럼 마우스 페이지와 같은 값이다. "Zoom in or out" (pinch with two fingers) sends the pinch to the app; on by default.
++- More Gestures: a menu for each swipe with three fingers. Left or right: Switch Apps (default), Move Window to Half of Screen, Off. Up: Show Apps (default). Down: Minimize Window (default). Up and down offer Show Apps, Maximize Window, Minimize Window and Off. A switch lets the same swipes work on the touch screen; on by default. The swipes themselves are in section 11.
+ - 연결된 트랙패드가 없으면 맨 위에 "연결된 트랙패드가 없습니다. 연결하면 이 설정을 씁니다."를 보인다. 설정은 그대로 바꿀 수 있다.
+ - 컴포지터가 연결된 트랙패드(libinput에서 탭을 아는 장치)에 쓰고 다음 로그인에도 남는다(`comp-state.toml`의 `[touchpad]`). 마우스 페이지의 보조 클릭(왼쪽 클릭)은 트랙패드에 쓰지 않는다.
+ 
+@@ -1000,6 +1007,11 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ **드래그.** 앱이 드래그를 시작하며 준 그림(데스크탑 항목, 파일 앱의 파일, Dock 아이콘)이 드래그가 끝날 때까지 포인터나 손가락을 따라온다. 커서는 그 그림 위에 보이고, 앱이 정한 잡는 점(아이콘 가운데 등)이 포인터에 온다. 컴포지터가 그린다(`comp/src/dnd.rs`). 스크린샷에는 커서처럼 넣지 않는다.
+ 
++**Swipes with three fingers.** The same on the trackpad and the touch screen. System Settings > Trackpad picks what they do (section 9).
++- Left or right switches apps with the window of ⌘⇥. The mark follows the fingers, one app for each step; lifting them opens the marked app. Up and down act once for each swipe.
++- On the touch screen the fingers must land within 0.3 s and move together for about 1 cm. Until then the app gets them, then it gets a cancel. A pinch or a tap with three fingers, and fingers that start on the on-screen keyboard, stay with the app. A direction that is off stays with the app too.
++- No swipes on the lock screen, on the login screen, or while a person picks the area of a screenshot.
++
+ **포인터.** 포인터 장치가 없으면 커서를 그리지 않는다. 터치스크린이 있는 기계에서는 iPadOS처럼 포인터 장치를 쓴 뒤에만 그리고, 화면을 손가락으로 누르면 다시 숨긴다. 터치스크린이 없으면 macOS처럼 늘 그린다. 컴포지터가 모든 커서를 커서 테마(Adwaita)로, 마우스 페이지의 포인터 크기로 그린다. 앱은 커서 모양(wp_cursor_shape_v1: 기본 화살표, 글자 입력, 손가락 등)만 알린다. 커서는 하드웨어 커서 평면에 올려 화면을 다시 합성하지 않고 움직인다.
+ 
+ **키보드.**
+@@ -1198,7 +1210,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ | Flatpak 앱의 창 단추 | 샌드박스가 `~/.config/gtk-*/gtk.css`와 `/usr/share/buntos`를 읽지 못해 신호등이 아닌 런타임 기본 단추로 보인다 | 런타임 재정의를 정할 때 |
+ | 스크린샷 | 마우스 포인터 보기(스크린샷은 늘 빼고 화면 기록은 늘 넣는다), Mail·메시지·미리보기로 보내기가 없다. 창 찍기에 그림자를 넣지 않고(macOS는 넣는다), 가리킨 창을 덮는 파랑의 모서리가 둥글지 않다. 미리 보기에 단축 메뉴와 밀어서 치우기가 없다. 선택 영역은 놓인 화면 안에서만 옮기고(다른 화면은 새로 드래그해 고른다), 마지막 선택 영역은 로그아웃하면 잊는다. 화면 기록에 ⌃⌘⎋(기록 중단)와 기록 중 ⇧⌘5의 중단 단추, 마이크·마우스 클릭 보기 옵션이 없고, 화면 하나만 기록한다 | |
+ | 키보드 단축키 시트 | 같은 키를 쓰면 받지 않고 안내한다(macOS는 노란 경고 표시). Mission Control·서비스·손쉬운 사용·기능 키·보조 키 분류와 앱별 메뉴 단축키(+/−)가 없다. 줄마다 Tab이 멈춘다(GTK ListBox) | |
+-| 트랙패드 페이지 | 포인트 및 클릭과 자연스러운 스크롤만 있다. 탭하여 클릭하기가 기본으로 켜져 있다(macOS는 꺼짐, 사용자 선택). 보조 클릭에 왼쪽 아래 모서리와 끔이 없다(libinput에 맞는 방식이 없다). 강제 클릭, 확대/축소, 스마트 확대, 회전, 추가 제스처가 없다 | 제스처를 컴포지터 동작에 잇기 |
++| 트랙패드 페이지 | 탭하여 클릭하기가 기본으로 켜져 있다(macOS는 꺼짐, 사용자 선택). 보조 클릭에 왼쪽 아래 모서리와 끔이 없다(libinput에 맞는 방식이 없다). 강제 클릭, 스마트 확대가 없다. Swipes use three fingers only, because the trackpads of keyboard covers are small. Left and right switch apps, because there are no spaces; up opens the apps, because there is no Mission Control | Spaces and Mission Control |
+ | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
+ | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
+ | 디스플레이의 Night Shift, True Tone, 색상 프로파일, 여러 화면 배치 | 없음 | 디스플레이 페이지 |
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 8d714b8..374b8ed 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = power charging low power mode energy
+ page-appearance = Appearance
+ page-appearance-keywords = light dark mode theme
+ page-menu-bar = Menu Bar
+-page-menu-bar-keywords = status icons control center top bar autohide hide background full screen maximize
++page-menu-bar-keywords = status icons control center top bar autohide hide background full screen maximize swipe down touch
+ page-desktop-dock = Desktop & Dock
+ page-desktop-dock-keywords = dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
+ page-launcher = Apps
+@@ -241,6 +241,13 @@ autohide-always = Always
+ autohide-maximized = When Maximized or in Full Screen
+ autohide-fullscreen = In Full Screen Only
+ autohide-never = Never
++menu-bar-swipe = Swipe Down from the Menu Bar
++menu-bar-swipe-description = On the touch screen, swipe down with one finger from the left or right half of the menu bar. In full screen, the first swipe shows the menu bar.
++menu-bar-swipe-left = Left half
++menu-bar-swipe-right = Right half
++menu-bar-swipe-notification-center = Notification Center
++menu-bar-swipe-control-center = Control Center
++menu-bar-swipe-off = Off
+ menu-bar-controls = Menu Bar Controls
+ menu-bar-controls-description = Items you turn on appear as icons in the menu bar and open a menu of quick controls.
+ menu-bar-sound = Sound
+@@ -312,7 +319,7 @@ mouse-device-touchpad = Trackpad
+ mouse-no-devices = No mouse is connected
+ mouse-error = Couldn’t change mouse settings: { $error }
+ page-trackpad = Trackpad
+-page-trackpad-keywords = trackpad touchpad tap to click secondary click two fingers bottom right corner tracking speed scroll natural gestures
++page-trackpad-keywords = trackpad touchpad tap to click secondary click two fingers bottom right corner tracking speed scroll natural gestures zoom pinch swipe three fingers
+ trackpad-description = Change how fast the pointer moves, how clicking works, and how scrolling works.
+ trackpad-none = No trackpad is connected. These settings apply when you connect one.
+ trackpad-point-click = Point & Click
+@@ -325,6 +332,22 @@ trackpad-tap-to-click = Tap to click
+ trackpad-tap-to-click-description = Tap with one finger
+ trackpad-natural-scroll = Natural scrolling
+ trackpad-natural-scroll-description = Content tracks finger movement
++trackpad-zoom = Zoom in or out
++trackpad-zoom-description = Pinch with two fingers
++trackpad-more-gestures = More Gestures
++trackpad-three-fingers = Swipe with Three Fingers
++trackpad-more-gestures-description = Switching apps works like Command-Tab: move the fingers on to go to the next app, and lift them to open it.
++trackpad-swipe-sideways = Swipe left or right
++trackpad-swipe-up = Swipe up
++trackpad-swipe-down = Swipe down
++trackpad-swipe-touch-screen = Swipe on the touch screen too
++trackpad-swipe-touch-screen-description = Three fingers on the screen do the same. Turn this off if an app needs them.
++trackpad-swipe-switch-apps = Switch Apps
++trackpad-swipe-halves = Move Window to Half of Screen
++trackpad-swipe-all-apps = Show Apps
++trackpad-swipe-maximize = Maximize Window
++trackpad-swipe-minimize = Minimize Window
++trackpad-swipe-off = Off
+ trackpad-error = Couldn’t change trackpad settings: { $error }
+ 
+ default-apps-description = Choose the apps that open links and files.
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index fceb8fb..c5459ce 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = 전원 충전 저전력 모드 에너지 power battery
+ page-appearance = 화면 모드
+ page-appearance-keywords = 모양 밝게 어둡게 다크 모드 테마 appearance dark light
+ page-menu-bar = 메뉴 막대
+-page-menu-bar-keywords = 상단바 메뉴바 아이콘 제어 센터 자동 가리기 숨기기 배경 전체 화면 최대화 menu bar autohide
++page-menu-bar-keywords = 상단바 메뉴바 아이콘 제어 센터 자동 가리기 숨기기 배경 전체 화면 최대화 menu bar autohide 쓸어내리기 swipe
+ page-desktop-dock = 데스크탑 및 Dock
+ page-desktop-dock-keywords = 독 데스크탑 항목 보기 크기 투명도 투명 최소화 윈도우 애니메이션 효과 지니 크기 조절 자동 가리기 숨기기 전체 화면 표시기 기본 웹 브라우저 desktop dock size transparency minimize genie scale hide
+ page-launcher = 모든 앱
+@@ -235,6 +235,13 @@ autohide-always = 항상
+ autohide-maximized = 최대화하거나 전체 화면일 때
+ autohide-fullscreen = 전체 화면일 때
+ autohide-never = 안 함
++menu-bar-swipe = 메뉴 막대에서 쓸어내리기
++menu-bar-swipe-description = 터치 화면에서 메뉴 막대의 왼쪽이나 오른쪽 절반을 한 손가락으로 쓸어내립니다. 전체 화면에서는 처음 쓸어내릴 때 메뉴 막대가 나타납니다.
++menu-bar-swipe-left = 왼쪽 절반
++menu-bar-swipe-right = 오른쪽 절반
++menu-bar-swipe-notification-center = 알림 센터
++menu-bar-swipe-control-center = 제어 센터
++menu-bar-swipe-off = 끔
+ menu-bar-controls = 메뉴 막대 컨트롤
+ menu-bar-controls-description = 켠 항목은 메뉴 막대에 아이콘으로 보이고, 누르면 바로 바꿀 수 있는 메뉴가 열립니다.
+ menu-bar-sound = 사운드
+@@ -306,7 +313,7 @@ mouse-device-touchpad = 트랙패드
+ mouse-no-devices = 연결된 마우스가 없습니다
+ mouse-error = 마우스 설정을 바꾸지 못했습니다: { $error }
+ page-trackpad = 트랙패드
+-page-trackpad-keywords = 트랙패드 터치패드 탭 탭하여 클릭하기 보조 클릭 두 손가락 오른쪽 아래 모서리 이동 속도 스크롤 자연스러운 제스처
++page-trackpad-keywords = 트랙패드 터치패드 탭 탭하여 클릭하기 보조 클릭 두 손가락 오른쪽 아래 모서리 이동 속도 스크롤 자연스러운 제스처 확대 축소 세 손가락 쓸어넘기기 swipe pinch
+ trackpad-description = 트랙패드의 이동 속도, 클릭 방식, 스크롤을 바꿉니다.
+ trackpad-none = 연결된 트랙패드가 없습니다. 연결하면 이 설정을 씁니다.
+ trackpad-point-click = 포인트 및 클릭
+@@ -319,6 +326,22 @@ trackpad-tap-to-click = 탭하여 클릭하기
+ trackpad-tap-to-click-description = 한 손가락으로 탭하기
+ trackpad-natural-scroll = 자연스러운 스크롤
+ trackpad-natural-scroll-description = 손가락 움직임에 따라 콘텐츠 이동
++trackpad-zoom = 확대/축소
++trackpad-zoom-description = 두 손가락으로 모으거나 펼치기
++trackpad-more-gestures = 추가 제스처
++trackpad-three-fingers = 세 손가락으로 쓸어넘기기
++trackpad-more-gestures-description = 앱 전환은 Command-Tab과 같습니다. 손가락을 더 움직이면 다음 앱으로 가고, 떼면 그 앱이 열립니다.
++trackpad-swipe-sideways = 왼쪽 또는 오른쪽으로 쓸어넘기기
++trackpad-swipe-up = 위로 쓸어올리기
++trackpad-swipe-down = 아래로 쓸어내리기
++trackpad-swipe-touch-screen = 터치 화면에서도 쓸어넘기기
++trackpad-swipe-touch-screen-description = 화면에서 세 손가락도 같은 일을 합니다. 앱에서 세 손가락을 써야 하면 끄십시오.
++trackpad-swipe-switch-apps = 앱 전환
++trackpad-swipe-halves = 윈도우를 화면 절반으로 이동
++trackpad-swipe-all-apps = 모든 앱 보기
++trackpad-swipe-maximize = 윈도우 최대화
++trackpad-swipe-minimize = 윈도우 최소화
++trackpad-swipe-off = 끔
+ trackpad-error = 트랙패드 설정을 바꾸지 못했습니다: { $error }
+ 
+ default-apps-description = 링크와 파일을 열 앱을 고릅니다.
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 13e4432..882cc6c 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = 电池 电源 充电 低电量模式 能耗 power chargi
+ page-appearance = 外观
+ page-appearance-keywords = 外观 浅色 深色 模式 主题 light dark mode theme
+ page-menu-bar = 菜单栏
+-page-menu-bar-keywords = 菜单栏 状态 图标 控制中心 顶栏 自动隐藏 隐藏 背景 全屏 最大化 status icons control center top bar autohide hide background full screen maximize
++page-menu-bar-keywords = 菜单栏 状态 图标 控制中心 顶栏 自动隐藏 隐藏 背景 全屏 最大化 status icons control center top bar autohide hide background full screen maximize 向下轻扫 swipe
+ page-desktop-dock = 桌面与程序坞
+ page-desktop-dock-keywords = 程序坞 桌面 显示项目 大小 透明度 透明 最小化 窗口 动画 效果 神奇效果 缩放效果 自动隐藏 隐藏 全屏 指示灯 默认 网页浏览器 dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
+ page-launcher = 应用
+@@ -235,6 +235,13 @@ autohide-always = 始终
+ autohide-maximized = 最大化或全屏时
+ autohide-fullscreen = 仅在全屏时
+ autohide-never = 永不
++menu-bar-swipe = 从菜单栏向下轻扫
++menu-bar-swipe-description = 在触摸屏上，用单指从菜单栏的左半边或右半边向下轻扫。全屏时，第一次轻扫会显示菜单栏。
++menu-bar-swipe-left = 左半边
++menu-bar-swipe-right = 右半边
++menu-bar-swipe-notification-center = 通知中心
++menu-bar-swipe-control-center = 控制中心
++menu-bar-swipe-off = 关闭
+ menu-bar-controls = 菜单栏控制项
+ menu-bar-controls-description = 打开的项目会以图标形式显示在菜单栏中，点按可打开快捷控制菜单。
+ menu-bar-sound = 声音
+@@ -306,7 +313,7 @@ mouse-device-touchpad = 触控板
+ mouse-no-devices = 未连接鼠标
+ mouse-error = 无法更改鼠标设置：{ $error }
+ page-trackpad = 触控板
+-page-trackpad-keywords = 触控板 触摸板 轻点来点按 辅助点按 双指 右下角 跟踪速度 滚动 自然滚动 手势 trackpad touchpad tap to click secondary click two fingers bottom right corner tracking speed scroll natural gestures
++page-trackpad-keywords = 触控板 触摸板 轻点来点按 辅助点按 双指 右下角 跟踪速度 滚动 自然滚动 手势 trackpad touchpad tap to click secondary click two fingers bottom right corner tracking speed scroll natural gestures 三指 轻扫 缩放 捏合 swipe pinch zoom three fingers
+ trackpad-description = 更改指针移动速度、点按方式和滚动方式。
+ trackpad-none = 未连接触控板。连接触控板后将应用这些设置。
+ trackpad-point-click = 光标与点按
+@@ -319,6 +326,22 @@ trackpad-tap-to-click = 轻点来点按
+ trackpad-tap-to-click-description = 单指轻点
+ trackpad-natural-scroll = 自然滚动
+ trackpad-natural-scroll-description = 内容跟随手指移动
++trackpad-zoom = 放大或缩小
++trackpad-zoom-description = 双指张开或捏合
++trackpad-more-gestures = 更多手势
++trackpad-three-fingers = 三指轻扫
++trackpad-more-gestures-description = 切换应用与 Command-Tab 相同：继续移动手指前往下一个应用，抬起手指打开该应用。
++trackpad-swipe-sideways = 向左或向右轻扫
++trackpad-swipe-up = 向上轻扫
++trackpad-swipe-down = 向下轻扫
++trackpad-swipe-touch-screen = 在触摸屏上也可轻扫
++trackpad-swipe-touch-screen-description = 在屏幕上用三指轻扫可执行相同操作。如果应用需要使用三指，请关闭此项。
++trackpad-swipe-switch-apps = 切换应用
++trackpad-swipe-halves = 将窗口移到半边屏幕
++trackpad-swipe-all-apps = 显示应用
++trackpad-swipe-maximize = 最大化窗口
++trackpad-swipe-minimize = 最小化窗口
++trackpad-swipe-off = 关闭
+ trackpad-error = 无法更改触控板设置：{ $error }
+ 
+ default-apps-description = 选择用于打开链接和文件的应用。
+diff --git a/settings/src/pages/menu_bar.rs b/settings/src/pages/menu_bar.rs
+index da64740..dd2fb94 100644
+--- a/settings/src/pages/menu_bar.rs
++++ b/settings/src/pages/menu_bar.rs
+@@ -22,6 +22,14 @@ const AUTOHIDE_LABELS: [&str; 4] = [
+     "autohide-never",
+ ];
+ 
++/// The values of the menu-bar-swipe keys in the order of the menu (shell/src/bar_swipe.rs)
++const SWIPE: [&str; 3] = ["notification-center", "control-center", "off"];
++const SWIPE_LABELS: [&str; 3] = [
++    "menu-bar-swipe-notification-center",
++    "menu-bar-swipe-control-center",
++    "menu-bar-swipe-off",
++];
++
+ /// (설정 키, 아이콘, 배지 색, 이름 메시지 ID)
+ const CONTROLS: [(&str, &str, Tint, &str); 5] = [
+     (
+@@ -91,6 +99,20 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     bind_switch(&settings, "menu-bar-background", &background);
+     behavior.append(&row);
+ 
++    let swipe = widgets::group(
++        &column,
++        Some(&tr.get("menu-bar-swipe")),
++        Some(&tr.get("menu-bar-swipe-description")),
++    );
++    // The keys and their Fluent messages have the same names
++    for key in ["menu-bar-swipe-left", "menu-bar-swipe-right"] {
++        let labels = SWIPE_LABELS.map(|id| tr.get(id));
++        let panel = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
++        panel.set_valign(gtk::Align::Center);
++        bind_choice(&settings, key, &panel, &SWIPE);
++        swipe.append(&widgets::row(&tr.get(key), &panel));
++    }
++
+     let controls = widgets::group(
+         &column,
+         Some(&tr.get("menu-bar-controls")),
+diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
+index 16d87fd..1c0a8d4 100644
+--- a/settings/src/pages/trackpad.rs
++++ b/settings/src/pages/trackpad.rs
+@@ -4,8 +4,11 @@
+ //! 트랙패드 (macOS 26과 같은 이름과 순서): 위의 분할 단추로 "포인트 및 클릭"(이동 속도, 보조 클릭,
+ //! 탭하여 클릭하기)과 "스크롤 및 확대/축소"(자연스러운 스크롤)를 오간다. 컴포지터 API
+ //! (org.buntos.Compositor1의 GetTouchpad, SetTouchpad)가 연결된 트랙패드에 쓴다. 자연스러운 스크롤은
+-//! macOS처럼 마우스와 같은 값이다. 탭하여 클릭하기는 macOS와 달리 기본으로 켜져 있다. 확대/축소,
+-//! 회전, 추가 제스처, 강제 클릭은 아직 없다
++//! macOS처럼 마우스와 같은 값이다. 탭하여 클릭하기는 macOS와 달리 기본으로 켜져 있다. 강제 클릭은
++//! 아직 없다.
++//!
++//! "Zoom in or out" and "More Gestures" use GetGestures and SetGestures. More Gestures has the swipes with three fingers;
++//! they work on the touch screen too (comp/src/gestures.rs)
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -13,6 +16,7 @@ use std::{
+     time::Duration,
+ };
+ 
++use bunt_i18n::Translations;
+ use gtk4::{self as gtk, gio, glib, prelude::*};
+ 
+ use super::Context;
+@@ -33,6 +37,19 @@ const SECONDARY: [(&str, &str); 2] = [
+     ("two-fingers", "trackpad-secondary-two-fingers"),
+     ("bottom-right", "trackpad-secondary-bottom-right"),
+ ];
++/// What a swipe to the left or right does: the name for the compositor and the Fluent message, in the order of the menu
++const SIDEWAYS: [(&str, &str); 3] = [
++    ("switch-apps", "trackpad-swipe-switch-apps"),
++    ("halves", "trackpad-swipe-halves"),
++    ("off", "trackpad-swipe-off"),
++];
++/// The same for up and down
++const VERTICAL: [(&str, &str); 4] = [
++    ("all-apps", "trackpad-swipe-all-apps"),
++    ("maximize", "trackpad-swipe-maximize"),
++    ("minimize", "trackpad-swipe-minimize"),
++    ("off", "trackpad-swipe-off"),
++];
+ const APPLY_DELAY: Duration = Duration::from_millis(250);
+ 
+ struct TrackpadPage {
+@@ -43,6 +60,7 @@ struct TrackpadPage {
+     secondary: gtk::DropDown,
+     tap: gtk::Switch,
+     natural: gtk::Switch,
++    gestures: Gestures,
+     /// 연결된 트랙패드가 없을 때만 보이는 안내
+     missing: gtk::ListBox,
+     /// 컴포지터에서 읽은 값을 위젯에 넣는 동안은 다시 보내지 않는다
+@@ -50,6 +68,16 @@ struct TrackpadPage {
+     debounce: Debounce,
+ }
+ 
++/// The controls for GetGestures and SetGestures
++struct Gestures {
++    pinch: gtk::Switch,
++    touch_screen: gtk::Switch,
++    sideways: gtk::DropDown,
++    up: gtk::DropDown,
++    down: gtk::DropDown,
++    debounce: Debounce,
++}
++
+ /// 가장 가까운 눈금의 번호
+ fn nearest(steps: &[f64], value: f64) -> usize {
+     (0..steps.len())
+@@ -67,10 +95,25 @@ fn step(steps: &[f64], scale: &gtk::Scale) -> f64 {
+ 
+ /// 컴포지터의 보조 클릭 이름에 해당하는 드롭다운 번호. 모르는 이름은 첫 항목(두 손가락)이다
+ fn secondary_index(name: &str) -> u32 {
+-    SECONDARY
+-        .iter()
+-        .position(|(id, _)| *id == name)
+-        .unwrap_or(0) as u32
++    index_of(&SECONDARY, name).unwrap_or(0)
++}
++
++/// The place of a name of the compositor in a menu
++fn index_of(choices: &[(&str, &str)], name: &str) -> Option<u32> {
++    let index = choices.iter().position(|(id, _)| *id == name)?;
++    Some(index as u32)
++}
++
++fn chosen(choices: &[(&'static str, &str)], menu: &gtk::DropDown) -> &'static str {
++    choices[(menu.selected() as usize).min(choices.len() - 1)].0
++}
++
++fn choice_menu(tr: &Translations, choices: &[(&str, &str)]) -> gtk::DropDown {
++    let labels: Vec<String> = choices.iter().map(|(_, id)| tr.get(id)).collect();
++    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
++    let menu = gtk::DropDown::from_strings(&labels);
++    menu.set_valign(gtk::Align::Center);
++    menu
+ }
+ 
+ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+@@ -104,6 +147,11 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         .build();
+     segments.append(&point_button);
+     segments.append(&scroll_button);
++    let more_button = gtk::ToggleButton::builder()
++        .label(tr.get("trackpad-more-gestures"))
++        .group(&point_button)
++        .build();
++    segments.append(&more_button);
+     tabs.append(
+         &gtk::ListBoxRow::builder()
+             .child(&segments)
+@@ -120,9 +168,7 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         &tr.get("mouse-slow"),
+         &tr.get("mouse-fast"),
+     ));
+-    let labels = SECONDARY.map(|(_, id)| tr.get(id));
+-    let secondary = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
+-    secondary.set_valign(gtk::Align::Center);
++    let secondary = choice_menu(tr, &SECONDARY);
+     point.append(&widgets::row(
+         &tr.get("trackpad-secondary-click"),
+         &secondary,
+@@ -139,13 +185,44 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         Some(&tr.get("trackpad-natural-scroll-description")),
+     );
+     scroll.append(&row);
+-    widgets::set_group_visible(&scroll, false);
++    let (row, pinch) = widgets::switch_row(
++        &tr.get("trackpad-zoom"),
++        Some(&tr.get("trackpad-zoom-description")),
++    );
++    scroll.append(&row);
+ 
+-    let shown = (point.clone(), scroll.clone());
+-    point_button.connect_toggled(move |button| {
+-        widgets::set_group_visible(&shown.0, button.is_active());
+-        widgets::set_group_visible(&shown.1, !button.is_active());
+-    });
++    let more = widgets::group(
++        &column,
++        Some(&tr.get("trackpad-three-fingers")),
++        Some(&tr.get("trackpad-more-gestures-description")),
++    );
++    let sideways = choice_menu(tr, &SIDEWAYS);
++    let up = choice_menu(tr, &VERTICAL);
++    let down = choice_menu(tr, &VERTICAL);
++    for (title, menu) in [
++        ("trackpad-swipe-sideways", &sideways),
++        ("trackpad-swipe-up", &up),
++        ("trackpad-swipe-down", &down),
++    ] {
++        more.append(&widgets::row(&tr.get(title), menu));
++    }
++    let (row, touch_screen) = widgets::switch_row(
++        &tr.get("trackpad-swipe-touch-screen"),
++        Some(&tr.get("trackpad-swipe-touch-screen-description")),
++    );
++    more.append(&row);
++
++    for (button, group) in [
++        (&point_button, &point),
++        (&scroll_button, &scroll),
++        (&more_button, &more),
++    ] {
++        widgets::set_group_visible(group, button.is_active());
++        let group = group.clone();
++        button.connect_toggled(move |button| {
++            widgets::set_group_visible(&group, button.is_active());
++        });
++    }
+ 
+     let page = Rc::new(TrackpadPage {
+         context: context.clone(),
+@@ -155,11 +232,20 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         secondary: secondary.clone(),
+         tap: tap.clone(),
+         natural: natural.clone(),
++        gestures: Gestures {
++            pinch: pinch.clone(),
++            touch_screen: touch_screen.clone(),
++            sideways: sideways.clone(),
++            up: up.clone(),
++            down: down.clone(),
++            debounce: Debounce::default(),
++        },
+         missing,
+         loading: Cell::new(false),
+         debounce: Debounce::default(),
+     });
+     page.set_available(false);
++    page.gestures.set_available(false);
+ 
+     let weak = Rc::downgrade(&page);
+     speed.connect_change_value(move |scale, _, value| {
+@@ -184,6 +270,22 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+             page.schedule_apply();
+         }
+     });
++    for switch in [&pinch, &touch_screen] {
++        let weak = Rc::downgrade(&page);
++        switch.connect_active_notify(move |_| {
++            if let Some(page) = weak.upgrade() {
++                page.schedule_gestures();
++            }
++        });
++    }
++    for menu in [&sideways, &up, &down] {
++        let weak = Rc::downgrade(&page);
++        menu.connect_selected_notify(move |_| {
++            if let Some(page) = weak.upgrade() {
++                page.schedule_gestures();
++            }
++        });
++    }
+     // 컴포지터가 나중에 뜰 수 있고 마우스 페이지가 자연스러운 스크롤을 바꿀 수 있으니 보일 때마다
+     // 다시 읽는다
+     let weak = Rc::downgrade(&page);
+@@ -224,6 +326,7 @@ impl TrackpadPage {
+         let compositor = Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH);
+         self.compositor.replace(Some(compositor.clone()));
+         self.refresh_settings(&compositor).await;
++        self.refresh_gestures(&compositor).await;
+         self.refresh_devices().await;
+     }
+ 
+@@ -259,6 +362,34 @@ impl TrackpadPage {
+         }
+     }
+ 
++    /// A compositor without GetGestures (not restarted after an update) leaves the controls grey
++    async fn refresh_gestures(&self, compositor: &Remote) {
++        let reply = compositor
++            .call(COMPOSITOR_INTERFACE, "GetGestures", None)
++            .await;
++        let values = reply
++            .ok()
++            .and_then(|reply| reply.get::<(bool, bool, String, String, String)>());
++        let gestures = &self.gestures;
++        gestures.set_available(values.is_some());
++        let Some((pinch, touch_screen, sideways, up, down)) = values else {
++            return;
++        };
++        self.loading.set(true);
++        gestures.pinch.set_active(pinch);
++        gestures.touch_screen.set_active(touch_screen);
++        for (menu, choices, name) in [
++            (&gestures.sideways, SIDEWAYS.as_slice(), sideways),
++            (&gestures.up, &VERTICAL, up),
++            (&gestures.down, &VERTICAL, down),
++        ] {
++            // The compositor calls an action that it does not know "off", the last choice
++            let last = choices.len() as u32 - 1;
++            menu.set_selected(index_of(choices, &name).unwrap_or(last));
++        }
++        self.loading.set(false);
++    }
++
+     /// 연결된 트랙패드가 없으면 안내를 보인다. 설정은 그대로 두고, 트랙패드를 연결하면 쓴다
+     async fn refresh_devices(&self) {
+         let Some(compositor) = self.compositor.borrow().clone() else {
+@@ -279,6 +410,31 @@ impl TrackpadPage {
+         widgets::set_group_visible(&self.missing, !connected);
+     }
+ 
++    fn schedule_gestures(self: &Rc<Self>) {
++        if self.loading.get() {
++            return;
++        }
++        let weak = Rc::downgrade(self);
++        self.gestures.debounce.run(APPLY_DELAY, move || {
++            let Some(page) = weak.upgrade() else {
++                return;
++            };
++            let Some(compositor) = page.compositor.borrow().clone() else {
++                return;
++            };
++            let args = page.gestures.values().to_variant();
++            glib::spawn_future_local(async move {
++                if let Err(err) = compositor
++                    .call(COMPOSITOR_INTERFACE, "SetGestures", Some(args))
++                    .await
++                {
++                    page.context
++                        .notify_error("trackpad-error", dbus::message(&err));
++                }
++            });
++        });
++    }
++
+     fn schedule_apply(self: &Rc<Self>) {
+         if self.loading.get() {
+             return;
+@@ -312,6 +468,28 @@ impl TrackpadPage {
+     }
+ }
+ 
++impl Gestures {
++    fn set_available(&self, available: bool) {
++        for switch in [&self.pinch, &self.touch_screen] {
++            switch.set_sensitive(available);
++        }
++        for menu in [&self.sideways, &self.up, &self.down] {
++            menu.set_sensitive(available);
++        }
++    }
++
++    /// The arguments of SetGestures
++    fn values(&self) -> (bool, bool, &'static str, &'static str, &'static str) {
++        (
++            self.pinch.is_active(),
++            self.touch_screen.is_active(),
++            chosen(&SIDEWAYS, &self.sideways),
++            chosen(&VERTICAL, &self.up),
++            chosen(&VERTICAL, &self.down),
++        )
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -324,6 +502,16 @@ mod tests {
+         assert_eq!(secondary_index("off"), 0);
+     }
+ 
++    #[test]
++    fn swipe_names_map_to_the_menus() {
++        assert_eq!(index_of(&SIDEWAYS, "halves"), Some(1));
++        assert_eq!(index_of(&VERTICAL, "all-apps"), Some(0));
++        assert_eq!(index_of(&VERTICAL, "agent-terminal"), None);
++        // What the page shows for a name that it does not know
++        assert_eq!(SIDEWAYS.last().unwrap().0, "off");
++        assert_eq!(VERTICAL.last().unwrap().0, "off");
++    }
++
+     #[test]
+     fn speeds_snap_to_the_nearest_step() {
+         assert_eq!(nearest(&SPEEDS, 0.1), 4);
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 0533316..438f60c 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -58,6 +58,26 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <default>false</default>
+       <summary>메뉴 막대 배경 보기 (흐린 유리 바탕)</summary>
+     </key>
++    <key name="menu-bar-swipe-left" type="s">
++      <choices>
++        <choice value="notification-center"/>
++        <choice value="control-center"/>
++        <choice value="off"/>
++      </choices>
++      <default>'notification-center'</default>
++      <summary>The panel that opens after a swipe down from the left half of the menu bar</summary>
++      <description>For one finger on the touch screen. off: the swipe does nothing</description>
++    </key>
++    <key name="menu-bar-swipe-right" type="s">
++      <choices>
++        <choice value="notification-center"/>
++        <choice value="control-center"/>
++        <choice value="off"/>
++      </choices>
++      <default>'control-center'</default>
++      <summary>The panel that opens after a swipe down from the right half of the menu bar</summary>
++      <description>For one finger on the touch screen. off: the swipe does nothing</description>
++    </key>
+     <key name="dock-autohide" type="s">
+       <choices>
+         <choice value="always"/>
+diff --git a/shell/src/bar_swipe.rs b/shell/src/bar_swipe.rs
+new file mode 100644
+index 0000000..e7791c7
+--- /dev/null
++++ b/shell/src/bar_swipe.rs
+@@ -0,0 +1,136 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! A swipe down from the menu bar with one finger opens a panel, as on an iPad: Notification Center from the left half,
++//! Control Center from the right half. System Settings > Menu Bar picks the panel of each half.
++//!
++//! The finger starts on the menu bar and may leave it: the compositor sends the whole movement to the surface where it
++//! started. The panel opens while the finger is still down. GTK ignores the lift of that finger (`check_autohide` in
++//! gdksurface.c), so the panel stays. A tap still opens the item under the finger, and the mouse does not swipe.
++
++use gtk4::{self as gtk, gio, prelude::*};
++
++const LEFT_KEY: &str = "menu-bar-swipe-left";
++const RIGHT_KEY: &str = "menu-bar-swipe-right";
++/// How far down the finger goes until the panel opens: about 1 cm on the TB375FC
++const DISTANCE: f64 = 44.0;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Panel {
++    NotificationCenter,
++    ControlCenter,
++}
++
++impl Panel {
++    /// The panel with this name in the settings. "off" and names of a later version open nothing
++    fn named(name: &str) -> Option<Self> {
++        match name {
++            "notification-center" => Some(Self::NotificationCenter),
++            "control-center" => Some(Self::ControlCenter),
++            _ => None,
++        }
++    }
++}
++
++/// Whether the finger went down far enough, and more down than sideways
++fn pulled(dx: f64, dy: f64) -> bool {
++    dy >= DISTANCE && dy > dx.abs()
++}
++
++/// The setting of the half in which the finger started
++fn key(x: f64, width: f64) -> &'static str {
++    if x < width / 2.0 { LEFT_KEY } else { RIGHT_KEY }
++}
++
++/// Lets a swipe down from `bar` open the panels of these two buttons
++pub fn attach(
++    bar: &gtk::Box,
++    settings: &gio::Settings,
++    notifications: &gtk::MenuButton,
++    controls: &gtk::MenuButton,
++) {
++    let known = settings
++        .settings_schema()
++        .is_some_and(|schema| schema.has_key(LEFT_KEY) && schema.has_key(RIGHT_KEY));
++    if !known {
++        // The program is newer than the installed schema
++        return;
++    }
++    // Before the buttons (Capture), so that the item under the finger does not open too
++    let drag = gtk::GestureDrag::builder()
++        .touch_only(true)
++        .propagation_phase(gtk::PropagationPhase::Capture)
++        .build();
++    let (settings, notifications, controls) =
++        (settings.clone(), notifications.clone(), controls.clone());
++    drag.connect_drag_update(move |drag, dx, dy| {
++        if !pulled(dx, dy) {
++            return;
++        }
++        let (Some((x, _)), Some(bar)) = (drag.start_point(), drag.widget()) else {
++            return;
++        };
++        let name = settings.string(key(x, f64::from(bar.width())));
++        let Some(panel) = Panel::named(&name) else {
++            return;
++        };
++        let button = match panel {
++            Panel::NotificationCenter => &notifications,
++            Panel::ControlCenter => &controls,
++        };
++        drag.set_state(gtk::EventSequenceState::Claimed);
++        if !button.is_active() {
++            button.popup();
++        }
++    });
++    bar.add_controller(drag);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_swipe_goes_down_and_far_enough() {
++        assert!(pulled(0.0, 44.0));
++        assert!(pulled(-40.0, 60.0));
++        assert!(!pulled(0.0, 43.0));
++        assert!(!pulled(80.0, 60.0));
++        assert!(!pulled(0.0, -60.0));
++    }
++
++    #[test]
++    fn each_half_has_its_setting() {
++        assert_eq!(key(0.0, 1309.0), LEFT_KEY);
++        assert_eq!(key(654.0, 1309.0), LEFT_KEY);
++        assert_eq!(key(655.0, 1309.0), RIGHT_KEY);
++    }
++
++    /// The names here, the choices in the schema and the list in System Settings (settings/src/pages/menu_bar.rs) are
++    /// the same
++    #[test]
++    fn the_schema_offers_the_panels() {
++        let schema = include_str!("../data/org.buntos.shell.gschema.xml");
++        for (key, default) in [
++            (LEFT_KEY, "notification-center"),
++            (RIGHT_KEY, "control-center"),
++        ] {
++            let (_, entry) = schema.split_once(&format!("name=\"{key}\"")).unwrap();
++            let (entry, _) = entry.split_once("</key>").unwrap();
++            assert!(entry.contains(&format!("<default>'{default}'</default>")));
++            let choices: Vec<Option<Panel>> = entry
++                .split("<choice value=\"")
++                .skip(1)
++                .map(|choice| Panel::named(choice.split('"').next().unwrap()))
++                .collect();
++            assert_eq!(
++                choices,
++                [
++                    Some(Panel::NotificationCenter),
++                    Some(Panel::ControlCenter),
++                    None
++                ]
++            );
++        }
++    }
++}
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index ee8aa92..3b2cb7c 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -20,6 +20,7 @@ mod config;
+ mod context_menu;
+ // 내장 화면의 밝기와 자동 밝기
+ mod backlight;
++mod bar_swipe;
+ // The switches that the compositor holds: Stay Awake, the automatic rotation
+ mod compositor_switch;
+ // 제어 센터: 항목의 목록(controls), 놓은 자리(control_layout), 모양(control_tile), 편집 화면(control_editor)
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index 4a7a481..928ae8d 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -21,7 +21,7 @@ use gtk4::{self as gtk, gio, glib, prelude::*};
+ use gtk4_layer_shell::{Edge, LayerShell};
+ 
+ use crate::{
+-    agent_control, appmenu, bluetooth, control_center,
++    agent_control, appmenu, bar_swipe, bluetooth, control_center,
+     control_center::Services,
+     input_source::{self, InputSources},
+     interface_settings, layer_window, menu_names, network, notification_center,
+@@ -101,6 +101,8 @@ fn bar_window(
+         // 앱이 넣는 항목은 시스템 항목 왼쪽에 둔다
+         items.push(status_items::build().upcast());
+     }
++    let controls = control_center::extra(app, tr, services);
++    let clock = clock(tr, notifications);
+     items.extend([
+         stay_awake::extra(tr, &services.stay_awake).upcast(),
+         control_center::focus_extra(tr).upcast(),
+@@ -109,8 +111,8 @@ fn bar_window(
+         sound::extra(tr, &services.sound).upcast(),
+         power::extra(tr, &services.power).upcast(),
+         network::extra(tr, &services.network).upcast(),
+-        control_center::extra(app, tr, services).upcast(),
+-        clock(tr, notifications).upcast(),
++        controls.clone().upcast(),
++        clock.clone().upcast(),
+     ]);
+ 
+     let bar = bar_row(&start, &items);
+@@ -132,6 +134,7 @@ fn bar_window(
+     window.set_child(Some(&bar));
+     if let Some(settings) = shell_settings() {
+         follow_background(&settings, &bar);
++        bar_swipe::attach(&bar, &settings, &clock, &controls);
+     }
+     window
+ }
+-- 
+2.53.0
+
