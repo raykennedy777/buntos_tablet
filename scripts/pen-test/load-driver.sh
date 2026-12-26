@@ -9,7 +9,10 @@ ko=${KO:-$HOME/buntos-build/pen/mod/novatek-nvt-spi.ko}
 sudo bash -s -- "$ko" <<'R'
 ready() { # both input devices are there, and the firmware is loaded: the driver is bound
 	for _ in $(seq 50); do
-		grep -q 'Novatek NT36532 Stylus' /proc/bus/input/devices && [ -e /sys/bus/spi/drivers/novatek-nvt-spi/spi0.0 ] && return 0
+		if grep -q 'Novatek NT36532 Stylus' /proc/bus/input/devices && [ -e /sys/bus/spi/drivers/novatek-nvt-spi/spi0.0 ]; then
+			udevadm settle -t 5 || true	# else the recorder may not read the new device yet
+			return 0
+		fi
 		sleep .1
 	done
 	return 1
