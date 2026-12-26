@@ -121,6 +121,8 @@ def checksum(samples):  # the values taken always against the values taken only 
         for i in 1, 2:
             if x[i] != y[i]: new[i - 1] += 1; rule += any(y[i] == (0xfff if w == 0xfff else (w + 3 * x[i]) >> 2) for w in (x[0], y[0]))
     if not words: return lines + ['  the pressure did not change: no result'], None
+    if not sum(new) and window(text) + 12 != PRESSURE:  # another structure can hold the pressure too, without the fields of the checksum
+        return lines + ['  the pressure is at %#x, not in the pen structure at %#x, and the fields of the checksum never change there: another structure, no result' % (window(text) + 12, PRESSURE)], None
     good = 100 * max(new) // words
     return lines + ['  %d new values, %d and %d of them also taken "after a good checksum" (%d %%); %d of these %d follow the rule of the firmware' % (words, *new, good, rule, sum(new))], good if not sum(new) or rule >= 0.7 * sum(new) else None
 

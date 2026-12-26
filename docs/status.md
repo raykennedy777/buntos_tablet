@@ -35,7 +35,7 @@ Each one needs the user's yes.
 ## Open
 
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
-- **Pen pressure:** the scan `~/pen-test/test/run.sh` on the tablet, about 00:02:00. The last line of its summary names the next step.
+- **Pen pressure:** still random after a charge. The RAM scan (2026-12-27) gives no answer. Next: a test with the pen paired over Bluetooth ([desktop.md](issues/desktop.md)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
 - **AI processor for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([apu.md](issues/apu.md)).
