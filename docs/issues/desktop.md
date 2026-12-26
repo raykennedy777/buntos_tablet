@@ -574,7 +574,7 @@ hardware bring-up and sleep are done:
 
 ## Gestures on the trackpad and the touch screen
 
-- **State:** built and tested on 2026-12-27, **not installed**. It needs a yes from the user and a logout. The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-27 at 09:15, after a yes from the user; counts from the logout after that. Not yet confirmed by hand. The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
 - **Cause:** `bunt-comp` dropped each gesture that libinput reported, so a pinch on the trackpad reached no app. The trackpad reports up to 4 fingers. On the touch screen the apps already got their fingers, so a pinch worked there.
 - **Pinch:** `bunt-comp` offers the protocol `zwp_pointer_gestures_v1`. Firefox, Chromium, Helium, T3 Code and GTK 4 contain the client side.
 - **Swipes with three fingers**, on both: left or right switches apps, up shows all apps, down minimizes the window. Settings › Trackpad › More Gestures has a menu for each, and a switch for the touch screen. Three fingers only, because the trackpad is small (`comp/src/gestures.rs`, `comp/src/touch.rs`).
