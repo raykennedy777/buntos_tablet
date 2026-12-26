@@ -381,9 +381,9 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## AV1 pictures are cut into shifted bands at some widths
 
-- **State (2026-12-27):** two fixes made, none installed. Seen by the user in a YouTube Short in Helium.
-  1. **VA-API driver** (`patches/to-apply/0007`): decodes AV1 of these widths in software. Built (md5 `cdb62f7e`) and tested. Install:
-     `sudo ~/buntos-build/vaapi-av1/install.sh`, then close and open the browsers. Way back: the same with `undo`.
+- **State (2026-12-27):** works again, in software. The VA-API driver is installed (2026-12-27 08:12), and the user confirms that Shorts look right in Helium. The kernel fix is not installed.
+  1. **VA-API driver** (`patches/to-apply/0007`): decodes AV1 of these widths in software. Installed (md5 `cdb62f7e`).
+     Way back: `sudo ~/buntos-build/vaapi-av1/install.sh undo`, then close and open the browsers.
   2. **Kernel** (`patches/to-apply/0008`, kernel patch 0440): the real fix. It compiles without a warning. It has not run on the tablet: it waits for the next build on the Mac.
 - **What it looks like:** bands of 32 lines, each one moved further to the left, and green at the bottom.
 - **Cause:** for AV1 the firmware writes its 16×32 blocks with a width rounded up to 16 pixels, but reports a buffer width rounded up to 64. `vdec_detile()` in
@@ -415,7 +415,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
   | 1080×1920 | 522 ms | 477 ms |
   | Media Source, 1080×1920 and 720×1280 in turns of 2 s | 528 ms | 731 ms, plays through |
 
-  Seeks work at both sizes. Not tested: Firefox, and YouTube itself.
+  Seeks work at both sizes. YouTube Shorts in Helium: good, checked by the user. Not tested: Firefox.
 - **Trap:** do not just refuse the context. At the start of a video Chromium then uses its own decoder, but at a change to such a size it stops with
   `PIPELINE_ERROR_DECODE`. Chromium opens the driver anew for each size, so the driver does not know that a video was playing (`d->ended` is lost).
 - **Not explained:** short test files sometimes lose their last 1 or 2 frames with `Failed to sync surface: invalid VASurfaceID`, with VP9 too. The frames that come out are right.
