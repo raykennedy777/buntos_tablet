@@ -10,6 +10,7 @@ TASKS = [['slow', 'Draw one SLOW line, with the same light pressure', 4], ['pres
          ['fast', 'Draw FAST circles', 4], ['hover', 'Hold the pen 5 mm ABOVE the glass and move it. Do not touch', 3]]
 SCAN = [['draw', 'Draw slow circles WITHOUT A STOP until the bar is empty. Change between light and strong pressure', 72]]
 VALUE = [['force', 'Draw slow circles WITHOUT A STOP. Change between light and STRONG pressure', 5, 5], ['hover', 'Hold the pen 5 mm ABOVE the glass and move it. Do not touch', 3]]
+RAMP = [['ramp%d' % i, 'Number %d of 6. Touch VERY LIGHTLY, move slowly, and press harder and harder, evenly, until FULL force when the bar is empty' % i, 10, 30] for i in range(1, 7)]
 
 def stylus():
     for block in open('/proc/bus/input/devices').read().split('\n\n'):
@@ -19,7 +20,7 @@ def stylus():
 
 a = argparse.ArgumentParser()
 a.add_argument('rounds', nargs='*'); a.add_argument('--event'); a.add_argument('--dev'); a.add_argument('--param'); a.add_argument('--out')
-a.add_argument('--images'); a.add_argument('--active'); a.add_argument('--port', type=int, default=8765); a.add_argument('--open', action='store_true')
+a.add_argument('--ramp', action='store_true'); a.add_argument('--images'); a.add_argument('--active'); a.add_argument('--port', type=int, default=8765); a.add_argument('--open', action='store_true')
 a = a.parse_args()
 event = a.event or stylus()
 dev = a.dev or (glob.glob('/sys/bus/spi/drivers/novatek-nvt-spi/spi*') or [''])[0]
@@ -70,7 +71,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code); self.send_header('Content-Type', kind); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         if self.path == '/': self.reply(open(HERE + '/index.html', 'rb').read(), 'text/html; charset=utf-8')
-        elif self.path == '/plan': self.reply(json.dumps([[r, VALUE if a.images else SCAN if r == 'scan' else TASKS] for r in rounds]).encode())
+        elif self.path == '/plan': self.reply(json.dumps([[r, RAMP if a.ramp else VALUE if a.images else SCAN if r == 'scan' else TASKS] for r in rounds]).encode())
         else: self.reply(b'', code=404)
     def do_POST(self):
         if self.headers.get('X-Pen-Test') != '1': return self.reply(b'', code=403)  # another web page cannot send this header

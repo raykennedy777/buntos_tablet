@@ -677,9 +677,18 @@ hardware bring-up and sleep are done:
   - **Simpler, no new driver: a test firmware with one changed instruction.** At 0x19bcc (file 0x19dcc) `02 00 00 2c` loads the pressure for the report. `3c 03 ff b7` loads the counter of rejected words (`0x1163ce`)
     in its place, `02 00 00 4f` the pressure that is only taken from accepted words (`+0x9e`). The value then arrives in the pressure field, from the chip that decodes.
     `scripts/pen-test/fw-values.sh` (about 00:01:30, no restart, sudo password) makes seven such images with `fw-patch.py` and loads one after the other: a control number, the counter, the accepted
-    pressure, and both halves of the raw words `0x120200` and `0x120204`. Tried only with a simulated controller. The images stay in `~/pen-test` on the tablet, not in git.
+    pressure, and both halves of the raw words `0x120200` and `0x120204`. The images stay in `~/pen-test` on the tablet, not in git.
   - Checked: the bytes are there. The checksum of the file at 0x18 (ILM) and 0x1c (DLM) is CRC-32 with the polynomial 0x04c11db7, start 0xffffffff, no reflection, no final XOR, over 32-bit words, highest byte
     first. It gives the values in the header for both parts, so a changed file can get a right one. Each header (0xfc, 0x1fc) has one too, over its first 252 bytes.
+  - **Result (2026-12-27 08:35): the pen sends a format that this firmware does not know.** The control number came in 99 % of the reports in contact, so the values are from the chip that decodes.
+    - 64 of 588 words were accepted, 11 %. By chance it is 1 of 8. So the checksum does not fit these words, and the "accepted" pressure is chance too.
+    - The words are not damaged: bits 18 to 12 of word 1 (`0x120200`) are 0 in each one, bits 13 and 12 of word 2 (`0x120204`) are always 0 and 1. Both words come 60 times a second, one after the other.
+    - **The pressure is in word 1.** Bits 5 to 0 are its low bits, plain: in a slow stroke they run smoothly (29.08 29.16 29.18 29.17), and at full force the word stays at `000000 111111`. Bits 11 to 6
+      are the high part in a code that is not known yet. A fit over all recordings finds one pattern for many of the levels (95 to 99 %) and the same order from several starts, but not one whole table.
+    - Word 2 has coarse information about the force: bits 9 to 6 are only `0000`, `0101`, `1010` or `1111`, each for a block of levels.
+    - This corrects the older lines here that call the values "not a pressure" and "nothing a filter can repair", and it confirms Neon about the low bits.
+  - **Next: slow presses from no force to full force**, about 00:01:15, no password: `python3 scripts/pen-test/rec.py --dev /nonexistent --ramp --open`. Between two words the pressure then changes by less than 32, so
+    counting the low bits gives the pressure of each word, and with it the table. With a table, the touch driver can decode the pressure itself. Fits so far: `~/pen-test/code-fit` on the tablet.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. That does not support "clean low bits of the pressure".
