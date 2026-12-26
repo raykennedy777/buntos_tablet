@@ -10,7 +10,7 @@ Start here after a break. Details are in the linked files.
 
 | Part | State |
 |---|---|
-| Deep sleep on battery | Works. The longest one: 7:59:51 in one piece, about 11 to 13 mA. Radios go off in it: no messages ([power.md](issues/power.md)) |
+| Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. **Open: the night after the first GPS and APU tests used 30 mA.** Radios go off in it: no messages ([power.md](issues/power.md)) |
 | Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution |
 | Cover, power key, music with a dark screen | Work |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |

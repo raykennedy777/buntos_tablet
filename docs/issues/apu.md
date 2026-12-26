@@ -9,7 +9,7 @@ missing. The study with the parts and the order of work is in `docs/research/mt6
 | 2. Questions to the firmware | **Good.** Command format 4. Units: MDLA 1, MVPU 1, EDMA 2, controller 1, sample 2 |
 | 3 to 7. IOMMU, driver, `/dev/apusys`, chroot, models, sleep | Not started |
 
-Not tested: a deep sleep after a restart of the APU (step 6).
+Open: the first deep sleep after these tests used 30 mA, not 12 mA (2026-12-26, night). GPS was tested on the same evening, so the cause is not known: [power.md](power.md).
 
 ## Facts from the test
 

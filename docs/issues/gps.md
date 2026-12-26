@@ -86,7 +86,7 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 ## What is not tested
 
 - **Outdoor / window RF reception:** testing `sudo gps/test-mnl.sh -d run 60` near a window or outdoors to check for `$..GSV` satellites (`C/N0 > 0`) and confirm physical GNSS antenna connectivity (and whether external LNA GPIOs exist in stock `dtbo`).
-- **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but a battery deep-sleep measurement after a GPS cycle has not yet been run.
+- **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but the first night after the GPS tests (2026-12-26) used 30 mA, not 12 mA. The APU was tested on the same evening, so the cause is not known: [power.md](power.md).
 - **GeoClue / Linux location daemon integration:** wrapping `mnltest` / `libmnl.so` into an on-demand NMEA/GeoClue service (starting GPS only when an app requests location, keeping zero idle draw otherwise).
 
 ## Next steps
