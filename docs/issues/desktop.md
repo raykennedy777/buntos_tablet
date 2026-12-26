@@ -669,11 +669,9 @@ hardware bring-up and sleep are done:
   - Upstream's `pen-investigation.md` says that the pressure is right in Linux on Tianma, but only from the range (0 to 4088). It also has 7 contacts that became about 60 in libinput, the same as ours. So it
     can be random there too. Its raw recordings are not public any more.
   - The commands, modes and timings of the BOE panel in our driver are the same as in the vendor source.
-- **Next: a newer touch firmware.** Ours is version `0x09`, from ZUI 16.0.20.091. The LineageOS vendor files for this tablet (`etnperlong/android_vendor_lenovo_TB375FC` on GitHub) have `0x0b` for both panels:
-  the same partitions, the data differs only in the version, the code is 520 bytes longer. The added code compares measured values with limits; that it changes the pressure is not known.
-  - Test, about 00:01:00, no restart: `scripts/pen-test/fw-test.sh`. The file is in `~/pen-test/fw-0b` on the tablet, not in git. It is only in the RAM of the controller, and the script loads the installed one again.
-  - First run (2026-12-27 08:21): still `RANDOM` in all 6 drawing tasks, but nothing showed which version ran. The summary now has the version from the RAM (`0x1132d0`: `0b f4` is the new one, `09 f6` the installed one). Run it again.
-  - `REAL`: install `0x0b`. `RANDOM`: the firmware version is out, next is the read of the second chip.
+- **A newer touch firmware is not the repair (2026-12-27 08:24).** Ours is version `0x09`, from ZUI 16.0.20.091. The LineageOS vendor files (`etnperlong/android_vendor_lenovo_TB375FC` on GitHub) have `0x0b`.
+  Loaded with `scripts/pen-test/fw-test.sh`, `0b f4` read from the RAM while the pen drew: still `RANDOM` in all 3 drawing tasks. The installed `0x09` stays.
+  - Next: one run on battery (the stock driver tells the controller when a charger is connected, commands `0x53` and `0x51`, ours does not), then the read of the second chip (experiment 3 of the report).
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. That does not support "clean low bits of the pressure".
 - **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
