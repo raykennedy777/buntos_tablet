@@ -1,6 +1,6 @@
 > **Report by Gemini Neon, 2026-12-27, read only. Not a result.** Paths are on the tablet. What the main thread checked is in
 > [desktop.md](../issues/desktop.md#fast-pen-lines-have-gaps). Confirmed: the BOE firmware runs. **Wrong: that this tablet has a Tianma panel.** Its bootloader log says BOE,
-> so the main cause named here and experiments 1 and 2 are out. Not confirmed: that bits 5 to 0 are the clean low bits of the pressure.
+> so the main cause named here and experiments 1 and 2 are out. Confirmed later, for the first of two words: bits 5 to 0 are the clean low bits of the pressure.
 
 # Active Pen Random-Pressure Investigation (Lenovo TB375FC / NT36532)
 

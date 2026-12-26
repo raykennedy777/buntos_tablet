@@ -1,0 +1,164 @@
+
+struct nvt_pen_decoder {
+	int cost[2][NVT_PEN_LEVELS];	/* by order of the words, and level */
+	int low[2];			/* low bits of the last first word, or -1 */
+	unsigned int slot;
+	unsigned int word;
+	s64 time_us;
+	int pressure;			/* -1 before the first word */
+	unsigned int held;
+};
+
+static inline void nvt_pen_reset(struct nvt_pen_decoder *dec)
+{
+	int i;
+
+	/* A stroke starts light more often than hard */
+	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+		dec->cost[0][i] = i - NVT_PEN_LEVEL_MIN;
+		dec->cost[1][i] = i - NVT_PEN_LEVEL_MIN;
+	}
+	dec->low[0] = -1;
+	dec->low[1] = -1;
+	dec->slot = 0;
+	dec->pressure = -1;
+	dec->held = 0;
+}
+
+static inline int nvt_pen_code_cost(int level, int code)
+{
+	int i;
+
+	for (i = 0; i < NVT_PEN_CODES; i++) {
+		if (i && !nvt_pen_codes[level][i][1])
+			break;
+		if (nvt_pen_codes[level][i][0] == code)
+			return nvt_pen_codes[level][i][1];
+	}
+
+	return NVT_PEN_COST_MISS;
+}
+
+/* The cheapest way to come from any level to this one */
+static inline int nvt_pen_step(const int *cost, int level, int low, int last)
+{
+	int i, step, full, best = INT_MAX;
+
+	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+		step = abs((level - i) * 64 + low - last) / 8;
+		if (step >= ARRAY_SIZE(nvt_pen_step_cost))
+			step = ARRAY_SIZE(nvt_pen_step_cost) - 1;
+		best = min(best, cost[i] + nvt_pen_step_cost[step]);
+
+		if (level != NVT_PEN_LEVEL_MAX || low != NVT_PEN_LOW_MAX)
+			continue;
+
+		if (i == level && last == low)
+			full = NVT_PEN_COST_FULL_STAY;
+		else if ((level - i) * 64 + low - last < NVT_PEN_FULL_NEAR)
+			full = NVT_PEN_COST_FULL_NEAR;
+		else
+			full = NVT_PEN_COST_FULL_FAR;
+		best = min(best, cost[i] + full);
+	}
+
+	return best;
+}
+
+static inline void nvt_pen_add_word(struct nvt_pen_decoder *dec, int order,
+				    bool first, int code, int low)
+{
+	int *cost = dec->cost[order];
+	int old[NVT_PEN_LEVELS];
+	int i;
+
+	memcpy(old, cost, sizeof(old));
+
+	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+		if (!first) {
+			/* Bits 1 and 0 repeat in bits 3 and 2 */
+			if ((code & 3) == ((code >> 2) & 3))
+				cost[i] += nvt_pen_blocks[i][code & 3];
+			else
+				cost[i] += NVT_PEN_COST_BLOCK;
+			continue;
+		}
+
+		if (dec->low[order] >= 0)
+			cost[i] = nvt_pen_step(old, i, low, dec->low[order]);
+		cost[i] += nvt_pen_code_cost(i, code);
+	}
+
+	if (first)
+		dec->low[order] = low;
+}
+
+/* Takes each report with a contact, returns the pressure, 0 to 4095 */
+static inline int nvt_pen_decode(struct nvt_pen_decoder *dec,
+				 unsigned int word, s64 time_us)
+{
+	int i, order, level = 0, best = INT_MAX, other = INT_MAX, value, jump;
+	int code = (word >> 6) & 0x3f, low = word & 0x3f;
+
+	/* A word comes in two reports or more */
+	if (dec->pressure >= 0) {
+		if (word == dec->word)
+			return dec->pressure;
+		dec->slot += clamp((int)(time_us - dec->time_us + NVT_PEN_WORD_US / 2) /
+				   NVT_PEN_WORD_US, 1, 1000);
+	}
+	dec->word = word;
+	dec->time_us = time_us;
+
+	for (order = 0; order < 2; order++)
+		nvt_pen_add_word(dec, order, (dec->slot & 1) == order, code, low);
+
+	for (order = 0; order < 2; order++)
+		for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++)
+			best = min(best, dec->cost[order][i]);
+
+	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+		int a = min(dec->cost[0][i] - best, NVT_PEN_COST_MAX);
+		int b = min(dec->cost[1][i] - best, NVT_PEN_COST_MAX);
+
+		dec->cost[0][i] = min(a, b + NVT_PEN_COST_ORDER);
+		dec->cost[1][i] = min(b, a + NVT_PEN_COST_ORDER);
+	}
+
+	/* The best result has cost 0 now. Order 0 wins a tie. */
+	for (order = 1; order >= 0; order--)
+		for (i = NVT_PEN_LEVEL_MAX; i >= NVT_PEN_LEVEL_MIN; i--)
+			if (!dec->cost[order][i])
+				level = order * NVT_PEN_LEVELS + i;
+	order = level / NVT_PEN_LEVELS;
+	level %= NVT_PEN_LEVELS;
+
+	if ((dec->slot & 1) != order) {
+		/* A second word: it has no low bits */
+		if (dec->pressure < 0)
+			dec->pressure = level * 64 + 32;
+		return dec->pressure;
+	}
+
+	value = level * 64 + low;
+	jump = value - dec->pressure;
+
+	for (i = NVT_PEN_LEVEL_MIN; i < NVT_PEN_LEVELS; i++) {
+		other = min(other, dec->cost[!order][i]);
+		if (abs(i - level) > 1)
+			other = min(other, dec->cost[order][i]);
+	}
+
+	if (dec->pressure >= 0 && other < NVT_PEN_SURE &&
+	    abs(jump) > NVT_PEN_JUMP && dec->held < NVT_PEN_HOLD) {
+		dec->pressure += clamp(jump, -NVT_PEN_SLEW, NVT_PEN_SLEW);
+		dec->held++;
+	} else {
+		dec->pressure = value;
+		dec->held = 0;
+	}
+
+	return dec->pressure;
+}
+
+#endif /* _NOVATEK_NVT_PEN_H */

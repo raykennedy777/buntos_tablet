@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/*
+ * Pressure of the Lenovo Tab Pen Plus on the Novatek NT36532
+ *
+ * The pen sends its pressure in two words that take turns, one each 8.36 ms.
+ * The touch firmware does not know their format and reports the low 12 bits of
+ * the last word as the pressure:
+ *
+ * - First word: bits 5 to 0 are the low bits of the pressure, plain. Bits 11 to
+ *   6 are a code for the high 6 bits, the level.
+ * - Second word: bits 9 to 6 are 0000, 0101, 1010 or 1111, each for a block of
+ *   levels. The other bits are not used here.
+ *
+ * Several levels share a code, and a report does not say which word it holds.
+ * So follow both possible orders of the words and all levels, and take the
+ * cheapest path (Viterbi). A cost is -8 * ln(probability). The tables are
+ * measured from strokes with one pen; no documentation of the format is known.
+ *
+ * Copyright (c) 2026 buntOS contributors
+ */
+
+#ifndef _NOVATEK_NVT_PEN_H
+#define _NOVATEK_NVT_PEN_H
+
+#define NVT_PEN_LEVELS		64
+#define NVT_PEN_LEVEL_MIN	6	/* the lowest level that a stroke showed */
+#define NVT_PEN_LEVEL_MAX	63
+#define NVT_PEN_LOW_MAX		63
+#define NVT_PEN_CODES		5
+#define NVT_PEN_WORD_US		8360
+
+#define NVT_PEN_COST_MISS	42
+#define NVT_PEN_COST_BLOCK	28
+#define NVT_PEN_COST_ORDER	45	/* the words changed their order */
+#define NVT_PEN_COST_MAX	2000
+
+/*
+ * All forces above the range give the highest value. Its low bits are then
+ * certain, where 64 values are possible in other places: a negative cost.
+ */
+#define NVT_PEN_COST_FULL_STAY	(-31)
+#define NVT_PEN_COST_FULL_NEAR	(-23)
+#define NVT_PEN_COST_FULL_FAR	4
+#define NVT_PEN_FULL_NEAR	150
+
+/* An unsure result moves the output only by a small step, for some words */
+#define NVT_PEN_SURE		24
+#define NVT_PEN_JUMP		200
+#define NVT_PEN_SLEW		120
+#define NVT_PEN_HOLD		6
+

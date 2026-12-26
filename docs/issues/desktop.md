@@ -603,7 +603,7 @@ hardware bring-up and sleep are done:
 
 ## Fast pen lines have gaps
 
-- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.
+- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random: the pen sends it in a format that the touch firmware does not know. A driver that decodes it is built, not yet tested on the pen (2026-12-27).
   The RAM scan is done (2026-12-27) and gives no answer; a paired pen changes nothing. The next step is a way to read the second chip. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
@@ -687,11 +687,18 @@ hardware bring-up and sleep are done:
       are the high part in a code that is not known yet. A fit over all recordings finds one pattern for many of the levels (95 to 99 %) and the same order from several starts, but not one whole table.
     - Word 2 has coarse information about the force: bits 9 to 6 are only `0000`, `0101`, `1010` or `1111`, each for a block of levels.
     - This corrects the older lines here that call the values "not a pressure" and "nothing a filter can repair", and it confirms Neon about the low bits.
-  - **Next: slow presses from no force to full force**, about 00:01:15, no password: `python3 scripts/pen-test/rec.py --dev /nonexistent --ramp --open`. Between two words the pressure then changes by less than 32, so
-    counting the low bits gives the pressure of each word, and with it the table. With a table, the touch driver can decode the pressure itself. Fits so far: `~/pen-test/code-fit` on the tablet.
+  - **Solved in recordings (2026-12-27 08:47): six slow presses gave the table.** Between two words the pressure changes by less than 32 there, so the low bits count through the levels.
+    - The table has levels 6 to 63 (384 to 4095). Several levels share a code. At more force than the pen can measure, the word stays at 4095.
+    - Word 2 says which block of levels it is (bits 9 to 6), and bits 3 to 0 follow the low bits of the pressure. Its other bits look random. A report does not say which word it holds; the order of the words shows it.
+    - The decoder follows both orders and all levels and takes the cheapest path. In C, over all recordings, steps of more than 300 between two reports go from 55 % to 0.3 % (slow strokes) and from 42 % to 1.3 % (fast).
+      With a recording kept out of the fit of the costs, the result is the same, but the order of the levels came by eye from the 08:47 recording.
+    - **Limit:** the pen sends 60 values a second. In fast strokes 72 % of the values are not certain, and the output then moves by at most 120 per word for up to 6 words. It is smooth there, not exact.
+    - The driver patch, the fit and the tests are in `scripts/pen-test/decoder/`. The module for `-21` is `~/buntos-build/pen/mod/novatek-nvt-spi.ko`. The same build without the patch gives the code of the installed module.
+  - **Next: test on the pen**, no restart: `scripts/pen-test/load-driver.sh`, then `python3 scripts/pen-test/rec.py --dev /nonexistent --open`. If it is good: the patch goes into the kernel as 0421, and the fallback in
+    `local-overrides.quirks` can be looked at again.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
-    tasks both streams are near chance. That does not support "clean low bits of the pressure".
+    tasks both streams are near chance. (Too coarse: it mixes the two words. In word 1 the low 6 bits are clean, see the end of this section.)
 - **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
   - On this tablet Android only writes `/proc/support_pen`, 1 and then 3. The firmware does not treat that in a new way. The touch driver only sends the address of the pen to Android.
   - Sister models send the pen data of the touch panel (`TOUCH_INFORMATION`), screen on or off, sleep, and gesture switches. No command for the pressure, a key or a
