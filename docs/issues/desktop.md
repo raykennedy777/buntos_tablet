@@ -631,6 +631,8 @@ hardware bring-up and sleep are done:
 - **Four rounds on `-21` (2026-12-25 20:15, pen not paired):** `RANDOM` in `default`, `none` and `on-1`, so the start command is not the cause. In hover the
   pressure is 0 in each report, as it should be. Strokes of `BTN_TOUCH` = contacts with the fallback in each of the 12 tasks; the default limits give up to 38 for 1.
   `fixed` gives one steady value and no gap.
+- **After a charge of the pen (`-21`, 2026-12-27 07:22, pen not paired):** still `RANDOM` in all three drawing tasks, median step 1229 to 1322. So a low charge is not the cause.
+  Hover, position and contact are good. Run without root and without a change of the driver: `python3 -I scripts/pen-test/rec.py --dev /nonexistent --open`.
 - **Why the first probe saw nothing** (read from the code, confidence about 75 %): the tablet loads the same file that was read, and the base register and the load address
   are right. But the controller is two chips, and the driver most probably reads only the first one. The second chip decodes the pen. It sends the first chip its pen structure
   (`0x117b94`, 176 bytes) and the finished report, but not the raw radio words at `0x120200` nor the counters at `0x11640a`.
