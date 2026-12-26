@@ -37,7 +37,7 @@ Each one needs the user's yes.
 
 - **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0007` and `0008` apply without it.
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
-- **Pen pressure:** still random after a charge. The RAM scan (2026-12-27) gives no answer. Pairing over Bluetooth changes nothing. The controller runs the BOE firmware. Next: `scripts/pen-test/panel-check.sh` shows if the panel is BOE too ([desktop.md](issues/desktop.md)).
+- **Pen pressure:** still random after a charge. The RAM scan (2026-12-27) gives no answer. Pairing over Bluetooth changes nothing. The panel and its firmware are both BOE, which is right. Next: does this pen give a real pressure in Android or on another Lenovo tablet ([desktop.md](issues/desktop.md)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
 - **AI processor for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([apu.md](issues/apu.md)).

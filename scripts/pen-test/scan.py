@@ -2,10 +2,10 @@
 # so each report gets another window. rec.py runs Scan, analyse.py calls report().
 import collections, hashlib, json, os, struct, threading, time
 
-FIRMWARE = ('/lib/firmware/lenovo/tb375fc/novatek_ts_fw_tm.bin', 'ab461f3b5a07e172aebff863c5b4a3a4697b90196e57f1b8d954ddec9691bd58')
+FIRMWARE = ('/lib/firmware/lenovo/tb375fc/novatek_ts_fw_boe.bin', '42c29a9c82735ad6559faeffc06d2bc17c8b656df94fc225573588bd29399305')
 RECORD = struct.Struct('<qBB14s32s')  # time, mode, length of the probe, report of the pen, probe
-PRESSURE = 0x117bec  # in the pen structure of the firmware at 0x117b94: +0x58 is taken always, +0x5a and +0x9e only after a good checksum
-REPORT = {0x125846: 'report to the driver', 0x117a7a: 'report structure', 0x11fd3e: 'message between the two chips', 0x11fe3e: 'message between the two chips'}
+PRESSURE = 0x117ba4  # BOE firmware (Tianma: each of these RAM addresses + 0x48). In the pen structure at 0x117b4c: +0x58 is taken always, +0x5a and +0x9e only after a good checksum
+REPORT = {0x125846: 'report to the driver', 0x117a32: 'report structure', 0x115d2a: 'report buffer', 0x115d7a: 'report buffer', 0x11fd3e: 'message between the two chips', 0x11fe3e: 'message between the two chips'}
 FIRST = [0x125840, 0x117be0, 0x117c20, 0x117a60, 0x117a80, 0x11fd20, 0x11fe20, 0x11fda0, 0x116400, 0x1151e0, 0x120200, 0x114180, 0x117b80, 0x117ba0, 0x117bc0]
 # 0x123000 to 0x1257ff are not read: hardware registers, a read could change them. The constants of the image are last.
 AREAS = (0x116000, 0x123000), (0x125800, 0x130000), (0x114000, 0x116000), (0x100000, 0x114000)
@@ -13,10 +13,10 @@ SWEEP, CONFIRM = 42, 56  # seconds after the first touch; the rest follows the f
 
 def follow(a): return '%#x:16 %#x:16' % (a - 12, a + 60)  # +0x58 is at byte 12, +0x5a at 14, +0x9e at 26
 
-def image():  # the data memory in the firmware file: 0x100000 to 0x1141b7
+def image():  # the data memory in the firmware file: 0x100000 to 0x114177
     try: b = open(FIRMWARE[0], 'rb').read()
     except OSError: return None
-    return b[0x22000:0x22000 + 0x141b8] if hashlib.sha256(b).hexdigest() == FIRMWARE[1] else None
+    return b[0x22000:0x22000 + 0x14178] if hashlib.sha256(b).hexdigest() == FIRMWARE[1] else None
 
 def plan(img):
     rich = [a for a in range(0x100000, 0x112000, 32) if img and len(set(img[a - 0x100000:a - 0x100000 + 32])) > 20]
@@ -141,7 +141,7 @@ def report(out):
             at = collections.Counter(img[i:i + 8] for i in range(0, len(img) - 7, 4)); where = {img[i:i + 8]: i + 0x100000 for i in range(0, len(img) - 7, 4) if at[img[i:i + 8]] == 1 and len(set(img[i:i + 8])) > 5}
             shift = collections.Counter(a + i - where[d[i:i + 8]] for a, d in ram.items() for i in range(0, 25, 4) if d[i:i + 8] in where)
             lines.append('  parts of the firmware file in the RAM, by offset: %s' % (', '.join('%+#x: %d' % s for s in shift.most_common(3)) or 'none'))
-        if 0x116400 in ram: lines.append('  start values at 0x116418 (a5 ff in the memory of the processor): %s' % ram[0x116400][24:26].hex(' '))
+        if 0x1163c0 in ram: lines.append('  start values at 0x1163d0 (a5 ff in the memory of the processor): %s' % ram[0x1163c0][16:18].hex(' '))
     text, good = checksum(samples); lines += text
     lines.append('RESULT: ' + ('no answer about the checksum. If the control is found, the pen structure is not in the RAM that the driver can read' if good is None else
         'the checksum is good: the pen sends these values. Pair the pen over Bluetooth and run the test again' if good >= 75 else
