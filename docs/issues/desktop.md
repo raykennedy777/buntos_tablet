@@ -671,7 +671,8 @@ hardware bring-up and sleep are done:
   - The commands, modes and timings of the BOE panel in our driver are the same as in the vendor source.
 - **A newer touch firmware is not the repair (2026-12-27 08:24).** Ours is version `0x09`, from ZUI 16.0.20.091. The LineageOS vendor files (`etnperlong/android_vendor_lenovo_TB375FC` on GitHub) have `0x0b`.
   Loaded with `scripts/pen-test/fw-test.sh`, `0b f4` read from the RAM while the pen drew: still `RANDOM` in all 3 drawing tasks. The installed `0x09` stays.
-  - Next: one run on battery (the stock driver tells the controller when a charger is connected, commands `0x53` and `0x51`, ours does not), then the read of the second chip (experiment 3 of the report).
+- **The charger is not the cause (2026-12-27 08:25).** On battery, cable out: still `RANDOM` in all 3 drawing tasks.
+  - Next: the read of the second chip (experiment 3 of the report). It needs a changed touch driver: ask the user before it is loaded.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. That does not support "clean low bits of the pressure".
 - **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
