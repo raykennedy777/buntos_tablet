@@ -244,6 +244,24 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **No gain:** GTK without Vulkan or `dmabuf`, without accessibility, without the portal while it runs already; large pages only on request
   (`madvise`): 281–293 ms against 284–295 ms.
 
+## The desktop stutters while Rust compiles
+
+- **State:** `scripts/cargo-gentle.sh`, for each Rust build on the tablet (2026-12-27).
+- **Cause:** a build with 6 jobs competes with the apps as an equal. On 2026-12-26 two threads also built at the same time, each
+  with its own copy of all libraries: 11 to 13 minutes for a test build.
+- **Fix:** the build gets only idle CPU time, 4 jobs and 3 GB before it gives memory back. A second build waits. Compiled libraries are shared.
+- **Measured** with a test program that works for about 3 ms in each frame of 120 Hz, during the first 45 s of a build of `bunt-comp` from zero, one run each:
+
+  | | Late frames | 99% done within |
+  |---|---|---|
+  | No build | 0.5% | 6.9 ms |
+  | Before, 6 jobs | 21.9% | 19.7 ms |
+  | Idle CPU time, 6 jobs | 5.1% | 13.0 ms |
+  | Idle CPU time, 4 jobs | 0.1% | 6.8 ms |
+
+  Later in the full build, also while `bunt-comp` itself compiles: 0.0 to 0.1%. The full build takes 00:04:44, and at least 2.4 GB stay free.
+- **Not measured:** the real compositor and apps, and two builds with the old settings.
+
 ## No keys to put windows side by side
 
 - **State:** `patches/0017`, installed on 2026-12-23. Works for the user on the built-in screen. On the

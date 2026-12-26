@@ -270,8 +270,11 @@ It is for modules and programs. Kernels and images still come from the VM.
 |---|---|---|
 | Fingerprint modules and programs | `fingerprint/build.sh` (00:00:20) | `out/fingerprint/` |
 | Sleep recorder | `sleep/build.sh` | `out/spmlog/` |
-| Compositor, login and lock screens | `scripts/build-chroot.sh 'cd ~/repo && CARGO_HOME=~/cargo-home CARGO_TARGET_DIR=~/target cargo build --release --locked -j 6 -p bunt-comp -p bunt-greeter'` | `target/release/` |
+| Desktop programs (Rust): compositor, shell, Settings, login and lock screens | In a source tree below `~/buntos-build`: `scripts/cargo-gentle.sh build --release --locked -p bunt-comp` | `target/release/` of that source tree |
 
+- **Run each Rust build and test on the tablet through `scripts/cargo-gentle.sh`**, never `cargo` itself: the user works on this
+  tablet at the same time. It needs no root, waits while another build runs, and shares compiled libraries between
+  source trees (`~/buntos-build/cargo-build`). Keep no `target` folder of your own.
 - In the chroot, `~` is `~/buntos-build`.
 - `sudo` needs a terminal. An agent without one puts the password in a private file
   and sets `SUDO_FILE` to its path.

@@ -33,7 +33,7 @@ each change that you make to it.
   start, and push after each commit.
 - On the tablet there is no `source/`, no build VM and no key for the Legion.
   `scripts/build-chroot.sh` builds there, in `~/buntos-build` (`docs/build.md`,
-  section 8). Root is `sudo` with the password of `ray`.
+  section 8). Rust builds and tests there only through `scripts/cargo-gentle.sh`: `cargo` itself makes the desktop stutter. Root is `sudo` with the password of `ray`.
 - `scripts/legion/` is a copy. The scripts run from `~/tb375fc` on the Legion.
 
 ## Build
