@@ -565,7 +565,7 @@ hardware bring-up and sleep are done:
 - **Lock screen:** follows the setting (same compositor). **Login screen:** does not. Its compositor runs as `_greetd` and does not read the settings of an account.
 - **Tested:** all 407 tests of `bunt-comp` and 112 of `bunt-settings` (the random recording test alone). New ones: the change of the key, a key that is
   held while the switch changes, the saved value, the D-Bus calls.
-- **By hand:** the user had a list with Settings, a menu, the lock screen, the next login and the brightness keys, and reports no fault.
+- **By hand:** the user had a list with Settings, a menu, the lock screen and the brightness keys, and reports no fault. The value is saved; a login after that is not seen yet.
 - **Install and undo:** `scripts/install-keys.sh`. The programs are `up105b` with patches 0003 and 0004. This `bunt-comp` also has the fix for a monitor at a
   closed cover ([power.md](power.md)). The patch for deleted users (above) is not in this `bunt-settings`.
 
