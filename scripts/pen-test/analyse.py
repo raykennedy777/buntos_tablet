@@ -20,6 +20,19 @@ def pressure(ps):  # one value per change; steps of 7/8 are the fade of the firm
     m = statistics.fmean(v); memory = sum((x - m) * (y - m) for x, y in zip(v, v[1:])) / sum((x - m) ** 2 for x in v)
     return text + ', memory %.2f: ' % memory + ('REAL' if memory > 0.8 else 'RANDOM' if memory < 0.4 else 'not clear')
 
+def values(name, task, records):  # the value in the pressure field of the report, for the images of fw-patch.py
+    v = [struct.unpack('>H', r[3][5:7])[0] for r in records if r[3][0] == 1]
+    if len(v) < 20: return ['  only %d reports' % len(v)]
+    lines = ['  %d reports, value %d to %d, median %d, 0 in %d %%' % (len(v), min(v), max(v), statistics.median(v), 100 * v.count(0) // len(v))]
+    if name == 'const': lines.append('  0x123 in %d %%' % (100 * v.count(0x123) // len(v)))
+    if name == 'count': lines.append('  times back to 0: %d, longest row of rejected words: %d' % (sum(1 for x, y in zip(v, v[1:]) if x and not y), max(v)))
+    if name == 'good': lines.append('  pressure %s' % pressure(v))
+    if name[0] == 'w':
+        low = 16 if name.endswith('hi') else 0; w = v[::2]  # a new word comes with every second report
+        for b in range(8 if low else 16)[::-1]:
+            lines.append('  bit %2d: 1 in %3d %%, changes in %3d %%' % (b + low, 100 * sum(x >> b & 1 for x in w) // len(w), 100 * sum((x ^ y) >> b & 1 for x, y in zip(w, w[1:])) // (len(w) - 1)))
+    return lines
+
 def report(out):
     ev = [[float(x) for x in l.split()] for l in open(out + '/events.txt') if l[0] != '#' and len(l.split()) == 10]
     logs = []
@@ -33,6 +46,8 @@ def report(out):
         if m['what'] == 'start': start[m['round'], m['task']] = m['t']
         if m['what'] != 'end' or (m['round'], m['task']) not in start: continue
         t0, t1 = start[m['round'], m['task']], m['t']
+        if info.get('values'):
+            lines += ['\n%s / %s' % (m['round'], m['task'])] + values(m['round'], m['task'], [r for r in logs if t0 <= r[0] <= t1]); continue
         w = [e for e in ev if t0 - 0.1 <= e[0] <= t1]; ps = [int(e[3]) for e in w]
         strokes = sum(1 for i, e in enumerate(w) if e[7] and not (i and w[i - 1][7]))
         lines.append('\n%s / %s: %d reports, %d strokes (BTN_TOUCH), page %s' % (m['round'], m['task'], len(w), strokes, m.get('contacts')))

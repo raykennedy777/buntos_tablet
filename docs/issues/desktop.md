@@ -675,9 +675,11 @@ hardware bring-up and sleep are done:
 - **Second opinion by [Astra](../research/nt36532-pen-pressure-astra.md) (2026-12-27):** the second chip most probably decodes the pen (87 %), as Neon says. But no to the driver of experiment 3 (96 %): the directions
   and registers of the copy are right, but it is not proven that a halt keeps the RAM and the link, no free buffer is known, and one snapshot says little. The user decides what comes next.
   - **Simpler, no new driver: a test firmware with one changed instruction.** At 0x19bcc (file 0x19dcc) `02 00 00 2c` loads the pressure for the report. `3c 03 ff b7` loads the counter of rejected words (`0x1163ce`)
-    in its place, `02 00 00 4f` the pressure that is only taken from accepted words (`+0x9e`). The value then arrives in the pressure field, from the chip that decodes. Not made and not tried yet.
+    in its place, `02 00 00 4f` the pressure that is only taken from accepted words (`+0x9e`). The value then arrives in the pressure field, from the chip that decodes.
+    `scripts/pen-test/fw-values.sh` (about 00:01:30, no restart, sudo password) makes seven such images with `fw-patch.py` and loads one after the other: a control number, the counter, the accepted
+    pressure, and both halves of the raw words `0x120200` and `0x120204`. Tried only with a simulated controller. The images stay in `~/pen-test` on the tablet, not in git.
   - Checked: the bytes are there. The checksum of the file at 0x18 (ILM) and 0x1c (DLM) is CRC-32 with the polynomial 0x04c11db7, start 0xffffffff, no reflection, no final XOR, over 32-bit words, highest byte
-    first. It gives the values in the header for both parts, so a changed file can get a right one. `fw-test.sh` can load it, after its hash check is changed.
+    first. It gives the values in the header for both parts, so a changed file can get a right one. Each header (0xfc, 0x1fc) has one too, over its first 252 bytes.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. That does not support "clean low bits of the pressure".
