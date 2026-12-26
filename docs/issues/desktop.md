@@ -527,6 +527,20 @@ hardware bring-up and sleep are done:
 - **Not tested:** the page itself on the tablet.
 - **Without the fix:** quit Settings and open it again.
 
+## The keyboard cover has no Escape
+
+- **State:** built and tested on 2026-12-26, not installed. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.
+- **Cause:** the key in the Escape position sends `KEY_BACK` (158), one press and one release. The keyboard has no Fn key, and no other Escape is known.
+- **Fix:** Settings › Keyboard has the switch "Use Back Key as Escape", off at first. The compositor changes the code before the keyboard state
+  (`comp/src/keyboard_kind.rs`), as it does for the globe key. It counts for the Back key of each keyboard, from the next press on.
+  The value is `back_is_escape` in `~/.config/buntos/comp-state.toml`, over D-Bus `GetBackIsEscape` and `SetBackIsEscape`.
+- **Lock screen:** follows the setting (same compositor). **Login screen:** does not. Its compositor runs as `_greetd` and does not read the settings of an account.
+- **Tested:** all 407 tests of `bunt-comp` and 112 of `bunt-settings` (the random recording test alone). New ones: the change of the key, a key that is
+  held while the switch changes, the saved value, the D-Bus calls.
+- **Not tested:** the real key, the page on the tablet, the lock screen.
+- **Install:** stripped programs in `~/buntos-build/back-escape/ready/`, from `up105b` with this patch. This `bunt-comp` also has the fix for a monitor at a
+  closed cover ([power.md](power.md)), which is not installed yet. The patch for deleted users (above) is not in this `bunt-settings`.
+
 ## Fast pen lines have gaps
 
 - **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.

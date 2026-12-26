@@ -1,0 +1,567 @@
+From caf91b51b26de9cac2f213967075cfe52c38848e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:45:24 +1100
+Subject: [PATCH] feat(settings): the Back key can work as Escape
+
+A keyboard for Android tablets has a Back key in the place of Escape, and no
+Escape. System Settings > Keyboard now has a switch for it, off at first.
+
+The compositor changes the key before the keyboard state, as it does with the
+globe key. So apps, shortcuts, the screenshot, the app switcher and the lock
+screen all get a real Escape. A key that is down while the switch changes is
+released as the key that it was pressed as. The login screen does not read the
+settings of an account and keeps the Back key.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs               | 22 ++++++++
+ comp/src/input.rs              |  3 +-
+ comp/src/keyboard_kind.rs      | 94 +++++++++++++++++++++++++++++++---
+ comp/src/prefs.rs              | 11 ++++
+ comp/src/state.rs              | 15 +++++-
+ comp/src/udev.rs               |  3 +-
+ docs/design/DESIGN-SPEC.md     |  4 +-
+ i18n/en/bunt-settings.ftl      |  3 ++
+ i18n/ko/bunt-settings.ftl      |  3 ++
+ i18n/zh-Hans/bunt-settings.ftl |  3 ++
+ settings/src/pages/keyboard.rs | 67 +++++++++++++++++++++++-
+ 11 files changed, 214 insertions(+), 14 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 7564ba7..7adc2aa 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -189,6 +189,8 @@ pub struct Snapshot {
+     pub outputs: Vec<OutputInfo>,
+     pub repeat_delay: u32,
+     pub repeat_rate: u32,
++    /// The Back key works as Escape (keyboard_kind.rs)
++    pub back_is_escape: bool,
+     pub pointer: PointerPrefs,
+     pub touchpad: TouchpadPrefs,
+     pub pointer_devices: Vec<PointerDevice>,
+@@ -605,6 +607,8 @@ pub enum Request {
+         delay: u32,
+         rate: u32,
+     },
++    /// The switch for the Back key in System Settings (keyboard_kind.rs)
++    BackIsEscape(bool),
+     Panels(Panels),
+     Pointer(PointerPrefs),
+     /// 트랙패드 설정. 자연스러운 스크롤은 마우스와 같은 값이다
+@@ -1931,6 +1935,16 @@ impl Api {
+         })
+     }
+ 
++    /// The Back key works as Escape
++    fn get_back_is_escape(&self) -> bool {
++        self.snapshot.lock().unwrap().back_is_escape
++    }
++
++    /// Make the Back key an Escape or a Back key. It stays for the next login
++    fn set_back_is_escape(&self, enabled: bool) -> fdo::Result<()> {
++        self.request(Request::BackIsEscape(enabled))
++    }
++
+     /// 마우스 설정: (이동 속도 -1~1, 자연스러운 스크롤, 보조 클릭을 왼쪽 단추로, 스크롤 속도 배수,
+     /// 커서 크기 논리 픽셀)
+     fn get_pointer(&self) -> (f64, bool, bool, f64, u32) {
+@@ -3061,6 +3075,14 @@ mod tests {
+             matches!(next(), Request::OutputRotation { name, degrees } if name == "DP-2" && degrees == 0)
+         );
+ 
++        // The Back key: off at first, the copy, and the switch
++        let back_is_escape = || proxy.call::<_, _, bool>("GetBackIsEscape", &());
++        assert!(!back_is_escape().unwrap());
++        service.update(|snapshot| snapshot.back_is_escape = true);
++        assert!(back_is_escape().unwrap());
++        proxy.call::<_, _, ()>("SetBackIsEscape", &(true,)).unwrap();
++        assert!(matches!(next(), Request::BackIsEscape(true)));
++
+         // The automatic rotation: the copy, the signal, and the switch
+         let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
+         assert_eq!(auto_rotate().unwrap(), (false, false));
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index a885fe5..9008efa 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -223,12 +223,13 @@ impl BuntState {
+         // 사람이 앱에 글을 치는지 (agent_guard.rs의 R3): 포커스가 앱의 표면이고 단축키로 가로채지 않은 키다
+         let to_app = self.keyboard_focus().is_some() && !self.focus_on_shell();
+         // 지구본 키를 ⌘로 쓰는 키보드에서는 그 키를 ⌘로 바꿔 받는다 (keyboard_kind.rs). 누름과 뗌이 같은
+-        // 코드로 바뀌므로 그 뒤로는 ⌘ 키와 똑같다
++        // 코드로 바뀌므로 그 뒤로는 ⌘ 키와 똑같다. The same for a Back key that works as Escape
+         let code = event.key_code();
+         let code = Keycode::new(
+             self.keyboard_kinds.remap(
+                 || event.device().id(),
+                 code.raw().saturating_sub(EVDEV_OFFSET),
++                pressed,
+             ) + EVDEV_OFFSET,
+         );
+         // Caps Lock 키는 짧게 누른 것인지 뗄 때에야 알므로 키보드 상태와 앱에 보내지 않고 따로 받는다
+diff --git a/comp/src/keyboard_kind.rs b/comp/src/keyboard_kind.rs
+index 70689bb..ec60f0e 100644
+--- a/comp/src/keyboard_kind.rs
++++ b/comp/src/keyboard_kind.rs
+@@ -13,6 +13,9 @@
+ //!   키보드는 `KEY_LEFTMETA`를 알리지만 그 키가 없다).
+ //! - 키 코드는 키보드 상태(xkb)에 넣기 전에 바꾼다. 그래서 단축키, 앱, 입력기가 모두 ⌘로 본다.
+ //!
++//! Such a keyboard can also have a Back key in the place of Escape, and no Escape. System Settings has a switch that
++//! makes the Back key of every keyboard an Escape ([`KeyboardKinds::set_back_is_escape`], off at first).
++//!
+ //! 이 파일은 그 규칙만 가진다. 장치가 붙고 떨어지는 것은 udev.rs가, 키를 바꾸는 것은 input.rs가 부른다.
+ 
+ /// 키보드의 종류를 알리는 udev 속성. 값은 [`KeyboardKind::from_property`]가 읽는다
+@@ -22,7 +25,9 @@ pub const PROPERTY: &str = "BUNTOS_KEYBOARD_KIND";
+ pub const EVDEV_OFFSET: u32 = 8;
+ 
+ /// evdev 키 코드 (linux/input-event-codes.h)
++const KEY_ESC: u32 = 1;
+ const KEY_LEFTMETA: u32 = 125;
++const KEY_BACK: u32 = 158;
+ const KEY_KBD_LAYOUT_NEXT: u32 = 584;
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+@@ -56,6 +61,10 @@ impl KeyboardKind {
+ #[derive(Debug, Default)]
+ pub struct KeyboardKinds {
+     known: Vec<(String, KeyboardKind)>,
++    back_is_escape: bool,
++    /// The Back keys that are down: (keyboard, the key that the press became). The release must become the same key,
++    /// also if the switch changed in between. Otherwise that key stays down for the apps
++    back_held: Vec<(String, u32)>,
+ }
+ 
+ impl KeyboardKinds {
+@@ -69,10 +78,19 @@ impl KeyboardKinds {
+ 
+     pub fn removed(&mut self, id: &str) {
+         self.known.retain(|(known, _)| known != id);
++        self.back_held.retain(|(held, _)| held != id);
++    }
++
++    /// The Back key works as Escape from the next press on
++    pub fn set_back_is_escape(&mut self, on: bool) {
++        self.back_is_escape = on;
+     }
+ 
+-    /// 장치 `id`에서 누른 키를 바꾼다. 보통 키보드뿐일 때는 장치 이름을 묻지 않는다
+-    pub fn remap(&self, id: impl FnOnce() -> String, code: u32) -> u32 {
++    /// 장치 `id`에서 누르거나 뗀 키를 바꾼다. 보통 키보드뿐일 때는 장치 이름을 묻지 않는다
++    pub fn remap(&mut self, id: impl FnOnce() -> String, code: u32, pressed: bool) -> u32 {
++        if code == KEY_BACK {
++            return self.remap_back(id(), pressed);
++        }
+         if self.known.is_empty() {
+             return code;
+         }
+@@ -82,6 +100,21 @@ impl KeyboardKinds {
+             .find(|(known, _)| *known == id)
+             .map_or(code, |(_, kind)| kind.remap(code))
+     }
++
++    fn remap_back(&mut self, id: String, pressed: bool) -> u32 {
++        let held = self.back_held.iter().position(|(held, _)| *held == id);
++        let held = held.map(|index| self.back_held.swap_remove(index).1);
++        let now = if self.back_is_escape {
++            KEY_ESC
++        } else {
++            KEY_BACK
++        };
++        if pressed {
++            self.back_held.push((id, now));
++            return now;
++        }
++        held.unwrap_or(now)
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -127,37 +160,82 @@ mod tests {
+         let mut kinds = KeyboardKinds::default();
+         // 보통 키보드뿐이면 장치 이름을 묻지 않는다
+         assert_eq!(
+-            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+         kinds.added("event3".to_owned(), KeyboardKind::Standard);
+         assert_eq!(
+-            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+ 
+         kinds.added("event7".to_owned(), KeyboardKind::Globe);
+         assert_eq!(
+-            kinds.remap(|| "event7".to_owned(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| "event7".to_owned(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_LEFTMETA
+         );
+         assert_eq!(
+-            kinds.remap(|| "event3".to_owned(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| "event3".to_owned(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+ 
+         // 같은 이름으로 다시 붙은 보통 키보드는 바꾸지 않는다
+         kinds.added("event7".to_owned(), KeyboardKind::Standard);
+         assert_eq!(
+-            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+ 
+         kinds.added("event7".to_owned(), KeyboardKind::Globe);
+         kinds.removed("event7");
+         assert_eq!(
+-            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT),
++            kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+     }
++
++    #[test]
++    fn the_back_key_is_escape_only_while_the_switch_is_on() {
++        let id = || "event8".to_owned();
++        for kind in [KeyboardKind::Standard, KeyboardKind::Globe] {
++            let mut kinds = KeyboardKinds::default();
++            kinds.added(id(), kind);
++            for (on, becomes) in [
++                (None, KEY_BACK),
++                (Some(true), KEY_ESC),
++                (Some(false), KEY_BACK),
++            ] {
++                if let Some(on) = on {
++                    kinds.set_back_is_escape(on);
++                }
++                for pressed in [true, false] {
++                    assert_eq!(kinds.remap(id, KEY_BACK, pressed), becomes);
++                    // A real Escape and the other keys stay as they are
++                    assert_eq!(kinds.remap(id, KEY_ESC, pressed), KEY_ESC);
++                    assert_eq!(kinds.remap(id, 30, pressed), 30);
++                }
++            }
++        }
++    }
++
++    #[test]
++    fn a_held_back_key_is_released_as_the_key_it_was_pressed_as() {
++        let first = || "event8".to_owned();
++        let second = || "event9".to_owned();
++        let mut kinds = KeyboardKinds::default();
++        assert_eq!(kinds.remap(first, KEY_BACK, true), KEY_BACK);
++        kinds.set_back_is_escape(true);
++        // Another keyboard has its own key
++        assert_eq!(kinds.remap(second, KEY_BACK, true), KEY_ESC);
++        assert_eq!(kinds.remap(first, KEY_BACK, false), KEY_BACK);
++        kinds.set_back_is_escape(false);
++        assert_eq!(kinds.remap(second, KEY_BACK, false), KEY_ESC);
++        assert_eq!(kinds.remap(second, KEY_BACK, true), KEY_BACK);
++
++        // A keyboard that was taken off while the key was down starts anew
++        kinds.removed("event9");
++        kinds.set_back_is_escape(true);
++        assert_eq!(kinds.remap(second, KEY_BACK, true), KEY_ESC);
++        assert_eq!(kinds.remap(second, KEY_BACK, false), KEY_ESC);
++    }
+ }
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 2d4c299..f95ace5 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -23,6 +23,9 @@ pub struct Prefs {
+     /// The built-in screen turns with the device (auto_rotate.rs). On if missing. Must stand before the tables
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub auto_rotate: Option<bool>,
++    /// The Back key works as Escape (keyboard_kind.rs). Off if missing. Must stand before the tables
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub back_is_escape: Option<bool>,
+     /// 사람의 입력이 이만큼(초) 없으면 화면을 끈다 (idle.rs). 없으면 기본값, 0이면 끄지 않는다. 표보다 앞에 와야
+     /// 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -320,6 +323,14 @@ mod tests {
+             "{text}"
+         );
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
++        // The same for the Back key
++        assert_eq!(prefs.back_is_escape, None);
++        prefs.back_is_escape = Some(true);
++        let text = toml::to_string(&prefs).unwrap();
++        assert!(
++            text.find("back_is_escape").unwrap() < text.find("[[output]]").unwrap(),
++            "{text}"
++        );
+         // 미러 칸이 없어도 다른 칸(배율, 자리)은 그대로 남는다
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
+     }
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index b0aba76..837daad 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -321,6 +321,9 @@ impl BuntState {
+             delay: config.keyboard.repeat_delay.max(0) as u32,
+             rate: config.keyboard.repeat_rate.max(0) as u32,
+         });
++        let back_is_escape = prefs.back_is_escape.unwrap_or(false);
++        let mut keyboard_kinds = crate::keyboard_kind::KeyboardKinds::default();
++        keyboard_kinds.set_back_is_escape(back_is_escape);
+         let mut seat_state = SeatState::new();
+         let mut seat = seat_state.new_wl_seat(&dh, backend.seat_name());
+         seat.add_keyboard(
+@@ -348,6 +351,7 @@ impl BuntState {
+         dbus.update(|snapshot| {
+             snapshot.repeat_delay = repeat.delay;
+             snapshot.repeat_rate = repeat.rate;
++            snapshot.back_is_escape = back_is_escape;
+             snapshot.shortcuts = shortcuts.info();
+         });
+         let (input_method_exited, exited_channel) = channel::channel();
+@@ -423,7 +427,7 @@ impl BuntState {
+             key_repeat: None,
+             caps_key: crate::caps_lock::CapsKey::default(),
+             caps_timer: None,
+-            keyboard_kinds: crate::keyboard_kind::KeyboardKinds::default(),
++            keyboard_kinds,
+             lid: crate::lid::Lid::default(),
+             auto_rotate: crate::auto_rotate::AutoRotate::default(),
+             idle: crate::idle::Idle::with_stay_awake(prefs.stay_awake.unwrap_or(false)),
+@@ -2628,6 +2632,7 @@ impl BuntState {
+             Request::StayAwake(on) => self.set_stay_awake(on),
+             Request::LockAfter(secs) => self.set_lock_after(secs),
+             Request::KeyboardRepeat { delay, rate } => self.set_keyboard_repeat(delay, rate),
++            Request::BackIsEscape(on) => self.set_back_is_escape(on),
+             Request::ToggleCapsLock => self.toggle_caps_lock(),
+             Request::Panels(panels) => self.set_panels(panels),
+             Request::Pointer(pointer) => self.set_pointer_prefs(pointer),
+@@ -2699,6 +2704,14 @@ impl BuntState {
+         });
+         tracing::info!("key repeat: {delay} ms, {rate}/s");
+     }
++
++    fn set_back_is_escape(&mut self, on: bool) {
++        self.keyboard_kinds.set_back_is_escape(on);
++        self.prefs.back_is_escape = Some(on);
++        self.prefs.save();
++        self.dbus.update(|snapshot| snapshot.back_is_escape = on);
++        tracing::info!("the Back key works as Escape: {on}");
++    }
+ }
+ 
+ /// 컴포지터가 클립보드에 넣는 것은 스크린샷뿐이다. 앱이 읽을 때 PNG로 만들어 따로 도는 스레드가 쓴다
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 3f38e37..075ee42 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2618,14 +2618,15 @@ impl BuntState {
+         let now = Instant::now();
+         match event {
+             InputEvent::Keyboard { event } => {
++                let pressed = event.state() == KeyState::Pressed;
+                 let code = self.keyboard_kinds.remap(
+                     || event.device().id(),
+                     event
+                         .key_code()
+                         .raw()
+                         .saturating_sub(keyboard_kind::EVDEV_OFFSET),
++                    pressed,
+                 ) + keyboard_kind::EVDEV_OFFSET;
+-                let pressed = event.state() == KeyState::Pressed;
+                 self.agent_guard.human.key(code, pressed, false, now);
+             }
+             InputEvent::PointerButton { event } => {
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 057316a..00635eb 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -852,7 +852,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ **모든 앱 페이지.** macOS 26의 Spotlight 설정에 해당한다(사이드바의 같은 자리: 데스크탑 및 Dock 다음). 묶음 "클립보드": 클립보드 기록(스위치), 모든 앱에서 클립보드 기록을 사용할 수 있음(30분, 8시간, 7일. 기본 8시간), 설명("…민감한 정보가 클립보드에 나타날 수 있습니다…"). 아래에 [클립보드 기록 지우기…]가 있고 시트에서 한 번 더 묻는다. 끄면 기록을 지운다.
+ 
+ **키보드 페이지.** macOS 26의 키보드를 따른다.
+-- "키 반복" 묶음(키 반복 속도, 반복 지연 시간, 시험 칸), "입력 소스" 묶음(목록, 추가·빼기), "단축키" 묶음.
++- "키 반복" 묶음(키 반복 속도, 반복 지연 시간, 시험 칸), "뒤로 키를 Esc 키로 사용" 스위치(제목 없는 묶음), "입력 소스" 묶음(목록, 추가·빼기), "단축키" 묶음.
++  - 이 스위치는 macOS에 없다. 안드로이드 태블릿용 키보드에는 Esc 키가 없고 그 자리에 뒤로 키가 있다. 기본은 끔이고, 바꾸면 바로 쓰이며 다음 로그인에도 남는다. 옛 컴포지터에서는 보이지 않는다.
+ - 입력 소스 추가 시트는 입력기(두벌식, 병음)와 키보드 배치를 제목으로 나누고 입력기를 먼저 보인다. "중국어" 키보드 배치는 라틴 글자만 넣어, 섞여 있으면 병음으로 잘못 고른다. 그 안에서는 표시 언어, 영어, 나머지 차례다. 중국어 입력기의 언어는 간체와 번체를 나눠 적는다.
+   - 기본값은 반복 지연 0.4초, 초당 25번이다(`comp.toml`, 로그인 화면도 같다). 반복 지연의 눈금은 1.2초에서 0.2초까지 여덟 칸이다. 전의 기본값 0.2초(가장 짧은 칸)에서는 ⌃V를 평소처럼 눌러도 여러 번 붙고, ⌃C에서 ⌃를 먼저 떼면 C가 글자로 되풀이됐다.
+   - 바꾼 값은 앱과 입력기에 바로 쓰인다(글 칸에 치는 키는 입력기가 되풀이한다).
+@@ -1038,6 +1039,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+   | 지구본 키가 있고 ⌘에 해당하는 키가 없는 배열 (안드로이드 태블릿용 키보드. Ctrl, 지구본, Alt 순서) | 지구본 | Alt | Ctrl |
+ 
+   - 맥 배열과 PC 배열은 macOS가 PC 키보드를 받는 방식과 같다(Windows 키가 ⌘, Alt가 ⌥).
++  - 시스템 설정 > 키보드의 "뒤로 키를 Esc 키로 사용"을 켜면 모든 키보드의 뒤로 키(`KEY_BACK`)가 Esc 키다. 앱, 단축키, 스크린샷, 앱 전환 창, 잠금 화면에서 같다. 로그인 화면은 계정의 설정을 읽지 않으므로 뒤로 키 그대로다.
+   - 지구본 키를 ⌘로 쓰는 키보드에서 지구본 키는 입력 소스를 바꾸지 않는다. 입력 소스는 Caps Lock 키와 ⌃스페이스로 바꾼다.
+   - 지구본 키는 키에 적힌 글자와 역할이 맞도록 골랐다: Alt를 ⌘로 쓰면 스페이스 옆이 ⌘인 맥의 자리와 같아지지만 키에 적힌 Alt와 역할이 달라진다(2026-11-18 사람이 결정).
+ - 화면이 잠긴 동안에는 입력 소스 전환, 가상 터미널 전환, 세션 끝내기만 듣고 다른 단축키는 듣지 않는다.
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 48cdc6b..8d714b8 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -429,6 +429,9 @@ keyboard-short = Short
+ keyboard-test = Type here to test
+ keyboard-repeat-unavailable = The compositor (bunt-comp) does not provide the keyboard settings API.
+ keyboard-repeat-error = Could not change key repeat: { $error }
++keyboard-back-is-escape = Use Back Key as Escape
++keyboard-back-is-escape-description = For keyboards with a Back key in the place of Escape.
++keyboard-back-is-escape-error = Could not change the Back key: { $error }
+ keyboard-sources = Input Sources
+ keyboard-sources-description = The top input source is the default. Switch with the menu bar or a shortcut.
+ keyboard-sources-unavailable = The input method (fcitx5) is not running
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 264cbe7..fceb8fb 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -443,6 +443,9 @@ keyboard-short = 짧게
+ keyboard-test = 여기에 입력해 시험해 보십시오
+ keyboard-repeat-unavailable = 컴포지터(bunt-comp)가 키보드 설정 API를 제공하지 않습니다.
+ keyboard-repeat-error = 키 반복을 바꾸지 못했습니다: { $error }
++keyboard-back-is-escape = 뒤로 키를 Esc 키로 사용
++keyboard-back-is-escape-description = Esc 키 자리에 뒤로 키가 있는 키보드에 씁니다.
++keyboard-back-is-escape-error = 뒤로 키를 바꾸지 못했습니다: { $error }
+ keyboard-sources = 입력 소스
+ keyboard-sources-description = 맨 위 입력 소스가 기본입니다. 메뉴 막대나 단축키로 바꿉니다.
+ keyboard-sources-unavailable = 입력기(fcitx5)가 실행 중이 아닙니다
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 54e9f24..13e4432 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -419,6 +419,9 @@ keyboard-short = 短
+ keyboard-test = 在此输入以测试
+ keyboard-repeat-unavailable = 合成器（bunt-comp）未提供键盘设置 API。
+ keyboard-repeat-error = 无法更改按键重复：{ $error }
++keyboard-back-is-escape = 将返回键用作 Esc 键
++keyboard-back-is-escape-description = 适用于 Esc 键位置为返回键的键盘。
++keyboard-back-is-escape-error = 无法更改返回键：{ $error }
+ keyboard-sources = 输入法
+ keyboard-sources-description = 最上方的输入法为默认输入法。可通过菜单栏或快捷键切换。
+ keyboard-sources-unavailable = 输入法框架（fcitx5）未运行
+diff --git a/settings/src/pages/keyboard.rs b/settings/src/pages/keyboard.rs
+index 778f0c7..ba4c4e5 100644
+--- a/settings/src/pages/keyboard.rs
++++ b/settings/src/pages/keyboard.rs
+@@ -1,13 +1,18 @@
+ // SPDX-FileCopyrightText: 2026 buntOS contributors
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+-//! 키보드: 키 반복 속도와 지연 시간(컴포지터 API), 입력 소스 목록·추가·지우기(fcitx5 D-Bus),
++//! 키보드: 키 반복 속도와 지연 시간, 뒤로 키를 Esc 키로 사용(컴포지터 API), 입력 소스 목록·추가·지우기(fcitx5 D-Bus),
+ //! 입력 소스 전환 단축키 안내, 메뉴 막대의 입력 메뉴, 키보드 단축키 시트(컴포지터 API)
+ 
+ mod accelerator;
+ mod shortcuts;
+ 
+-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
++use std::{
++    cell::{Cell, RefCell},
++    collections::HashMap,
++    rc::Rc,
++    time::Duration,
++};
+ 
+ use bunt_i18n::{FluentArgs, Translations};
+ use gtk4::{self as gtk, gio, glib, prelude::*};
+@@ -109,6 +114,11 @@ struct KeyboardPage {
+     repeat_list: gtk::ListBox,
+     rate: gtk::Scale,
+     delay: gtk::Scale,
++    /// The switch "Use Back key as Escape", and its group. Hidden with a compositor that does not have it
++    back_list: gtk::ListBox,
++    back_is_escape: gtk::Switch,
++    /// The page sets the switch, not the user
++    updating: Cell<bool>,
+     sources: gtk::ListBox,
+     add_source: gtk::Button,
+     available: RefCell<HashMap<String, InputMethod>>,
+@@ -183,6 +193,14 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         .build();
+     repeat_list.append(&test_row);
+ 
++    let back_list = widgets::group(&column, None, None);
++    let (back_row, back_is_escape) = widgets::switch_row(
++        &tr.get("keyboard-back-is-escape"),
++        Some(&tr.get("keyboard-back-is-escape-description")),
++    );
++    back_list.append(&back_row);
++    widgets::set_group_visible(&back_list, false);
++
+     let sources = widgets::group(
+         &column,
+         Some(&tr.get("keyboard-sources")),
+@@ -222,6 +240,9 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         repeat_list,
+         rate: rate.clone(),
+         delay: delay.clone(),
++        back_list,
++        back_is_escape: back_is_escape.clone(),
++        updating: Cell::new(false),
+         sources,
+         add_source: add_source.clone(),
+         available: RefCell::default(),
+@@ -244,6 +265,14 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         });
+     }
+     let weak = Rc::downgrade(&page);
++    back_is_escape.connect_active_notify(move |switch| {
++        if let Some(page) = weak.upgrade()
++            && !page.updating.get()
++        {
++            page.set_back_is_escape(switch.is_active());
++        }
++    });
++    let weak = Rc::downgrade(&page);
+     add_source.connect_clicked(move |_| {
+         if let Some(page) = weak.upgrade() {
+             page.choose_source();
+@@ -298,6 +327,7 @@ impl KeyboardPage {
+             self.shortcuts_changed.replace(Some(subscription));
+         }
+         self.refresh_repeat(&compositor).await;
++        self.refresh_back_is_escape(&compositor).await;
+         self.refresh_switch_keys(&compositor).await;
+         self.refresh_sources(&fcitx).await;
+     }
+@@ -423,6 +453,39 @@ impl KeyboardPage {
+         });
+     }
+ 
++    async fn refresh_back_is_escape(&self, compositor: &Remote) {
++        let on = compositor
++            .call(COMPOSITOR_INTERFACE, "GetBackIsEscape", None)
++            .await
++            .ok()
++            .and_then(|reply| reply.get::<(bool,)>());
++        widgets::set_group_visible(&self.back_list, on.is_some());
++        if let Some((on,)) = on {
++            self.updating.set(true);
++            self.back_is_escape.set_active(on);
++            self.updating.set(false);
++        }
++    }
++
++    fn set_back_is_escape(self: &Rc<Self>, on: bool) {
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        let page = self.clone();
++        glib::spawn_future_local(async move {
++            let args = (on,).to_variant();
++            if let Err(err) = compositor
++                .call(COMPOSITOR_INTERFACE, "SetBackIsEscape", Some(args))
++                .await
++            {
++                page.context
++                    .notify_error("keyboard-back-is-escape-error", dbus::message(&err));
++                // The switch shows the state of the compositor again
++                page.refresh_back_is_escape(&compositor).await;
++            }
++        });
++    }
++
+     async fn refresh_sources(self: &Rc<Self>, fcitx: &Remote) {
+         let available = match fcitx
+             .call(FCITX_INTERFACE, "AvailableInputMethods", None)
+-- 
+2.53.0
+

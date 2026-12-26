@@ -28,6 +28,7 @@ Each one needs the user's yes.
 1. **Compositor fix** for a monitor that comes on by itself at a closed cover. Built on the Mac: `~/buntos-comp-next/bunt-comp.new`. [power.md](issues/power.md)
 2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
+4. **Back key as Escape:** a switch in Settings › Keyboard, off at first. Built, not installed. It brings item 1 with it. [desktop.md](issues/desktop.md)
 
 ## Open
 
