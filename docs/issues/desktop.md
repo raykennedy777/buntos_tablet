@@ -518,6 +518,15 @@ hardware bring-up and sleep are done:
   - Optional: an A/B second btrfs subvolume sharing the same kernel/modules/firmware if
     testing another userspace.
 
+## A deleted user stays in Settings › Users & Groups
+
+- **State:** fixed in the source, not installed. The patch waits in `patches/to-apply/` for the branches `tablet` and `up105b`.
+- **Cause:** the page read `/etc/passwd` only when it was made. After `userdel`, the user stayed in the list until Settings started again.
+- **Fix:** the page watches the file and fills the list again 1 s after a change (`settings/src/pages/users.rs`).
+- **Tested** on 2026-12-26: the 98 tests of `bunt-settings` pass. One is new and replaces a file two times by a rename, as `userdel` does it.
+- **Not tested:** the page itself on the tablet.
+- **Without the fix:** quit Settings and open it again.
+
 ## Fast pen lines have gaps
 
 - **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.

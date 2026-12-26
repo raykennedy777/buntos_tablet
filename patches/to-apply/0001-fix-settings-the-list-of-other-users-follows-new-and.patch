@@ -1,0 +1,139 @@
+From ee3c14f96500bb6fc1b2b1eab48d3b0b74c929b1 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 19:41:06 +1100
+Subject: [PATCH] fix(settings): the list of other users follows new and
+ deleted accounts
+
+Users & Groups read /etc/passwd only when the page was made. A user that was
+deleted with userdel stayed in the list until the next start of the program.
+
+The page now watches the file and fills the list again 1 s after a change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ settings/src/pages/users.rs | 74 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 73 insertions(+), 1 deletion(-)
+
+diff --git a/settings/src/pages/users.rs b/settings/src/pages/users.rs
+index c403ac9..8ea386e 100644
+--- a/settings/src/pages/users.rs
++++ b/settings/src/pages/users.rs
+@@ -9,6 +9,7 @@
+ use std::{
+     cell::{Cell, RefCell},
+     ffi::OsStr,
++    path::Path,
+     rc::Rc,
+     time::Duration,
+ };
+@@ -40,6 +41,11 @@ const SCRIPT: &str = "script";
+ const ANSWER_DELAY: Duration = Duration::from_millis(150);
+ /// passwd가 이만큼 아무것도 쓰지 않으면 멈춘 것으로 본다 (틀린 암호에는 PAM이 2초쯤 늦게 답한다)
+ const PASSWD_TIMEOUT: Duration = Duration::from_secs(15);
++/// The local accounts
++const ACCOUNTS_FILE: &str = "/etc/passwd";
++/// One new or deleted account gives several events, and AccountsService needs a moment to read the
++/// file again. The list is filled this long after the last event
++const ACCOUNTS_DELAY: Duration = Duration::from_secs(1);
+ 
+ struct UsersPage {
+     context: Rc<Context>,
+@@ -166,12 +172,48 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+             page.load_others();
+         }
+     });
++    // an account came or went outside of this page (useradd, userdel)
++    let weak = Rc::downgrade(&page);
++    let accounts = watch_file(Path::new(ACCOUNTS_FILE), ACCOUNTS_DELAY, move || {
++        if let Some(page) = weak.upgrade() {
++            page.load_others();
++        }
++    });
++    keep_alive(&scroller, accounts);
+     keep_alive(&scroller, page);
+     keep_alive(&scroller, face);
+     keep_alive(&scroller, fingerprints);
+     scroller.upcast()
+ }
+ 
++/// Calls `changed` once the file has been quiet for `delay` after a change. The tools for accounts
++/// put a new file in the place of the old one, and the monitor follows the name, not the old file.
++/// The watch ends when the monitor is dropped
++fn watch_file(
++    path: &Path,
++    delay: Duration,
++    changed: impl Fn() + 'static,
++) -> Option<gio::FileMonitor> {
++    let monitor = gio::File::for_path(path)
++        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
++        .inspect_err(|err| eprintln!("bunt-settings: {}: {}", path.display(), err.message()))
++        .ok()?;
++    let changed = Rc::new(changed);
++    let latest = Rc::new(Cell::new(0_u64));
++    monitor.connect_changed(move |_, _, _, _| {
++        let event = latest.get() + 1;
++        latest.set(event);
++        let (changed, latest) = (changed.clone(), latest.clone());
++        glib::spawn_future_local(async move {
++            glib::timeout_future(delay).await;
++            if latest.get() == event {
++                changed();
++            }
++        });
++    });
++    Some(monitor)
++}
++
+ /// 읽기 전용 값 행. 값 글을 돌려주어 나중에 바꿀 수 있게 한다
+ fn value_row(title: &str, value: &str) -> (gtk::ListBoxRow, gtk::Label) {
+     let row = info_row(title, value);
+@@ -324,7 +366,7 @@ impl UsersPage {
+     /// 다른 정규 계정 (이 사용자 말고). An administrator can also change their fingerprints and add a user
+     fn load_others(self: &Rc<Self>) {
+         let me = glib::user_name().to_string_lossy().into_owned();
+-        let passwd = std::fs::read_to_string("/etc/passwd").unwrap_or_default();
++        let passwd = std::fs::read_to_string(ACCOUNTS_FILE).unwrap_or_default();
+         let others: Vec<String> = passwd
+             .lines()
+             .filter_map(|line| {
+@@ -919,6 +961,36 @@ async fn change_password(old: &str, new: &str) -> Result<(), PasswdError> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_replaced_accounts_file_is_seen_once_each_time() {
++        let folder =
++            std::env::temp_dir().join(format!("bunt-settings-users-{}", std::process::id()));
++        std::fs::create_dir_all(&folder).unwrap();
++        let (file, new) = (folder.join("passwd"), folder.join("passwd+"));
++        std::fs::write(&file, "ann\nbob\n").unwrap();
++        let main = glib::MainContext::new();
++        let calls = Rc::new(Cell::new(0));
++        main.with_thread_default(|| {
++            let seen = calls.clone();
++            let monitor = watch_file(&file, Duration::from_millis(200), move || {
++                seen.set(seen.get() + 1);
++            });
++            assert!(monitor.is_some());
++            let run = |time| main.block_on(glib::timeout_future(Duration::from_millis(time)));
++            run(300);
++            assert_eq!(calls.get(), 0);
++            // twice, as userdel does it: the second time only works if the watch follows the name
++            for round in 1..=2 {
++                std::fs::write(&new, format!("ann {round}\n")).unwrap();
++                std::fs::rename(&new, &file).unwrap();
++                run(1500);
++                assert_eq!(calls.get(), round);
++            }
++        })
++        .unwrap();
++        std::fs::remove_dir_all(&folder).unwrap();
++    }
++
+     #[test]
+     fn passwd_prompts() {
+         assert_eq!(
+-- 
+2.53.0
+
