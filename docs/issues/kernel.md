@@ -379,6 +379,30 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).
 
+## AV1 pictures are cut into shifted bands at some widths
+
+- **State (2026-12-27):** cause found, no fix made. Seen by the user in a YouTube Short in Helium.
+- **What it looks like:** bands of 32 lines, each one moved further to the left, and green at the bottom.
+- **Cause:** for AV1 the firmware writes its 16×32 blocks with a width rounded up to 16 pixels, but reports a buffer width rounded up to 64. `vdec_detile()` in
+  `mt6897-vdec.c` (kernel patch 0222) uses the reported width. At 720×1280 it reads 768 pixels for each row of blocks where the memory holds 720.
+- **Which videos:** AV1 whose width gives another number when rounded up to 64 than to 16. Upright videos mostly, and 854×480. Widths of 1280, 1920, 2560, 3840 and 1080 are right.
+- **Measured** (`ffmpeg` with VA-API against software, `testsrc2`, 12 or 24 frames). The last column reads the first wrong frame again with the width rounded up to 16:
+
+  | AV1 size | Reported width | Real width | Hardware frames | Blocks right after the correction |
+  |---|---|---|---|---|
+  | 360×640 | 384 | 368 | wrong | 1612 of 1612 |
+  | 480×854 | 512 | 480 | wrong | 3012 of 3012 |
+  | 608×1080 | 640 | 608 | wrong | 4876 of 4876 |
+  | 720×1280 | 768 | 720 | wrong | 6756 of 6756 |
+  | 854×480 | 896 | 864 | wrong | 3016 of 3016 |
+  | 1080×1920 and 1280×720 | 1088 and 1280 | the same | exact | not needed |
+
+  VP9, HEVC and H.264 are exact at 720×1280 and 1080×1920. So the browser and the VA-API driver are not the cause.
+- **Fix, in the kernel:** for AV1, read the blocks with `ALIGN(pic_w, 16)` and keep the reported width for the lines that go out. Needs a new kernel and a restart.
+- **Until then, in the VA-API driver:** refuse AV1 in `vaCreateContext()` when the two widths differ. The browser then decodes in software. Needs a restart of the browser only.
+- **Not explained:** short test files sometimes lose their last 1 or 2 frames with `Failed to sync surface: invalid VASurfaceID`, with VP9 too. The frames that come out are right.
+- **Not possible in hardware:** 1440×2560, because the driver allows 2176 lines at most.
+
 ## The kernel start has 0.6 s of tests
 
 - **State:** fixed, both options are in the running kernel (`-21`, checked on 2026-12-26).

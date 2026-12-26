@@ -15,7 +15,7 @@ Start here after a break. Details are in the linked files.
 | Cover, power key, music with a dark screen | Work |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
 | Fingerprints, also for several users, and face unlock with the front camera | Work |
-| Video decode in Firefox, Chromium and Helium | Works in hardware |
+| Video decode in Firefox, Chromium and Helium | Works in hardware. **Open: AV1 at some widths, as in YouTube Shorts, gives shifted bands.** Cause known ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
 | Automatic brightness, variable refresh rate (30 to 120 Hz) | On |
 | Slower memory while little happens (`mtk_dvfsrc.scale`), about 57 mA less with the screen on | **On since 2026-12-26 06:17, as a test over a holiday.** 36 of 36 deep sleeps with it are good. Left: a day of use with a video, the camera and a monitor. After a restart by itself it stays off: `systemctl status tb375fc-memory-scale` says so. Read `buntos.lk_bootreason` in `/proc/cmdline` before the next restart ([screen-on-power.md](issues/screen-on-power.md)) |
 | On-screen keyboard in T3 Code, Helium and Chromium | Works, since 2026-12-26 ([desktop.md](issues/desktop.md)) |
