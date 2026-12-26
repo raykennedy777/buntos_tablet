@@ -7,9 +7,14 @@
  * boot, start): that resets the tablet. This module takes over the buffers and the message counter of apuboot
  * by their addresses (test-warm.sh reads them from /proc/kallsyms) and changes nothing else in it.
  *
- * With handshake=1 it also asks the program for its version, its units and its memory (midware/2.0 in stock).
+ * After a warm start the firmware goes off only when a message has started its timer of 1000 ms. The question for
+ * the power status does that. The questions for version, units and memory (ask=1) do not: stock asks them only
+ * after the cold start, which has a timer of 6 s. So raw= must end with a message that starts the timer.
+ *
+ * resume=1 goes on with an APU that still has power after a failed test.
  */
 #include <linux/arm-smccc.h>
+#include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/io.h>
 #include <linux/io-pgtable.h>
@@ -18,6 +23,7 @@
 #include <linux/pm_wakeup.h>
 #include <linux/sched/clock.h>
 #include <linux/uaccess.h>
+#include <linux/vmalloc.h>
 #include <clocksource/arm_arch_timer.h>
 
 #define APUSYS_CONTROL		0xc200051e
@@ -52,6 +58,8 @@
 
 #define IOVA_CONFIG		0x41000000
 #define IOVA_STAT		0x41010800	/* free part of the message page of apuboot */
+#define IOVA_LOG		0x41100000
+#define LOG_SIZE		SZ_1M
 #define STAT_SIZE		(9 * 3 * 12)	/* struct mdw_stat: 9 unit types, 3 queues */
 
 struct apu_config {		/* the head only */
@@ -94,8 +102,17 @@ module_param(at_tx, ulong, 0);
 module_param(at_cfg, ulong, 0);
 static int rounds = 1;
 module_param(rounds, int, 0);
-static bool handshake;
-module_param(handshake, bool, 0);
+static bool resume;
+module_param(resume, bool, 0);
+static unsigned long at_pgt;	/* only for the log of the firmware */
+module_param(at_pgt, ulong, 0);
+static int wait_s = 15;
+module_param(wait_s, int, 0);
+static bool ask = true;
+module_param(ask, bool, 0);
+static uint raw[64];		/* stock messages for each start: id, number of words, words, id, ... */
+static int raw_n;
+module_param_array(raw, uint, &raw_n, 0);
 static int pause_ms = 300;
 module_param(pause_ms, int, 0);
 MODULE_PARM_DESC(pause_ms, "wait before each start, so that the log is on the disk");
@@ -115,8 +132,10 @@ static struct wakeup_source *ws;
 static bool booted, locked, waiting, have_rx;
 static u32 rx_serial;
 static struct mdw_msg next;
-static bool have_next;
-static u64 dev_left, mem_left;
+static bool have_next, trace;
+static u64 dev_left, mem_left, t0;
+static int answers, raw_at, raw_id = -1;
+static unsigned long raw_end;
 
 static int power(unsigned long arg)
 {
@@ -197,6 +216,11 @@ static void answer(const struct mdw_msg *m, u32 len)
 		have_next = false;
 		return;
 	}
+	answers++;
+	if (!trace) {
+		have_next = false;
+		return;
+	}
 	switch (m->h.h_id) {
 	case MDW_BASIC:
 		pr_info("apuwarm: handshake: version %u, units %#llx, memory %#llx, power gain %u us\n", m->h.basic.version,
@@ -236,6 +260,13 @@ static int serve(void)
 		pr_info("apuwarm: message counter %u after %u\n", h.serial, rx_serial);
 	rx_serial = h.serial;
 	have_rx = true;
+	if (trace)
+		pr_info("apuwarm: %llu us: message %u, length %u, %*ph\n", (ktime_get_ns() - t0) / 1000, h.id, h.len,
+			(int)min(h.len, 64U), d);
+	if ((int)h.id == raw_id) {
+		raw_id = -1;
+		answers++;
+	}
 
 	switch (h.id) {
 	case MSG_INIT:
@@ -258,8 +289,52 @@ static int serve(void)
 			locked = false;
 		return ret ?: cmd[0] == IDLE_POWER_DOWN;
 	}
-	pr_info("apuwarm: message %u, length %u, %*ph\n", h.id, h.len, (int)min(h.len, 32U), d);
-	return 0;
+	return 0;	/* shown by the trace */
+}
+
+static void mbox_show(void)
+{
+	pr_info("apuwarm: mailbox: in %4ph, irq in %08x out %08x err %08x, mask in %08x out %08x, out header %08x %08x %08x, dummy %08x %08x %08x\n",
+		msg, readl(mbox + MBOX_IN_IRQ), readl(mbox + MBOX_OUT_IRQ), readl(mbox + 0xc8), readl(mbox + MBOX_IN_MASK),
+		readl(mbox + 0xd8), readl(mbox + MBOX_OUT), readl(mbox + MBOX_OUT + 4), readl(mbox + MBOX_OUT + 8),
+		readl(mbox + 0x40), readl(mbox + 0x44), readl(mbox + 0x4c));
+}
+
+/* A copy of the log buffer that apuboot gave to the firmware: debugfs apuwarm_log */
+static struct debugfs_blob_wrapper log_copy;
+static struct dentry *log_file;
+
+static void fw_log(void)
+{
+	struct io_pgtable_ops *pgt;
+	struct page **pages;
+	phys_addr_t pa;
+	u32 i, n = LOG_SIZE >> PAGE_SHIFT;
+	u8 *b;
+
+	if (!at_pgt || copy_from_kernel_nofault(&pgt, (void *)at_pgt, sizeof(pgt)))
+		return;
+	pages = kvmalloc_array(n, sizeof(*pages), GFP_KERNEL);
+	if (!pages)
+		return;
+	for (i = 0; i < n; i++) {
+		pa = pgt->iova_to_phys(pgt, IOVA_LOG + i * PAGE_SIZE);
+		if (!pa || !pfn_valid(PHYS_PFN(pa)))
+			goto out;
+		pages[i] = phys_to_page(pa);
+	}
+	b = vmap(pages, n, VM_MAP, pgprot_writecombine(PAGE_KERNEL));
+	if (!b)
+		goto out;
+	log_copy.data = vmalloc(LOG_SIZE);
+	if (log_copy.data) {
+		memcpy(log_copy.data, b, LOG_SIZE);
+		log_copy.size = LOG_SIZE;
+		log_file = debugfs_create_blob("apuwarm_log", 0400, NULL, &log_copy);
+	}
+	vunmap(b);
+out:
+	kvfree(pages);
 }
 
 static void mmu_show(int id)
@@ -276,8 +351,9 @@ static int mmu_flush(int id)
 	u32 v;
 	int ret;
 
-	if (readl(b) != ttbr)
-		pr_info("apuwarm: IOMMU %d has table %08x, not %08x\n", id, readl(b), ttbr);
+	/* It never shows the table of apuboot: the hypervisor puts its own copy there */
+	if (!readl(b))
+		pr_info("apuwarm: IOMMU %d has lost its table\n", id);
 	writel(3, b + 0x2c);
 	writel(2, b + 0x20);
 	ret = readl_poll_timeout(b + 0x12c, v, v, 10, 1000);
@@ -287,18 +363,45 @@ static int mmu_flush(int id)
 
 static int one(int n)
 {
-	u64 t0, t_init = 0, ticks;
+	u64 t_init = 0, ticks, sync = next.sync_id + 1;
 	unsigned long end;
 	u32 v;
 	int ret, flush;
 
+	booted = locked = waiting = false;
+	trace = n == 1;
+	answers = raw_at = 0;
+	raw_id = -1;
+	memset(&next, 0, sizeof(next));
+	next.sync_id = sync;
+	next.id = MDW_HANDSHAKE;
+	if (trace) {
+		next.h.h_id = MDW_BASIC;
+		next.h.basic.stat_iova = IOVA_STAT;
+		next.h.basic.stat_size = STAT_SIZE;
+	} else {
+		next.h.h_id = MDW_DEV_NUM;
+		next.h.dev.type = 2;	/* APUSYS_DEVICE_MDLA */
+	}
+	have_next = ask;
+
 	pr_info("apuwarm: start %d\n", n);
 	msleep(pause_ms);
+	if (n == 1 && resume) {
+		if (!(readl(rpc + RPC_PWR_RDY) & 1)) {
+			pr_info("apuwarm: the APU went off by itself\n");
+			return -ENODEV;
+		}
+		mbox_show();
+		t0 = ktime_get_ns();
+		booted = true;
+		flush = 0;
+		goto talk;
+	}
 	if (readl(rpc + RPC_PWR_RDY) & 1) {
 		pr_info("apuwarm: the APU has power before the start\n");
 		return -EBUSY;
 	}
-	booted = locked = waiting = false;
 	conf->time_offset = sched_clock();
 	ticks = arch_timer_read_counter();
 	conf->time_diff = ticks * 1000 / 13 - conf->time_offset;
@@ -328,21 +431,33 @@ static int one(int n)
 		mmu_show(1);
 	}
 
-	end = jiffies + 10 * HZ;
+talk:
+	end = jiffies + wait_s * HZ;
 	ret = 0;
 	while (!ret && time_before(jiffies, end)) {
 		if ((readl(mbox + MBOX_OUT_IRQ) & 0xf) == 0xf) {
 			ret = serve();
 			if (booted && !t_init)
 				t_init = ktime_get_ns();
+		} else if (booted && raw_id >= 0 && time_before(jiffies, raw_end)) {
+			usleep_range(20, 50);
 		} else if (booted && have_next && !waiting && !locked) {
 			ret = send(MSG_MIDWARE, &next, sizeof(next));
 			waiting = !ret;
+		} else if (booted && !waiting && !locked && raw_at + 2 <= raw_n && raw_at + 2 + raw[raw_at + 1] <= raw_n) {
+			raw_id = raw[raw_at];
+			raw_end = jiffies + HZ / 2;
+			ret = send(raw_id, &raw[raw_at + 2], 4 * raw[raw_at + 1]);
+			if (trace)
+				pr_info("apuwarm: %llu us: sent message %d, %u words, %d\n", (ktime_get_ns() - t0) / 1000,
+					raw_id, raw[raw_at + 1], ret);
+			raw_at += 2 + raw[raw_at + 1];
 		} else {
 			usleep_range(20, 50);
 		}
 	}
 	if (ret != 1) {
+		mbox_show();
 		pr_info("apuwarm: stopped: %d, start message %d, waits for an answer %d\n", ret, booted, waiting);
 		if (readl(rpc + RPC_PWR_RDY) & 1) {	/* a read without power resets the tablet */
 			mmu_show(0);
@@ -352,11 +467,11 @@ static int one(int n)
 	}
 	ret = readl_poll_timeout(rpc + RPC_PWR_RDY, v, !(v & 1), 50, 500000) ?:
 	      readl_poll_timeout(rpc + RPC_STATUS, v, v & 1, 50, 10000);
-	pr_info("apuwarm: start %d: start message %d after %llu us, flush %d, off %d after %llu us\n", n, booted,
-		t_init ? (t_init - t0) / 1000 : 0, flush, ret, (ktime_get_ns() - t0) / 1000);
+	pr_info("apuwarm: start %d: start message %d after %llu us, answers %d, flush %d, off %d after %llu us\n", n, booted,
+		t_init ? (t_init - t0) / 1000 : 0, answers, flush, ret, (ktime_get_ns() - t0) / 1000);
 	if (ret)
 		return ret;
-	if (!booted)
+	if (!booted || ((ask || raw_n) && !answers))
 		return -ENOMSG;
 	return are_answers() ? 0 : -EIO;
 }
@@ -399,7 +514,8 @@ static void unmap(void)
 
 static int __init apuwarm_init(void)
 {
-	int i, ret = -ENOMEM;
+	struct wakeup_source *w;
+	int i, idx, ret = -ENOMEM;
 
 	spm = ioremap(0x1c001000, 0x1000);
 	rpc = ioremap(0x190f0000, 0x1000);
@@ -411,31 +527,31 @@ static int __init apuwarm_init(void)
 	ret = adopt();
 	if (ret)
 		goto out;
-	if (!are_answers()) {
+	if (!resume && !are_answers()) {
 		ret = -EIO;
 		goto out;
 	}
-	ws = wakeup_source_register(NULL, "apuwarm");
+	/* A failed test before this one has left its own */
+	idx = wakeup_sources_read_lock();
+	for_each_wakeup_source(w)
+		if (!strcmp(w->name, "apuwarm"))
+			ws = w;
+	wakeup_sources_read_unlock(idx);
+	if (!ws)
+		ws = wakeup_source_register(NULL, "apuwarm");
 	if (!ws) {
 		ret = -ENOMEM;
 		goto out;
 	}
 	__pm_stay_awake(ws);
 
-	if (handshake) {
-		next.sync_id = 1;
-		next.id = MDW_HANDSHAKE;
-		next.h.h_id = MDW_BASIC;
-		next.h.basic.stat_iova = IOVA_STAT;
-		next.h.basic.stat_size = STAT_SIZE;
-		have_next = true;
-	}
 	for (i = 1; i <= rounds; i++) {
 		result = one(i);
 		if (result)
 			break;
 		good++;
 	}
+	fw_log();
 	pr_info("apuwarm: %d of %d starts good, result %d\n", good, rounds, result);
 	if (result)	/* the APU can still have power: no sleep until the restart of the tablet */
 		pr_info("apuwarm: the tablet stays awake now. Restart it before a sleep\n");
@@ -454,6 +570,8 @@ static void __exit apuwarm_exit(void)
 	/* After a failure the wakeup source stays: it keeps the tablet awake */
 	if (!result)
 		wakeup_source_unregister(ws);
+	debugfs_remove(log_file);
+	vfree(log_copy.data);
 	unmap();
 }
 module_exit(apuwarm_exit);

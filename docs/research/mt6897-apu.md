@@ -11,7 +11,7 @@ Sources: `L` = `~/buntos-build/ref/lmod/drivers` (public Lenovo kernel modules f
 
 - **It looks possible, and the start is done:** `apuboot` already powers the APU, sets up its IOMMU, starts the signed firmware and answers its first messages (fact).
 - **Missing: a kernel driver behind `/dev/apusys`, and a chroot for the stock libraries.** No open replacement for those libraries was found.
-- **Greatest risk: the restart of the APU after it has gone off.** `apuboot` never does this, and a second start by it reset the tablet (fact).
+- **The greatest risk is gone:** the restart of the APU after it has gone off works, 20 of 20 times (tested on 2026-12-26, `docs/issues/apu.md`).
 - **Gain:** only programs that use the Neuron API get faster. No program on the desktop does this by itself.
 
 ## What is there
@@ -31,7 +31,8 @@ Sources: `L` = `~/buntos-build/ref/lmod/drivers` (public Lenovo kernel modules f
 1. **IOMMU data for the APU.** Two IOMMUs, `0x19010000` and `0x19015000`, share table 1. Ranges: data 0x1000 to 16 GB, secure 0 to 512 MB, code 1 to 4 GB, reserved 32 MB at
    `0x106000000` (fact, `L/iommu/mtk_iommu.c:568`). `mtk_iommu_hyp_sync()` always names table 0 and `MTK_IOMMU_SEC_CMD` always type 0: both need a 1 here (fact).
    Stock writes no IOMMU register at a restart, only a flush of the translation cache (`PM_OPS_SKIP` in `mtk_iommu.c`, fact). So the registers must
-   survive the power off, or the secure firmware puts them back (inference). `apu/warm/apuwarm.c` reads them after each start.
+   survive the power off, or the secure firmware puts them back (inference). The test shows it: 40 starts
+   without a fault and without a register written again.
 2. **A driver for the firmware:** messages by interrupt in place of polling, power off when idle, restart when work comes.
    The stock restart only writes the time again, switches the power on and waits for the start message. It does **not** repeat the reset and start calls
    (fact, `apusys_rv/apu_deepidle.c`, `apu_deepidle_power_on_aputop()`). `apuboot` repeats them, probably the cause of the reset (inference).
@@ -61,7 +62,7 @@ Each step ends with a test. Ask the user before each load. A fault can reset the
 | 6 | Sleep, heat, a hung command | 10 deep sleeps, each with a run before and after |
 | 7 | The service, and one real use | A normal program gets an answer |
 
-**Step 1 decides.** If the restart fails, the APU must stay on after its first use, and then INFRA cannot go off in a sleep (inference).
+**Steps 1 and 2 are done** (2026-12-26). Results: `docs/issues/apu.md`.
 
 ## Traps
 
