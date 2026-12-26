@@ -1,0 +1,562 @@
+From 52a6901546846ff69747edb9db2c8b7f67bf2458 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sat, 26 Dec 2026 21:57:30 +1100
+Subject: [PATCH] feat: the brightness keys move the screen, also with
+ automatic brightness
+
+The brightness keys of a keyboard had no handler, so they did nothing. The
+compositor now takes them as the volume keys, and the shell moves the built-in
+screen by a sixteenth and shows the brightness bar in the panel of the volume.
+
+A key acts as a hand on the slider. Automatic brightness stays on and learns a
+level that holds still. A press during a fade is written again if a late write
+of the service covered it.
+
+The bar no longer looks at the backlight while nobody sees it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/input.rs          |  23 +++--
+ comp/src/session_lock.rs   |   6 +-
+ comp/src/shortcuts.rs      |  40 +++++++++
+ docs/design/DESIGN-SPEC.md |   5 ++
+ shell/src/backlight.rs     | 172 +++++++++++++++++++++++++++++++------
+ shell/src/compositor.rs    |   2 +
+ shell/src/main.rs          |   2 +-
+ shell/src/volume_hud.rs    |  41 +++++++--
+ 8 files changed, 250 insertions(+), 41 deletions(-)
+
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index a885fe5..6a9b6b1 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -36,12 +36,14 @@ use crate::{
+     prefs::KeyRepeat,
+     screenshot::AreaSelection,
+     session_lock,
+-    shortcuts::{self, Accel, Builtin, Hit, Key, Mods, Place, SwitcherKey, VolumeKey},
++    shortcuts::{
++        self, Accel, BrightnessKey, Builtin, Hit, Key, Mods, Place, SwitcherKey, VolumeKey,
++    },
+     state::{BuntState, ClientState},
+ };
+ 
+-/// 음량 키를 누르고 있을 때 가장 빠른 되풀이 (칸이 16개뿐이라 글자 키처럼 빠르면 건너뛴다)
+-const VOLUME_REPEAT: Duration = Duration::from_millis(100);
++/// 음량 키나 밝기 키를 누르고 있을 때 가장 빠른 되풀이 (칸이 16개뿐이라 글자 키처럼 빠르면 건너뛴다)
++const STEP_REPEAT: Duration = Duration::from_millis(100);
+ 
+ /// 앱에 키를 옮겨 보낼 때 잠시 떼거나 누르는 수정 키
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -449,6 +451,9 @@ impl BuntState {
+         if let Some(key) = VolumeKey::of(sym) {
+             return Some(Hit::Run(Builtin::Volume(key)));
+         }
++        if let Some(key) = BrightnessKey::of(sym) {
++            return Some(Hit::Run(Builtin::Brightness(key)));
++        }
+         if let Some(key) = MediaKey::of(sym)
+             && self.media.has_player()
+         {
+@@ -507,10 +512,13 @@ impl BuntState {
+         match hit {
+             Hit::Run(builtin) => {
+                 self.run(builtin);
+-                if let Builtin::Volume(key) = builtin
+-                    && key.repeats()
+-                {
+-                    self.repeat_while_held(code, VOLUME_REPEAT, move |state| state.run(builtin));
++                let repeats = match builtin {
++                    Builtin::Volume(key) => key.repeats(),
++                    Builtin::Brightness(_) => true,
++                    _ => false,
++                };
++                if repeats {
++                    self.repeat_while_held(code, STEP_REPEAT, move |state| state.run(builtin));
+                 }
+             }
+             Hit::Send { keys, repeat } => {
+@@ -585,6 +593,7 @@ impl BuntState {
+                 .send(Command::ShortcutActivated("session.log-out")),
+             Builtin::LogOut { confirm: false } => self.log_out(),
+             Builtin::Volume(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
++            Builtin::Brightness(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
+             Builtin::Media(key) => self.media.control(key),
+             Builtin::ForceQuit => self
+                 .dbus
+diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
+index 46d12d1..228a2bd 100644
+--- a/comp/src/session_lock.rs
++++ b/comp/src/session_lock.rs
+@@ -255,7 +255,7 @@ fn lock_size(size: Size<i32, Logical>) -> Size<u32, Logical> {
+ }
+ 
+ /// 잠긴 동안에도 컴포지터가 하는 일: 입력 소스 전환, 가상 터미널 전환, 세션 끝내기(Ctrl+Alt+Backspace).
+-/// Volume and media keys work too, as on a phone.
++/// Volume, brightness and media keys work too, as on a phone.
+ /// 세션 끝내기는 잠금을 푸는 것이 아니라 저장하지 않은 앱과 함께 세션을 끝내고 로그인 화면으로 가는 것이다.
+ /// 잠금 화면이 멈추거나 거듭 죽을 때 사람이 빠져나갈 길로 남긴다
+ pub fn runs_while_locked(builtin: Builtin) -> bool {
+@@ -265,6 +265,7 @@ pub fn runs_while_locked(builtin: Builtin) -> bool {
+             | Builtin::SwitchVt(_)
+             | Builtin::Quit
+             | Builtin::Volume(_)
++            | Builtin::Brightness(_)
+             | Builtin::Media(_)
+     )
+ }
+@@ -845,6 +846,9 @@ mod tests {
+         assert!(runs_while_locked(Builtin::Volume(
+             crate::shortcuts::VolumeKey::Up
+         )));
++        assert!(runs_while_locked(Builtin::Brightness(
++            crate::shortcuts::BrightnessKey::Down
++        )));
+         for builtin in [
+             Builtin::LockScreen,
+             Builtin::LogOut { confirm: true },
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index a4a3958..19a91c2 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -217,6 +217,8 @@ pub enum Builtin {
+     ForceQuit,
+     /// 음량 키 (표에 없는 고정 키). 셸이 음량을 바꾸고 표시를 띄운다
+     Volume(VolumeKey),
++    /// Brightness keys (fixed, not in the table). The shell moves the built-in screen and shows the bar
++    Brightness(BrightnessKey),
+     /// Media keys of a keyboard or a headset, while there is a media player (media.rs)
+     Media(crate::media::MediaKey),
+     /// AI 제어를 멈추거나 다시 한다 (agent_guard.rs). 에이전트의 키는 단축키를 거치지 않으므로 사람만 누른다
+@@ -256,6 +258,31 @@ impl VolumeKey {
+     }
+ }
+ 
++/// The brightness keys of a keyboard
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum BrightnessKey {
++    Up,
++    Down,
++}
++
++impl BrightnessKey {
++    pub fn of(key: Keysym) -> Option<Self> {
++        match key {
++            Keysym::XF86_MonBrightnessUp => Some(Self::Up),
++            Keysym::XF86_MonBrightnessDown => Some(Self::Down),
++            _ => None,
++        }
++    }
++
++    /// The name for the shell (ShortcutActivated)
++    pub fn id(self) -> &'static str {
++        match self {
++            Self::Up => "display.brightness-up",
++            Self::Down => "display.brightness-down",
++        }
++    }
++}
++
+ /// 앱 전환 창의 키 (macOS와 같다)
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum SwitcherKey {
+@@ -1236,6 +1263,19 @@ mod tests {
+         assert!(!VolumeKey::Mute.repeats());
+     }
+ 
++    #[test]
++    fn brightness_keys_are_known_by_their_symbols() {
++        assert_eq!(
++            BrightnessKey::of(Keysym::XF86_MonBrightnessUp),
++            Some(BrightnessKey::Up)
++        );
++        assert_eq!(
++            BrightnessKey::of(Keysym::XF86_MonBrightnessDown),
++            Some(BrightnessKey::Down)
++        );
++        assert_eq!(BrightnessKey::of(Keysym::XF86_KbdBrightnessUp), None);
++    }
++
+     #[test]
+     fn accelerators_parse_in_any_order_and_print_in_one() {
+         assert_eq!(accel("<Shift><Super>3").name(), "<Shift><Super>3");
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 057316a..a137685 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -426,6 +426,11 @@ macOS 26의 제어 항목 편집을 따른다. 제어 센터 아래의 단추나
+ - 움직임: 막대는 새 값까지 0.12초(`--duration-fast`) 동안 움직이고, 마지막 키에서 1.5초 뒤 0.2초(`--duration`) 동안 흐려져 사라진다. 포인터가 위에 있으면 사라지지 않는다.
+ - 키: 한 번에 16분의 1칸. 누르고 있으면 키 반복 지연 뒤 0.1초마다 되풀이한다. 올림은 소리 끔을 풀고, 내림은 소리를 끈 동안 음량을 그대로 둔다. 소리 끔 키는 끄고 켠다. 출력 장치가 없으면 뜨지 않는다.
+ 
++**Brightness keys.** The same glass, place, movement and steps, with the brightness bar of the control center. The two bars never show at the same time.
++- A key acts as a hand on the slider, also with automatic brightness on: it stays on, and a level that holds still for 1 s bends its curve.
++- The darkest level is 1 %. While the built-in screen is off or dark, the keys do nothing. An external monitor stays as it is.
++- On the lock screen the keys work, but no bar shows. On the login screen they do nothing.
++
+ ## 7. 모든 앱
+ 
+ macOS 26의 응용 프로그램 창을 따른다.
+diff --git a/shell/src/backlight.rs b/shell/src/backlight.rs
+index a1f6af2..fa38251 100644
+--- a/shell/src/backlight.rs
++++ b/shell/src/backlight.rs
+@@ -4,9 +4,12 @@
+ //! 내장 화면의 밝기와 자동 밝기. 제어 센터의 디스플레이 막대와 자동 밝기 단추가 쓴다. 밝기는
+ //! /sys/class/backlight에서 읽고 logind로 바꾼다. 자동 밝기는 조도 센서를 읽는 사용자 서비스
+ //! (buntos-auto-brightness)이고, 시스템 설정의 디스플레이 페이지와 같은 스위치다.
++//!
++//! The brightness keys act as a hand on the slider. The service takes a level that it did not write and that
++//! holds still for the wish of the user, and bends its curve through it. So nothing here talks to the service.
+ 
+ use std::{
+-    cell::Cell,
++    cell::{Cell, RefCell},
+     path::{Path, PathBuf},
+     rc::Rc,
+     time::{Duration, Instant},
+@@ -20,6 +23,19 @@ const POLL: Duration = Duration::from_millis(100);
+ /// 사람이 막대를 움직인 뒤 이만큼은 밖의 값으로 막대를 옮기지 않는다(끄는 동안 막대가 손가락과 다투지 않게)
+ const HOLD: Duration = Duration::from_millis(500);
+ 
++/// The brightness keys cut the range into as many steps as the volume keys
++const KEY_STEPS: f64 = 16.0;
++/// The darkest level of the slider and the keys. 0 turns the light off, and then nobody finds the way back
++const DARKEST: f64 = 0.01;
++/// After this long a key looks if its level is still there
++const CHECK: Duration = Duration::from_millis(60);
++
++/// The level after one press of a brightness key. Between two steps, it moves from the nearest one
++fn stepped(level: f64, up: bool) -> f64 {
++    let step = (level * KEY_STEPS).round() + if up { 1.0 } else { -1.0 };
++    (step / KEY_STEPS).clamp(DARKEST, 1.0)
++}
++
+ /// 내장 화면의 밝기 (/sys/class/backlight). 바꾸기는 logind가 한다
+ #[derive(Clone)]
+ pub struct Backlight {
+@@ -38,15 +54,29 @@ impl Backlight {
+         (max > 0).then_some(Self { name, max })
+     }
+ 
++    fn read(&self, file: &str) -> Option<u32> {
++        read_number(
++            Path::new("/sys/class/backlight")
++                .join(&self.name)
++                .join(file),
++        )
++    }
++
+     fn get(&self) -> f64 {
+-        let path = PathBuf::from("/sys/class/backlight")
+-            .join(&self.name)
+-            .join("brightness");
+-        f64::from(read_number(path).unwrap_or(self.max)) / f64::from(self.max)
++        f64::from(self.read("brightness").unwrap_or(self.max)) / f64::from(self.max)
++    }
++
++    /// The panel is on and lit. It is not at a closed lid, and while the compositor keeps it dark for music
++    fn lit(&self) -> bool {
++        self.read("brightness") != Some(0) && self.read("bl_power").unwrap_or(0) == 0
++    }
++
++    fn raw(&self, fraction: f64) -> u32 {
++        (fraction.clamp(DARKEST, 1.0) * f64::from(self.max)).round() as u32
+     }
+ 
+     fn set(&self, fraction: f64) {
+-        let value = (fraction.clamp(0.01, 1.0) * f64::from(self.max)).round() as u32;
++        let value = self.raw(fraction);
+         let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else {
+             return;
+         };
+@@ -70,6 +100,11 @@ impl Backlight {
+ 
+     /// 밝기 막대: 해 아이콘과 막대
+     pub fn slider(self, tr: &Translations) -> gtk::Box {
++        self.bar(tr).row
++    }
++
++    /// The same slider, for the brightness keys
++    pub fn bar(self, tr: &Translations) -> Bar {
+         let scale = gtk::Scale::builder()
+             .orientation(gtk::Orientation::Horizontal)
+             .adjustment(&gtk::Adjustment::new(self.get(), 0.0, 1.0, 0.01, 0.1, 0.0))
+@@ -79,45 +114,117 @@ impl Backlight {
+         let touched = Rc::new(Cell::new(None::<Instant>));
+         let setter = self.clone();
+         let user = touched.clone();
+-        let handler = scale.connect_value_changed(move |scale| {
++        let handler = Rc::new(scale.connect_value_changed(move |scale| {
+             user.set(Some(Instant::now()));
+             setter.set(scale.value());
+-        });
+-        self.follow(&scale, handler, touched);
++        }));
++        self.clone()
++            .follow(&scale, handler.clone(), touched.clone());
+         let slider = gtk::Box::builder()
+             .spacing(6)
+             .css_classes(["slider-row"])
+             .build();
+         slider.append(&gtk::Image::from_icon_name("display-brightness-symbolic"));
+         slider.append(&scale);
+-        slider
++        Bar {
++            row: slider,
++            scale,
++            backlight: self,
++            handler,
++            touched,
++        }
+     }
+ 
+     /// 패널이 열려 있는 동안 밝기 막대가 밖에서 바뀐 밝기를 따라간다. 자동 밝기(buntos-auto-brightness)가 천천히
+     /// 바꾸는 것도 보인다. 막대를 옮길 때는 값을 다시 쓰지 않게 막대의 신호를 막고, 사람이 방금 움직였으면 기다린다.
+-    /// 막대가 사라지면(패널을 닫으면 다시 만든다) 멈춘다
++    /// 막대가 보이지 않으면 멈춘다
+     fn follow(
+         self,
+         scale: &gtk::Scale,
+-        handler: glib::SignalHandlerId,
++        handler: Rc<glib::SignalHandlerId>,
+         touched: Rc<Cell<Option<Instant>>>,
+     ) {
+-        let weak = scale.downgrade();
+-        glib::timeout_add_local(POLL, move || {
+-            let Some(scale) = weak.upgrade() else {
+-                return glib::ControlFlow::Break;
+-            };
+-            if !scale.is_mapped() || touched.get().is_some_and(|at| at.elapsed() < HOLD) {
+-                return glib::ControlFlow::Continue;
++        // The bar of the brightness keys lives as long as the shell: no timer while nobody sees it
++        let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
++        let running = timer.clone();
++        scale.connect_unmap(move |_| {
++            if let Some(timer) = running.take() {
++                timer.remove();
++            }
++        });
++        scale.connect_map(move |scale| {
++            let (weak, backlight) = (scale.downgrade(), self.clone());
++            let (handler, touched) = (handler.clone(), touched.clone());
++            let source = glib::timeout_add_local(POLL, move || {
++                let Some(scale) = weak.upgrade() else {
++                    return glib::ControlFlow::Break;
++                };
++                if touched.get().is_some_and(|at| at.elapsed() < HOLD) {
++                    return glib::ControlFlow::Continue;
++                }
++                let now = backlight.get();
++                let step = 1.0 / f64::from(backlight.max);
++                if (scale.value() - now).abs() > step * 1.5 {
++                    scale.block_signal(&handler);
++                    scale.set_value(now);
++                    scale.unblock_signal(&handler);
++                }
++                glib::ControlFlow::Continue
++            });
++            if let Some(old) = timer.replace(Some(source)) {
++                old.remove();
+             }
+-            let now = self.get();
+-            let step = 1.0 / f64::from(self.max);
+-            if (scale.value() - now).abs() > step * 1.5 {
+-                scale.block_signal(&handler);
+-                scale.set_value(now);
+-                scale.unblock_signal(&handler);
++        });
++    }
++}
++
++/// The slider that the brightness keys move
++pub struct Bar {
++    row: gtk::Box,
++    scale: gtk::Scale,
++    backlight: Backlight,
++    handler: Rc<glib::SignalHandlerId>,
++    touched: Rc<Cell<Option<Instant>>>,
++}
++
++impl Bar {
++    pub fn row(&self) -> &gtk::Box {
++        &self.row
++    }
++
++    /// One press of a brightness key. False if the screen is off or dark: then the key does nothing
++    pub fn step(&self, up: bool) -> bool {
++        if !self.backlight.lit() {
++            return false;
++        }
++        // logind can still be busy with the last press of a held key: the slider already has that level
++        let recent = self.touched.get().is_some_and(|at| at.elapsed() < HOLD);
++        let level = if recent {
++            self.scale.value()
++        } else {
++            self.backlight.get()
++        };
++        let next = stepped(level, up);
++        self.scale.block_signal(&self.handler);
++        self.scale.set_value(next);
++        self.scale.unblock_signal(&self.handler);
++        let pressed = Instant::now();
++        self.touched.set(Some(pressed));
++        self.backlight.set(next);
++        self.check(next, pressed);
++        true
++    }
++
++    /// Automatic brightness writes 60 times a second in a fade. A write that was on its way at the press can
++    /// land after it. The service then sees its own level and goes on, and the press is lost. So write again
++    fn check(&self, level: f64, pressed: Instant) {
++        let (backlight, touched) = (self.backlight.clone(), self.touched.clone());
++        glib::timeout_add_local_once(CHECK, move || {
++            let last = touched.get() == Some(pressed);
++            if last && backlight.lit() && backlight.read("brightness") != Some(backlight.raw(level))
++            {
++                backlight.set(level);
+             }
+-            glib::ControlFlow::Continue
+         });
+     }
+ }
+@@ -174,6 +281,19 @@ pub fn set_auto(on: bool) {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn brightness_keys_move_by_a_sixteenth_and_never_to_dark() {
++        assert_eq!(stepped(0.5, true), 0.5625);
++        assert_eq!(stepped(0.5, false), 0.4375);
++        // Automatic brightness stops between the steps
++        assert_eq!(stepped(0.41, true), 0.5);
++        assert_eq!(stepped(0.41, false), 0.375);
++        assert_eq!(stepped(1.0, true), 1.0);
++        assert_eq!(stepped(0.0625, false), DARKEST);
++        assert_eq!(stepped(DARKEST, false), DARKEST);
++        assert_eq!(stepped(DARKEST, true), 0.0625);
++    }
++
+     #[test]
+     fn numbers_are_read_from_sysfs_files() {
+         let dir = std::env::temp_dir().join(format!("bunt-shell-test-{}", std::process::id()));
+diff --git a/shell/src/compositor.rs b/shell/src/compositor.rs
+index 5b6cd1d..bb6bbee 100644
+--- a/shell/src/compositor.rs
++++ b/shell/src/compositor.rs
+@@ -94,6 +94,8 @@ pub fn follow_shortcuts(
+                         "windows.force-quit" => session.show_force_quit(),
+                         "sound.volume-up" => volume_hud.step(true),
+                         "sound.volume-down" => volume_hud.step(false),
++                        "display.brightness-up" => volume_hud.step_brightness(true),
++                        "display.brightness-down" => volume_hud.step_brightness(false),
+                         "sound.mute" => volume_hud.toggle_mute(),
+                         "launcher.dock-autohide" => {
+                             if let Some(settings) = &settings {
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 7506ce4..ee8aa92 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -192,7 +192,7 @@ fn main() -> glib::ExitCode {
+             minimized::share_effect(&settings);
+         }
+         add_control_actions(app, &screenshot_toolbar, &launcher);
+-        // 음량 키의 표시
++        // 음량 키와 밝기 키의 표시
+         let volume_hud = volume_hud::VolumeHud::start(app, &tr, &services.sound);
+         compositor::follow_shortcuts(
+             &launcher,
+diff --git a/shell/src/volume_hud.rs b/shell/src/volume_hud.rs
+index fed5a21..e40e6fb 100644
+--- a/shell/src/volume_hud.rs
++++ b/shell/src/volume_hud.rs
+@@ -4,6 +4,8 @@
+ //! 음량 키의 표시 (macOS 26). 키를 누르면 메뉴 막대 아래 오른쪽에 작은 음량 막대를
+ //! 잠깐 띄운다. 키는 컴포지터가 받아 ShortcutActivated로 알린다. 막대를 끌어도
+ //! 음량이 바뀌고, 포인터가 위에 있는 동안은 닫지 않는다. 출력 장치가 없으면 뜨지 않는다.
++//!
++//! The brightness keys use the same panel with the brightness bar: only one bar shows at a time.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -16,6 +18,7 @@ use gtk4::{self as gtk, glib, prelude::*};
+ use gtk4_layer_shell::{Edge, Layer, LayerShell};
+ 
+ use crate::{
++    backlight::{Backlight, Bar},
+     clip_input_to_child, layer_window,
+     sound::{self, Sound},
+ };
+@@ -34,6 +37,9 @@ struct Inner {
+     window: gtk::ApplicationWindow,
+     panel: gtk::Box,
+     sound: Sound,
++    volume_bar: gtk::Box,
++    /// None without a built-in screen
++    brightness: Option<Bar>,
+     timer: RefCell<Option<glib::SourceId>>,
+     hovered: Cell<bool>,
+ }
+@@ -50,12 +56,20 @@ impl VolumeHud {
+             .width_request(WIDTH)
+             .css_classes(["volume-hud"])
+             .build();
+-        panel.append(&sound::slider(tr, sound));
++        let volume_bar = sound::slider(tr, sound);
++        panel.append(&volume_bar);
++        let brightness = Backlight::find().map(|backlight| backlight.bar(tr));
++        if let Some(bar) = &brightness {
++            bar.row().set_visible(false);
++            panel.append(bar.row());
++        }
+         window.set_child(Some(&panel));
+         let hud = Self(Rc::new(Inner {
+             window,
+             panel,
+             sound: sound.clone(),
++            volume_bar,
++            brightness,
+             timer: RefCell::default(),
+             hovered: Cell::new(false),
+         }));
+@@ -79,17 +93,32 @@ impl VolumeHud {
+ 
+     pub fn step(&self, up: bool) {
+         self.0.sound.step(up);
+-        self.show();
++        self.show_volume();
+     }
+ 
+     pub fn toggle_mute(&self) {
+         self.0.sound.toggle_mute();
+-        self.show();
++        self.show_volume();
+     }
+ 
+-    fn show(&self) {
+-        if self.0.sound.volume().is_none() {
+-            return;
++    pub fn step_brightness(&self, up: bool) {
++        if let Some(bar) = &self.0.brightness
++            && bar.step(up)
++        {
++            self.show(true);
++        }
++    }
++
++    fn show_volume(&self) {
++        if self.0.sound.volume().is_some() {
++            self.show(false);
++        }
++    }
++
++    fn show(&self, brightness: bool) {
++        self.0.volume_bar.set_visible(!brightness);
++        if let Some(bar) = &self.0.brightness {
++            bar.row().set_visible(brightness);
+         }
+         // 떠 있는 창을 다시 띄우면 그때마다 배치를 새로 해서 막대가 끊긴다
+         if !self.0.window.is_visible() {
+-- 
+2.53.0
+

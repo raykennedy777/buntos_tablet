@@ -375,6 +375,17 @@ Move the slider one time, or let the automatic do it.
 5. Go to a bright window or shine a lamp on it, and then to a dark room. Say if the dark end shows steps, and if a level is wrong for you.
 6. Switch off and on: your level of step 4 comes back.
 
+## The brightness keys do nothing
+
+- **State:** built and tested on 2026-12-26 (165 tests of `bunt-shell`, 406 of `bunt-comp`), not installed. The patch waits in `patches/to-apply/` (0004) for the branches `tablet` and `up105b`.
+- **Cause:** nothing in the desktop took the keys, with automatic brightness on or off.
+- **Decision of the user:** the keys work as the slider, as in KDE. Automatic brightness stays on, and a level that holds still for 1 s becomes a point of its curve.
+- **Fix:** `BrightnessKey` in `comp/src/shortcuts.rs` tells the shell, as for the volume keys. `Bar` in `shell/src/backlight.rs` moves the screen in 16 steps, not below 1 %,
+  and shows the bar in the panel of the volume keys. The service is not changed. The keys do nothing while the built-in screen is off or dark, and on the login screen.
+- **Press during a fade:** a late write of the service can cover the key. The shell looks after 60 ms and writes again.
+- **Simulated with the installed service:** 30 lux, 41 %, two presses down: 31 %. Then 3000 lux: 90 %. Back at 30 lux: 31 %.
+- **Not proven:** the codes that the real keys send (`evtest /dev/input/event8`), the bar on the screen, a held key, and the check after 60 ms.
+
 ## The app switcher shows late
 
 - **State:** closed on 2026-12-23, nothing changed. The user finds it about as fast as on a Mac now.
