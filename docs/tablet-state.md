@@ -113,7 +113,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | `bunt-comp`, `bunt-shell` and `bunt-settings` with the Back key as Escape, the brightness keys and the fix for a monitor at a closed cover (2026-12-26, `scripts/install-keys.sh`; `bunt-comp` sha256 `4de80279…`). `/var/lib/bunt-comp-patch/stock` is still the one of `r1100` | `sudo scripts/install-keys.sh undo`, then log out |
 | `~/buntos-build/back-escape` (2026-12-26): source clone and builds for the row above. `in.sh` runs a command in the build chroot without `sudo`, while its mounts are up | Delete the folder |
 | `~/buntos-build/osk-chromium` (2026-12-26): source clone and builds for the on-screen keyboard in Chromium apps, not installed | Delete the folder |
-| `~/buntos-build/brightness-keys` (2026-12-26): source clone and test builds for the brightness keys, not installed | Delete the folder |
+| `~/buntos-build/brightness-keys` (2026-12-26): source clone for the brightness keys. The installed programs come from `back-escape` | Delete the folder |
 | `~/buntos-build/alt-tab` (2026-12-23): source worktree on branch `alt-tab` (Alt+Tab and the speaker level), and a `bunt-comp` build in `ready/`, not installed | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/alt-tab/src`, delete the folder |
 | More packages in the build chroot only (2026-12-23): `ffmpeg`, `vainfo`, video encoders, `btrfs-progs`, `vmtouch`, `systemd`, build tools of Mesa with LLVM 21 | None needed; gone with the build folder |
 | Face unlock, set up by the user on 2026-12-23. BuntOS also lets it approve `sudo`; the user switched that off on 2026-12-23 (`docs/issues/kernel.md`, camera crash) | Settings; `/etc/pam.d/sudo` for `sudo` only |
