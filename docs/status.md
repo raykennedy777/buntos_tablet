@@ -28,7 +28,7 @@ Each one needs the user's yes.
 1. **Compositor fix** for a monitor that comes on by itself at a closed cover. Built on the Mac: `~/buntos-comp-next/bunt-comp.new`. [power.md](issues/power.md)
 2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
-4. **Back key as Escape:** a switch in Settings › Keyboard, off at first. Built, not installed. It brings item 1 with it. [desktop.md](issues/desktop.md)
+4. **Back key as Escape and the brightness keys:** installed on 2026-12-26 at 22:25 with item 1, count from the next login. Left: the test by hand. [desktop.md](issues/desktop.md)
 5. **Brightness keys:** they work as the slider, and automatic brightness learns from them. Built and tested, not installed; goes in together with item 4. [desktop.md](issues/desktop.md)
 6. **On-screen keyboard in T3 Code, Helium and Chromium:** a tap on a text field brings it up. Built and tested, not installed; the program also has the compositor parts of the items above. [desktop.md](issues/desktop.md)
 
