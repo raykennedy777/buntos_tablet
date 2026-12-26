@@ -11,6 +11,8 @@ FIRST = [0x125840, 0x117be0, 0x117c20, 0x117a60, 0x117a80, 0x11fd20, 0x11fe20, 0
 AREAS = (0x116000, 0x123000), (0x125800, 0x130000), (0x114000, 0x116000), (0x100000, 0x114000)
 SWEEP, CONFIRM = 42, 56  # seconds after the first touch; the rest follows the fields of the pen structure
 
+VERSION = '0x1132d0:2'  # version of the firmware and its complement, in the RAM
+
 def follow(a): return '%#x:16 %#x:16' % (a - 12, a + 60)  # +0x58 is at byte 12, +0x5a at 14, +0x9e at 26
 
 def image():  # the data memory in the firmware file: 0x100000 to 0x114177
@@ -59,8 +61,8 @@ def best(found):  # the pressure of the pen structure, at its address or moved t
     return PRESSURE if PRESSURE in a or not a else a[0]
 
 class Scan(threading.Thread):
-    def __init__(self, dev, out, stop, mark):
-        super().__init__(daemon=True)
+    def __init__(self, dev, out, stop, mark, scan=True):
+        super().__init__(daemon=True); self.scan = scan
         self.dev, self.stop, self.mark, self.go, self.end = dev, stop, mark, threading.Event(), threading.Event()
         self.file, self.notes = open(out + '/pen_log.bin', 'wb', buffering=0), open(out + '/windows.jsonl', 'w', buffering=1)
         self.records, self.writes, self.rest = [], [], b''
@@ -97,7 +99,7 @@ class Scan(threading.Thread):
 
     def run(self):
         try:
-            self.probe(follow(PRESSURE))
+            self.probe(follow(PRESSURE) if self.scan else VERSION)
             while not self.stop.is_set():
                 if self.go.is_set() and not self.end.is_set(): self.sweep()
                 self.read(); time.sleep(0.02)

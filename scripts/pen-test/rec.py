@@ -88,7 +88,7 @@ def finish():
     text = analyse.report(out); put(out + '/summary.txt', text); return text
 
 put(out + '/info.json', json.dumps({'kernel': os.uname().release, 'patched': patched, 'rounds': rounds}))
-if patched: ram = scan.Scan(dev, out, stop, mark); ram.start()
+if patched: ram = scan.Scan(dev, out, stop, mark, 'scan' in rounds); ram.start()
 threading.Thread(target=events, daemon=True).start()
 class Server(socketserver.ThreadingTCPServer):  # not HTTPServer: that one looks up the host name first, which can take seconds
     allow_reuse_address = daemon_threads = True

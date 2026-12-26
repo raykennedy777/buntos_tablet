@@ -43,7 +43,10 @@ def report(out):
         if not g: continue
         data = [r for r in g if r[3][0] == 1]
         lines.append('  pen log: %d records, %d with a good checksum of the report' % (len(g), sum(1 for r in data if sum(r[3]) & 255 == 0)))
-    if logs and os.path.exists(out + '/windows.jsonl'): lines += [''] + scan.report(out)
+    if 'scan' in info['rounds']: lines += [''] + scan.report(out)
+    else:
+        seen = {r[4][:2].hex(' ') for r in logs if r[2] == 2}
+        lines.append('\nfirmware version in the RAM of the controller (version, complement): %s' % (', '.join(sorted(seen)) or 'not read'))
     return '\n'.join(lines) + '\n'
 
 if __name__ == '__main__': print(report(sys.argv[1]), end='')
