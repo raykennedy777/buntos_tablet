@@ -117,6 +117,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | Sleep hook `/usr/lib/systemd/system-sleep/tb375fc-display-power`, from `scripts/display-power/sleep-hook` (2026-12-24): holds the display domains on in a sleep that starts with the screen on. It does nothing while the domains are held on | Delete the file |
 | Test module `idmap.ko` loaded by hand: the picture memory is mapped in the media IOMMUs (2026-12-23 23:08, `docs/issues/power.md`) | Restart |
 | `/var/lib/power-test` (2026-12-25): `measure-power.sh`, test blocks and their logs. Nothing in it starts by itself | Delete the folder |
+| GPS build and proof files only (2026-12-26): `~/buntos-build/gps/` (isolated `-21` build output and compiled `tb375fc_gps_hw.ko` / `mtk_gps_dl.ko`, unloaded) and `/var/lib/gps-test/` (proof logs). Nothing is installed or loaded | Delete both folders |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change

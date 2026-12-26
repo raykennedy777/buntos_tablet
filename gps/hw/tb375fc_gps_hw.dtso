@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-2.0-only OR BSD-2-Clause
+/*
+ * Device tree overlay for the MT6897 GNSS block on the Lenovo TB375FC.
+ *
+ * Register ranges and interrupts match the vendor mt6897.dts gps@18c00000 node.
+ * External LNA pinctrl states (GPIO 190/191 on the reference board) are omitted
+ * because those board pins are not confirmed for the TB375FC.
+ *
+ * The running tree has no __symbols__, so tb375fc_gps_hw.c patches CONSYS_MARK
+ * with the live phandle of /soc/consys@18001000 before applying the overlay.
+ */
+/dts-v1/;
+/plugin/;
+
+#define CONSYS_MARK 0xfee1de02
+
+/ {
+	fragment@0 {
+		target-path = "/soc";
+		__overlay__ {
+			#address-cells = <2>;
+			#size-cells = <2>;
+
+			gps@18c00000 {
+				compatible = "mediatek,mt6897-gps";
+				reg = <0 0x18000000 0 0x100000>,
+				      <0 0x18c00000 0 0x100000>,
+				      <0 0x1c000000 0 0x4>,
+				      <0 0x1cc03028 0 0x4>,
+				      <0 0x1cc03030 0 0x4>,
+				      <0 0x1cc030cc 0 0x28>;
+				reg-names = "conn_infra_base", "conn_gps_base",
+					    "status_dummy_cr", "tia2_gps_on",
+					    "tia2_gps_rc_sel", "tia2_gps_debug";
+				interrupts = <0 604 4 0>,
+					     <0 605 4 0>,
+					     <0 606 4 0>,
+					     <0 607 4 0>,
+					     <0 608 4 0>,
+					     <0 609 4 0>,
+					     <0 610 4 0>;
+				interrupt-names = "l1-data", "l1-nodata", "l1-mcub",
+						  "l5-data", "l5-nodata", "l5-mcub",
+						  "dma";
+				mediatek,connsys = <CONSYS_MARK>;
+				status = "okay";
+			};
+		};
+	};
+};
