@@ -2,6 +2,7 @@
 
 State on 2026-12-26: **the APU starts again and goes off again, 20 of 20 times, and its firmware answers questions.** No model can run yet: the driver for programs is
 missing. The study with the parts and the order of work is in `docs/research/mt6897-apu.md`.
+Ideas for its use, for after step 4: [report by Neon](../research/mt6897-apu-uses-neon.md).
 
 | Step | State |
 |---|---|
