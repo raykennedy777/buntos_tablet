@@ -2,7 +2,7 @@
 
 - **Sound:** a wired headset. Speakers, microphone and Bluetooth headphones work.
 - **Bluetooth keyboard and mouse.**
-- **Buttons of the pen.** The touch driver reported nothing (2026-12-23). The pen also shows up over Bluetooth as `Lenovo Tab Pen Plus`, not paired; the button possibly reports there.
+- **Button of the pen.** It reports over Bluetooth, not at the touch driver (paired 2026-12-27). The device `Lenovo Tab Pen Plus Consumer Control` sends the scan codes `c0600`, `c0601` and `c0603`, most probably one press, two presses and hold (from the order of the test, not checked one by one). Linux gives all three as `KEY_UNKNOWN`, so they do nothing. A hwdb file can give each one a key. Bluetooth also gives the charge of the pen.
 - **A picture of the rear camera.** It gives frames at 30 fps since kernel `-13`; nobody has judged a picture. The focus motor has no driver.
 - **Deep sleep for more than 8 hours.**
 - **MicroSD slot and vibration motor:** not in the device tree.

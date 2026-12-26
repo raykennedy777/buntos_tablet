@@ -604,7 +604,7 @@ hardware bring-up and sleep are done:
 ## Fast pen lines have gaps
 
 - **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is still random, the reason is not proven.
-  The RAM scan is done (2026-12-27) and gives no answer; the next step is a test with a paired pen. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
+  The RAM scan is done (2026-12-27) and gives no answer; a paired pen changes nothing. The next step is a way to read the second chip. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
   less is "pen up", 5 % or more is "pen down". The recording with exactly these limits gives 119 contacts. It is as random in slow lines; there a
@@ -658,10 +658,10 @@ hardware bring-up and sleep are done:
   - The pressure is at `0x117a32`, `0x115d2a` and `0x115d7a`, always next to the position: finished reports, already with the random value. So the fault is before this point.
   - The first `summary.txt` says `the checksum is bad`. That is wrong: the script took `0x117a32` for the pen structure. `scan.py` now says `no answer` for this data.
   - Parts of the firmware file are at offset 0, so the load address is right. This agrees with the second chip as the place of the pen structure.
-  - Next: one test with the pen paired over Bluetooth (cheap, about 20 % likely to change it), then a way to read the second chip.
-- **Pairing over Bluetooth: probably not the cause (a change is about 20 % likely).** Read from the Android code for this tablet and for sister models:
+- **With the pen paired and connected over Bluetooth (2026-12-27 07:27 to 07:30, battery of the pen 100 %): still `RANDOM`** in `default`, `pair` and `pair-end`,
+  in all 7 drawing tasks that were recorded. So pairing and the two commands of Android do not repair it. Next: a way to read the second chip, or `pen_fixed_pressure`.
+- **Pairing over Bluetooth is not the cause** (tested, above). Before that, read from the Android code for this tablet and for sister models:
   - On this tablet Android only writes `/proc/support_pen`, 1 and then 3. The firmware does not treat that in a new way. The touch driver only sends the address of the pen to Android.
   - Sister models send the pen data of the touch panel (`TOUCH_INFORMATION`), screen on or off, sleep, and gesture switches. No command for the pressure, a key or a
     frequency was found. The touch driver of this tablet has no `TOUCH_INFORMATION`.
-  - Not known: what the pen itself changes when it is connected. Only a test with a paired pen can show that.
 - **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
