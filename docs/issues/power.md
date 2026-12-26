@@ -16,8 +16,23 @@
   - VCORE was off for more than 99.99 % of the time, all registers of memory scaling were as before, 0 repairs. So memory scaling is probably not the cause.
   - **Suspect 1, not proven:** a part that the SPM counters do not show stayed on. Between the two sleeps, GPS (20:25 to 21:23) and the APU (22:01 to 22:09) were
     tested for the first time. Both reported a clean power-off ([gps.md](gps.md), [apu.md](apu.md)). The compositor was also replaced and restarted (22:27, 22:34).
-  - **Suspect 2, not proven:** the gauge corrected itself in the sleep. Jumps of 40 mAh were seen, not of 130. The battery was at 60 %, not at 94 %.
-  - **Test:** one more night without a restart and without a GPS or APU test. 12 mA: the gauge. 30 mA: restart, then one more night.
+  - **Suspect 2, more probable, not proven:** the gauge corrected itself in the sleep. In the three long sleeps the loss follows the difference between the raw charge
+    (as % of `charge_full`) and the shown %, not the time. All three end at almost the same difference. Only three points, and the shown % is rounded:
+
+    | Sleep | Time | Loss | Difference before | After |
+    |---|---|---|---|---|
+    | 2026-12-25 22:10 | 8.0 h | 85 mAh | +0.3 | -0.7 |
+    | 2026-12-26 06:20 | 13.2 h | 169 mAh | +0.9 | -1.0 |
+    | 2026-12-26 22:37 | 7.7 h | 232 mAh | +1.9 | -0.8 |
+
+    So 12 to 13 mA is not exact either. The shown % stands still in every sleep, so "60 % before and after" proves nothing.
+  - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
+    `idle`. Not excluded: a register that is always on.
+  - **Test:** no restart, no GPS or APU test. 15 minutes of light use, then two sleeps of 6 h or more, one after the other. The second one counts, because the first can hold
+    the correction. About 12 mA: no constant leak. About 30 mA: a part stays on; restart, compare with `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet, sleep
+    again, then test the APU and GPS on separate days.
+  - **`sleep/gauge-series.sh` does not fit this kernel and service:** it looks for `take back ok` in `dmesg`, which is gone after some hours, and the hook of
+    `tb375fc-deep-sleep` loads the radios again after each sleep. 5 sleeps of 600 s are also too short: 12 and 30 mA differ by only 15 mAh.
 - The rest of this section is the way to that result.
 - **Baseline:** 06:23:46 to 06:53:21, 1775 s, 80 mAh from the gauge (8929 to 8849),
   screen off, no cable, kernel `7.2.12-tb375fc-2`. That is about 15 % of the battery in
