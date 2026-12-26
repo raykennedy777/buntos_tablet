@@ -35,6 +35,7 @@ Each one needs the user's yes.
 - **Pen pressure:** the scan `~/pen-test/test/run.sh` on the tablet, about 00:02:00. The last line of its summary names the next step.
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
+- **AI processor for models:** not started, only studied. It needs a kernel driver and the stock libraries in a chroot. Step 1 is a restart test of its firmware ([mt6897-apu.md](research/mt6897-apu.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)
