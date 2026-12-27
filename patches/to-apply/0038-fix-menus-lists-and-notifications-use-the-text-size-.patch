@@ -1,4 +1,4 @@
-From 36158c283394d93e6ff2aafbdf028acbeb19c08e Mon Sep 17 00:00:00 2001
+From 49394bc51a2b338d52256c63c5f51bb637f42339 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:36:28 +0000
 Subject: [PATCH] fix: menus, lists and notifications use the text size of the
@@ -46,7 +46,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  6 files changed, 62 insertions(+), 26 deletions(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 6d8bc7e..54d4323 100644
+index 6d8bc7e..b07abfa 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -167,19 +167,28 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
@@ -74,7 +74,7 @@ index 6d8bc7e..54d4323 100644
 +| 굵기 | 쓰임 |
 +|---|---|
 +| 700 | 제목(창, 페이지, 시트, 확인 창, 메뉴 막대 항목 메뉴, 알림, 빈 상태), 앞에 있는 앱 이름, 시스템 설정의 13px 묶음 머리글 |
-+| 600 | 메뉴와 목록의 작은 묶음 머리글(보조 글자색), 아래에 설명이 붙는 이름(계정, 카드 첫 줄, 제어 항목, 알림을 보낸 앱), 큰 단추(44px)와 찍기 단추의 글, 기호나 그림에 붙는 한 줄 |
++| 600 | 메뉴와 목록의 작은 묶음 머리글(보조 글자색), 아래에 설명이 붙는 이름(계정, 카드 첫 줄, 알림을 보낸 앱), 큰 단추(44px)와 찍기 단추의 글, 기호나 그림에 붙는 한 줄 |
 +| 500 | 배경화면 위에 바로 놓이는 작은 글(메뉴 막대의 시계, 데스크탑 항목 이름), "제어 항목 편집" |
 +| 400 | 나머지: 본문, 메뉴 항목, 목록의 이름, 단추, 설명 |
 +
