@@ -430,6 +430,15 @@ Move the slider one time, or let the automatic do it.
 - **If it comes back:** measure the time from the key to the first frame. Then try a shorter wait (50 ms) and keep the
   icons in memory.
 
+## Buttons show nothing when a finger presses them
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0028`, on top of `0020`.
+- **Seen:** Dock icons, Control Center tiles, menu rows and the chips in the app drawer do not change when a finger presses them.
+- **Cause:** they had a color for the pointer above them, but none for a press.
+- **Fix:** they change their color at once when pressed and fade back. Only the color changes, not the size: a new size makes GTK draw icons and shadows again (see "The app drawer opens slowly").
+- **Tested:** 175 tests of `bunt-shell`, and before and after in a headless session.
+- **To check on the tablet:** whether the color is strong enough with a real finger, on the Dock and in Control Center, light and dark.
+
 ## Apps scroll at half the frame rate on a full desktop
 
 - **State:** cause found, `patches/0022` fixes it. Installed and active since 2026-12-23 19:18. The build is
