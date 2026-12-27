@@ -769,6 +769,15 @@ hardware bring-up and sleep are done:
 - **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use. The user: "all working perfect". Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
 
+## Control Center pops up instead of coming down with the finger
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0039`, on top of `0020`.
+- **Seen:** a swipe down from the right of the menu bar makes Control Center pop up at its place once the finger is 44 px down. A short pull cannot take it back, and a push up does nothing.
+- **Cause:** the swipe only opened the panel, as a tap does. Nothing moved it.
+- **Fix:** the panel follows the finger from 16 px on. When the finger lifts, it goes on at the speed of the finger: open after 88 px (about 2 cm) or a quick flick, back up otherwise. A finger that pushes up on the open panel, or from just below it, closes it the same way, and a finger that lands on it while it moves catches it. Sliders and lists that scroll keep their finger. Notification Center does the same if the settings give it a part of the menu bar. With animations off the panel jumps to its end.
+- **Tested:** 182 tests of `bunt-shell`, 7 of them new, and the real shell in a headless session with a test touch screen: slow, short and quick pulls, pushes from a control, from the lower end and from below, a catch, a slider, a list, portrait, a low screen and animations off.
+- **To check on the tablet:** (1) pull down slowly, stop, go back up: does the blur stay with each control? (2) a quick flick, also the first one after a login; (3) push up from the lower end, from a button and from just below; (4) touch the panel while it moves; (5) the two sliders; (6) over a maximized app, in full screen and in portrait; (7) whether 88 px and 300 px/s feel right (`FAR` and `FLICK` in `shell/src/pull.rs`).
+
 ## Quick swipes on the trackpad fail
 
 - **State:** fixed, tested with recorded swipes, and installed on 2026-12-27 14:42 after a yes from the user; in use. The user: "generally very good (still not getting 100% of swipes but it's pretty close)". Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changed; it is in `~/buntos-build/gestures/ready-step5`.
