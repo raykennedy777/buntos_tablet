@@ -1,61 +1,63 @@
-From a0660beccb835f424f2c2903282d11811b946f44 Mon Sep 17 00:00:00 2001
+From 8aca0feab14f171c30a04b7bacd7f447d62f22e2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 13:41:33 +1100
 Subject: [PATCH] feat: workspaces, with a swipe, shortcuts and dots in the
  menu bar
 
-There is a fixed number of workspaces, 3 at first and 2 to 5 in System
+There is a fixed number of workspaces, 1 at first and up to 3 in System
 Settings. All screens show the same one. "Switch Workspaces" is a new choice
 for the swipe to the left or right with three fingers; the windows follow the
 fingers. The Dock and Command-Tab still show all apps, and an app on another
 workspace brings its workspace with it.
 
-Nothing changes until a person turns it on. The menu bar can show dots or
-numbers (default: hidden). The shortcuts Command-1 to 5 (go there) and
-Shift-Command-1 to 5 (move the window there and go with it) are off at first,
-because apps use these keys.
+With one workspace the desktop is as before. With more, the menu bar shows dots
+or numbers (default: dots). The shortcuts Command-1 to 3 (go there) and
+Shift-Command-1 to 3 (move the window there and go with it) are off at first,
+because apps use these keys. Three at most: Shift-Command-4 and 5 take a
+screenshot.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
  comp/src/dbus.rs                         |  86 +++-
- comp/src/gestures.rs                     |  51 ++
+ comp/src/gestures.rs                     |  62 ++-
  comp/src/input.rs                        |   2 +
  comp/src/main.rs                         |   1 +
+ comp/src/osk.rs                          |   4 +-
  comp/src/prefs.rs                        |  11 +-
  comp/src/render.rs                       |   2 +-
- comp/src/shortcuts.rs                    | 147 +++++-
- comp/src/state.rs                        | 138 ++++--
- comp/src/touch.rs                        |  11 +-
+ comp/src/shortcuts.rs                    | 187 ++++++-
+ comp/src/state.rs                        | 142 ++++--
+ comp/src/touch.rs                        |  13 +-
  comp/src/udev.rs                         |  27 +-
  comp/src/windows.rs                      |  53 +-
- comp/src/workspaces.rs                   | 602 +++++++++++++++++++++++
- docs/design/DESIGN-SPEC.md               |  24 +-
- i18n/en/bunt-settings-shortcuts.ftl      |  13 +
- i18n/en/bunt-settings.ftl                |   9 +
+ comp/src/workspaces.rs                   | 605 +++++++++++++++++++++++
+ docs/design/DESIGN-SPEC.md               |  25 +-
+ i18n/en/bunt-settings-shortcuts.ftl      |   9 +
+ i18n/en/bunt-settings.ftl                |   8 +
  i18n/en/bunt-shell.ftl                   |   6 +
- i18n/ko/bunt-settings-shortcuts.ftl      |  13 +
- i18n/ko/bunt-settings.ftl                |   9 +
+ i18n/ko/bunt-settings-shortcuts.ftl      |   9 +
+ i18n/ko/bunt-settings.ftl                |   8 +
  i18n/ko/bunt-shell.ftl                   |   6 +
- i18n/zh-Hans/bunt-settings-shortcuts.ftl |  13 +
- i18n/zh-Hans/bunt-settings.ftl           |   9 +
+ i18n/zh-Hans/bunt-settings-shortcuts.ftl |   9 +
+ i18n/zh-Hans/bunt-settings.ftl           |   8 +
  i18n/zh-Hans/bunt-shell.ftl              |   6 +
- settings/src/pages/desktop_dock.rs       | 146 +++++-
- settings/src/pages/keyboard/shortcuts.rs |  17 +-
+ settings/src/pages/desktop_dock.rs       | 152 +++++-
+ settings/src/pages/keyboard/shortcuts.rs |  13 +-
  settings/src/pages/trackpad.rs           |   5 +-
- shell/data/org.buntos.shell.gschema.xml  |  10 +
+ shell/data/org.buntos.shell.gschema.xml  |   9 +
  shell/data/style.css                     |  59 +++
  shell/src/appmenu.rs                     |  75 ++-
  shell/src/control_center.rs              |   1 +
  shell/src/main.rs                        |   2 +
  shell/src/menubar.rs                     |   9 +-
- shell/src/workspaces.rs                  | 314 ++++++++++++
- 32 files changed, 1783 insertions(+), 94 deletions(-)
+ shell/src/workspaces.rs                  | 307 ++++++++++++
+ 33 files changed, 1804 insertions(+), 117 deletions(-)
  create mode 100644 comp/src/workspaces.rs
  create mode 100644 shell/src/workspaces.rs
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 40f2fb7..907b8fc 100644
+index 40f2fb7..d022317 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -53,6 +53,7 @@ use zbus::{
@@ -206,14 +208,14 @@ index 40f2fb7..907b8fc 100644
 +        assert!(matches!(next(), Request::SwitchWorkspace(0)));
 +        ask("MoveWindowToWorkspace", 3).unwrap();
 +        assert!(matches!(next(), Request::MoveToWorkspace(2)));
-+        ask("SetWorkspaceCount", 5).unwrap();
-+        assert!(matches!(next(), Request::WorkspaceCount(5)));
++        ask("SetWorkspaceCount", 3).unwrap();
++        assert!(matches!(next(), Request::WorkspaceCount(3)));
 +        for (method, number) in [
 +            ("SwitchWorkspace", 0),
 +            ("SwitchWorkspace", 4),
 +            ("MoveWindowToWorkspace", 4),
-+            ("SetWorkspaceCount", 1),
-+            ("SetWorkspaceCount", 6),
++            ("SetWorkspaceCount", 0),
++            ("SetWorkspaceCount", 4),
 +        ] {
 +            assert!(ask(method, number).is_err(), "{method} {number}");
 +        }
@@ -222,7 +224,7 @@ index 40f2fb7..907b8fc 100644
          let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
          assert_eq!(auto_rotate().unwrap(), (false, false));
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index 64f86ad..b0100db 100644
+index 64f86ad..4c2708a 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -44,6 +44,9 @@ pub const TRACKPAD: Distances = Distances {
@@ -285,13 +287,38 @@ index 64f86ad..b0100db 100644
  }
  
  impl GesturePrefs {
-@@ -219,8 +237,19 @@ impl BuntState {
+@@ -163,6 +181,15 @@ impl BuntState {
+         self.prefs.gestures.unwrap_or_default()
+     }
+ 
++    /// The settings as they count now: with one workspace a swipe that switches them is off, and an app gets the fingers
++    pub(crate) fn swipe_prefs(&self) -> GesturePrefs {
++        let mut prefs = self.gesture_prefs();
++        if prefs.sideways == SidewaysAction::Workspaces && self.workspaces.count == 1 {
++            prefs.sideways = SidewaysAction::Off;
++        }
++        prefs
++    }
++
+     pub fn set_gesture_prefs(&mut self, prefs: GesturePrefs) {
+         self.prefs.gestures = Some(prefs);
+         self.prefs.save();
+@@ -180,7 +207,7 @@ impl BuntState {
+ 
+     /// The swipe came this far
+     pub(crate) fn swipe_moved(&mut self, moved: Moved) {
+-        let prefs = self.gesture_prefs();
++        let prefs = self.swipe_prefs();
+         match (moved, prefs.sideways) {
+             // The mark in the switcher follows the fingers
+             (Moved::Sideways { steps, .. }, SidewaysAction::SwitchApps) => {
+@@ -219,8 +246,19 @@ impl BuntState {
          }
      }
  
 +    /// The swipe moves the workspaces by `moved`, a part of the width of the screen
 +    pub(crate) fn swipe_slides(&mut self, moved: f64) {
-+        if self.gesture_prefs().sideways == SidewaysAction::Workspaces && self.swipes_work() {
++        if self.swipe_prefs().sideways == SidewaysAction::Workspaces && self.swipes_work() {
 +            self.gestures.sliding = true;
 +            self.drag_workspaces(moved);
 +        }
@@ -305,7 +332,7 @@ index 64f86ad..b0100db 100644
          if !std::mem::take(&mut self.gestures.switching) {
              return;
          }
-@@ -233,6 +262,9 @@ impl BuntState {
+@@ -233,6 +271,9 @@ impl BuntState {
  
      /// The swipe ends without a choice: the screen locks, or the touch screen is gone
      pub(crate) fn swipe_abandoned(&mut self) {
@@ -315,7 +342,7 @@ index 64f86ad..b0100db 100644
          if std::mem::take(&mut self.gestures.switching) {
              self.switcher_key_pressed(SwitcherKey::Cancel);
          }
-@@ -258,6 +290,9 @@ impl BuntState {
+@@ -258,6 +299,9 @@ impl BuntState {
          if let Some(moved) = moved {
              self.swipe_moved(moved);
          }
@@ -325,7 +352,7 @@ index 64f86ad..b0100db 100644
      }
  
      /// libinput also calls a swipe cancelled when the fingers do not lift at the same time. The app that is marked then
-@@ -409,6 +444,22 @@ mod tests {
+@@ -409,6 +453,22 @@ mod tests {
          assert_eq!(swipe(&[(-210.0, 0.0)]), [side(-3, true)]);
      }
  
@@ -373,6 +400,28 @@ index 8ce19e6..2151b61 100644
  // 세션: 화면 잠금, 로그아웃, 강제 종료, logind
  mod logind;
  mod media;
+diff --git a/comp/src/osk.rs b/comp/src/osk.rs
+index 82c1965..62b83f4 100644
+--- a/comp/src/osk.rs
++++ b/comp/src/osk.rs
+@@ -1319,7 +1319,7 @@ mod tests {
+             typing: true,
+             terminal: true,
+         };
+-        let shortcuts = Shortcuts::new(&Default::default());
++        let shortcuts = Shortcuts::new(&Default::default(), 1);
+         let pressed = |text: &str| Accel::parse(text).unwrap();
+         for (accel, command) in [
+             ("<Super>x", EditCommand::Cut),
+@@ -1374,7 +1374,7 @@ mod tests {
+         )]
+         .into_iter()
+         .collect();
+-        let shortcuts = Shortcuts::new(&prefs);
++        let shortcuts = Shortcuts::new(&prefs, 1);
+         assert_eq!(
+             shortcuts.lookup(crate::shortcuts::Accel::parse("<Super>c").unwrap(), place),
+             Some(Hit::Send {
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
 index e2cbc41..0e9925f 100644
 --- a/comp/src/prefs.rs
@@ -443,7 +492,7 @@ index 225f696..f537dea 100644
      let mut add_tree = |root: &WlSurface| {
          with_surface_tree_downward(
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index e78fb47..08a4402 100644
+index e78fb47..2ac429c 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -188,6 +188,10 @@ pub enum Builtin {
@@ -500,10 +549,10 @@ index e78fb47..08a4402 100644
  const fn run(id: &'static str, category: Category, default: &'static str, builtin: Builtin) -> Def {
      Def {
          id,
-@@ -554,6 +569,67 @@ pub const DEFS: &[Def] = &[
+@@ -553,6 +568,43 @@ pub const DEFS: &[Def] = &[
+         "<Alt>Return",
          Builtin::OpenTerminal,
      ),
-     // macOS의 "이전 입력 소스 선택". 한/영 키는 표에 없는 고정 키다
 +    // As in Omarchy: ⌘1 goes to the workspace, ⇧⌘1 takes the window along
 +    run(
 +        "workspaces.switch-1",
@@ -524,18 +573,6 @@ index e78fb47..08a4402 100644
 +        Builtin::SwitchWorkspace(2),
 +    ),
 +    run(
-+        "workspaces.switch-4",
-+        Category::Workspaces,
-+        "<Super>4",
-+        Builtin::SwitchWorkspace(3),
-+    ),
-+    run(
-+        "workspaces.switch-5",
-+        Category::Workspaces,
-+        "<Super>5",
-+        Builtin::SwitchWorkspace(4),
-+    ),
-+    run(
 +        "workspaces.move-1",
 +        Category::Workspaces,
 +        "<Shift><Super>1",
@@ -553,22 +590,24 @@ index e78fb47..08a4402 100644
 +        "<Shift><Super>3",
 +        Builtin::MoveToWorkspace(2),
 +    ),
-+    run(
-+        "workspaces.move-4",
-+        Category::Workspaces,
-+        "<Shift><Super>4",
-+        Builtin::MoveToWorkspace(3),
-+    ),
-+    run(
-+        "workspaces.move-5",
-+        Category::Workspaces,
-+        "<Shift><Super>5",
-+        Builtin::MoveToWorkspace(4),
-+    ),
+     // macOS의 "이전 입력 소스 선택". 한/영 키는 표에 없는 고정 키다
      run(
          "input.switch-source",
-         Category::Input,
-@@ -974,7 +1050,7 @@ impl Shortcuts {
+@@ -961,10 +1013,12 @@ struct Entry {
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct Shortcuts {
+     entries: Vec<Entry>,
++    /// The number of workspaces. The keys of the others stay with the app
++    pub workspaces: u32,
+ }
+ 
+ impl Shortcuts {
+-    pub fn new(prefs: &BTreeMap<String, ShortcutPref>) -> Self {
++    pub fn new(prefs: &BTreeMap<String, ShortcutPref>, workspaces: u32) -> Self {
+         let entries = DEFS
+             .iter()
+             .map(|def| match prefs.get(def.id) {
+@@ -974,11 +1028,14 @@ impl Shortcuts {
                  },
                  None => Entry {
                      accel: Accel::parse(def.default),
@@ -577,7 +616,15 @@ index e78fb47..08a4402 100644
                  },
              })
              .collect();
-@@ -998,7 +1074,7 @@ impl Shortcuts {
+-        Self { entries }
++        Self {
++            entries,
++            workspaces,
++        }
+     }
+ 
+     pub fn info(&self) -> Vec<ShortcutInfo> {
+@@ -998,7 +1055,7 @@ impl Shortcuts {
                      .map(|accel| accel.name())
                      .unwrap_or_default(),
                  enabled: entry.enabled,
@@ -586,7 +633,30 @@ index e78fb47..08a4402 100644
              })
              .collect()
      }
-@@ -1180,7 +1256,7 @@ pub fn remember(
+@@ -1032,12 +1089,22 @@ impl Shortcuts {
+             .any(|(def, entry)| def.action == Action::OtherCommandKeys && entry.enabled)
+     }
+ 
++    fn has_workspace(&self, def: &Def) -> bool {
++        match def.action {
++            Action::Run(Builtin::SwitchWorkspace(to) | Builtin::MoveToWorkspace(to)) => {
++                self.workspaces > 1 && to < self.workspaces
++            }
++            _ => true,
++        }
++    }
++
+     /// 누른 키로 할 일. 없으면 키를 그대로 앱에 보낸다
+     pub fn lookup(&self, pressed: Accel, place: Place) -> Option<Hit> {
+         let bindings = || {
+             DEFS.iter()
+                 .zip(&self.entries)
+                 .filter(|(_, entry)| entry.enabled)
++                .filter(|(def, _)| self.has_workspace(def))
+                 .filter_map(|(def, entry)| entry.accel.map(|accel| (def, accel)))
+         };
+         // 정확히 같은 키가 먼저다. 그다음 ⇧를 더해 선택을 넓히는 텍스트 편집 키
+@@ -1180,7 +1247,7 @@ pub fn remember(
      let default = Accel::parse(def.default)
          .map(|accel| accel.name())
          .unwrap_or_default();
@@ -595,7 +665,7 @@ index e78fb47..08a4402 100644
          prefs.remove(id);
      } else {
          prefs.insert(
-@@ -1312,8 +1388,11 @@ mod tests {
+@@ -1312,8 +1379,11 @@ mod tests {
                  "write {} in canonical form",
                  def.id
              );
@@ -609,7 +679,7 @@ index e78fb47..08a4402 100644
          }
          for (index, def) in DEFS.iter().enumerate() {
              assert!(
-@@ -1330,6 +1409,62 @@ mod tests {
+@@ -1330,9 +1400,80 @@ mod tests {
          }
      }
  
@@ -620,7 +690,7 @@ index e78fb47..08a4402 100644
 +            clipboard: false,
 +        });
 +        let mut prefs = BTreeMap::new();
-+        let shortcuts = Shortcuts::new(&prefs);
++        let shortcuts = Shortcuts::new(&prefs, 3);
 +        assert_eq!(
 +            shortcuts.lookup(accel("<Super>1"), APP),
 +            send(&["<Control>1"])
@@ -651,7 +721,7 @@ index e78fb47..08a4402 100644
 +            remember(&mut prefs, id, key.into(), true);
 +            assert!(prefs[id].enabled);
 +        }
-+        let shortcuts = Shortcuts::new(&prefs);
++        let shortcuts = Shortcuts::new(&prefs, 3);
 +        for place in [APP, TYPING, TERMINAL] {
 +            let lookup = |key: &str| shortcuts.lookup(accel(key), place);
 +            assert_eq!(
@@ -665,15 +735,159 @@ index e78fb47..08a4402 100644
 +            assert_eq!(lookup(full), Some(picture.clone()));
 +        }
 +        // Off again is the default, so nothing stays in the file
++        // The keys of a workspace that does not exist stay with the app
++        let two = Shortcuts::new(&prefs, 2);
++        assert_eq!(
++            two.lookup(accel("<Super>1"), APP),
++            Some(Hit::Run(Builtin::SwitchWorkspace(0)))
++        );
++        assert_ne!(
++            two.lookup(accel("<Shift><Super>3"), APP),
++            Some(Hit::Run(Builtin::MoveToWorkspace(2)))
++        );
++        assert_eq!(
++            Shortcuts::new(&prefs, 1).lookup(accel("<Super>1"), APP),
++            send(&["<Control>1"])
++        );
++
 +        remember(&mut prefs, "workspaces.switch-1", "<Super>1".into(), false);
 +        assert!(!prefs.contains_key("workspaces.switch-1"));
 +    }
 +
      #[test]
      fn command_keys_become_the_apps_ctrl_keys() {
-         let shortcuts = Shortcuts::new(&BTreeMap::new());
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         let lookup = |text: &str, place| without_repeat(shortcuts.lookup(accel(text), place));
+         assert_eq!(lookup("<Super>c", APP), send(&["<Control>c"]));
+         assert_eq!(lookup("<Shift><Super>z", APP), send(&["<Control><Shift>z"]));
+@@ -1348,7 +1489,7 @@ mod tests {
+ 
+     #[test]
+     fn terminals_get_their_own_keys() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         let lookup = |text: &str| without_repeat(shortcuts.lookup(accel(text), TERMINAL));
+         assert_eq!(lookup("<Super>c"), send(&["<Control><Shift>c"]));
+         assert_eq!(lookup("<Super>v"), send(&["<Control><Shift>v"]));
+@@ -1363,7 +1504,7 @@ mod tests {
+ 
+     #[test]
+     fn text_keys_work_while_typing_and_shift_extends_the_selection() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         let lookup = |text: &str, place| without_repeat(shortcuts.lookup(accel(text), place));
+         assert_eq!(lookup("<Super>Left", TYPING), send(&["Home"]));
+         assert_eq!(lookup("<Shift><Super>Left", TYPING), send(&["<Shift>Home"]));
+@@ -1387,7 +1528,7 @@ mod tests {
+ 
+     #[test]
+     fn system_shortcuts_run_in_the_compositor() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         let lookup = |text: &str| shortcuts.lookup(accel(text), TYPING);
+         assert_eq!(
+             lookup("<Super>space"),
+@@ -1414,7 +1555,7 @@ mod tests {
+     /// The window keys work in every app, and the text keys on the same arrows keep their job
+     #[test]
+     fn arrows_with_control_and_command_place_the_window() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         for place in [APP, TYPING, TERMINAL] {
+             for (key, builtin) in [
+                 ("<Control><Super>Left", Builtin::Snap(Side::Left)),
+@@ -1450,7 +1591,7 @@ mod tests {
+ 
+     #[test]
+     fn logo_menu_shortcuts_lock_log_out_and_force_quit() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         let lookup = |text: &str| shortcuts.lookup(accel(text), APP);
+         assert_eq!(
+             lookup("<Control><Super>q"),
+@@ -1486,7 +1627,7 @@ mod tests {
+     /// ⌃⌥⌘.로 AI 제어를 멈추고 다시 한다. 글을 치는 중에도, 터미널에서도 컴포지터가 받는다
+     #[test]
+     fn control_option_command_period_pauses_ai_control() {
+-        let shortcuts = Shortcuts::new(&BTreeMap::new());
++        let shortcuts = Shortcuts::new(&BTreeMap::new(), 3);
+         for place in [APP, TYPING, TERMINAL] {
+             assert_eq!(
+                 shortcuts.lookup(accel("<Control><Alt><Super>period"), place),
+@@ -1513,7 +1654,7 @@ mod tests {
+             "<Control><Super>F12".into(),
+             true,
+         );
+-        let changed = Shortcuts::new(&prefs);
++        let changed = Shortcuts::new(&prefs, 3);
+         assert_eq!(
+             changed.lookup(accel("<Control><Super>F12"), APP),
+             Some(Hit::Run(Builtin::ToggleAgentPause))
+@@ -1533,7 +1674,7 @@ mod tests {
+         // 기본값으로 돌린 항목은 적지 않는다
+         remember(&mut prefs, "app.cut", "<Super>x".into(), true);
+         assert_eq!(prefs.len(), 3);
+-        let shortcuts = Shortcuts::new(&prefs);
++        let shortcuts = Shortcuts::new(&prefs, 3);
+         let lookup = |text: &str| without_repeat(shortcuts.lookup(accel(text), APP));
+         assert_eq!(lookup("<Alt>c"), send(&["<Control>c"]));
+         assert_eq!(lookup("<Super>c"), None);
+@@ -1559,7 +1700,7 @@ mod tests {
+         assert!(shortcuts.caps_lock_switches());
+         let mut off = BTreeMap::new();
+         remember(&mut off, "input.caps-lock", String::new(), false);
+-        assert!(!Shortcuts::new(&off).caps_lock_switches());
++        assert!(!Shortcuts::new(&off, 3).caps_lock_switches());
+ 
+         reset(&mut prefs, "launcher");
+         assert_eq!(prefs.len(), 3);
+@@ -1575,7 +1716,7 @@ mod tests {
+         // 수정 키 하나는 칠 때마다 걸리므로 받지 않는다
+         assert_eq!(Accel::parse("<Control>"), None);
+ 
+-        let info = Shortcuts::new(&BTreeMap::new()).info();
++        let info = Shortcuts::new(&BTreeMap::new(), 3).info();
+         assert_eq!(
+             check(&info, "input.switch-source", "<Control><Shift>", true),
+             Ok("<Control><Shift>".into())
+@@ -1589,7 +1730,7 @@ mod tests {
+             "<Control><Shift>".into(),
+             true,
+         );
+-        let shortcuts = Shortcuts::new(&prefs);
++        let shortcuts = Shortcuts::new(&prefs, 3);
+         let mods = |text: &str| accel(&format!("{text}a")).mods;
+         assert_eq!(
+             shortcuts.modifiers_only(mods("<Control><Shift>")),
+@@ -1597,7 +1738,7 @@ mod tests {
+         );
+         assert_eq!(shortcuts.modifiers_only(mods("<Alt><Shift>")), None);
+         assert_eq!(
+-            Shortcuts::new(&BTreeMap::new()).modifiers_only(mods("<Control><Shift>")),
++            Shortcuts::new(&BTreeMap::new(), 3).modifiers_only(mods("<Control><Shift>")),
+             None
+         );
+         // 끈 단축키는 걸리지 않는다
+@@ -1608,14 +1749,14 @@ mod tests {
+             false,
+         );
+         assert_eq!(
+-            Shortcuts::new(&prefs).modifiers_only(mods("<Control><Shift>")),
++            Shortcuts::new(&prefs, 3).modifiers_only(mods("<Control><Shift>")),
+             None
+         );
+     }
+ 
+     #[test]
+     fn a_key_in_use_is_refused() {
+-        let info = Shortcuts::new(&BTreeMap::new()).info();
++        let info = Shortcuts::new(&BTreeMap::new(), 3).info();
+         assert_eq!(
+             check(&info, "app.copy", "<Super>v", true),
+             Err("<Super>v is already used by app.paste".into())
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 9b85fb4..2b2688b 100644
+index 9b85fb4..75168f7 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -132,6 +132,7 @@ use crate::{
@@ -692,14 +906,17 @@ index 9b85fb4..2b2688b 100644
      /// The active pen (pen.rs)
      pub pen: crate::pen::Pen,
      /// 붙은 입력 장치와 입력 모드 (input_mode.rs)
-@@ -356,12 +358,14 @@ impl BuntState {
-             })
-             .map_err(|err| err.error)?;
-         let dbus = dbus::Service::start(requests);
+@@ -324,7 +326,8 @@ impl BuntState {
+         let keyboard_shortcuts_inhibit_state = KeyboardShortcutsInhibitState::new::<Self>(&dh);
+ 
+         let prefs = Prefs::load();
+-        let shortcuts = Shortcuts::new(&prefs.shortcuts);
 +        let workspaces = Workspaces::new(prefs.workspaces);
-         dbus.update(|snapshot| {
-             snapshot.repeat_delay = repeat.delay;
-             snapshot.repeat_rate = repeat.rate;
++        let shortcuts = Shortcuts::new(&prefs.shortcuts, workspaces.count);
+         let repeat = prefs.keyboard.unwrap_or(KeyRepeat {
+             delay: config.keyboard.repeat_delay.max(0) as u32,
+             rate: config.keyboard.repeat_rate.max(0) as u32,
+@@ -362,6 +365,7 @@ impl BuntState {
              snapshot.back_is_escape = back_is_escape;
              snapshot.gestures = prefs.gestures.unwrap_or_default();
              snapshot.agent_terminal = prefs.agent_terminal.clone().unwrap_or_default();
@@ -952,8 +1169,17 @@ index 9b85fb4..2b2688b 100644
              Request::Shortcut {
                  id,
                  accelerator,
+@@ -2727,7 +2763,7 @@ impl BuntState {
+     /// 바꾼 단축키를 저장하고 쓰기 시작한다
+     fn shortcuts_changed(&mut self) {
+         self.prefs.save();
+-        self.shortcuts = Shortcuts::new(&self.prefs.shortcuts);
++        self.shortcuts = Shortcuts::new(&self.prefs.shortcuts, self.workspaces.count);
+         let info = self.shortcuts.info();
+         self.dbus.update(|snapshot| snapshot.shortcuts = info);
+         self.dbus.send(dbus::Command::ShortcutsChanged);
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index e69de65..61ef8e2 100644
+index e69de65..c55c754 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -1053,6 +1053,15 @@ impl BuntState {
@@ -972,6 +1198,15 @@ index e69de65..61ef8e2 100644
          match verdict {
              Three::Undecided => claimed,
              Three::Failed => {
+@@ -1061,7 +1070,7 @@ impl BuntState {
+             }
+             Three::Swipe(moved) => {
+                 if !claimed {
+-                    if !self.gesture_prefs().uses(moved) {
++                    if !self.swipe_prefs().uses(moved) {
+                         self.touch.three = None;
+                         return false;
+                     }
 @@ -1371,7 +1380,7 @@ impl BuntState {
          }
      }
@@ -1182,10 +1417,10 @@ index 5272ba4..2830820 100644
              }
 diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
 new file mode 100644
-index 0000000..6760eec
+index 0000000..e5dd313
 --- /dev/null
 +++ b/comp/src/workspaces.rs
-@@ -0,0 +1,602 @@
+@@ -0,0 +1,605 @@
 +// SPDX-FileCopyrightText: 2026 buntOS contributors
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -1199,7 +1434,7 @@ index 0000000..6760eec
 +//!   counts at once; the slide is only a picture, so a quick click never lands on the old one.
 +//! - A window that comes along (⇧⌘1…, or one that is dragged while the person goes to another workspace) does not slide.
 +//!
-+//! The number of workspaces is in the saved settings. The one that is shown is not: a login starts on the first.
++//! The number of workspaces is in the saved settings, and it is one at first. The one that is shown is not: a login starts on the first.
 +
 +use std::{
 +    collections::HashSet,
@@ -1228,9 +1463,11 @@ index 0000000..6760eec
 +    windows::Hidden,
 +};
 +
-+pub const FEWEST: u32 = 2;
-+pub const MOST: u32 = 5;
-+pub const DEFAULT: u32 = 3;
++/// One workspace: the desktop works as if there were none. The swipe and the shortcuts do nothing
++pub const FEWEST: u32 = 1;
++/// ⇧⌘4 and ⇧⌘5 take a screenshot, so a fourth workspace would have no shortcut
++pub const MOST: u32 = 3;
++pub const DEFAULT: u32 = FEWEST;
 +
 +const SLIDE: Duration = Duration::from_millis(280);
 +/// How far a swipe has to come until the other workspace stays, as a part of the width of the screen
@@ -1444,6 +1681,7 @@ index 0000000..6760eec
 +        self.prefs.workspaces = Some(count);
 +        self.prefs.save();
 +        self.workspaces.count = count;
++        self.shortcuts.workspaces = count;
 +        self.workspaces.slide = None;
 +        for hidden in &mut self.hidden {
 +            hidden.workspace = hidden.workspace.min(count - 1);
@@ -1713,9 +1951,9 @@ index 0000000..6760eec
 +
 +    #[test]
 +    fn the_number_stays_in_its_range() {
-+        assert_eq!(Workspaces::new(None).count, 3);
++        assert_eq!(Workspaces::new(None).count, 1);
 +        assert_eq!(Workspaces::new(Some(0)).count, FEWEST);
-+        assert_eq!(Workspaces::new(Some(4)).count, 4);
++        assert_eq!(Workspaces::new(Some(2)).count, 2);
 +        assert_eq!(Workspaces::new(Some(99)).count, MOST);
 +    }
 +
@@ -1744,7 +1982,7 @@ index 0000000..6760eec
 +    #[test]
 +    fn the_picture_does_not_jump_when_the_fingers_lift() {
 +        let start = Instant::now();
-+        let mut spaces = Workspaces::default();
++        let mut spaces = Workspaces::new(Some(3));
 +        spaces.hold(-0.2, start);
 +        spaces.hold(-0.5, start + Duration::from_millis(100));
 +        let lift = start + Duration::from_millis(400);
@@ -1764,7 +2002,7 @@ index 0000000..6760eec
 +    #[test]
 +    fn a_short_swipe_goes_back() {
 +        let start = Instant::now();
-+        let mut spaces = Workspaces::default();
++        let mut spaces = Workspaces::new(Some(3));
 +        spaces.hold(-0.2, start);
 +        let lift = start + Duration::from_millis(500);
 +        assert_eq!(spaces.release(lift), None);
@@ -1778,7 +2016,7 @@ index 0000000..6760eec
 +    #[test]
 +    fn new_fingers_take_a_slide_where_it_is() {
 +        let start = Instant::now();
-+        let mut spaces = Workspaces::default();
++        let mut spaces = Workspaces::new(Some(3));
 +        spaces.go(1, Vec::new(), start);
 +        let now = start + SLIDE / 4;
 +        let at = spaces.slide.as_ref().unwrap().at(now);
@@ -1789,7 +2027,7 @@ index 0000000..6760eec
 +    }
 +}
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 35dac7b..36fce76 100644
+index 35dac7b..3debbd8 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -1811,16 +2049,16 @@ index 35dac7b..36fce76 100644
  
    ```
 -  [기록 중단(기록 중)] [AI(제어 중·멈춤)] [카메라(얼굴 인식이 켠 동안)] [앱 항목들] [깨어 있기(켠 동안)] [방해 금지(켠 동안)] [입력 소스] [Bluetooth] [사운드] [배터리] [Wi-Fi] [제어 센터] [날짜·시간]
-+  [Workspaces (if on)] [기록 중단(기록 중)] [AI(제어 중·멈춤)] [카메라(얼굴 인식이 켠 동안)] [앱 항목들] [깨어 있기(켠 동안)] [방해 금지(켠 동안)] [입력 소스] [Bluetooth] [사운드] [배터리] [Wi-Fi] [제어 센터] [날짜·시간]
++  [Workspaces (from 2)] [기록 중단(기록 중)] [AI(제어 중·멈춤)] [카메라(얼굴 인식이 켠 동안)] [앱 항목들] [깨어 있기(켠 동안)] [방해 금지(켠 동안)] [입력 소스] [Bluetooth] [사운드] [배터리] [Wi-Fi] [제어 센터] [날짜·시간]
    ```
  
  - **단추.** 가로 여백 9px, 모서리 `--radius-sm`. 가리키거나 열면 흰색 22% 바탕.
  - **아이콘.** 16px 기호(symbolic) 아이콘이다. 메뉴 막대에서는 흰색과 그림자로 그린다.
  - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
  
-+**Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). Hidden at first; System Settings > Desktop & Dock turns them on. A click goes to that workspace.
++**Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). With one workspace, as at first, there is nothing. A click goes to that workspace.
 +- Each takes 20px and the whole height of the bar. A dot is 8px. The one that is shown has the full colour of the text, the others 42%. A number is 12px, 600, on a 20×18px capsule; the one that is shown has the background of a hover, the others 70%.
-+- They are on the menu bar of each screen. While they are visible, the Window menu has "Move to Workspace n" for each; the one that is shown is grey.
++- They are on the menu bar of each screen. The Window menu has then "Move to Workspace n" for each; the one that is shown is grey.
 +
  **Swipe down.** One finger that starts on the menu bar and goes 44px down opens a panel: the agent terminal from the middle third (section 11), Control Center from the right third, as on an iPad. The left third has no swipe, because the menus of the app are there. System Settings picks the panel of the middle and the right (section 9).
  - Control Center and Notification Center open under their item in the menu bar, so at the right. A panel opens while the finger is down and stays when it lifts. It does not slide with the finger.
@@ -1829,7 +2067,7 @@ index 35dac7b..36fce76 100644
  - "Dock" 묶음: 크기(작게 ↔ 크게), 투명도(불투명 ↔ 투명), 최소화된 윈도우 애니메이션(지니 효과, 크기 조절 효과), 자동으로 Dock 가리기(항상, 전체 화면일 때, 안 함. 전체 화면일 때는 최대화한 창도 포함한다), 열린 응용 프로그램에 대한 표시기 보기.
  - 투명도는 macOS에 없고 buntOS에서 더했다. 슬라이더를 끄는 동안 Dock이 바로 따라 바뀐다.
  - "데스크탑" 묶음: 항목 보기(☑ 데스크탑에서). macOS의 "데스크탑 및 스테이지 매니저" 묶음에서 스테이지 매니저를 뺐다.
-+- "Workspaces": the number (2 to 5, default 3) and "Show in Menu Bar" (Hidden, Dots, Numbers. Default Hidden) (sections 4, 11).
++- "Workspaces": the number (1 to 3, default 1) and "Show in Menu Bar" (Dots, Numbers. Default Dots), grey while the number is 1 (sections 4, 11).
  - 그 아래 "기본 웹 브라우저" 행과, 기본 앱 페이지로 가는 "기본 앱…" 단추.
  
  **모든 앱 페이지.** macOS 26의 Spotlight 설정에 해당한다(사이드바의 같은 자리: 데스크탑 및 Dock 다음). 묶음 "클립보드": 클립보드 기록(스위치), 모든 앱에서 클립보드 기록을 사용할 수 있음(30분, 8시간, 7일. 기본 8시간), 설명("…민감한 정보가 클립보드에 나타날 수 있습니다…"). 아래에 [클립보드 기록 지우기…]가 있고 시트에서 한 번 더 묻는다. 끄면 기록을 지운다.
@@ -1844,7 +2082,7 @@ index 35dac7b..36fce76 100644
  - 연결된 트랙패드가 없으면 맨 위에 "연결된 트랙패드가 없습니다. 연결하면 이 설정을 씁니다."를 보인다. 설정은 그대로 바꿀 수 있다.
  - 컴포지터가 연결된 트랙패드(libinput에서 탭을 아는 장치)에 쓰고 다음 로그인에도 남는다(`comp-state.toml`의 `[touchpad]`). 마우스 페이지의 보조 클릭(왼쪽 클릭)은 트랙패드에 쓰지 않는다.
  
-@@ -1011,9 +1017,16 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+@@ -1011,9 +1017,17 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
  
  **Swipes with three fingers.** The same on the trackpad and the touch screen. System Settings > Trackpad picks what they do (section 9).
  - Left or right switches apps with the window of ⌘⇥. The mark follows the fingers, one app for each step; lifting them opens the marked app. Up and down act once for each swipe.
@@ -1853,7 +2091,8 @@ index 35dac7b..36fce76 100644
  - No swipes on the lock screen, on the login screen, or while a person picks the area of a screenshot.
  
 +**Workspaces.** A fixed number of places for windows, next to each other (`comp/src/workspaces.rs`). All screens show the same one. A login starts on the first.
-+- Ways to go there: the swipe, a click in the menu bar (section 4), and ⌘1 to ⌘5. ⇧⌘1 to ⇧⌘5 move the window in front with its dialogs, and the person goes with it, as in Omarchy. A window that is dragged while the workspace changes comes along. The shortcuts are off at first, because apps get these keys as Ctrl shortcuts.
++- There is one at first, and then the desktop is as without them: no dots, and the swipe and the keys below stay with the app. Three at most, because ⇧⌘4 and ⇧⌘5 take a screenshot.
++- Ways to go there: the swipe, a click in the menu bar (section 4), and ⌘1 to ⌘3. ⇧⌘1 to ⇧⌘3 move the window in front with its dialogs, and the person goes with it, as in Omarchy. A window that is dragged while the workspace changes comes along. The shortcuts are off at first, because apps get these keys as Ctrl shortcuts.
 +- Only the windows slide, for 280ms. The wallpaper, the bars and the agent terminal stay. The other workspace counts at once, so a quick click goes to the right window.
 +- The Dock and ⌘⇥ show the apps of all workspaces. An app on another workspace brings its workspace with it. A minimized window comes back on the one that is shown.
 +- A new dialog goes to the workspace of its window. If there are fewer workspaces than before, the windows of those that went away move to the last one.
@@ -1861,7 +2100,7 @@ index 35dac7b..36fce76 100644
  **Agent terminal.** A terminal with the coding agent of the person drops from the top over the other windows (`comp/src/agent_terminal.rs`), as the Quake console of Omarchy does. It is the normal terminal (foot) in a window that the compositor places.
  - Place: under the menu bar, in the middle, 980px wide or the whole width of a smaller screen, half of the height under the menu bar. It stays above the on-screen keyboard. Over a full screen window it starts at the top of the screen.
  - It slides in and out in 0.2 s, as the bars do. The windows behind it get 40% darker; the bars do not.
-@@ -1219,7 +1232,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+@@ -1219,7 +1233,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
  | Flatpak 앱의 창 단추 | 샌드박스가 `~/.config/gtk-*/gtk.css`와 `/usr/share/buntos`를 읽지 못해 신호등이 아닌 런타임 기본 단추로 보인다 | 런타임 재정의를 정할 때 |
  | 스크린샷 | 마우스 포인터 보기(스크린샷은 늘 빼고 화면 기록은 늘 넣는다), Mail·메시지·미리보기로 보내기가 없다. 창 찍기에 그림자를 넣지 않고(macOS는 넣는다), 가리킨 창을 덮는 파랑의 모서리가 둥글지 않다. 미리 보기에 단축 메뉴와 밀어서 치우기가 없다. 선택 영역은 놓인 화면 안에서만 옮기고(다른 화면은 새로 드래그해 고른다), 마지막 선택 영역은 로그아웃하면 잊는다. 화면 기록에 ⌃⌘⎋(기록 중단)와 기록 중 ⇧⌘5의 중단 단추, 마이크·마우스 클릭 보기 옵션이 없고, 화면 하나만 기록한다 | |
  | 키보드 단축키 시트 | 같은 키를 쓰면 받지 않고 안내한다(macOS는 노란 경고 표시). Mission Control·서비스·손쉬운 사용·기능 키·보조 키 분류와 앱별 메뉴 단축키(+/−)가 없다. 줄마다 Tab이 멈춘다(GTK ListBox) | |
@@ -1872,10 +2111,10 @@ index 35dac7b..36fce76 100644
  | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
  | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
 diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
-index 4bd0f1e..b03d815 100644
+index 4bd0f1e..469ed71 100644
 --- a/i18n/en/bunt-settings-shortcuts.ftl
 +++ b/i18n/en/bunt-settings-shortcuts.ftl
-@@ -113,3 +113,16 @@ shortcut-session-log-out-now = Log Out Without Confirming
+@@ -113,3 +113,12 @@ shortcut-session-log-out-now = Log Out Without Confirming
  # AI control (the compositor's agent.pause; same words as the menu bar AI control panel)
  shortcut-category-agent = AI Agents
  shortcut-agent-pause = Pause or Resume AI Control
@@ -1885,33 +2124,28 @@ index 4bd0f1e..b03d815 100644
 +shortcut-workspaces-switch-1 = Go to workspace 1
 +shortcut-workspaces-switch-2 = Go to workspace 2
 +shortcut-workspaces-switch-3 = Go to workspace 3
-+shortcut-workspaces-switch-4 = Go to workspace 4
-+shortcut-workspaces-switch-5 = Go to workspace 5
 +shortcut-workspaces-move-1 = Move window to workspace 1
 +shortcut-workspaces-move-2 = Move window to workspace 2
 +shortcut-workspaces-move-3 = Move window to workspace 3
-+shortcut-workspaces-move-4 = Move window to workspace 4
-+shortcut-workspaces-move-5 = Move window to workspace 5
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 1f0a879..09ed407 100644
+index 1f0a879..bd3ae76 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
-@@ -296,6 +296,14 @@ desktop-dock-autohide-description = With “In Full Screen”, the Dock hides wh
+@@ -296,6 +296,13 @@ desktop-dock-autohide-description = With “In Full Screen”, the Dock hides wh
  desktop-dock-desktop = Desktop
  desktop-dock-show-items = Show Items
  desktop-dock-on-desktop = On Desktop
 +workspaces = Workspaces
-+workspaces-description = Windows stay on their workspace. All screens show the same one. Choose “Switch Workspaces” in Trackpad to swipe between them with three fingers, and turn on the shortcuts in Keyboard.
++workspaces-description = With more than one workspace, windows stay on theirs, and the menu bar shows which one you are on. All screens show the same one. Choose “Switch Workspaces” in Trackpad to swipe between them with three fingers, and turn on the shortcuts in Keyboard.
 +workspaces-number = Number of Workspaces
 +workspaces-in-menu-bar = Show in Menu Bar
-+workspaces-in-menu-bar-hidden = Hidden
 +workspaces-in-menu-bar-dots = Dots
 +workspaces-in-menu-bar-numbers = Numbers
 +workspaces-error = Couldn’t change the workspaces: { $error }
  desktop-dock-browser = Default web browser
  desktop-dock-default-apps = Default Apps…
  desktop-dock-unavailable-title = Dock Settings Are Unavailable
-@@ -349,6 +357,7 @@ trackpad-swipe-down = Swipe down
+@@ -349,6 +356,7 @@ trackpad-swipe-down = Swipe down
  trackpad-swipe-touch-screen = Swipe on the touch screen too
  trackpad-swipe-touch-screen-description = Three fingers on the screen do the same. Turn this off if an app needs them.
  trackpad-swipe-switch-apps = Switch Apps
@@ -1944,10 +2178,10 @@ index 132201f..04f2649 100644
  menu-force-quit = Force Quit…
  menu-sleep = Sleep
 diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
-index 66564c8..525c488 100644
+index 66564c8..fe4eba3 100644
 --- a/i18n/ko/bunt-settings-shortcuts.ftl
 +++ b/i18n/ko/bunt-settings-shortcuts.ftl
-@@ -113,3 +113,16 @@ shortcut-session-log-out-now = 확인 없이 로그아웃
+@@ -113,3 +113,12 @@ shortcut-session-log-out-now = 확인 없이 로그아웃
  # AI 제어 (컴포지터의 agent.pause. 메뉴 막대 AI 표시의 제어 창과 같은 말)
  shortcut-category-agent = AI 에이전트
  shortcut-agent-pause = AI 제어 멈추기 또는 다시 허용
@@ -1957,33 +2191,28 @@ index 66564c8..525c488 100644
 +shortcut-workspaces-switch-1 = 작업공간으로 가기 1
 +shortcut-workspaces-switch-2 = 작업공간으로 가기 2
 +shortcut-workspaces-switch-3 = 작업공간으로 가기 3
-+shortcut-workspaces-switch-4 = 작업공간으로 가기 4
-+shortcut-workspaces-switch-5 = 작업공간으로 가기 5
 +shortcut-workspaces-move-1 = 윈도우를 작업공간으로 이동 1
 +shortcut-workspaces-move-2 = 윈도우를 작업공간으로 이동 2
 +shortcut-workspaces-move-3 = 윈도우를 작업공간으로 이동 3
-+shortcut-workspaces-move-4 = 윈도우를 작업공간으로 이동 4
-+shortcut-workspaces-move-5 = 윈도우를 작업공간으로 이동 5
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index a16294f..865fb23 100644
+index a16294f..8b88840 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
-@@ -290,6 +290,14 @@ desktop-dock-autohide-description = “전체 화면일 때”를 고르면 창
+@@ -290,6 +290,13 @@ desktop-dock-autohide-description = “전체 화면일 때”를 고르면 창
  desktop-dock-desktop = 데스크탑
  desktop-dock-show-items = 항목 보기
  desktop-dock-on-desktop = 데스크탑에서
 +workspaces = 작업공간
-+workspaces-description = 윈도우는 자기 작업공간에 남습니다. 모든 화면이 같은 작업공간을 보여 줍니다. 세 손가락으로 쓸어넘겨 오가려면 트랙패드에서 “작업공간 전환”을 고르고, 단축키는 키보드에서 켜십시오.
++workspaces-description = 작업공간이 둘 이상이면 윈도우는 자기 작업공간에 남고, 메뉴 막대에 지금 작업공간이 보입니다. 모든 화면이 같은 작업공간을 보여 줍니다. 세 손가락으로 쓸어넘겨 오가려면 트랙패드에서 “작업공간 전환”을 고르고, 단축키는 키보드에서 켜십시오.
 +workspaces-number = 작업공간 수
 +workspaces-in-menu-bar = 메뉴 막대에서 보기
-+workspaces-in-menu-bar-hidden = 가림
 +workspaces-in-menu-bar-dots = 점
 +workspaces-in-menu-bar-numbers = 숫자
 +workspaces-error = 작업공간을 바꾸지 못했습니다: { $error }
  desktop-dock-browser = 기본 웹 브라우저
  desktop-dock-default-apps = 기본 앱…
  desktop-dock-unavailable-title = Dock 설정을 사용할 수 없습니다
-@@ -343,6 +351,7 @@ trackpad-swipe-down = 아래로 쓸어내리기
+@@ -343,6 +350,7 @@ trackpad-swipe-down = 아래로 쓸어내리기
  trackpad-swipe-touch-screen = 터치 화면에서도 쓸어넘기기
  trackpad-swipe-touch-screen-description = 화면에서 세 손가락도 같은 일을 합니다. 앱에서 세 손가락을 써야 하면 끄십시오.
  trackpad-swipe-switch-apps = 앱 전환
@@ -2016,10 +2245,10 @@ index c96f881..205b5fb 100644
  menu-force-quit = 강제 종료…
  menu-sleep = 잠자기
 diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
-index 89805e2..3b03124 100644
+index 89805e2..c171558 100644
 --- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
 +++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
-@@ -113,3 +113,16 @@ shortcut-session-log-out-now = 不经确认直接退出登录
+@@ -113,3 +113,12 @@ shortcut-session-log-out-now = 不经确认直接退出登录
  # AI 控制（合成器的 agent.pause；与菜单栏 AI 控制面板的用词相同）
  shortcut-category-agent = AI 智能体
  shortcut-agent-pause = 暂停或恢复 AI 控制
@@ -2029,33 +2258,28 @@ index 89805e2..3b03124 100644
 +shortcut-workspaces-switch-1 = 前往工作区 1
 +shortcut-workspaces-switch-2 = 前往工作区 2
 +shortcut-workspaces-switch-3 = 前往工作区 3
-+shortcut-workspaces-switch-4 = 前往工作区 4
-+shortcut-workspaces-switch-5 = 前往工作区 5
 +shortcut-workspaces-move-1 = 将窗口移到工作区 1
 +shortcut-workspaces-move-2 = 将窗口移到工作区 2
 +shortcut-workspaces-move-3 = 将窗口移到工作区 3
-+shortcut-workspaces-move-4 = 将窗口移到工作区 4
-+shortcut-workspaces-move-5 = 将窗口移到工作区 5
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 46a0725..0f83db4 100644
+index 46a0725..0acb628 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
-@@ -290,6 +290,14 @@ desktop-dock-autohide-description = 选择“全屏时”后，窗口最大化
+@@ -290,6 +290,13 @@ desktop-dock-autohide-description = 选择“全屏时”后，窗口最大化
  desktop-dock-desktop = 桌面
  desktop-dock-show-items = 显示项目
  desktop-dock-on-desktop = 在桌面上
 +workspaces = 工作区
-+workspaces-description = 窗口会留在各自的工作区。所有屏幕显示同一个工作区。若要用三指轻扫切换，请在“触控板”中选择“切换工作区”；快捷键可在“键盘”中打开。
++workspaces-description = 有多个工作区时，窗口会留在各自的工作区，菜单栏会显示当前所在的工作区。所有屏幕显示同一个工作区。若要用三指轻扫切换，请在“触控板”中选择“切换工作区”；快捷键可在“键盘”中打开。
 +workspaces-number = 工作区数量
 +workspaces-in-menu-bar = 在菜单栏中显示
-+workspaces-in-menu-bar-hidden = 隐藏
 +workspaces-in-menu-bar-dots = 圆点
 +workspaces-in-menu-bar-numbers = 数字
 +workspaces-error = 无法更改工作区：{ $error }
  desktop-dock-browser = 默认网页浏览器
  desktop-dock-default-apps = 默认应用…
  desktop-dock-unavailable-title = 程序坞设置不可用
-@@ -343,6 +351,7 @@ trackpad-swipe-down = 向下轻扫
+@@ -343,6 +350,7 @@ trackpad-swipe-down = 向下轻扫
  trackpad-swipe-touch-screen = 在触摸屏上也可轻扫
  trackpad-swipe-touch-screen-description = 在屏幕上用三指轻扫可执行相同操作。如果应用需要使用三指，请关闭此项。
  trackpad-swipe-switch-apps = 切换应用
@@ -2088,7 +2312,7 @@ index f598d81..7150e2e 100644
  menu-force-quit = 强制退出…
  menu-sleep = 睡眠
 diff --git a/settings/src/pages/desktop_dock.rs b/settings/src/pages/desktop_dock.rs
-index b49a8e6..24b54b8 100644
+index b49a8e6..3bfb5ac 100644
 --- a/settings/src/pages/desktop_dock.rs
 +++ b/settings/src/pages/desktop_dock.rs
 @@ -6,15 +6,28 @@
@@ -2123,23 +2347,22 @@ index b49a8e6..24b54b8 100644
  
  /// 셸이 설치하는 아이콘 (shell/data/icons)
  const ICON: &str = "org.buntos.Dock-symbolic";
-@@ -31,6 +44,15 @@ const SIZE_RANGE: (f64, f64) = (32.0, 96.0);
+@@ -31,6 +44,14 @@ const SIZE_RANGE: (f64, f64) = (32.0, 96.0);
  /// 드롭다운 항목 순서대로의 minimize-effect 값 (지니 효과, 크기 조절 효과. macOS의 차례)
  const MINIMIZE_EFFECTS: [&str; 2] = ["genie", "scale"];
  const MINIMIZE_LABELS: [&str; 2] = ["desktop-dock-minimize-genie", "desktop-dock-minimize-scale"];
 +/// The numbers of workspaces in the order of the menu (FEWEST and MOST in comp/src/workspaces.rs)
-+const WORKSPACE_COUNTS: [u32; 4] = [2, 3, 4, 5];
++const WORKSPACE_COUNTS: [u32; 3] = [1, 2, 3];
 +/// The values of menu-bar-workspaces in the order of the menu (shell/src/workspaces.rs)
-+const WORKSPACES_IN_BAR: [&str; 3] = ["hidden", "dots", "numbers"];
-+const WORKSPACES_IN_BAR_LABELS: [&str; 3] = [
-+    "workspaces-in-menu-bar-hidden",
++const WORKSPACES_IN_BAR: [&str; 2] = ["dots", "numbers"];
++const WORKSPACES_IN_BAR_LABELS: [&str; 2] = [
 +    "workspaces-in-menu-bar-dots",
 +    "workspaces-in-menu-bar-numbers",
 +];
  
  pub fn build(context: &Rc<Context>) -> gtk::Widget {
      let tr = &context.tr;
-@@ -99,6 +121,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+@@ -99,6 +120,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
                  &tr.get("desktop-dock-show-items"),
                  &on_desktop,
              ));
@@ -2148,7 +2371,7 @@ index b49a8e6..24b54b8 100644
          }
          None => column.append(&widgets::placeholder(
              ICON,
-@@ -123,6 +147,112 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+@@ -123,6 +146,119 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
      scroller.upcast()
  }
  
@@ -2157,6 +2380,8 @@ index b49a8e6..24b54b8 100644
 +    context: Rc<Context>,
 +    compositor: RefCell<Option<Remote>>,
 +    menu: gtk::DropDown,
++    /// The row with dots or numbers: grey while there is only one
++    look: gtk::ListBoxRow,
 +    /// While the number of the compositor goes into the menu, it is not sent back
 +    loading: Cell<bool>,
 +}
@@ -2185,17 +2410,21 @@ index b49a8e6..24b54b8 100644
 +    let look = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
 +    look.set_valign(gtk::Align::Center);
 +    bind_choice(settings, "menu-bar-workspaces", &look, &WORKSPACES_IN_BAR);
-+    group.append(&widgets::row(&tr.get("workspaces-in-menu-bar"), &look));
++    let look = widgets::row(&tr.get("workspaces-in-menu-bar"), &look);
++    look.set_sensitive(false);
++    group.append(&look);
 +
 +    let count = Rc::new(WorkspaceCount {
 +        context: context.clone(),
 +        compositor: RefCell::new(None),
 +        menu: menu.clone(),
++        look,
 +        loading: Cell::new(false),
 +    });
 +    let weak = Rc::downgrade(&count);
 +    menu.connect_selected_notify(move |_| {
 +        if let Some(count) = weak.upgrade() {
++            count.look.set_sensitive(count.menu.selected() > 0);
 +            count.apply();
 +        }
 +    });
@@ -2232,6 +2461,7 @@ index b49a8e6..24b54b8 100644
 +        self.compositor.replace(Some(compositor));
 +        self.loading.set(true);
 +        self.menu.set_selected(index as u32);
++        self.look.set_sensitive(index > 0);
 +        self.loading.set(false);
 +    }
 +
@@ -2261,7 +2491,7 @@ index b49a8e6..24b54b8 100644
  /// 너비는 widgets::slider_row가 정한다
  fn slider((low, high): (f64, f64), step: f64) -> gtk::Scale {
      let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, step);
-@@ -141,6 +271,7 @@ mod tests {
+@@ -141,6 +277,7 @@ mod tests {
          for (key, values) in [
              ("dock-autohide", &AUTOHIDE[..]),
              ("minimize-effect", &MINIMIZE_EFFECTS[..]),
@@ -2269,7 +2499,7 @@ index b49a8e6..24b54b8 100644
          ] {
              let start = schema
                  .find(&format!("<key name=\"{key}\""))
-@@ -156,4 +287,13 @@ mod tests {
+@@ -156,4 +293,13 @@ mod tests {
          assert_eq!(MINIMIZE_EFFECTS.len(), MINIMIZE_LABELS.len());
          assert_eq!(AUTOHIDE.len(), AUTOHIDE_LABELS.len());
      }
@@ -2277,14 +2507,14 @@ index b49a8e6..24b54b8 100644
 +    #[test]
 +    fn the_menu_has_every_number_of_workspaces() {
 +        let source = include_str!("../../../comp/src/workspaces.rs");
-+        let (fewest, most) = (WORKSPACE_COUNTS[0], WORKSPACE_COUNTS[3]);
++        let (fewest, most) = (WORKSPACE_COUNTS[0], WORKSPACE_COUNTS[2]);
 +        assert!(source.contains(&format!("pub const FEWEST: u32 = {fewest};")));
 +        assert!(source.contains(&format!("pub const MOST: u32 = {most};")));
 +        assert_eq!(most - fewest + 1, WORKSPACE_COUNTS.len() as u32);
 +    }
  }
 diff --git a/settings/src/pages/keyboard/shortcuts.rs b/settings/src/pages/keyboard/shortcuts.rs
-index c196f11..6dab234 100644
+index c196f11..0af02fc 100644
 --- a/settings/src/pages/keyboard/shortcuts.rs
 +++ b/settings/src/pages/keyboard/shortcuts.rs
 @@ -51,9 +51,10 @@ pub(super) const CAPS_LOCK: &str = "input.caps-lock";
@@ -2304,28 +2534,24 @@ index c196f11..6dab234 100644
  
      /// 컴포지터가 처음 내놓는 단축키 (분류마다 보이는 순서)
 -    const KNOWN: [&str; 63] = [
-+    const KNOWN: [&str; 73] = [
++    const KNOWN: [&str; 69] = [
          "launcher.show",
          "launcher.dock-autohide",
          "windows.next-app",
-@@ -1222,6 +1223,16 @@ mod tests {
+@@ -1222,6 +1223,12 @@ mod tests {
          "windows.maximize",
          "windows.close",
          "windows.terminal",
 +        "workspaces.switch-1",
 +        "workspaces.switch-2",
 +        "workspaces.switch-3",
-+        "workspaces.switch-4",
-+        "workspaces.switch-5",
 +        "workspaces.move-1",
 +        "workspaces.move-2",
 +        "workspaces.move-3",
-+        "workspaces.move-4",
-+        "workspaces.move-5",
          "input.switch-source",
          "input.caps-lock",
          "screenshot.screen",
-@@ -1293,7 +1304,7 @@ mod tests {
+@@ -1293,7 +1300,7 @@ mod tests {
              for (category, ..) in CATEGORIES {
                  assert_ne!(category_label(&tr, category), category, "{language}");
              }
@@ -2359,22 +2585,21 @@ index 9e22c54..6d3bf8a 100644
          assert_eq!(index_of(&VERTICAL, "agent-terminal"), Some(3));
          assert_eq!(index_of(&VERTICAL, "mission-control"), None);
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index 88aceaf..7a6286e 100644
+index 88aceaf..f99a164 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
-@@ -58,6 +58,16 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+@@ -58,6 +58,15 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
        <default>false</default>
        <summary>메뉴 막대 배경 보기 (흐린 유리 바탕)</summary>
      </key>
 +    <key name="menu-bar-workspaces" type="s">
 +      <choices>
-+        <choice value="hidden"/>
 +        <choice value="dots"/>
 +        <choice value="numbers"/>
 +      </choices>
-+      <default>'hidden'</default>
++      <default>'dots'</default>
 +      <summary>How the menu bar shows the workspaces</summary>
-+      <description>At the left of the items on the right. A click on a dot or a number goes to that workspace</description>
++      <description>At the left of the items on the right. A click on a dot or a number goes to that workspace. With one workspace the menu bar shows nothing</description>
 +    </key>
      <key name="menu-bar-swipe-middle" type="s">
        <choices>
@@ -2450,7 +2675,7 @@ index 9b85e30..1f7fe3f 100644
   * 막대 단추 모양을 따로 준다(기록 중단 단추와 같다). 캡슐이 아이콘보다 넓어 좌우 여백은 좁다 */
  .bar button.agent-indicator {
 diff --git a/shell/src/appmenu.rs b/shell/src/appmenu.rs
-index f7a1dfc..f66bd43 100644
+index f7a1dfc..e749569 100644
 --- a/shell/src/appmenu.rs
 +++ b/shell/src/appmenu.rs
 @@ -5,12 +5,18 @@
@@ -2478,7 +2703,7 @@ index f7a1dfc..f66bd43 100644
      menubar: gtk::PopoverMenuBar,
      app_id: RefCell<Option<String>>,
      remote: RefCell<Option<gio::DBusActionGroup>>,
-+    /// The number of workspaces in the menu. 0 if the menu bar does not show them
++    /// The number of workspaces in the menu. 0 if there is only one
 +    offered: Cell<u32>,
      /// 지금 메뉴를 만든 창의 (앱 ID, 전체 화면). 창 제목처럼 메뉴에 없는 것만 바뀌면 다시 만들지
      /// 않는다. 메뉴 막대를 다시 만드는 일은 느려서 자동 가리기 같은 다른 처리를 늦춘다
@@ -2662,16 +2887,16 @@ index 928ae8d..02a18ad 100644
          items.push(agent_control::indicator(app, tr).upcast());
 diff --git a/shell/src/workspaces.rs b/shell/src/workspaces.rs
 new file mode 100644
-index 0000000..b014921
+index 0000000..e5377c0
 --- /dev/null
 +++ b/shell/src/workspaces.rs
-@@ -0,0 +1,314 @@
+@@ -0,0 +1,307 @@
 +// SPDX-FileCopyrightText: 2026 buntOS contributors
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +//! The workspaces in the menu bar: one dot or one number for each, and the one that is shown is brighter. A click goes
-+//! there. System Settings > Desktop & Dock picks dots, numbers or nothing (the default). While they are visible, the
-+//! Window menu of the app in front (appmenu.rs) moves a window to a workspace too.
++//! there. System Settings > Desktop & Dock picks dots (the default) or numbers. The Window menu of the app in front
++//! (appmenu.rs) moves a window to a workspace too. With one workspace, as at first, there is nothing of this.
 +//!
 +//! The compositor has the workspaces (comp/src/workspaces.rs): GetWorkspaces, SwitchWorkspace, MoveWindowToWorkspace and
 +//! the signal WorkspacesChanged. They count from 1.
@@ -2691,24 +2916,22 @@ index 0000000..b014921
 +const INTERFACE: &str = "org.buntos.Compositor1";
 +const KEY: &str = "menu-bar-workspaces";
 +/// The most that the compositor offers (MOST in comp/src/workspaces.rs)
-+pub const MOST: u32 = 5;
++pub const MOST: u32 = 3;
 +
 +/// How the menu bar shows them
 +#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 +enum Look {
 +    #[default]
-+    Hidden,
 +    Dots,
 +    Numbers,
 +}
 +
 +impl Look {
-+    /// The look with this name in the settings. A name of a later version shows nothing
++    /// The look with this name in the settings. A name of a later version shows dots
 +    fn named(name: &str) -> Self {
 +        match name {
-+            "dots" => Self::Dots,
 +            "numbers" => Self::Numbers,
-+            _ => Self::Hidden,
++            _ => Self::Dots,
 +        }
 +    }
 +}
@@ -2768,12 +2991,9 @@ index 0000000..b014921
 +        this
 +    }
 +
-+    /// How many the person sees, and the one that is shown. None if they are hidden
++    /// How many there are, and the one that is shown. None if there is only one
 +    pub fn visible(&self) -> Option<(u32, u32)> {
-+        self.0
-+            .state
-+            .get()
-+            .filter(|_| self.0.look.get() != Look::Hidden)
++        self.0.state.get().filter(|(count, _)| *count > 1)
 +    }
 +
 +    pub fn show(&self, number: u32) {
@@ -2949,14 +3169,12 @@ index 0000000..b014921
 +    use super::*;
 +
 +    #[test]
-+    fn a_name_that_is_not_known_shows_nothing() {
++    fn a_name_that_is_not_known_shows_dots() {
 +        assert_eq!(Look::named("dots"), Look::Dots);
 +        assert_eq!(Look::named("numbers"), Look::Numbers);
-+        assert_eq!(Look::named("hidden"), Look::Hidden);
-+        assert_eq!(Look::named("names"), Look::Hidden);
++        assert_eq!(Look::named("names"), Look::Dots);
 +    }
 +
-+    /// The default does not change the menu bar of anybody
 +    #[test]
 +    fn the_schema_offers_the_looks() {
 +        let schema = include_str!("../data/org.buntos.shell.gschema.xml");
@@ -2965,13 +3183,13 @@ index 0000000..b014921
 +            .and_then(|(_, rest)| rest.split_once("</key>"))
 +            .map(|(key, _)| key)
 +            .expect("the key is in the schema");
-+        for name in ["hidden", "dots", "numbers"] {
++        for name in ["dots", "numbers"] {
 +            assert!(
 +                key.contains(&format!("<choice value=\"{name}\"/>")),
 +                "{name}"
 +            );
 +        }
-+        assert!(key.contains("<default>'hidden'</default>"));
++        assert!(key.contains("<default>'dots'</default>"));
 +    }
 +
 +    #[test]
