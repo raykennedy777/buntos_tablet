@@ -32,10 +32,11 @@ Each one needs the user's yes.
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Installed on 2026-12-27; the user says that it works reasonably well. The **agent terminal** (swipe down from the middle of the menu bar) is installed too and works, also with the cover off: a udev rule stops a paired pen from keeping the on-screen keyboard away. Next: workspaces, then an overview of all windows. [desktop.md](issues/desktop.md)
 5. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
+6. **Trackpad scroll speed:** half as fast at first, with a slider in Settings › Trackpad. Built, not installed. [desktop.md](issues/desktop.md#trackpad-scrolls-too-fast)
 
 ## Open
 
-- **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0010` (agent terminal) goes on top of `0006`. `0007` and `0008` apply without it. `0009` (pen, kernel) applies after `0002` and `0008`; no fingerprint, sleep or boot part changes.
+- **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0010` (agent terminal) goes on top of `0006`. `0011` (trackpad scroll speed) goes on top of `0010`. `0007` and `0008` apply without it. `0009` (pen, kernel) applies after `0002` and `0008`; no fingerprint, sleep or boot part changes.
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
 - **Pen pressure:** solved, waits for the next kernel (`patches/to-apply/0009`, kernel patch 0421). The touch driver decodes the format of the pen. Slow strokes are good, fast ones smooth but not exact; sometimes a wrong level for a moment. Until then a restart brings the random pressure back; `scripts/pen-test/load-driver.sh` loads the decoder again ([desktop.md](issues/desktop.md)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
