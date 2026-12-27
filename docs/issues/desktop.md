@@ -780,7 +780,7 @@ hardware bring-up and sleep are done:
 
 ## Some apps have grey window buttons
 
-- **State:** Helium: CSS installed for the user on 2026-12-27, waits for "Use GTK" by the user. T3 Code: way tested, waits for a choice of the user. Patch `patches/to-apply/0016`, on top of 0015.
+- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code: way tested, waits for a choice of the user. Patch `patches/to-apply/0016`, on top of 0015.
 - **Cause:** buntOS colours the buttons only through the user CSS of GTK 3 and 4. The compositor draws no buttons (no `xdg-decoration`). Chromium, Electron and foot draw their own.
 - **Helium and Chromium:** Settings › Appearance › "Use GTK" (`extensions.theme.system_theme: 1`) takes the buttons from GTK. Plain, it gives circles of 20 px and a beige frame. Rules for the class `.chromium`, which only Chromium puts on its nodes, make them 14 px and neutral. They replace the colour theme chosen in Helium.
 - **T3 Code:** `titleBarOverlay` of Electron 44 has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. No GTK setting reaches it. CSS of a T3 theme can draw circles below the symbols: `scripts/window-buttons/t3code.css`. **Cost:** with a published theme T3 Code shows a text pill in place of the sky.

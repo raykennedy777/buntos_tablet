@@ -33,7 +33,7 @@ Each one needs the user's yes.
 4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Installed on 2026-12-27; the user says that it works reasonably well. The **agent terminal** (swipe down from the middle of the menu bar) is installed too and works, also with the cover off: a udev rule stops a paired pen from keeping the on-screen keyboard away. **Workspaces** are installed and work as the user expects. The **overview of all windows** is installed and works; done, the user is content. A quick swipe on the trackpad fails now and then if one finger lands late. [desktop.md](issues/desktop.md#overview-of-all-windows)
 5. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 6. **Trackpad scroll speed:** half as fast at first, with a slider in Settings › Trackpad. Installed together with the workspaces; done, the user is content. [desktop.md](issues/desktop.md#trackpad-scrolls-too-fast)
-7. **Coloured window buttons in Helium and T3 Code:** CSS for Helium is installed and needs "Use GTK" in its settings. T3 Code needs a choice: the sky in the sidebar or coloured buttons. [desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)
+7. **Coloured window buttons in Helium and T3 Code:** Helium is done, the user is content. T3 Code needs a choice: the sky in the sidebar or coloured buttons. [desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)
 
 ## Open
 
