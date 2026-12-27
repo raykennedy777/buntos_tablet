@@ -779,6 +779,15 @@ hardware bring-up and sleep are done:
 - **The trackpad does not tell its size** (105 × 63 mm, measured by the user). libinput assumes 69 × 50 mm, so the pointer moves 1.2 times as far for the same way up as sideways, and all is slower than the units say. `AttrSizeHint=105x63` in `/etc/libinput/local-overrides.quirks` would correct that, but the pointer and the scrolling get 1.3 to 1.5 times as fast. It does not save more swipes. Not done; the user can choose it.
 - **Scripts:** `scripts/trackpad/record.sh`, `replay.sh` and `sim.py` record the trackpad, play it on a virtual one that the desktop does not see, and calculate which swipes count.
 
+## Restart does not ask about unsaved work
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0031`, on top of `0020`.
+- **Seen:** Restart and Shut Down in the logo menu and the power menu, and the restart in Software Update, end everything at once. Log Out asks the apps first.
+- **Cause:** they called `logind` directly.
+- **Fix:** the compositor has a D-Bus method `EndSession`, which goes the way of Log Out: ask every window to close, wait up to 10 s, and stop with a notice that names the window which stays open. If the method fails (older compositor, locked screen), the callers ask `logind` as before.
+- **Tested:** 453 tests of `bunt-comp`, 115 of `bunt-settings`, 175 of `bunt-shell`. In a headless session with a mocked `logind`: an editor with unsaved text stops the restart, a restart without open documents goes through, and an older compositor falls back.
+- **To check on the tablet:** Restart and Shut Down from both menus, with and without an unsaved document. The restart in Software Update.
+
 ## Some apps have grey window buttons
 
 - **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code and Foot: installed on 2026-12-27 at 15:32, after a yes from the user. The user on the result: "heaps better, that's perfect". Patches in `patches/to-apply/`: `0016` Helium, `0017` Foot, `0018` Electron, each on top of the one before, `0016` on `0015`.
