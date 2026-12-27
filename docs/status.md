@@ -30,7 +30,7 @@ Each one needs the user's yes.
 1. **Compositor fix** for a monitor that comes on by itself at a closed cover: installed since 2026-12-26 22:27. Left: a test with a dock. [power.md](issues/power.md)
 2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
-4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Installed on 2026-12-27; the user says that it works reasonably well. The **agent terminal** (swipe down from the middle of the menu bar) is installed too and works; left: its place above the on-screen keyboard. A paired pen kept the on-screen keyboard away; a udev rule is in, left: a try with the cover off. [desktop.md](issues/desktop.md)
+4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Installed on 2026-12-27; the user says that it works reasonably well. The **agent terminal** (swipe down from the middle of the menu bar) is installed too and works, also with the cover off: a udev rule stops a paired pen from keeping the on-screen keyboard away. Next: workspaces, then an overview of all windows. [desktop.md](issues/desktop.md)
 5. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 
 ## Open
