@@ -1,4 +1,4 @@
-# State on 2026-12-26
+# State on 2026-12-27
 
 Start here after a break. Details are in the linked files.
 
@@ -20,6 +20,8 @@ Start here after a break. Details are in the linked files.
 | Slower memory while little happens (`mtk_dvfsrc.scale`), about 57 mA less with the screen on | **On since 2026-12-26 06:17, as a test over a holiday.** 36 of 36 deep sleeps with it are good. Left: a day of use with a video, the camera and a monitor. After a restart by itself it stays off: `systemctl status tb375fc-memory-scale` says so. Read `buntos.lk_bootreason` in `/proc/cmdline` before the next restart ([screen-on-power.md](issues/screen-on-power.md)) |
 | On-screen keyboard in T3 Code, Helium and Chromium | Works, since 2026-12-26 ([desktop.md](issues/desktop.md)) |
 | Brightness keys, and the Back key as Escape (switch in Settings › Keyboard, off at first) | Work, since 2026-12-26 ([desktop.md](issues/desktop.md)) |
+| Gestures, workspaces, overview of all windows, agent terminal | Work, installed on 2026-12-27. A quick swipe on the trackpad fails now and then if one finger lands late ([desktop.md](issues/desktop.md#overview-of-all-windows)) |
+| Trackpad scroll speed with a slider, coloured window buttons in Helium, T3 Code and Foot | Installed on 2026-12-27, the user is content ([desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)) |
 | Pen | Works. The pressure is random, so the line width jumps in apps that use it ([desktop.md](issues/desktop.md)) |
 | Rear camera | Gives frames. Nobody has judged a picture; no autofocus and no colour tuning |
 
@@ -27,22 +29,21 @@ Start here after a break. Details are in the linked files.
 
 Each one needs the user's yes.
 
-1. **Compositor fix** for a monitor that comes on by itself at a closed cover: installed since 2026-12-26 22:27. Left: a test with a dock. [power.md](issues/power.md)
-2. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
-3. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
-4. **Gestures:** pinch in apps on the trackpad, swipes with three fingers on the trackpad and the touch screen, a swipe down from the menu bar. Installed on 2026-12-27; the user says that it works reasonably well. The **agent terminal** (swipe down from the middle of the menu bar) is installed too and works, also with the cover off: a udev rule stops a paired pen from keeping the on-screen keyboard away. **Workspaces** are installed and work as the user expects. The **overview of all windows** is installed and works; done, the user is content. A quick swipe on the trackpad fails now and then if one finger lands late. [desktop.md](issues/desktop.md#overview-of-all-windows)
-5. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
-6. **Trackpad scroll speed:** half as fast at first, with a slider in Settings › Trackpad. Installed together with the workspaces; done, the user is content. [desktop.md](issues/desktop.md#trackpad-scrolls-too-fast)
-7. **Coloured window buttons in Helium, T3 Code and Foot:** Helium is done, the user is content. T3 Code and Foot are installed since 2026-12-27 15:32, and the user is content. Patches 0016 to 0018 put all three in the packages. Open, free to take: ["Use GTK" as the default in Helium](issues/desktop.md#open-use-gtk-as-the-default-in-helium). [desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)
-8. **New size of the agent terminal** (762 × 545): installed on 2026-12-27 16:15. Left: a look at it by the user. [desktop.md](issues/desktop.md#agent-terminal)
+1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
+2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
+3. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 
 ## Open
 
 - **Next session on the Mac:** apply `patches/to-apply/`. `0006` (gestures) does not apply to branch `tablet` as it is in `source-backup/`: conflict in `docs/design/DESIGN-SPEC.md`. `0010` (agent terminal) goes on top of `0006`. `0011` (trackpad scroll speed) goes on top of `0010`, `0012` (workspaces) on top of `0011`, `0013` (overview) on top of `0012`, `0014` (quick swipes) on top of `0013`, `0015` (a swipe up closes the overview too) on top of `0014`. `0016` (window buttons in Chromium browsers, CSS only) on top of `0015`, `0017` (window buttons of Foot) on top of `0016`, `0018` (window buttons of Electron apps, a new crate in `Cargo.lock`) on top of `0017`. `0019` (size of the agent terminal) on top of `0018`. `0007` and `0008` apply without it. `0009` (pen, kernel) applies after `0002` and `0008`; no fingerprint, sleep or boot part changes.
 - **Release start-up image.** The `dev` image gives a root shell over USB without a password. See "Security" in [untested.md](issues/untested.md).
 - **Pen pressure:** solved, waits for the next kernel (`patches/to-apply/0009`, kernel patch 0421). The touch driver decodes the format of the pen. Slow strokes are good, fast ones smooth but not exact; sometimes a wrong level for a moment. Until then a restart brings the random pressure back; `scripts/pen-test/load-driver.sh` loads the decoder again ([desktop.md](issues/desktop.md)).
+- **Memory scaling:** the test goes on. Left: a day of use with a video, the camera and a monitor (table above).
+- **Deep sleep at 30 mA, not 12 mA:** cause not known. The test is two sleeps of 6 h or more, with no restart and no GPS or APU test before them ([power.md](issues/power.md)).
+- **GPS:** the driver works, the kernel patch (`patches/to-apply/0002`) is not installed. Left: reception at a window or outdoors, a sleep after its use, and a service for apps ([gps.md](issues/gps.md)).
+- **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
-- **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; headset; Bluetooth keyboard.
+- **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
 - **AI processor for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([apu.md](issues/apu.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 

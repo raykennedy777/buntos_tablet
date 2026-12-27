@@ -347,6 +347,13 @@ commands. The rules below stay the same.
      means that the overlay reads past it. The map of the whole memory could hide that.
   3. Sound and a video with the screen off, with open work saved. The decoder can restart the tablet when it starts with a dark screen (known since
      2026-12-09, with the domains held). It is not known if the released domains make this worse.
+     Script, not run yet (2026-12-24): `~/buntos-build/k5/power/av.sh` on the tablet, with `sudo`. Each part needs the user for one screen off and on:
+     1. `MODE=released START=before`: the video and the sound run already when the screen goes off.
+     2. `MODE=held START=dark`: the decoder starts 8 s and 17 s after the screen went off, with the domains held. **It can reset the tablet,** and the
+        rule in `AGENTS.md` forbids it: ask the user first. On 2026-12-09 this stopped the SSPM two times (`vde0 on bus_prot timeout`).
+     3. `MODE=released START=dark`, only if 2 is good.
+
+     After it, hold the domains on again by hand.
   4. A sleep that starts with the screen on, with `console_suspend` off. Install the service only together with the fix of that crash (above).
 
 ### Kernel patches 0287 to 0290
