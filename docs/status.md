@@ -33,7 +33,7 @@ Each one needs the user's yes.
 1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 3. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
-4. **Video with slower memory** (two test modules): 55 to 92 mA less up to 1440p. Tested with local videos and both cameras; left: YouTube and a deep sleep. [screen-on-power.md](issues/screen-on-power.md#a-video-holds-the-memory-at-its-top-level)
+4. **Video with slower memory** (two test modules): 54 to 92 mA less with local videos up to 1440p, 106 to 118 mA less with YouTube at 1080p. Both cameras work with it. Left: a deep sleep after a video. [screen-on-power.md](issues/screen-on-power.md#a-video-holds-the-memory-at-its-top-level)
 
 ## Open
 

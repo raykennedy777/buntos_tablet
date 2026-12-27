@@ -178,13 +178,16 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
   | AV1 1080p, 30 fps | 763 mA | 671 mA | 92 mA |
   | AV1 1080p, 60 fps | 905 mA | 849 mA | 56 mA, with one high reading |
   | AV1 1440p, 60 fps | 966 mA | 888 mA | 78 mA |
+  | YouTube 1080p AV1, 60 fps (3 stages of 20 s each) | 1135 mA | 1029 mA | 106 mA |
+  | YouTube 1080p AV1, 24 fps (light 147, 4 of 6 stages: before that the light changed) | 918 mA | 800 mA | 118 mA |
 
+  YouTube ran in an empty Helium profile, without sound, with the same part of the video in each stage. At most 0.7 % dropped frames, as with the old settings.
   A second run at 30 fps gave 55 mA, also with one high reading. The memory alone gives 47 mA at 30 fps and 88 mA at 60 fps. The wake-up time alone gives nothing.
 - **No gain:** a lower clock of the decoder (`op_rate` 60 and not 480). It stays at 480.
 - **Checked:** 870 frames in H.264, HEVC, AV1 and VP9 are the same as with software decoding, 1080p and 4K, also with memory load. At most 0.5 % dropped frames up to 1440p.
   Front and rear camera during a video: memory at the top level, 120 of 120 frames each. The modules load and unload without a restart.
-- **Not checked:** YouTube, Firefox, a deep sleep after a video, a monitor.
-- **Files:** `~/buntos-build/video-power` on the tablet: `change.diff`, `load2.sh` (load and way back), `heavy.sh` (frames), `ab.py` (power), `cam.sh`, `results/`.
+- **Not checked:** Firefox, a deep sleep after a video, a monitor.
+- **Files:** `~/buntos-build/video-power` on the tablet: `change.diff`, `load2.sh` (load and way back), `heavy.sh` (frames), `ab.py` (power), `yt.py` (YouTube), `cam.sh`, `results/`.
 - **Trap for tests:** a screenshot over the debug port of the browser ends its wake lock, and the screen goes dark 120 s later. `dpms` stays `On` in the dark while the
   decoder runs: read the backlight.
 
