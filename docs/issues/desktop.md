@@ -244,6 +244,15 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **No gain:** GTK without Vulkan or `dmabuf`, without accessibility, without the portal while it runs already; large pages only on request
   (`madvise`): 281–293 ms against 284–295 ms.
 
+## The shell wakes up 20 times a second for nothing
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0027`, on top of `0020`.
+- **Seen:** the shell looks at its window list every 50 ms, and at the text input state every 20 to 50 ms in touch mode. That is up to 50 ms late, and it wakes the processor while nothing happens.
+- **Cause:** GTK reads the Wayland socket, but does not say when events wait for another client of its connection.
+- **Fix:** a GLib source (`keyboard/src/events.rs`) looks at the shared event queue each time the main loop wakes anyway. A look every 5 s stays as a safety net.
+- **Tested:** 175 tests of `bunt-shell` and 42 of `bunt-keyboard`. Measured in a headless session in touch mode: 235 → 37 wake-ups of the main thread in 10 s without input. Over 15 window changes the app name in the menu bar follows after 29 → 2 ms on average, 50 → 8 ms at most. **Not run:** the on-screen keyboard path, because it needs `bunt-comp`.
+- **To check on the tablet:** the on-screen keyboard in touch mode (it comes up, goes away, and shows candidates), the Dock and the menu bar when windows change. `powertop` or `perf` for the wake-ups. The gain in battery life was not measured.
+
 ## The desktop stutters while Rust compiles
 
 - **State:** `scripts/cargo-gentle.sh`, for each Rust build on the tablet (2026-12-27).
