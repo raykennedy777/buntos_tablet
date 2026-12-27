@@ -1,0 +1,107 @@
+From a04f9f8b3de9b5a35bb96e59864885871d4488f3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:13:34 +1100
+Subject: [PATCH] feat: Chromium browsers with "Use GTK" get the same window
+ buttons
+
+Chromium takes the window buttons and the frame colors from GTK when "Use GTK"
+is on. It draws the icon at a fixed 16 px, so the circles came out at 20 px, and
+the frame got the beige of the default GTK theme. Rules for the class
+`chromium`, which only Chromium puts on its nodes, make the circles 14 px and
+the frame neutral, in light and dark.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md |  2 +-
+ theme/gtk4-apps.css        | 64 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 65 insertions(+), 1 deletion(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 859f0b7..37ffb98 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1010,7 +1010,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 14px 원을 8px 띄우고, 창 왼쪽 끝에서 16px쯤 안쪽에 둔다. 색은 닫기 `#ff5f57`, 최소화 `#febc2e`, 확대 `#28c840`이고 0.5px 어두운 테두리가 있다. 누르면 더 어둡다.
+ - 기호(×, −, +)는 단추 무리를 가리킬 때만 보인다. 앞에 있지 않은 창은 회색 원(밝게 검정 13%, 어둡게 흰색 20%)이고, 가리키면 다시 색이 난다.
+ - 모양은 `theme/gtk4-apps.css`(GTK4·libadwaita 앱)와 `theme/gtk3-apps.css`(GTK3 앱)에 있다. GTK는 시스템 전체에 입힐 CSS를 읽지 않으므로, 세션 스크립트가 사용자 CSS(`~/.config/gtk-4.0/gtk.css`, `gtk-3.0`)가 없을 때 이 파일을 읽는 사용자 CSS를 만든다. 앱마다 읽으므로 디자인 토큰 대신 값을 직접 쓴다.
+-- 자기 단추를 그리는 앱(foot, Chromium 계열)은 그 앱의 모양이다.
++- 자기 단추를 그리는 앱(foot, Electron의 창 단추 겹치기)은 그 앱의 모양이다. Chromium 계열 브라우저는 설정의 "Use GTK"를 켜면 신호등을 쓴다. 크기와 창 틀의 색은 `gtk4-apps.css`의 `.chromium` 규칙이 맞춘다.
+ 
+ **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
+ 
+diff --git a/theme/gtk4-apps.css b/theme/gtk4-apps.css
+index 5226140..5ca587c 100644
+--- a/theme/gtk4-apps.css
++++ b/theme/gtk4-apps.css
+@@ -99,3 +99,67 @@ windowcontrols:hover > button.minimize:backdrop > image {
+ windowcontrols:hover > button.maximize:backdrop > image {
+   background-color: #28c840;
+ }
++
++/* Chromium 계열(Helium, Chromium)의 "Use GTK" 모드. Chromium은 단추와 창 틀의 색을 GTK로 그려 가져가고, 자기
++   노드에 `chromium` 클래스를 붙인다. 그림을 16px로 고정하므로 여백까지 20px 원이 된다. 원을 배경 그림으로 그려
++   다른 앱과 같은 14px로 맞춘다. 같은 클래스를 되풀이한 것은 위의 상태별 규칙보다 앞서기 위해서다 */
++.chromium.chromium.chromium windowcontrols > button > image {
++  --light: #ff5f57;
++  border-radius: 0;
++  box-shadow: none;
++  background-color: transparent;
++  background-image: radial-gradient(circle, var(--light) 6.6px, transparent 7.1px);
++}
++
++.chromium.chromium.chromium windowcontrols > button.minimize > image {
++  --light: #febc2e;
++}
++
++.chromium.chromium.chromium windowcontrols > button.maximize > image {
++  --light: #28c840;
++}
++
++.chromium.chromium.chromium windowcontrols > button.close:active > image {
++  --light: #bf4942;
++}
++
++.chromium.chromium.chromium windowcontrols > button.minimize:active > image {
++  --light: #bf8e22;
++}
++
++.chromium.chromium.chromium windowcontrols > button.maximize:active > image {
++  --light: #1d9730;
++}
++
++.chromium.chromium.chromium windowcontrols > button:hover > image {
++  color: rgba(0, 0, 0, 0.55);
++}
++
++.chromium.chromium.chromium windowcontrols > button:backdrop:not(:hover) > image {
++  --light: rgba(0, 0, 0, 0.13);
++}
++
++/* GTK 기본 테마의 베이지색 창 틀 대신 무채색 */
++.chromium headerbar,
++.chromium headerbar:backdrop {
++  background: #ececec;
++}
++
++.chromium {
++  background-color: #ffffff;
++}
++
++@media (prefers-color-scheme: dark) {
++  .chromium.chromium.chromium windowcontrols > button:backdrop:not(:hover) > image {
++    --light: rgba(255, 255, 255, 0.2);
++  }
++
++  .chromium headerbar,
++  .chromium headerbar:backdrop {
++    background: #1e1e1e;
++  }
++
++  .chromium {
++    background-color: #2c2c2c;
++  }
++}
+-- 
+2.53.0
+

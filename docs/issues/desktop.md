@@ -777,3 +777,12 @@ hardware bring-up and sleep are done:
 - **Fix:** the speed counts from the start of the swipe, also for the workspaces; the swipe counts after 30 units, not 60; 200 units open the overview, not 300. With it 10 of the 12 open. The recorded swipes are a test in `comp/src/overview.rs`.
 - **The trackpad does not tell its size** (105 × 63 mm, measured by the user). libinput assumes 69 × 50 mm, so the pointer moves 1.2 times as far for the same way up as sideways, and all is slower than the units say. `AttrSizeHint=105x63` in `/etc/libinput/local-overrides.quirks` would correct that, but the pointer and the scrolling get 1.3 to 1.5 times as fast. It does not save more swipes. Not done; the user can choose it.
 - **Scripts:** `scripts/trackpad/record.sh`, `replay.sh` and `sim.py` record the trackpad, play it on a virtual one that the desktop does not see, and calculate which swipes count.
+
+## Some apps have grey window buttons
+
+- **State:** Helium: CSS installed for the user on 2026-12-27, waits for "Use GTK" by the user. T3 Code: way tested, waits for a choice of the user. Patch `patches/to-apply/0016`, on top of 0015.
+- **Cause:** buntOS colours the buttons only through the user CSS of GTK 3 and 4. The compositor draws no buttons (no `xdg-decoration`). Chromium, Electron and foot draw their own.
+- **Helium and Chromium:** Settings › Appearance › "Use GTK" (`extensions.theme.system_theme: 1`) takes the buttons from GTK. Plain, it gives circles of 20 px and a beige frame. Rules for the class `.chromium`, which only Chromium puts on its nodes, make them 14 px and neutral. They replace the colour theme chosen in Helium.
+- **T3 Code:** `titleBarOverlay` of Electron 44 has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. No GTK setting reaches it. CSS of a T3 theme can draw circles below the symbols: `scripts/window-buttons/t3code.css`. **Cost:** with a published theme T3 Code shows a text pill in place of the sky.
+- **Not chosen:** buttons drawn by the compositor. It does not know where an app has its own ones, so an app would show two sets, or circles at a wrong place after an update of the app.
+- **Tested:** Helium 0.23.4.1 and T3 Code nightly 20261227 with empty profiles on a sway without a screen; Helium in light and dark, normal, pointed at and in the background. Not tested: a pressed button, a window that fills the screen, foot.
