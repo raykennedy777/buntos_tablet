@@ -589,7 +589,7 @@ hardware bring-up and sleep are done:
 
 ## Workspaces
 
-- **State:** installed on 2026-12-27 13:58, in use from the next login; not tried by the user yet. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
+- **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
 - **What it is:** a fixed number (1 at first, Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
 - **Nothing changes by default,** because there is one workspace. With 2 or 3 (Settings › Desktop & Dock) the menu bar shows dots, or numbers. The swipe (Settings › Trackpad › More Gestures) and the shortcuts (Settings › Keyboard) are separate choices. With one workspace their fingers and keys go to the app. The user chose this on 2026-12-27.
 - **Three at most:** Super+Shift+4 and 5 take a screenshot, so more workspaces would clash.
@@ -597,16 +597,16 @@ hardware bring-up and sleep are done:
 - **Choices of the user:** 3 workspaces; dots at the right side of the menu bar; Super+1, 2, 3 go there; Super+Shift+1, 2, 3 move the window and go with it, as in Omarchy. The picture of the whole screen moves from Super+Shift+3 to Super+Alt+Shift+4. One shared set for all screens "to begin with"; Omarchy has one for each.
 - **Values:** `workspaces` in `comp-state.toml`, over D-Bus `GetWorkspaces`, `SetWorkspaceCount`, `SwitchWorkspace`, `MoveWindowToWorkspace` and the signal `WorkspacesChanged`; `menu-bar-workspaces` in the GSettings schema `org.buntos.shell`.
 - **Tested:** 433 tests of `bunt-comp`, 172 of `bunt-shell`, 114 of `bunt-settings`. `the_thread_follows_a_proxy_on_a_bus` fails now and then, as before. The real shell and Settings in a screenless `sway` with a stand-in for the compositor (`headless/rig/run.sh`, `run-settings.sh`): look, a click on a dot, the menu, the Settings page.
-- **Not tested before the install:** the compositor part on a screen: the slide, the shortcuts, dialogs, a second screen, and the click on "Move to Workspace n" (`sway` takes the focus from the app at the press; the old menu items fail there too).
+- **Not checked one by one:** dialogs on another workspace and a second screen. The click on "Move to Workspace n" cannot be tested in `sway`: it takes the focus from the app at the press, and the old menu items fail there too.
 - **If it goes wrong:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step2`, then log out.
 
 ## Trackpad scrolls too fast
 
-- **State:** installed on 2026-12-27 13:58 together with the workspaces, in use from the next login; not tried by the user yet. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
+- **State:** done. Installed on 2026-12-27 13:58 together with the workspaces, in use at 0.5; the user says that it works as expected. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
 - **Cause:** the trackpad used the scroll speed of the mouse wheel (1.0, Settings › Mouse). It had no value of its own.
 - **Fix:** its own value from 0.1 to 1.0, default 0.5. 1.0 is the old speed, and the user wants that as the fastest one. The mouse wheel does not change.
 - **Setting:** Settings › Trackpad › Scroll & Zoom › Scrolling speed. The value is `scroll_speed` in `[touchpad]` of `comp-state.toml`, over D-Bus `GetTouchpadScrollSpeed` and `SetTouchpadScrollSpeed`.
-- **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. **Not tested:** real fingers.
+- **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. Real fingers: by the user.
 - `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
 
 ## Agent terminal
