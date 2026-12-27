@@ -169,6 +169,41 @@ int main(void)
 	send(kbd, EV_REL, REL_WHEEL, -1);
 	expect("power-saver, the wheel: no GPU", 1800000, 2200000, 2200000, 265);
 	usleep(800000);
+
+	/* Hotplugged device created unreadable, then permissions granted via IN_ATTRIB */
+	max(2200000, 3200000, 3250000);
+	mkfifo(INPUT_DIR "/event1", 0000);
+	usleep(100000);
+	chmod(INPUT_DIR "/event1", 0600);
+	usleep(100000);
+	chmod(INPUT_DIR "/event1", 0600);	/* repeated IN_ATTRIB must not double-watch */
+	usleep(100000);
+	{
+		int hot = open(INPUT_DIR "/event1", O_WRONLY | O_NONBLOCK);
+		struct input_event batch[2] = {
+			{ .type = EV_REL, .code = REL_WHEEL_HI_RES, .value = 30 },
+			{ .type = EV_REL, .code = REL_WHEEL, .value = 1 },
+		};
+		struct timespec t;
+
+		failed |= hot < 0;
+		if (hot >= 0) {
+			press(hot, KEY_ENTER, 1);
+			expect("hotplug via IN_ATTRIB, Enter", 1800000, 2800000, 2800000, 800);
+			usleep(800000);
+			clock_gettime(CLOCK_REALTIME, &t);
+			batch[0].input_event_sec = batch[1].input_event_sec = t.tv_sec;
+			batch[0].input_event_usec = batch[1].input_event_usec = t.tv_nsec / 1000;
+			if (write(hot, batch, sizeof(batch)) != (ssize_t)sizeof(batch))
+				perror("write");
+			usleep(100000);
+			expect("batched wheel events", 1800000, 2200000, 2200000, 800);
+			close(hot);
+			usleep(800000);
+			expect("after unplug and hold time", 480000, 400000, 400000, 265);
+		}
+	}
+
 	kill(pid, SIGTERM);
 	waitpid(pid, &status, 0);
 	expect("stop", 480000, 400000, 400000, 265);

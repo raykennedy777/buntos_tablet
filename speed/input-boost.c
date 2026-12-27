@@ -45,10 +45,12 @@
 #include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <sys/signalfd.h>
+#include <sys/stat.h>
 #include <sys/timerfd.h>
 #include <unistd.h>
 
 #define MAX_POLICY 8
+#define MAX_DEV 64
 #define HELD_MAX 15000	/* ms */
 #ifndef CPUFREQ		/* speed/test/input-boost-test.sh sets its own */
 #define CPUFREQ "/sys/devices/system/cpu/cpufreq"
@@ -61,7 +63,8 @@ enum { IDLE, TYPE, SCROLL, OPEN };	/* levels */
 enum { TAG_TIMER = -1, TAG_INOTIFY = -2, TAG_SIGNAL = -3 };
 
 static struct { int fd, max_fd; long hw_max, level[OPEN + 1]; } pol[MAX_POLICY];
-static int npol, boosted, ep, held, extend;
+static struct { int fd, direct; dev_t dev; ino_t ino; } devs[MAX_DEV];
+static int npol, ndev, boosted, ep, held, extend;
 static struct { int fd; long low, high; } gpu = { .fd = -1 };
 
 static long get(int fd)
@@ -107,10 +110,10 @@ static void set_gpu(int up)
 		perror("min_freq");
 }
 
-static void set_level(int level)
+static int set_level(int level)
 {
 	if (boosted == level)
-		return;
+		return 0;
 	for (int i = 0; i < npol; i++) {
 		long v = pol[i].level[level], max = limit(i);
 
@@ -119,17 +122,23 @@ static void set_level(int level)
 	}
 	set_gpu(level >= SCROLL);
 	boosted = level;
+	return 1;
+}
+
+static int is_direct(int fd)
+{
+	for (int i = 0; i < ndev; i++)
+		if (devs[i].fd == fd)
+			return devs[i].direct;
+	return 0;
 }
 
 /* A button that can drag. A finger on a touchpad only moves the pointer: it does not count */
 static int drags(int fd, int code)
 {
-	unsigned char prop[INPUT_PROP_CNT / 8 + 1] = { 0 };
-
 	if (code != BTN_TOUCH)
 		return code >= BTN_LEFT && code <= BTN_TASK;
-	ioctl(fd, EVIOCGPROP(sizeof(prop)), prop);
-	return prop[INPUT_PROP_DIRECT / 8] >> INPUT_PROP_DIRECT % 8 & 1;
+	return is_direct(fd);
 }
 
 /* A key that only writes text. Enter, Escape, Tab, arrows, modifiers and the rest can open something */
@@ -210,22 +219,46 @@ static void watch(int fd, int tag)
 		perror("epoll_ctl");
 }
 
+static void remove_device(int fd)
+{
+	close(fd);
+	for (int i = 0; i < ndev; i++) {
+		if (devs[i].fd == fd) {
+			devs[i] = devs[--ndev];
+			return;
+		}
+	}
+}
+
 static void add_device(const char *name)
 {
 	unsigned long ev[BITS(EV_MAX)] = { 0 }, mask[BITS(KEY_MAX)];
+	unsigned char prop[INPUT_PROP_CNT / 8 + 1] = { 0 };
+	struct stat st;
 	char path[320];
 	int fd;
 
-	if (strncmp(name, "event", 5))
+	if (strncmp(name, "event", 5) || ndev >= MAX_DEV)
 		return;
 	snprintf(path, sizeof(path), INPUT_DIR "/%s", name);
 	fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 	if (fd < 0)
 		return;
+	if (fstat(fd, &st) < 0) {
+		close(fd);
+		return;
+	}
+	for (int i = 0; i < ndev; i++) {
+		if (devs[i].dev == st.st_dev && devs[i].ino == st.st_ino) {
+			close(fd);
+			return;
+		}
+	}
 	if (ioctl(fd, EVIOCGBIT(0, sizeof(ev)), ev) < 0 || !TEST(ev, EV_KEY)) {
 		close(fd);
 		return;
 	}
+	ioctl(fd, EVIOCGPROP(sizeof(prop)), prop);
 	/* Let the kernel drop everything but keys and the wheel, so motion never wakes this process */
 	for (int t = 1; t < EV_MAX; t++) {
 		struct input_mask m = { .type = t, .codes_size = sizeof(mask),
@@ -238,6 +271,11 @@ static void add_device(const char *name)
 				  1UL << REL_WHEEL_HI_RES | 1UL << REL_HWHEEL_HI_RES;
 		ioctl(fd, EVIOCSMASK, &m);
 	}
+	devs[ndev].fd = fd;
+	devs[ndev].direct = (prop[INPUT_PROP_DIRECT / 8] >> (INPUT_PROP_DIRECT % 8)) & 1;
+	devs[ndev].dev = st.st_dev;
+	devs[ndev].ino = st.st_ino;
+	ndev++;
 	watch(fd, fd);
 }
 
@@ -323,16 +361,17 @@ int main(int argc, char **argv)
 			for (char *p = buf; n > 0 && p < buf + n;) {
 				struct inotify_event *i = (void *)p;
 
-				if (i->len && (i->mask & IN_CREATE))
+				if (i->len && (i->mask & (IN_CREATE | IN_ATTRIB)))
 					add_device(i->name);
 				p += sizeof(*i) + i->len;
 			}
 		} else {
 			struct input_event ie[64];
 			ssize_t n = read(e.data.fd, ie, sizeof(ie));
+			int want_gpu = 0, gpu_done = 0, arm = 0;
 
-			if (n < 0 && errno != EAGAIN) {
-				close(e.data.fd);	/* unplugged */
+			if (n == 0 || (n < 0 && errno != EAGAIN)) {
+				remove_device(e.data.fd);	/* unplugged */
 				continue;
 			}
 			for (int i = 0; n > 0 && i < (int)(n / sizeof(*ie)); i++) {
@@ -340,10 +379,10 @@ int main(int argc, char **argv)
 
 				if (is_wheel(&ie[i])) {
 					scrolled = now;
-					if (boosted != OPEN || now - opened > ms)
-						set_level(SCROLL);
-					set_gpu(1);
-					timerfd_settime(timer, 0, &hold, NULL);
+					if ((boosted != OPEN || now - opened > ms) && set_level(SCROLL))
+						gpu_done = 1;
+					want_gpu = 1;
+					arm = 1;
 					continue;
 				}
 				if (ie[i].type != EV_KEY || ie[i].value == 2)
@@ -356,14 +395,21 @@ int main(int argc, char **argv)
 				if (!types_text(ie[i].code)) {
 					opened = now;
 					/* The compositor can have taken the GPU value back */
-					set_level(OPEN);
-					set_gpu(1);
+					if (set_level(OPEN))
+						gpu_done = 1;
+					want_gpu = 1;
 				} else if (boosted < SCROLL ||
 					   now - (scrolled > opened ? scrolled : opened) > ms) {
 					set_level(TYPE);
+					want_gpu = 0;
+					gpu_done = 0;
 				}
-				timerfd_settime(timer, 0, &hold, NULL);
+				arm = 1;
 			}
+			if (want_gpu && !gpu_done)
+				set_gpu(1);
+			if (arm)
+				timerfd_settime(timer, 0, &hold, NULL);
 		}
 	}
 	set_level(IDLE);
