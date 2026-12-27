@@ -765,7 +765,7 @@ hardware bring-up and sleep are done:
 - **Trap: an older compositor drops all its saved settings** (scale, screens, shortcuts) if `~/.config/buntos/comp-state.toml` holds a value that it does not know, such as `overview` or `workspaces`. Run `for-user-overview.sh back` before an older one goes in. The script keeps a copy of the file, `comp-state-before-overview.toml`.
 - **Tested:** 444 tests of `bunt-comp` (one draws a real client window with the GPU code), 175 of `bunt-shell`, 114 of `bunt-settings`. In a screenless `sway` with a stand-in for the compositor: the names, and the choice in Settings (`headless/rig/run-overview.sh`, `run-trackpad.sh`).
 - **Not checked one by one:** the pen, a second screen, the Dock and the menu bar while it is open. The distance on the touch screen is a guess (`TOUCH_LIFT` in `comp/src/gestures.rs`).
-- **Swipe up closes it too** (wish of the user, 2026-12-27): built and tested, not installed, waits for a yes. Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
+- **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use from the next login; the user has not tried it yet. Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
 
 ## Quick swipes on the trackpad fail
