@@ -1,0 +1,156 @@
+From 07b2e74a08e416322d4d5fff5619d2f8bd651eac Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 14:47:20 +1100
+Subject: [PATCH] feat: a swipe up or down with three fingers closes the
+ overview
+
+Only the swipe opposite to the one that opened it closed the overview. Now both
+do, and the windows follow the fingers in each direction.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/gestures.rs       |  8 ++------
+ comp/src/overview.rs       | 42 +++++++++++++++++++++++++++++---------
+ docs/design/DESIGN-SPEC.md |  2 +-
+ 3 files changed, 35 insertions(+), 17 deletions(-)
+
+diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
+index ed9c140..4707838 100644
+--- a/comp/src/gestures.rs
++++ b/comp/src/gestures.rs
+@@ -202,16 +202,12 @@ impl BuntState {
+         if prefs.sideways == SidewaysAction::Workspaces && self.workspaces.count == 1 {
+             prefs.sideways = SidewaysAction::Off;
+         }
+-        // The opposite of the swipe that opened the overview closes it. The windows do not get the other ones
++        // Up and down both close the open overview. The windows do not get the other swipes
+         if self.overview_takes_input() {
+             if prefs.sideways != SidewaysAction::Workspaces {
+                 prefs.sideways = SidewaysAction::Off;
+             }
+-            (prefs.up, prefs.down) = if self.overview_opened_down() {
+-                (VerticalAction::Overview, VerticalAction::Off)
+-            } else {
+-                (VerticalAction::Off, VerticalAction::Overview)
+-            };
++            (prefs.up, prefs.down) = (VerticalAction::Overview, VerticalAction::Overview);
+         }
+         prefs
+     }
+diff --git a/comp/src/overview.rs b/comp/src/overview.rs
+index 7fa1b78..2269968 100644
+--- a/comp/src/overview.rs
++++ b/comp/src/overview.rs
+@@ -3,7 +3,7 @@
+ 
+ //! The overview: all windows of the workspace side by side, and the workspaces in a row above them, as in Mission Control.
+ //!
+-//! - A swipe with three fingers opens it (System Settings > Trackpad, "Overview"), and the opposite one closes it. The
++//! - A swipe with three fingers opens it (System Settings > Trackpad, "Overview"), and one up or down closes it. The
+ //!   windows follow the fingers on the way (gestures.rs).
+ //! - A window that is clicked comes to the front, and a workspace that is clicked is shown: both close the overview. So do
+ //!   Escape, a click on an empty place, and each window that gets the keyboard in another way (the Dock, a new app).
+@@ -131,6 +131,17 @@ fn opens(start: f64, at: f64, speed: f64) -> bool {
+     }
+ }
+ 
++/// A swipe starts, `down` or up: whether the way down is the one that opens. From the desktop its own way opens the
++/// overview, and from the open overview its own way closes it. So up and down both close it, and back is back
++fn opens_down(is_open: bool, down: bool) -> bool {
++    down != is_open
++}
++
++/// How far it is open after the fingers moved by `by`, a part of the whole way down
++fn came_to(start: f64, opens_down: bool, by: f64) -> f64 {
++    start + if opens_down { by } else { -by }
++}
++
+ /// The place of a window in the overview, on all screens together. It goes there from `from`
+ struct Tile {
+     window: Window,
+@@ -195,7 +206,7 @@ impl Drag {
+ pub struct Overview {
+     /// None while it is closed
+     motion: Option<Motion>,
+-    /// It was opened with a swipe down, so a swipe up closes it
++    /// For the swipe that holds it: the way down opens it further, so the way up closes it (opens_down)
+     down: bool,
+     /// From left to right and from top to bottom
+     tiles: Vec<Tile>,
+@@ -414,10 +425,6 @@ impl BuntState {
+                 .is_none_or(|surface| self.bar_of_surface(&surface).is_some())
+     }
+ 
+-    pub(crate) fn overview_opened_down(&self) -> bool {
+-        self.overview.down
+-    }
+-
+     fn overview_can_open(&self) -> bool {
+         self.swipes_work()
+             && self.exclusive_layer().is_none()
+@@ -432,11 +439,11 @@ impl BuntState {
+             if !self.overview_can_open() {
+                 return false;
+             }
+-            self.overview.down = down;
+             // An open menu holds the pointer and the keyboard
+             self.close_menus_outside(None);
+             self.agent_terminal_leaves();
+         }
++        self.overview.down = opens_down(self.overview.wanted(), down);
+         let start = self.overview.open(now);
+         self.overview.press = None;
+         self.overview.motion = Some(Motion::Held {
+@@ -457,10 +464,11 @@ impl BuntState {
+     /// The fingers moved by `by`, a part of the whole way down
+     pub(crate) fn drag_overview(&mut self, by: f64) {
+         let now = Instant::now();
+-        let by = if self.overview.down { by } else { -by };
++        let down = self.overview.down;
+         if let Some(Motion::Held { start, at, trail }) = &mut self.overview.motion {
+-            *at = (*start + by).clamp(0.0, 1.0);
+-            workspaces::note(trail, now, *start + by);
++            let to = came_to(*start, down, by);
++            *at = to.clamp(0.0, 1.0);
++            workspaces::note(trail, now, to);
+             self.queue_redraw_all();
+         }
+     }
+@@ -1217,6 +1225,20 @@ mod tests {
+         assert!(!opened(&[(100, 20.0), (200, 20.0)], 400));
+     }
+ 
++    #[test]
++    fn up_and_down_both_close_it_and_back_is_back() {
++        // `by` is the way down, so a swipe up is negative
++        for (down, by) in [(false, -0.6), (true, 0.6)] {
++            let to = came_to(0.0, opens_down(false, down), by);
++            assert!(opens(0.0, to, 0.0), "opens: down {down}");
++            let to = came_to(1.0, opens_down(true, down), by);
++            assert!(!opens(1.0, to, 0.0), "closes: down {down}");
++            // The fingers went there and came back before they lifted
++            let to = came_to(1.0, opens_down(true, down), by * 0.1);
++            assert!(opens(1.0, to, 0.0), "stays: down {down}");
++        }
++    }
++
+     #[test]
+     fn it_opens_and_closes_from_where_it_is() {
+         let now = Instant::now();
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 4a05d3c..859f0b7 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1033,7 +1033,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - The windows follow the fingers: on the touch screen 30% of its height is the whole way, on the trackpad about 2cm. A quick, short swipe is enough. Lifted fingers let it open or go back, from the place and the speed. Without fingers it takes 300ms.
+ - A window is never larger than 80% of its size. Under each one are the icon and the name of its app, or the title if the app has more than one window here. Minimized windows stay in the Dock.
+ - From two workspaces on, a row at the top shows each as a picture of 13.9% of the screen, with its number; the one that is shown has a white ring. With one there is no row, and the windows use the space.
+-- A click or a tap on a window brings it to the front and closes the overview. On a workspace it goes there and closes. On an empty place, Escape and the swipe in the other direction close it.
++- A click or a tap on a window brings it to the front and closes the overview. On a workspace it goes there and closes. On an empty place, Escape and a swipe with three fingers, up or down, close it.
+ - A window dragged onto a workspace becomes small and goes there, with its dialogs; that workspace has a blue ring meanwhile. The overview stays open for the next one. Anywhere else the window goes back.
+ - The swipe left or right changes the workspace in it, if it does so outside.
+ - The shell writes the names (`shell/src/overview.rs`) when the windows are at their places. While they move there are no names.
+-- 
+2.53.0
+
