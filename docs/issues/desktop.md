@@ -758,7 +758,7 @@ hardware bring-up and sleep are done:
 
 ## Overview of all windows
 
-- **State:** built and tested without a screen on 2026-12-27, not installed: it waits for a yes from the user. Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready`, the installed ones in `ready-step3`.
+- **State:** installed on 2026-12-27 14:29, after a yes from the user; in use from the next login. The user has not tried it yet. Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready`, the ones before them in `ready-step3`.
 - **What it is:** a new choice "Overview" for the swipes up and down (Settings › Trackpad › More Gestures). The windows of the workspace come next to each other and follow the fingers; a row at the top shows the workspaces, from two on. A tap opens a window or a workspace. A window dragged onto a workspace goes there and the overview stays open, as the user chose. Escape, the swipe back or an empty place close it. The rules are in `docs/design/DESIGN-SPEC.md`, section 11, of the source.
 - **Default:** the swipe up shows the apps, as before. `~/buntos-build/gestures/for-user-overview.sh` sets it to Overview for this user, `back` undoes that.
 - **How it works:** the windows keep their places, only the picture is smaller (`comp/src/overview.rs`, `overview_scene.rs`). The shell writes the names in a click-through window under them (`shell/src/overview.rs`), at the places that the D-Bus signal `OverviewChanged` gives.
