@@ -1,0 +1,105 @@
+From 40a845d8b9d58f4a0f74e0845a966ea89a753819 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:38 +0000
+Subject: [PATCH] fix(keyboard): a tap counts for the key that is drawn there
+
+The keyboard is a grid of 46 columns. GTK gives them whole pixels and hands
+the pixels that are left over to the first columns. The keyboard worked out
+the touched key from equal shares of the width, so the border between two keys
+was up to 9 px left of the drawn one in landscape: a tap on the right edge of
+"t" typed "y".
+
+It now uses the same rule as GTK.
+
+Tested: the unit tests of bunt-keyboard with a display. A new one compares
+each touch cell with the key that GTK drew. Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ keyboard/src/view.rs | 45 +++++++++++++++++++++++++++++++-------------
+ 1 file changed, 32 insertions(+), 13 deletions(-)
+
+diff --git a/keyboard/src/view.rs b/keyboard/src/view.rs
+index 652d280..1f9f854 100644
+--- a/keyboard/src/view.rs
++++ b/keyboard/src/view.rs
+@@ -785,22 +785,13 @@ impl Inner {
+     /// 직후(Shift를 누른 뒤 등)에는 새 위젯이 다음 프레임에야 배치되므로, 위젯의 자리를 읽으면 빨리 친 키가 다른 키로 간다.
+     /// 단축 줄은 키 격자 바로 위이고 칸의 너비가 같다
+     fn slot_rect(&self, at: (usize, u8), width: u8) -> graphene::Rect {
+-        let column = self.grid.width() as f32 / f32::from(COLUMNS);
++        let start = column_start(self.grid.width(), at.1);
++        let width = column_start(self.grid.width(), at.1 + width) - start;
+         if at.0 == BAR_ROW {
+-            return graphene::Rect::new(
+-                f32::from(at.1) * column,
+-                -(BAR_HEIGHT as f32),
+-                f32::from(width) * column,
+-                BAR_HEIGHT as f32,
+-            );
++            return graphene::Rect::new(start, -(BAR_HEIGHT as f32), width, BAR_HEIGHT as f32);
+         }
+         let row = self.grid.height() as f32 / 4.0;
+-        graphene::Rect::new(
+-            f32::from(at.1) * column,
+-            at.0 as f32 * row,
+-            f32::from(width) * column,
+-            row,
+-        )
++        graphene::Rect::new(start, at.0 as f32 * row, width, row)
+     }
+ 
+     /// 그 점의 키 자리. 먼저 그 점의 줄을 정하고 그 줄에서 가장 가까운 키를 고른다: 둘째 줄의 들여쓴 자리는 a(ㅁ)다.
+@@ -1034,6 +1025,13 @@ fn icon_widget(icon: Icon) -> gtk::Widget {
+     }
+ }
+ 
++/// Where a column of the grid starts. GtkGrid gives whole pixels, and the pixels that are left over go to the first
++/// columns, one each. An even share of the width is up to 9 px away from the drawn key in landscape, and 11 px in portrait
++fn column_start(grid_width: i32, column: u8) -> f32 {
++    let (columns, column) = (i32::from(COLUMNS), i32::from(column));
++    (column * (grid_width / columns) + column.min(grid_width % columns)) as f32
++}
++
+ /// 이벤트 자리를 격자 좌표로. 이벤트는 표면 좌표다
+ fn grid_point(grid: &gtk::Grid, event: &gdk::Event) -> Option<graphene::Point> {
+     let (x, y) = event.position()?;
+@@ -1101,6 +1099,17 @@ mod tests {
+         const { assert!(BAR_HEIGHT >= 44) };
+     }
+ 
++    #[test]
++    fn columns_start_where_the_grid_puts_them() {
++        // 1300 px (landscape): 46 columns of 28 px, and one more pixel for each of the first 12
++        assert_eq!(column_start(1300, 0), 0.0);
++        assert_eq!(column_start(1300, 12), 12.0 * 29.0);
++        assert_eq!(column_start(1300, 13), 12.0 * 29.0 + 28.0);
++        for width in [810, 1272, 1300] {
++            assert_eq!(column_start(width, COLUMNS), width as f32);
++        }
++    }
++
+     #[test]
+     fn the_preview_room_holds_a_top_row_bubble() {
+         for row in MIN_ROW..=MAX_ROW {
+@@ -1158,6 +1167,16 @@ mod tests {
+             context.iteration(false);
+             std::thread::sleep(Duration::from_millis(5));
+         }
++        // Each cell is where GTK drew its key
++        for key in inner.placed.borrow().iter() {
++            let drawn = key.slot.compute_bounds(&inner.grid).expect("bounds");
++            let cell = inner.slot_rect(key.at, key.key.width);
++            assert!(
++                (cell.x() - drawn.x()).abs() < 0.5 && (cell.width() - drawn.width()).abs() < 0.5,
++                "key {:?}: cell {cell:?}, drawn {drawn:?}",
++                key.at
++            );
++        }
+         // 키를 다시 만든 뒤에도 프레임을 돌리지 않고 바로 누른다 (빨리 칠 때와 같다)
+         let center = |at: (usize, u8)| {
+             let width = inner
+-- 
+2.43.0
+

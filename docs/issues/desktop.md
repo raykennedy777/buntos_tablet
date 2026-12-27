@@ -629,6 +629,15 @@ hardware bring-up and sleep are done:
 - **Fix:** `scripts/pen-test/71-tb375fc-pen-mouse.rules` in `/etc/udev/rules.d/` lets libinput ignore this one device. The stylus on the screen and the pen's Consumer Control stay.
 - **Loss:** if a button of the pen can move the pointer from a distance, that is off. A rule in `input_mode.rs` for pens could keep it, but needs a new compositor.
 
+## A tap near the edge of a key types its neighbor
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0025`, on top of `0020`.
+- **Seen:** a tap on the right edge of a key on the on-screen keyboard types the key next to it, for example "y" for "t".
+- **Cause:** the keyboard is a grid of 46 columns. GTK gives them whole pixels and hands the rest to the first columns. The keyboard worked with equal shares of the width, so its borders were up to 9 px left of the drawn ones in landscape.
+- **Fix:** the same rule as GTK (`column_start` in `keyboard/src/view.rs`).
+- **Tested:** 43 tests of `bunt-keyboard` with a display. A new one compares each touch cell with the key that GTK drew.
+- **To check on the tablet:** type a text with the thumbs, in landscape and portrait.
+
 ## The keyboard cover has no Escape
 
 - **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, in use since the logout at 22:27. The user says that all seems to work. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.
