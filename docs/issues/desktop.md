@@ -758,11 +758,21 @@ hardware bring-up and sleep are done:
 
 ## Overview of all windows
 
-- **State:** installed on 2026-12-27 14:29, after a yes from the user; in use from the next login. The user has not tried it yet. Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready`, the ones before them in `ready-step3`.
+- **State:** installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
 - **What it is:** a new choice "Overview" for the swipes up and down (Settings › Trackpad › More Gestures). The windows of the workspace come next to each other and follow the fingers; a row at the top shows the workspaces, from two on. A tap opens a window or a workspace. A window dragged onto a workspace goes there and the overview stays open, as the user chose. Escape, the swipe back or an empty place close it. The rules are in `docs/design/DESIGN-SPEC.md`, section 11, of the source.
 - **Default:** the swipe up shows the apps, as before. `~/buntos-build/gestures/for-user-overview.sh` sets it to Overview for this user, `back` undoes that.
 - **How it works:** the windows keep their places, only the picture is smaller (`comp/src/overview.rs`, `overview_scene.rs`). The shell writes the names in a click-through window under them (`shell/src/overview.rs`), at the places that the D-Bus signal `OverviewChanged` gives.
 - **Trap: an older compositor drops all its saved settings** (scale, screens, shortcuts) if `~/.config/buntos/comp-state.toml` holds a value that it does not know, such as `overview` or `workspaces`. Run `for-user-overview.sh back` before an older one goes in. The script keeps a copy of the file, `comp-state-before-overview.toml`.
 - **Tested:** 444 tests of `bunt-comp` (one draws a real client window with the GPU code), 175 of `bunt-shell`, 114 of `bunt-settings`. In a screenless `sway` with a stand-in for the compositor: the names, and the choice in Settings (`headless/rig/run-overview.sh`, `run-trackpad.sh`).
-- **Not tested:** the movement on the real screen, real fingers, the pen, a second screen, the Dock and the menu bar while it is open. The distances of the fingers are a guess (`TRACKPAD_LIFT`, `TOUCH_LIFT` in `comp/src/gestures.rs`).
+- **Not checked one by one:** the pen, a second screen, the Dock and the menu bar while it is open. The distance on the touch screen is a guess (`TOUCH_LIFT` in `comp/src/gestures.rs`).
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
+
+## Quick swipes on the trackpad fail
+
+- **State:** fixed and tested with recorded swipes on 2026-12-27, not installed: it waits for a yes from the user. Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changes; it is in `~/buntos-build/gestures/ready`.
+- **Measured** (12 quick swipes up of the user): the fingers are good each time, three of them, 14 to 35 mm in 0.1 to 0.3 s. By calculation the installed version misses 5 of them; the user counted about 3.
+- **Cause 1 (3 of 5):** the trackpad reports each 17 ms, and libinput needs up to 110 ms to call it a swipe. One or two reports are left. With one report the speed was 0, and the way was too short to count.
+- **Cause 2 (2 of 5):** a finger lands about 50 ms after the others. libinput takes the first ones for resting fingers (40 ms) and waits 100 ms more for a new number of fingers. Not fixed: libinput has no public switch for it. Way out: put the three fingers down together.
+- **Fix:** the speed counts from the start of the swipe, also for the workspaces; the swipe counts after 30 units, not 60; 200 units open the overview, not 300. With it 10 of the 12 open. The recorded swipes are a test in `comp/src/overview.rs`.
+- **The trackpad does not tell its size** (105 × 63 mm, measured by the user). libinput assumes 69 × 50 mm, so the pointer moves 1.2 times as far for the same way up as sideways, and all is slower than the units say. `AttrSizeHint=105x63` in `/etc/libinput/local-overrides.quirks` would correct that, but the pointer and the scrolling get 1.3 to 1.5 times as fast. It does not save more swipes. Not done; the user can choose it.
+- **Scripts:** `scripts/trackpad/record.sh`, `replay.sh` and `sim.py` record the trackpad, play it on a virtual one that the desktop does not see, and calculate which swipes count.
