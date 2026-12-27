@@ -780,7 +780,7 @@ hardware bring-up and sleep are done:
 
 ## Some apps have grey window buttons
 
-- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code and Foot: installed on 2026-12-27 at 15:32, after a yes from the user. Foot counts for each new window, T3 Code from the next login; the user has not judged them yet. Patches in `patches/to-apply/`: `0016` Helium, `0017` Foot, `0018` Electron, each on top of the one before, `0016` on `0015`.
+- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code and Foot: installed on 2026-12-27 at 15:32, after a yes from the user. The user on the result: "heaps better, that's perfect". Patches in `patches/to-apply/`: `0016` Helium, `0017` Foot, `0018` Electron, each on top of the one before, `0016` on `0015`.
 - **Cause:** buntOS colours the buttons only through the user CSS of GTK 3 and 4. The compositor draws no buttons (no `xdg-decoration`). Chromium, Electron and foot draw their own.
 - **Helium and Chromium:** Settings › Appearance › "Use GTK" (`extensions.theme.system_theme: 1`) takes the buttons from GTK. Plain, it gives circles of 20 px and a beige frame. Rules for the class `.chromium`, which only Chromium puts on its nodes, make them 14 px and neutral. They replace the colour theme chosen in Helium.
 - **T3 Code and other Electron apps:** `titleBarOverlay` has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. Since Electron 44 (pull request 52461) the symbols come from the icon theme through GTK 3: `window-close-symbolic` and three more, 16 px. A PNG with that name is not recoloured, an SVG is.
