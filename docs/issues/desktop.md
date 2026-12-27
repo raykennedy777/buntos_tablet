@@ -574,7 +574,7 @@ hardware bring-up and sleep are done:
 
 ## Gestures on the trackpad and the touch screen
 
-- **State:** installed on 2026-12-27 at 09:15, after a yes from the user; counts from the logout after that. Not yet confirmed by hand. The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-27 at 09:15, after a yes from the user; in use since the login after that. The user: "works reasonably well". The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
 - **Cause:** `bunt-comp` dropped each gesture that libinput reported, so a pinch on the trackpad reached no app. The trackpad reports up to 4 fingers. On the touch screen the apps already got their fingers, so a pinch worked there.
 - **Pinch:** `bunt-comp` offers the protocol `zwp_pointer_gestures_v1`. Firefox, Chromium, Helium, T3 Code and GTK 4 contain the client side.
 - **Swipes with three fingers**, on both: left or right switches apps, up shows all apps, down minimizes the window. Settings › Trackpad › More Gestures has a menu for each, and a switch for the touch screen. Three fingers only, because the trackpad is small (`comp/src/gestures.rs`, `comp/src/touch.rs`).
@@ -582,8 +582,10 @@ hardware bring-up and sleep are done:
 - **Values:** `[gestures]` in `~/.config/buntos/comp-state.toml`, over D-Bus `GetGestures` and `SetGestures`; `menu-bar-swipe-left` and `menu-bar-swipe-right` in the GSettings schema `org.buntos.shell`. The new programs need the new schema, so the install script puts both in.
 - **Tested:** all 418 tests of `bunt-comp`, 113 of `bunt-settings`, 168 of `bunt-shell`. Both Settings pages opened on a screenless Weston. **Not tested:** real fingers, so the distances are a guess: `TRACKPAD` and `TOUCH_SCREEN` in `gestures.rs`, `DISTANCE` in `bar_swipe.rs`. libinput does not know the size of this trackpad.
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`, then `restart` (logs out); `undo` puts back the desktop of 2026-12-26. Install and undo were tested in a copy.
+- **Left half of the menu bar:** a swipe there mostly opened an app menu. GTK opens the menus of a `GtkPopoverMenuBar` on press, the buttons at the right on release. The user wants no left swipe, so it is off by `gsettings` since 2026-12-27; the code still has to follow.
+- **Reference:** the touch MacBook Pro opens Control Center from the upper-right corner, Notification Center from the right edge, Spotlight from the Dynamic Island, and has no swipe for the left ([Apple](https://support.apple.com/guide/macbook-pro-proled-xdr/wv2xzgrweunx/mac)).
 - **Later, agreed with the user, in this order:**
-  1. An agent terminal that drops from the top of the screen: own command (`claude`, `agy`…), start folder and height. It starts at the first opening and keeps running while hidden. Then it is a choice for each swipe. The model is the "Quake console" of Omarchy (`default/hypr/qconsole.lua`).
+  1. An agent terminal that drops from the top of the screen: own command (`claude`, `agy`…), start folder and height. It starts at the first opening and keeps running while hidden. The user wants it on a swipe down from the middle of the menu bar. The model is the "Quake console" of Omarchy (`default/hypr/qconsole.lua`).
   2. Workspaces: a fixed number, 3 at first, shown in the menu bar. A swipe to the left goes to the next one, as on a Mac.
   3. An overview of all windows for the swipe up.
 
