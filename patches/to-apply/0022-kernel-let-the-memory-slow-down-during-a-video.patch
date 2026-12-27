@@ -1,0 +1,348 @@
+From 470ef6e290dafc7b9f2114fc2d4b6764dce3b066 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 09:24:54 +1100
+Subject: [PATCH] kernel: let the memory slow down during a video
+
+Patch 0441. The coprocessor held the memory at its top level for the decoder,
+so mtk_dvfsrc.scale saved nothing during a video. Now only the camera holds it,
+and the decoder for pictures above 2560x1600.
+
+Tested on the tablet as modules of kernel -21: 54 to 118 mA less, 870 frames
+are the same as with software decoding, both cameras and a deep sleep are good.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...-the-memory-slow-down-during-a-video.patch | 307 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 309 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch
+
+diff --git a/kernel/tb375fc/patches/0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch b/kernel/tb375fc/patches/0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch
+new file mode 100644
+index 0000000..c10665e
+--- /dev/null
++++ b/kernel/tb375fc/patches/0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch
+@@ -0,0 +1,307 @@
++From: buntOS contributors
++Subject: [PATCH] media: mediatek: mt6897-vdec: let the memory slow down during a video
++
++With mtk_dvfsrc.scale (0375) the memory of a TB375FC stayed at its top level
++for as long as a video was open: mt6897_vcp_start() took mtk_dvfsrc_hold() for
++each user of the coprocessor. The decoder also asked for a CPU wake-up time of
++100 us at most, so no CPU went deeper than WFI between two frames.
++
++- The coprocessor counts the holds apart from its users. The camera takes one
++  as before, also while a video plays. mt6897_vcp_start_no_hold() is for a user
++  that takes care of the memory level itself.
++- The decoder takes no hold and asks for no wake-up time up to 2560x1600
++  pixels. A larger picture keeps both: at 3840x2160 and 60 frames a second, AV1
++  dropped 1.6 to 1.8 % of its frames without them. The cause is not known.
++- Three parameters can change that while a video plays: big_picture,
++  hold_memory and cpu_latency_us.
++
++Measured on the tablet with kernel -21, battery current in Helium, fullscreen:
++AV1 1080p at 30 frames a second 54 to 92 mA less, 1440p at 60 78 mA less,
++YouTube 1080p 106 to 118 mA less. 870 frames in H.264, HEVC, AV1 and VP9 are
++the same as with software decoding. Both cameras during a video and one deep
++sleep after a video are good.
++
++diff -ru a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++--- a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
+++++ b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++@@ -30,6 +30,7 @@
++ #include <linux/pm_runtime.h>
++ #include <linux/regmap.h>
++ #include <linux/sched.h>
+++#include <linux/soc/mediatek/dvfsrc.h>
++ #include <linux/soc/mediatek/mt6897-vcp.h>
++ #include <linux/workqueue.h>
++ #include <media/v4l2-device.h>
++@@ -47,7 +48,7 @@
++ #define VDEC_RETRY_MS		5
++ #define VDEC_EXTRA_FB		4	/* frame buffers beyond what the stream needs */
++ #define VDEC_CMD_TIMEOUT_MS	3000
++-/* While frames are decoded: no CPU idle state that takes longer to leave */
+++/* While large frames are decoded: no CPU idle state that takes longer to leave */
++ #define VDEC_CPU_LATENCY_US	100
++ #define VDEC_IDLE_MS		200
++ #define VDEC_BS_TAG		0x6275746f62730000ULL
++@@ -71,6 +72,25 @@
++ /* No frame for this long: the clock goes back to the lowest */
++ #define VDEC_REST_MS		2000
++ 
+++/*
+++ * What a video costs. With the memory below its top level and the CPUs in deep
+++ * idle states every frame is still right, but at 3840x2160 and 60 frames a
+++ * second some AV1 frames come late. So a larger picture than this has neither.
+++ * 2560x1440 is 2560x1472 in a frame buffer. All three can change while a video
+++ * plays, and count from its next frame.
+++ */
+++static unsigned int big_picture = 2560 * 1600;
+++module_param(big_picture, uint, 0644);
+++MODULE_PARM_DESC(big_picture, "Pixels of a frame above which the decoder saves no power (default 4096000)");
+++
+++static bool hold_memory;
+++module_param(hold_memory, bool, 0644);
+++MODULE_PARM_DESC(hold_memory, "Keep the memory at its top level for smaller pictures too (default off)");
+++
+++static unsigned int cpu_latency_us;
+++module_param(cpu_latency_us, uint, 0644);
+++MODULE_PARM_DESC(cpu_latency_us, "Longest wake-up time of a CPU for smaller pictures, in us (default 0: no limit)");
+++
++ /* The decoder clock mux and the hardware voter that gates it (vendor clk-mt6897.c) */
++ #define TOP_CLK_CFG_UPDATE1	0x008
++ #define TOP_CLK_CFG_13		0x0e0
++@@ -185,6 +205,7 @@
++ 	unsigned int resent;
++ 	bool vcp_on, powered, fw_open, fw_has_fbs, dead;
++ 	bool clock_on;			/* the firmware plans the clock of the decoder */
+++	bool memory_held;		/* the memory stays at its top level */
++ 	unsigned long last_frame;
++ 
++ 	/* The stream */
++@@ -752,6 +773,26 @@
++ 			       AP_IPIMSG_DEC_SET_PARAM + 0x1000);
++ }
++ 
+++/* Known after the headers of the stream. The luma plane has one byte a pixel */
+++static bool vdec_big_picture(struct mt6897_vdec_ctx *ctx)
+++{
+++	return ctx->fb_luma > READ_ONCE(big_picture);
+++}
+++
+++/* Take or give back the top level of the memory. On an error the state stays */
+++static int vdec_hold_memory(struct mt6897_vdec_ctx *ctx, bool on)
+++{
+++	int ret;
+++
+++	lockdep_assert_held(&ctx->cmd_lock);
+++	if (ctx->memory_held == on)
+++		return 0;
+++	ret = mtk_dvfsrc_hold(on);
+++	if (!ret)
+++		ctx->memory_held = on;
+++	return ret;
+++}
+++
++ /*
++  * Start or end the clock planning of the firmware. Started, the firmware holds
++  * the clock the rate needs; ended, the clock is at its lowest at once. The
++@@ -899,7 +940,8 @@
++ 		vdec_power_off(vdec);
++ 	ctx->powered = false;
++ 	if (ctx->vcp_on) {
++-		mt6897_vcp_stop(vdec->vcp);
+++		mt6897_vcp_stop_no_hold(vdec->vcp);
+++		vdec_hold_memory(ctx, false);
++ 		mt6897_vcp_ipi_unregister(vdec->vcp, MT6897_VCP_IPI_IN_VDEC_1);
++ 	}
++ 	ctx->vcp_on = false;
++@@ -925,8 +967,12 @@
++ 	ret = mt6897_vcp_ipi_register(vdec->vcp, MT6897_VCP_IPI_IN_VDEC_1, vdec_fw_receive, ctx);
++ 	if (ret)
++ 		goto unlock;
++-	ret = mt6897_vcp_start(vdec->vcp);
+++	/* Nothing asks for the memory bandwidth of the decoder */
+++	ret = READ_ONCE(hold_memory) ? vdec_hold_memory(ctx, true) : 0;
+++	if (!ret)
+++		ret = mt6897_vcp_start_no_hold(vdec->vcp);
++ 	if (ret) {
+++		vdec_hold_memory(ctx, false);
++ 		mt6897_vcp_ipi_unregister(vdec->vcp, MT6897_VCP_IPI_IN_VDEC_1);
++ 		goto unlock;
++ 	}
++@@ -1248,7 +1294,8 @@
++ 	struct mt6897_vdec_dev *vdec = ctx->vdec;
++ 	struct v4l2_m2m_ctx *m2m = ctx->fh.m2m_ctx;
++ 	struct vb2_v4l2_buffer *src;
++-	unsigned int gen;
+++	unsigned int gen, latency;
+++	bool hold;
++ 	u32 changed;
++ 	int ret;
++ 
++@@ -1260,7 +1307,9 @@
++ 	 * and between them the CPUs have nothing to do. Out of a deep idle
++ 	 * state each answer comes late: more than 2 ms a frame all told.
++ 	 */
++-	cpu_latency_qos_update_request(&ctx->qos, VDEC_CPU_LATENCY_US);
+++	latency = vdec_big_picture(ctx) ? VDEC_CPU_LATENCY_US : READ_ONCE(cpu_latency_us);
+++	cpu_latency_qos_update_request(&ctx->qos, latency ? min(latency, INT_MAX) :
+++				       PM_QOS_DEFAULT_VALUE);
++ 	mod_delayed_work(system_wq, &ctx->idle_work, msecs_to_jiffies(VDEC_IDLE_MS));
++ 	src->sequence = ctx->out_sequence++;
++ 	mutex_lock(&ctx->cmd_lock);
++@@ -1308,7 +1357,13 @@
++ 	 */
++ 	ctx->last_frame = jiffies;
++ 	mod_delayed_work(system_wq, &ctx->rest_work, msecs_to_jiffies(VDEC_REST_MS));
+++	/* The memory goes up before the clock, and down after it */
+++	hold = vdec_big_picture(ctx) || READ_ONCE(hold_memory);
+++	if (hold)
+++		vdec_hold_memory(ctx, true);
++ 	vdec_fw_clock(ctx, true);	/* after a rest */
+++	if (!hold)
+++		vdec_hold_memory(ctx, false);
++ 	mutex_lock(&ctx->ring_lock);
++ 	ctx->src_cur = src;
++ 	ctx->src_cur_read = false;
++diff -ru a/drivers/soc/mediatek/mt6897-vcp.c b/drivers/soc/mediatek/mt6897-vcp.c
++--- a/drivers/soc/mediatek/mt6897-vcp.c
+++++ b/drivers/soc/mediatek/mt6897-vcp.c
++@@ -207,6 +207,7 @@
++ 
++ 	struct mutex lock;		/* start and stop, the memory */
++ 	unsigned int users;
+++	unsigned int holds;		/* users that need the memory at the top level */
++ 	bool held;			/* by the debugfs switch */
++ 	struct completion ready;
++ 	u32 ready_size;
++@@ -783,49 +784,85 @@
++ 	vcp_power_off(vcp);
++ }
++ 
++-/**
++- * mt6897_vcp_start() - have the firmware running
++- * @vcp: the coprocessor
++- *
++- * The first user starts the coprocessor and waits for its ready message.
++- * Every call that returns 0 is paired with mt6897_vcp_stop().
++- */
++-int mt6897_vcp_start(struct mt6897_vcp *vcp)
+++static int vcp_start(struct mt6897_vcp *vcp, bool hold)
++ {
++ 	int ret = 0;
++ 
++ 	mutex_lock(&vcp->lock);
++-	if (!vcp->users) {
++-		/*
++-		 * Nothing asks for the memory bandwidth of the decoder and the camera. They
++-		 * power up after this call and down before mt6897_vcp_stop().
++-		 */
+++	/*
+++	 * Nothing asks for the memory bandwidth of the camera. It powers up after this call
+++	 * and down before mt6897_vcp_stop().
+++	 */
+++	if (hold && !vcp->holds)
++ 		ret = mtk_dvfsrc_hold(true);
++-		if (!ret) {
++-			ret = vcp_boot(vcp);
++-			if (ret)
++-				mtk_dvfsrc_hold(false);
++-		}
+++	if (ret)
+++		goto unlock;
+++	if (!vcp->users)
+++		ret = vcp_boot(vcp);
+++	if (ret) {
+++		if (hold && !vcp->holds)
+++			mtk_dvfsrc_hold(false);
+++		goto unlock;
++ 	}
++-	if (!ret)
++-		vcp->users++;
+++	vcp->users++;
+++	vcp->holds += hold;
+++unlock:
++ 	mutex_unlock(&vcp->lock);
++ 	return ret;
++ }
++-EXPORT_SYMBOL_GPL(mt6897_vcp_start);
++ 
++-void mt6897_vcp_stop(struct mt6897_vcp *vcp)
+++static void vcp_stop(struct mt6897_vcp *vcp, bool hold)
++ {
++ 	mutex_lock(&vcp->lock);
++-	if (!WARN_ON(!vcp->users) && !--vcp->users) {
+++	if (WARN_ON(!vcp->users || (hold && !vcp->holds)))
+++		goto unlock;
+++	if (!--vcp->users)
++ 		vcp_shutdown(vcp);
+++	if (hold && !--vcp->holds)
++ 		mtk_dvfsrc_hold(false);
++-	}
+++unlock:
++ 	mutex_unlock(&vcp->lock);
++ }
+++
+++/**
+++ * mt6897_vcp_start() - have the firmware running, and the memory at its top level
+++ * @vcp: the coprocessor
+++ *
+++ * The first user starts the coprocessor and waits for its ready message.
+++ * Every call that returns 0 is paired with mt6897_vcp_stop().
+++ */
+++int mt6897_vcp_start(struct mt6897_vcp *vcp)
+++{
+++	return vcp_start(vcp, true);
+++}
+++EXPORT_SYMBOL_GPL(mt6897_vcp_start);
+++
+++void mt6897_vcp_stop(struct mt6897_vcp *vcp)
+++{
+++	vcp_stop(vcp, true);
+++}
++ EXPORT_SYMBOL_GPL(mt6897_vcp_stop);
++ 
++ /**
+++ * mt6897_vcp_start_no_hold() - have the firmware running
+++ * @vcp: the coprocessor
+++ *
+++ * For a user that takes care of the memory level itself. Every call that
+++ * returns 0 is paired with mt6897_vcp_stop_no_hold().
+++ */
+++int mt6897_vcp_start_no_hold(struct mt6897_vcp *vcp)
+++{
+++	return vcp_start(vcp, false);
+++}
+++EXPORT_SYMBOL_GPL(mt6897_vcp_start_no_hold);
+++
+++void mt6897_vcp_stop_no_hold(struct mt6897_vcp *vcp)
+++{
+++	vcp_stop(vcp, false);
+++}
+++EXPORT_SYMBOL_GPL(mt6897_vcp_stop_no_hold);
+++
+++/**
++  * mt6897_vcp_get() - find the coprocessor a device names with "mediatek,vcp"
++  * @consumer: the user of the firmware
++  *
++@@ -1042,7 +1079,9 @@
++ 	if (vcp->users) {
++ 		vcp->users = 0;
++ 		vcp_shutdown(vcp);
++-		mtk_dvfsrc_hold(false);
+++		if (vcp->holds)
+++			mtk_dvfsrc_hold(false);
+++		vcp->holds = 0;
++ 	}
++ 	vcp_free_memory(vcp);
++ 	mutex_unlock(&vcp->lock);
++diff -ru a/include/linux/soc/mediatek/mt6897-vcp.h b/include/linux/soc/mediatek/mt6897-vcp.h
++--- a/include/linux/soc/mediatek/mt6897-vcp.h
+++++ b/include/linux/soc/mediatek/mt6897-vcp.h
++@@ -73,6 +73,8 @@
++ struct mt6897_vcp *mt6897_vcp_get(struct device *consumer);
++ int mt6897_vcp_start(struct mt6897_vcp *vcp);
++ void mt6897_vcp_stop(struct mt6897_vcp *vcp);
+++int mt6897_vcp_start_no_hold(struct mt6897_vcp *vcp);
+++void mt6897_vcp_stop_no_hold(struct mt6897_vcp *vcp);
++ int mt6897_vcp_ipi_register(struct mt6897_vcp *vcp, unsigned int ipi,
++ 			    mt6897_vcp_ipi_handler_t handler, void *priv);
++ void mt6897_vcp_ipi_unregister(struct mt6897_vcp *vcp, unsigned int ipi);
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 3073ffd..edbae55 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -489,5 +489,7 @@
+ 0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
+ # 0440: AV1 videos whose width is no multiple of 64 (YouTube Shorts at 720x1280) came out as shifted bands. Not tested on the tablet. With it, revert "vaapi: decode AV1 in software where the kernel driver reads the width wrongly"
+ 0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
++# 0441: the memory (mtk_dvfsrc.scale) and the CPUs save power during a video up to 2560x1600: 54 to 118 mA less. Larger pictures as before. Tested on the tablet as modules of -21
++0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch
+ # 0421: decodes the pressure of the Lenovo Tab Pen Plus, which the touch firmware does not know; needs 0420. On by default, off with novatek_nvt_spi.pen_decode=0. Tested on the tablet as a module for -21
+ 0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+-- 
+2.53.0
+

@@ -164,7 +164,8 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 
 ## A video holds the memory at its top level
 
-- **State:** fixed in two test modules, **not installed** (2026-12-28). They ran on the tablet for the tests, and the installed ones are back.
+- **State:** **installed** on 2026-12-28 as two modules of kernel `-21`, by `scripts/video-power/install.sh install` (`undo` goes back). For the next kernel: patch 0441
+  (`patches/to-apply/0022`). Left: some days of use.
 - **Seen:** with `mtk_dvfsrc.scale` on, the level stays at core 5, memory 8 during each video.
 - **Cause:** `mt6897_vcp_start()` takes `mtk_dvfsrc_hold()` for the decoder and the camera (0375). The decoder also asks for a CPU wake-up time of
   100 us at most, so all CPUs stay in the lightest idle state (82 % of the time in WFI).
@@ -186,7 +187,9 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 - **No gain:** a lower clock of the decoder (`op_rate` 60 and not 480). It stays at 480.
 - **Checked:** 870 frames in H.264, HEVC, AV1 and VP9 are the same as with software decoding, 1080p and 4K, also with memory load. At most 0.5 % dropped frames up to 1440p.
   Front and rear camera during a video: memory at the top level, 120 of 120 frames each. The modules load and unload without a restart.
-- **Not checked:** Firefox, a deep sleep after a video, a monitor.
+- **Deep sleep after a video:** good, one sleep of 50 s on battery (2026-12-28 09:17): `released 0x1f`, 0 repairs of the memory bank. After it 420 of 420 frames are right, both cameras
+  give 30 of 30 frames, Wi-Fi is back. One sleep does not exclude a rare fault.
+- **Not checked:** Firefox, a sleep while a video still plays, a monitor.
 - **Files:** `~/buntos-build/video-power` on the tablet: `change.diff`, `load2.sh` (load and way back), `heavy.sh` (frames), `ab.py` (power), `yt.py` (YouTube), `cam.sh`, `results/`.
 - **Trap for tests:** a screenshot over the debug port of the browser ends its wake lock, and the screen goes dark 120 s later. `dpms` stays `On` in the dark while the
   decoder runs: read the backlight.
