@@ -769,8 +769,8 @@ hardware bring-up and sleep are done:
 
 ## Quick swipes on the trackpad fail
 
-- **State:** fixed and tested with recorded swipes on 2026-12-27, not installed: it waits for a yes from the user. Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changes; it is in `~/buntos-build/gestures/ready`.
-- **Measured** (12 quick swipes up of the user): the fingers are good each time, three of them, 14 to 35 mm in 0.1 to 0.3 s. By calculation the installed version misses 5 of them; the user counted about 3.
+- **State:** fixed, tested with recorded swipes, and installed on 2026-12-27 14:42 after a yes from the user; in use from the next login. The user has not tried it yet. Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changes; it is in `~/buntos-build/gestures/ready`.
+- **Measured** (12 quick swipes up of the user): the fingers are good each time, three of them, 14 to 35 mm in 0.1 to 0.3 s. By calculation the version before the fix misses 5 of them; the user counted about 3.
 - **Cause 1 (3 of 5):** the trackpad reports each 17 ms, and libinput needs up to 110 ms to call it a swipe. One or two reports are left. With one report the speed was 0, and the way was too short to count.
 - **Cause 2 (2 of 5):** a finger lands about 50 ms after the others. libinput takes the first ones for resting fingers (40 ms) and waits 100 ms more for a new number of fingers. Not fixed: libinput has no public switch for it. Way out: put the three fingers down together.
 - **Fix:** the speed counts from the start of the swipe, also for the workspaces; the swipe counts after 30 units, not 60; 200 units open the overview, not 300. With it 10 of the 12 open. The recorded swipes are a test in `comp/src/overview.rs`.
