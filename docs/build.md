@@ -272,6 +272,7 @@ It is for modules and programs. Kernels and images still come from the VM.
 | Sleep recorder | `sleep/build.sh` | `out/spmlog/` |
 | Desktop programs (Rust): compositor, shell, Settings, login and lock screens | In a source tree below `~/buntos-build`: `scripts/cargo-gentle.sh build --release --locked -p bunt-comp` | `target/release/` of that source tree |
 
+- **One `-p` for each build and test of `bunt-comp`.** Together with `bunt-shell` or `bunt-settings`, Cargo gives it their Wayland library (feature `client_system`); then the test `a_client_that_reads_late…` hangs for ever.
 - **Run each Rust build and test on the tablet through `scripts/cargo-gentle.sh`**, never `cargo` itself: the user works on this
   tablet at the same time. It needs no root, waits while another build runs, and shares compiled libraries between
   source trees (`~/buntos-build/cargo-build`). Keep no `target` folder of your own.
