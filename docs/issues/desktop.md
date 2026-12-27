@@ -600,6 +600,15 @@ hardware bring-up and sleep are done:
 - **Not checked one by one:** dialogs on another workspace and a second screen. The click on "Move to Workspace n" cannot be tested in `sway`: it takes the focus from the app at the press, and the old menu items fail there too.
 - **If it goes wrong:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step2`, then log out.
 
+## Workspaces jump when the fingers lift
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0029`, on top of `0020`.
+- **Seen:** after a slow swipe the windows jump when the fingers lift.
+- **Cause:** a fixed movement of 280 ms (300 ms for the overview) took over, and it always starts at its top speed. The speed of the fingers only decided which way to go.
+- **Fix:** a spring (`comp/src/spring.rs`) starts at the speed that the fingers had and gets slower without a swing.
+- **Tested:** 455 tests of `bunt-comp`, with 4 new ones.
+- **To check on the tablet:** slow and fast swipes on the trackpad and on the screen, the overview, and `⌘1` to `⌘3`. **To decide:** a change by a key now starts softly and takes 240 ms for 95% of the way (177 ms before). `STRENGTH` in `spring.rs` sets it; a higher value is faster.
+
 ## Trackpad scrolls too fast
 
 - **State:** done. Installed on 2026-12-27 13:58 together with the workspaces, in use at 0.5; the user says that it works as expected. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
