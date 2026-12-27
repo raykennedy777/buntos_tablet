@@ -780,9 +780,14 @@ hardware bring-up and sleep are done:
 
 ## Some apps have grey window buttons
 
-- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code: way tested, waits for a choice of the user. Patch `patches/to-apply/0016`, on top of 0015.
+- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code: way for all Electron apps proven on a hidden screen, not installed. Patch `patches/to-apply/0016`, on top of 0015.
 - **Cause:** buntOS colours the buttons only through the user CSS of GTK 3 and 4. The compositor draws no buttons (no `xdg-decoration`). Chromium, Electron and foot draw their own.
 - **Helium and Chromium:** Settings › Appearance › "Use GTK" (`extensions.theme.system_theme: 1`) takes the buttons from GTK. Plain, it gives circles of 20 px and a beige frame. Rules for the class `.chromium`, which only Chromium puts on its nodes, make them 14 px and neutral. They replace the colour theme chosen in Helium.
-- **T3 Code:** `titleBarOverlay` of Electron 44 has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. No GTK setting reaches it. CSS of a T3 theme can draw circles below the symbols: `scripts/window-buttons/t3code.css`. **Cost:** with a published theme T3 Code shows a text pill in place of the sky.
+- **T3 Code and other Electron apps:** `titleBarOverlay` has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. Since Electron 44 (pull request 52461) the symbols come from the icon theme through GTK 3: `window-close-symbolic` and three more, 16 px. A PNG with that name is not recoloured, an SVG is.
+- **Way:** `scripts/window-buttons/electron-buttons.c`, a GTK 3 module (`GTK_MODULES`), gives the icon theme `buntOS-buttons` (`icons.py`) to a program with `resources/app.asar` next to it. GTK 4 apps and Firefox keep their icons: some use the same name for tabs. Build it in the chroot with `gcc -shared -fPIC`.
+- **To install for each user:** the module and the icons in a desktop package, `GTK_MODULES` in the session script. Counts from the next login.
+- **Limits:** no symbol on a pointed-at button, colours stay in a background window, a faint ring in dark mode. Not for Electron before 44, Flatpak apps, or apps that draw buttons in their page.
+- **Helium for each user:** patch 0016 has the CSS. "Use GTK" as the default for new profiles is open.
+- **Not chosen for T3 Code:** CSS in a T3 theme. It works for one user only and replaces the sky with a text pill.
 - **Not chosen:** buttons drawn by the compositor. It does not know where an app has its own ones, so an app would show two sets, or circles at a wrong place after an update of the app.
 - **Tested:** Helium 0.23.4.1 and T3 Code nightly 20261227 with empty profiles on a sway without a screen; Helium in light and dark, normal, pointed at and in the background. Not tested: a pressed button, a window that fills the screen, foot.
