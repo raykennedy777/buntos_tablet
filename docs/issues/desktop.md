@@ -421,6 +421,15 @@ Move the slider one time, or let the automatic do it.
 - **Tested:** the 411 tests of `bunt-comp`. Two of them fail now and then, also without this patch: the recording test and `the_thread_follows_a_proxy_on_a_bus`.
 - **Go back:** `sudo sh speed/install.sh undo-comp`, then log out. The Back key and the brightness keys stay.
 
+## Fast typing on the on-screen keyboard swaps letters
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0026`, on top of `0020`.
+- **Seen:** "the" can come out as "hte" when two fingers overlap.
+- **Cause:** a letter is typed when its finger lifts. In fast typing the second finger often lifts first.
+- **Fix:** when the next finger comes down, the letters and spaces that other fingers still hold are typed first, in the order in which they went down. The keyboard of iPadOS works so too. To slide from key to key with one finger stays as it was.
+- **Tested:** 42 tests of `bunt-keyboard` with a display, with new cases for two letters, a letter and a space, Delete and Shift.
+- **To check on the tablet:** fast typing with two thumbs, also with Shift and in the lock screen.
+
 ## The app switcher shows late
 
 - **State:** closed on 2026-12-23, nothing changed. The user finds it about as fast as on a Mac now.

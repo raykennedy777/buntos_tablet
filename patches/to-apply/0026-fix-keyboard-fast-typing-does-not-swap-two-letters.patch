@@ -1,0 +1,113 @@
+From 799a530d761c4fba356f9ec483d39354e9f2bd47 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:38 +0000
+Subject: [PATCH] fix(keyboard): fast typing does not swap two letters
+
+A letter is typed when its finger lifts. In fast typing the next finger is
+down before the last one is up, and often lifts first: "th" became "ht".
+
+When the next finger comes down, the letters and spaces that other fingers
+still hold are now typed first, in the order in which they went down. To lift
+those fingers later does nothing more. The keyboard of iPadOS works so too.
+To slide from key to key with one finger stays as it was.
+
+Tested: the unit tests of bunt-keyboard with a display, with new cases for
+two letters, a letter and a space, Delete and Shift. Not tested on the tablet
+yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ docs/design/DESIGN-SPEC.md |  2 +-
+ keyboard/src/view.rs       | 48 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 49 insertions(+), 1 deletion(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6d8bc7e..aef73fc 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -592,7 +592,7 @@ macOS 26 Spotlight의 클립보드 기록을 따른다. buntOS에는 Spotlight
+   - #+= 쪽: <code>[]{}#%^*+=</code> / <code>_\|~&lt;&gt;&#96;</code> / 123 .,?!'" 123.
+ - Shift: 한 번 누르면 다음 글자 하나만이고(채운 화살표), 0.35초 안에 두 번 누르면 Caps Lock이다(밑줄 있는 채운 화살표, 한 번 더 누르면 풀린다). 쪽을 바꾸면 한 번 누른 Shift는 풀린다. 다시 뜨면 글자 쪽, Shift 끔이다.
+ - 누름:
+-  - 글자 키는 누르는 동안 키 위에 미리 보기 풍선(키의 1.5배 너비, 1.2배 높이, `--osk-preview-bg`, `--radius-lg`, `--shadow-menu`)이 뜨고, 손가락을 뗄 때 친다. 누른 채 다른 글자 키로 미끄러지면 그 키를 친다. 손가락마다 따로 받는다. 맨 윗줄 키의 풍선은 단축 줄을 덮는다.
++  - 글자 키는 누르는 동안 키 위에 미리 보기 풍선(키의 1.5배 너비, 1.2배 높이, `--osk-preview-bg`, `--radius-lg`, `--shadow-menu`)이 뜨고, 손가락을 뗄 때 친다. 떼기 전에 다른 손가락이 다음 키를 누르면 그때 친다(빨리 칠 때 두 글자의 차례가 바뀌지 않는다). 누른 채 다른 글자 키로 미끄러지면 그 키를 친다. 손가락마다 따로 받는다. 맨 윗줄 키의 풍선은 단축 줄을 덮는다.
+   - 기능 키(Shift, 삭제, Return, 쪽 바꾸기, 지구본, 가리기)는 풍선이 없다. 삭제와 Shift는 누를 때, 나머지는 뗄 때 하고, 누른 채 벗어나면 하지 않는다. 누르는 동안 글자 키는 기능 키 색, 기능 키는 글자 키 색이다(켠 Shift도 글자 키 색).
+   - 삭제는 누를 때 지우고, 누르고 있으면 0.5초 뒤부터 0.1초마다 지운다.
+   - 숫자·기호 쪽에서 스페이스를 치면 글자 쪽으로 돌아간다.
+diff --git a/keyboard/src/view.rs b/keyboard/src/view.rs
+index 652d280..ce125c3 100644
+--- a/keyboard/src/view.rs
++++ b/keyboard/src/view.rs
+@@ -563,6 +563,7 @@ impl Inner {
+         let Some(at) = at else {
+             return;
+         };
++        self.type_held();
+         let Some(key) = self.key_at(at) else {
+             return;
+         };
+@@ -585,6 +586,27 @@ impl Inner {
+         self.show_pressed();
+     }
+ 
++    /// The next finger is down: type the letters and spaces that other fingers still hold, in the order in which they
++    /// went down. Fast typing often lifts the second finger first, and "th" would come out as "ht". To lift the first
++    /// finger later does nothing more (iPadOS)
++    fn type_held(self: &Rc<Self>) {
++        let held: Vec<Touch> = {
++            let mut touches = self.touches.borrow_mut();
++            let typing = |touch: &Touch| {
++                self.key_at(touch.began)
++                    .is_some_and(|key| matches!(key.action, Action::Char(_) | Action::Space))
++            };
++            let (held, rest) = touches.drain(..).partition(typing);
++            *touches = rest;
++            held
++        };
++        for touch in held {
++            if let Some(key) = touch.over.and_then(|at| self.key_at(at)) {
++                self.apply(key.action);
++            }
++        }
++    }
++
+     fn moved(
+         self: &Rc<Self>,
+         sequence: &Option<gdk::EventSequence>,
+@@ -1200,6 +1222,32 @@ mod tests {
+         inner.moved(&None, center((0, 4)));
+         inner.end(&None, center((0, 4)));
+         assert_eq!(take(), [Output::Char('w')]);
++        // Fast typing: a finger comes down before the last one is up, and the second one can lift first
++        let finger = |number: usize| -> Option<gdk::EventSequence> {
++            // Safe: GDK never reads through a sequence. It is a number in the shape of a pointer
++            Some(unsafe {
++                glib::translate::from_glib_none(number as *mut gdk::ffi::GdkEventSequence)
++            })
++        };
++        let roll = |first, second| {
++            inner.begin(finger(16), center(first));
++            inner.begin(finger(32), center(second));
++            inner.end(&finger(32), center(second));
++            inner.end(&finger(16), center(first));
++        };
++        let (q, w, delete, shift, space) = ((0, 0), (0, 4), (0, 40), (2, 0), (3, 9));
++        roll(q, w);
++        assert_eq!(take(), [Output::Char('q'), Output::Char('w')]);
++        roll(q, space);
++        assert_eq!(take(), [Output::Char('q'), Output::Char(' ')]);
++        roll(space, w);
++        assert_eq!(take(), [Output::Char(' '), Output::Char('w')]);
++        roll(q, delete);
++        assert_eq!(take(), [Output::Char('q'), Output::Delete]);
++        // The held letter stays small, and Shift is for the letter after it
++        roll(q, shift);
++        tap(w);
++        assert_eq!(take(), [Output::Char('q'), Output::Char('W')]);
+         // 기능 키(Return)에서 벗어나 떼면 아무것도 하지 않는다
+         inner.begin(None, center((1, 38)));
+         inner.end(&None, center((0, 36)));
+-- 
+2.43.0
+
