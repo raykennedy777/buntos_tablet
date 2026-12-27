@@ -71,6 +71,25 @@
   after about 30 seconds (upstream, `0xEC4`/`0xECC`/`0xED4`). A failed switch-off
   of a display domain does the same.
 
+## Only the first sleep after a start is deep
+
+- **State:** **open**, cause found on 2026-12-28. No fix yet. A restart is necessary to get deep sleeps back in this start.
+- **Seen:** 2026-12-28 09:31 to 10:48, no video, display off: 142 mAh in 4610 s, **110 mA**. The log says `before the sleep: voltage command 21 is not as before`, then
+  `registers NOT as before, 0 repairs, stage 3 not allowed`, and `stage 2 … released 0x0`. The sleep before it in the same start (09:17) was deep.
+- **Cause (from the logs of two starts, not proven by a test):** the check of patch 0410 compares with the values from before the first use of memory scaling. The first deep sleep of a start
+  changes voltage command 21 for good. So the check fails if scaling was used before that first deep sleep, and then it refuses each later one.
+
+  | Start | Deep sleeps before the first use | Command 21 directly after a deep sleep | Later deep sleeps |
+  |---|---|---|---|
+  | 2026-12-25 19:55 | 3 | different, normal again 0.5 s later | allowed, more than 50 |
+  | 2026-12-28 07:15 | 0 | the same as at the start | refused, 1 of 1 |
+
+  The service `tb375fc-memory-scale` starts scaling at the boot, so this is the normal case after each restart. The long start before had it switched on by hand, after three sleeps.
+- **Not the cause:** the decoder modules of 2026-12-28. They do not write these registers.
+- **Proposal 1, without a new kernel:** the service starts scaling only after the first deep sleep of a start. Until then the memory stays fast, which costs more power while awake.
+- **Proposal 2, for the next kernel:** 0410 takes command 21 again after the first good deep sleep (1 s after the wake-up). What command 21 sets is not known: find that out first.
+- **Test:** after a restart, two sleeps on battery. Both must log `stage 3 allowed` and `released 0x1f`.
+
 ## A sleep with a video open keeps the display hardware on
 
 - **State:** **open**, cause found on 2026-12-28. No fix yet.
@@ -79,6 +98,7 @@
   - 23:56:47 `the built-in screen gets dark (the video decoder needs the display)`: the compositor only switched the backlight off.
   - 23:56:51 `the display is still on: its power stays on in this sleep`: the hook `tb375fc-display-power` waited 3 s, then held the domains, as it should. Without that the tablet resets.
   - The votes for the display domains (`hwv 0198`) read `0x79` in that sleep. In the good sleep of 2026-12-28 09:17 they read `0x01`.
+  - So VCORE and the 26 MHz clock stayed on for the whole sleep: their counters (`stat suspend vcore` and `26m`) did not move. The CPUs slept all the time (`ap`, +24230 s).
   - No other long sleep has these lines. So they do not explain the night with 30 mA.
 - **Rule in the code:** `Media::needs_display()` in `src/comp/src/media.rs` is true while the decoder has power, **and also while Firefox, Helium, Chromium or an Electron app has a
   media player on the session bus. A paused video is enough.** That rule is right for music with a dark screen. For a sleep it is not needed: `idle_blank()` uses it there too, but
