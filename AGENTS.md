@@ -2,7 +2,7 @@
 
 Start with `docs/status.md`: what works, what is off, what is open. Read the matching file in `docs/issues/` before you work on a fix, and update its
 state after. Read `docs/tablet-state.md` before you change the tablet, and add
-each change that you make to it.
+each change that you make to it. Private changes go in `private.local.md` ("Machines").
 
 ## Guardrails
 
@@ -19,21 +19,19 @@ each change that you make to it.
 
 ## Machines
 
-| Machine | Job | Access |
-|---|---|---|
-| Mac | Builds, in the Lima VM `buntos-dev` | `limactl shell --workdir /home/raykennedy.guest buntos-dev bash -lc '…'` |
-| Tablet | Tests on real hardware | `ssh ray@xiaoxin-pad` (Tailscale) or `ssh ray@192.168.31.202` |
-| Legion | Root access and USB flash | `ssh ray@192.168.31.59`, folder `~/tb375fc` |
+Three machines: the Mac builds, the tablet runs the tests on real hardware, and the
+Legion does the USB flash and gives root access to the tablet.
 
-- Root on the tablet: `scripts/tablet-root.sh <<'E' … E`. It goes through the
-  Legion, which holds the temporary install key. **Legion off:** ask the user for the `sudo` password with `request_secret` (`delivery: file`), copy the script to the
-  tablet as `ray`, and run `sudo -S -p '' bash <file>` there with the password file as stdin.
-- This repo is `raykennedy777/buntos_tablet` on GitHub (private), with a copy on
-  the Mac in `~/projects` and on the tablet in `~/Projects`. Pull before you
-  start, and push after each commit.
+- **Addresses, SSH commands, root access and private changes to the tablet:** read
+  `~/Projects/buntos_tablet/private.local.md`. Git ignores it, so it is only in that main
+  checkout, not in a worktree. If it is missing, ask the user.
+- **This repo is public.** Write addresses, machine names, accounts, sign-ins and
+  personal setup only in `private.local.md`.
+- The repo has a copy on the Mac in `~/projects` and on the tablet in `~/Projects`.
+  Pull before you start, and push after each commit.
 - On the tablet there is no `source/`, no build VM and no key for the Legion.
   `scripts/build-chroot.sh` builds there, in `~/buntos-build` (`docs/build.md`,
-  section 8). Rust builds and tests there only through `scripts/cargo-gentle.sh`: `cargo` itself makes the desktop stutter. Root is `sudo` with the password of `ray`.
+  section 8). Rust builds and tests there only through `scripts/cargo-gentle.sh`: `cargo` itself makes the desktop stutter.
 - `scripts/legion/` is a copy. The scripts run from `~/tb375fc` on the Legion.
 
 ## Build
@@ -77,8 +75,6 @@ Fingerprint, power and speed each have a thread. They share one tablet.
   without it the deepest part resets the tablet (`docs/issues/power.md`).
 - **`bunt-comp --version` starts the compositor.** Do not call it.
 - **SSH as `ray` before the user has logged in** ends the prepared session. Use root.
-- **SSH ports:** 22 is normal SSH. The USB-only server is on
-  `172.16.42.1:2222`.
 - **`sshd -T` reads stdin** and swallows the rest of a piped script. Add
   `</dev/null`.
 - **Start T3 Code over SSH** with the command in `docs/issues/apps.md`. Links from

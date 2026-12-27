@@ -8,18 +8,13 @@ started since the install. Overview of the whole state: [status.md](status.md).
 |---|---|
 | `/etc/modprobe.d/zz-gpu-full-speed.conf`: `soft_max_mhz=0` removes the 542 MHz GPU limit | Delete the file, restart |
 | `/etc/ssh/sshd_config.d/10-keys-only.conf`: key login only | Delete the file, restart `ssh` |
-| `/etc/systemd/system/buntos-usb-sshd.service.d/10-port.conf`: USB SSH on port 2222 | Delete the file, `systemctl daemon-reload`, restart the service |
-| Temporary install key in root's `authorized_keys` | Remove the line; ends root access through the Legion |
-| Mac key in `/home/ray/.ssh/authorized_keys` | Remove the line |
 | `systemd-timesyncd` 262-1 (clock sync) | `apt remove` |
-| Dropbox in `~/.dropbox-dist`, user service `dropbox.service`, CLI `~/.local/bin/dropbox` | Disable the service, delete the files |
 | `wordcraft`, `deckcraft`, `gridcraft`, `mesa-vulkan-drivers`, `fonts-liberation`, `xdg-utils` | `apt remove` |
 | Package `buntos-tb375fc-kernel-2`: kernel with the freeze fix | Recovery menu, previous kernel |
 | Package `buntos-tb375fc-kernel-4` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 20:57). It does not start | After the next good kernel: `apt-get remove`, and delete the two folders |
 | Package files of kernels `-3`, `-4` and `-5` in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-4/` and `modules-5/` (2026-12-23). Use only `-5` | Delete the files |
 | Package `buntos-tb375fc-kernel-5` and its modules in `/var/lib/tb375fc-fp/modules/` and `/var/lib/sleep-log/` (2026-12-23 21:39). It runs since 21:39. The previous kernel in the recovery menu is `-2`. Do not install `-3` or `-4` again (`docs/issues/kernel.md`) | Recovery menu, previous kernel |
 | Compressed memory (2026-12-23): package `systemd-zram-generator`, `/etc/systemd/zram-generator.conf`, `/etc/sysctl.d/90-buntos-zram.conf` | `sudo speed/zram-setup.sh undo`, then `apt-get remove systemd-zram-generator` |
-| `tailscale` from its own apt source, machine name `xiaoxin-pad`, `netfilter-mode=on` since 2026-12-23 (kernel `-2` needs `off`), user `ray` is operator | `tailscale logout`, `apt remove`, delete `/etc/apt/sources.list.d/tailscale.list` |
 | Faster Wi-Fi reload after a start, from `patches/0012` (2026-12-23): `/usr/lib/systemd/system/buntos-wifi-boot-kick.service` and `/usr/libexec/buntos/wifi-boot-kick`. No package owns them | Copy the two files back from `/var/lib/bunt-wifi-old/`, `systemctl daemon-reload` |
 | `~/buntos-build/camfix` (2026-12-23): source worktree on branch `camera-clock`. `~/buntos-build/k5/cam`: scripts for the camera crash | `git -C ~/buntos-build/repo worktree remove --force ~/buntos-build/camfix/src`, delete the folders |
 | Package file of kernel `-6` (0284 and 0285) in `~/buntos-build/debs/`, modules in `~/buntos-build/modules-6/` (2026-12-24 00:35). Not installed. Both QEMU package tests passed | Delete the files |
@@ -38,7 +33,6 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | Package `buntos-tb375fc-kernel-21` (2026-12-25 19:53, runs since then), by `scripts/install-kernel.sh 21`: `-20` with the second correction of 0410. Awake memory test passed. Files in `~/buntos-build/k21/`. `apt-guard` made the snapshot `apt-20261225-195241` and deleted `apt-20261225-174728` | Recovery menu, previous kernel (`-20`) |
 | Kernel packages `-2`, `-4`, `-5`, `-7`, `-9` to `-14`, `-17` and `-18` purged by the user, without a new snapshot (2026-12-27 07:06). Installed: `-1`, `-19`, `-20`, `-21` and the kernel of the image. The rows above about the purged kernels are history | `sudo apt-get install <file>` with the package file from `~/buntos-build` (none there for `-2`) |
 | Desktop packages `0.1.0+r1100` (upstream 1.0.5 with our patches) and the fingerprint service for all users (2026-12-25 19:54), by `scripts/install-fingerprint-gui.sh`. Files in `~/buntos-build/fpgui/`, the state of before in `/var/lib/tb375fc-fp/before-gui`. Login screen and reader start; not tested by hand yet | The `undo` command in [tablet-jobs.md](tablet-jobs.md), then log out |
-| One more finger for `ray` (2026-12-25 20:28). The account `test` of the same test is deleted | Settings |
 | `/usr/bin/bunt-comp` of the same packages, without symbols (2026-12-25 19:55, sha256 `3372a4dd…`), also as `/var/lib/bunt-comp-patch/stock` | As root: copy `/var/lib/comp-old/bunt-comp-before-r1100` over both. Do this too after the `undo` of the packages |
 | `/etc/libinput/local-overrides.quirks` (2026-12-25 19:02): each pen pressure above 0 is contact, so a random pressure no longer cuts a line (`docs/issues/desktop.md`). Counts from the next login. Not tested | Delete the file, log out |
 | Quieter start-up sound (2026-12-25 17:48): `scripts/login-chime.sh`, 27.6 % at the speakers, only for the login screen. The user says that the volume is right | The `undo` line in the script |
@@ -76,15 +70,9 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | Memory scaling, on for one night by hand (2026-12-25 22:10 to 2026-12-26 06:15), off again. Test scripts and logs: `/root/scale-*`, `/var/lib/sleep-log/scale-*.log` | Delete the files. `/root/scale-sleep-1` has voltages of this chip: not for git |
 | Sleep tests on `-9` (2026-12-24): five watchdog resets (14:17, 14:22, 14:26, 14:28, 15:10). Restarted to a clean state at 15:15. All switches are off again since the restart at 16:44. They pushed the two older crash dumps out of `/var/lib/buntos/kedump/`; the dump of 00:31 has a partial copy in `~/buntos-build/k5/power/crash5` | None |
 | Four desktop packages `0.1.0+r1003` in `~/buntos-build/debs/` (2026-12-23), not installed | Delete the files |
-| `t3code` nightly desktop app; open to the network on port 3773; environment name `xiaoxin-pad`; the Mac is linked with full access | T3 Code: Settings → Sharing & access; `apt remove` |
 | `git` from Debian; `gh` from GitHub's own apt source, because Debian `forky` has no `gh` | `apt remove`, delete `/etc/apt/sources.list.d/github-cli.list` |
-| `gh` signed in as `raykennedy777`; Git uses it for GitHub; this repo in `~/Projects/buntos_tablet` | `gh auth logout`, delete the folder |
 | `apt upgrade` of 342 packages, by the user | `apt-guard rollback` |
-| `ardia` and all its data removed. The Recovery Kit and sync folder stay in Dropbox | Install the package again |
 | Claude Code, Codex and Antigravity CLIs in `~/.local/bin` | Delete the files, `~/.local/share/claude` and `~/.codex/packages` |
-| AI settings from the Mac: `~/.claude/settings.json`, output style, 26 skills in `~/.agents/skills`, `~/.codex/config.toml`, `~/.codex/AGENTS.md` | Delete the files |
-| Sign-ins: Claude and Codex have their own. Antigravity's token file is a copy of the Mac's | Sign out in T3 Code: Settings → Providers |
-| T3 Code providers, favourites and default model from the Mac | `~/.t3/userdata/settings.json.before-ai`, with T3 Code closed |
 | Fingerprint reader: services `tb375fc-teei` and `tb375fc-fp`, user `tb375fc-fp`, `/var/lib/tb375fc-fp` (stock files, modules, fingers), `/etc/pam.d/greetd`, patched `bunt-lock` and `bunt-greeter`, sleep hook `tb375fc-fp` | `sudo /usr/local/libexec/tb375fc-fp/uninstall`, restart |
 | Secure world counters written to the RPMB of the storage, by the fingerprint service | None |
 | KeyMint trial (2026-12-23): earlier Gatekeeper tests reported four RPMB writes per token, none observed from KeyMint itself | Counter changes cannot be undone |
@@ -93,7 +81,6 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | Two attended keyring checks (2026-12-23 19:33 to 19:39), both passed. `/var/lib/tb375fc-fp/keyring-check.json` holds only the results. New build in `out/keyring`; the previous `extra` is `extra-2026-12-23`, with the same content | Delete the file and `extra-2026-12-23` |
 | Workaround for the restart hang (2026-12-23): `/usr/lib/systemd/system-shutdown/restart-fix` | `sudo scripts/restart-fix/install.sh undo` |
 | New version of `restart-fix`, and `/etc/systemd/system.conf.d/10-tb375fc-reboot-watchdog.conf` (2026-12-25 06:44): a hang at a restart ends after about 1 minute. 5 test restarts, 06:41 to 06:46 | `sudo scripts/restart-fix/install.sh undo` |
-| Finger 2 (2026-12-23). The user keeps it | `sudo tb375fc-fp remove 2` |
 | Keyring link of the fingerprint login (2026-12-23 19:39): `tb375fc-keyring.service`, `fpkeyd`, `fpkey`, `pam_tb375fc_keyring.so`, new `fpd` and `tb375fc-fp`, the stock KeyMint in the fingerprint chroot, `/etc/pam.d/greetd` | `sudo tb375fc-fp keyring disable` forgets the password. `sudo /usr/local/libexec/tb375fc-fp/keyring-uninstall` removes all, then `systemctl restart tb375fc-fp` |
 | Patched `/usr/bin/bunt-comp`: asks for sleep again after a refusal; since 2026-12-23 also the speed patches 0003 to 0005 | Only the speed patches: `sudo speed/install.sh undo-comp`. All: copy `/var/lib/bunt-comp-patch/stock` over it. Then log out |
 | `input-boost.service` and `/usr/local/sbin/input-boost`: higher CPU and GPU clocks for 1.5 s after a key or touch, and while a button or finger is down. Since 2026-12-23 the version that respects clock limits and reacts to the mouse wheel | Without the wheel: copy `~/buntos-build/hw-tests/input-boost` over it, restart the service. First version: `sudo speed/install.sh undo-boost`. None: `systemctl disable --now input-boost`, delete both files and `/var/lib/input-boost-old` |
@@ -141,11 +128,12 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | GPS build and proof files only (2026-12-26): `~/buntos-build/gps/` (isolated `-21` build output, compiled `tb375fc_gps_hw.ko` / `mtk_gps_dl.ko`, and staged bionic `mnlroot/` with `mnltest`; all modules unloaded and mounts unmounted) and `/var/lib/gps-test/` (proof logs). Nothing is installed or loaded | Delete both folders |
 | APU build and test files only (2026-12-26): `~/buntos-build/apu/` (copy of the `-21` build output, `apuwarm.ko`) and `/var/lib/apu-test/` (logs). Nothing is installed or loaded | Delete both folders |
 | `~/buntos-build/sleep-30ma/` (2026-12-27): list of regulators, gauge and modules before a restart. Has voltages of this chip: not for git | Delete the folder |
+| Storage cleanup (2026-12-27), after a yes from the user, about 15 GB. Deleted in `~/buntos-build`: `cargo-build`, `kbuild/tb375fc/linux-scan` (all its changes are in the saved patches), and the unpacked packages `k4/x`, `k5/x` and `k5/debs-x/{agent,desktop,face,foot}`. Emptied: the `apt` package caches of the tablet and the build chroot. The kernel package files in `debs/` stay | None needed. The next `scripts/cargo-gentle.sh` makes `cargo-build` again and compiles everything one time |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 | Touch driver with the pen decoder, only loaded, not installed (2026-12-27 09:09, second version), by `scripts/pen-test/load-driver.sh` | A restart, or `scripts/pen-test/load-driver.sh back` |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change
 to the release start-up image.
 
-The original partitions are in `~/xiaoxin-tablet-system-backup` on the Mac. That
-folder holds private device data and stays out of this repo.
+Private changes (access, accounts, enrolled fingers, the place of the partition backup) are in
+`private.local.md`, which Git ignores (`AGENTS.md`, "Machines").

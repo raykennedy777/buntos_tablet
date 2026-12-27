@@ -13,3 +13,6 @@ tabletfw/
 .DS_Store
 __pycache__/
 *.ko
+
+# Addresses, access and personal setup: the repo is public
+*.local.md

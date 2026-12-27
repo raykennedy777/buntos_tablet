@@ -360,7 +360,9 @@ commands. The rules below stay the same.
 | 0288 | `/sys/module/mt6897_vcp/parameters/mmdvfs_init` = 1 | The video firmware drops its PLL votes at each start, as with the vendor |
 | 0289 | `/sys/module/mtk_smi/parameters/gce_idle` = 1 | The command queue does not ask for memory in a sleep |
 
-- **Compile without `sudo`:** `~/buntos-build/k5/userchroot.sh "bash ~/buntos-build/k5/scan8.sh"`.
+- **Compile without `sudo`:** `~/buntos-build/k5/userchroot.sh "<command>"` runs a command in the build chroot.
+  The test compile of these patches (`k5/scan8.sh`) does not work since 2026-12-27: its source tree `linux-scan` was deleted.
+  To do it again, copy the kernel tree, apply the patches and set `S` in the script to the copy.
 
 ### Kernel patches for `-9`: UFS LP, radios `fw_own`, built-in s2idle and sleep watchdog (0291 to 0295)
 
