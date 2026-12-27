@@ -62,6 +62,24 @@ to 1.2 s late. Its first version said the same about late timers, but it never m
 The overlays take only YUYV and UYVY, not the NV12 of the decoder, and cannot scale. Each overlay block has 2 layers, and the desktop and the pointer use them. It needs a driver for the
 scaler of the display (MML), so it is not worth it now.
 
+## Each picture was shown two times
+
+- **State:** fixed and installed on 2026-12-28 (`patches/to-apply/0021`). The user thinks that the flicker is gone.
+- **Seen:** video flickers and uses more power than expected. A window that changes 30 times a second gave 60 refreshes, 8 and 25 ms apart.
+- **Cause:** after each flip the compositor renders again. The next buffer is older, so the damage tracker of smithay repaints it, also without a change, and `DrmCompositor`
+  shows the same picture a second time. A fixed rate hides this. Smithay `master` of 2026-12-28 does the same.
+- **Fix:** no frame without new damage while the screen shows the last render. The session lock forces the frames that it waits for. Tests: `comp/src/spare_buffer.rs`.
+
+| Fullscreen | Refreshes a second, before | After | New pictures a second |
+|---|---|---|---|
+| Video with 30 pictures | 59 to 68 (YouTube) | 41 | 29.5, 75 % of them 33 ms apart |
+| Video with 60 pictures | 102 | 59 | 58, 95 % of them 17 ms apart |
+
+- **Power, YouTube in fullscreen, light 29 %:** 926 to 943 mA before, 874 mA after. The memory scaling changes nothing here: during a video
+  the memory stays at level 8 of 8 in 240 of 240 readings (on, off, off, on: 731, 719, 691, 763 mA). On a still screen it goes to level 6.
+- **Left with 30 pictures a second:** about 11 repeats a second. The longest pause of the panel is as long as one picture, so if a picture comes a little late, the panel most likely
+  repeats the old one first, and the new one waits for the next place on the grid. This belongs to the kernel (0380), not to the compositor. Idea, not tested: a slightly longer pause.
+
 ## Test after the installation
 
 Kernel with 0380 and the `bunt-comp` of `job/frames-2`. Set `variable-refresh = true` in `[display]` of `comp.toml` and log in again. A person has to look and touch:
