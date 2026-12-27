@@ -1,0 +1,397 @@
+From 4c82dce13119731b4def4b1c9dba88d348a814c2 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:43:21 +1100
+Subject: [PATCH] feat: Electron apps get the same window buttons
+
+Electron apps with buttons over their page (titleBarOverlay) showed them in
+one grey, hard to see on a dark page. Since version 44, Electron takes their
+symbols from the icon theme through GTK 3. A small GTK 3 module gives these
+apps, and no others, an icon theme with the colored circles. The session
+script loads it, and buntos-desktop ships the module and the icons.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ Cargo.lock                                   |  7 ++
+ Cargo.toml                                   |  2 +-
+ docs/design/DESIGN-SPEC.md                   |  3 +-
+ docs/dev/app-development.md                  |  2 +-
+ greeter/data/root/usr/libexec/buntos/session |  3 +
+ theme/electron-buttons/Cargo.toml            | 19 ++++
+ theme/electron-buttons/src/lib.rs            | 97 ++++++++++++++++++++
+ tools/image/stage.sh                         |  5 +
+ tools/package/files.list                     |  3 +
+ tools/package/test.sh                        | 15 ++-
+ tools/window-buttons/generate.py             | 77 ++++++++++++++++
+ 11 files changed, 226 insertions(+), 7 deletions(-)
+ create mode 100644 theme/electron-buttons/Cargo.toml
+ create mode 100644 theme/electron-buttons/src/lib.rs
+ create mode 100644 tools/window-buttons/generate.py
+
+diff --git a/Cargo.lock b/Cargo.lock
+index c2b99a0..1cc0f49 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -373,6 +373,13 @@ dependencies = [
+  "serde_json",
+ ]
+ 
++[[package]]
++name = "buntos-electron-buttons"
++version = "0.1.0"
++dependencies = [
++ "libc",
++]
++
+ [[package]]
+ name = "buntos-faced"
+ version = "0.1.0"
+diff --git a/Cargo.toml b/Cargo.toml
+index d2d0222..5ef506f 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -3,7 +3,7 @@
+ 
+ [workspace]
+ resolver = "3"
+-members = ["access", "agent", "comp", "face/faced", "face/glyph", "face/pam", "greeter", "i18n", "keyboard", "packagekit", "packages", "recovery", "settings", "shell", "sound"]
++members = ["access", "agent", "comp", "face/faced", "face/glyph", "face/pam", "greeter", "i18n", "keyboard", "packagekit", "packages", "recovery", "settings", "shell", "sound", "theme/electron-buttons"]
+ # 고쳐 쓰는 외부 크레이트(third_party/README.md)는 작업 공간에 넣지 않는다
+ exclude = ["third_party"]
+ 
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 551d94b..26526fc 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1011,7 +1011,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 기호(×, −, +)는 단추 무리를 가리킬 때만 보인다. 앞에 있지 않은 창은 회색 원(밝게 검정 13%, 어둡게 흰색 20%)이고, 가리키면 다시 색이 난다.
+ - 모양은 `theme/gtk4-apps.css`(GTK4·libadwaita 앱)와 `theme/gtk3-apps.css`(GTK3 앱)에 있다. GTK는 시스템 전체에 입힐 CSS를 읽지 않으므로, 세션 스크립트가 사용자 CSS(`~/.config/gtk-4.0/gtk.css`, `gtk-3.0`)가 없을 때 이 파일을 읽는 사용자 CSS를 만든다. 앱마다 읽으므로 디자인 토큰 대신 값을 직접 쓴다.
+ - foot은 GTK를 쓰지 않으므로 buntOS가 고친 foot(`image/foot`의 0002·0003 패치)이 같은 모양을 그린다.
+-- 자기 단추를 그리는 다른 앱(Electron의 창 단추 겹치기)은 그 앱의 모양이다. Chromium 계열 브라우저는 설정의 "Use GTK"를 켜면 신호등을 쓴다. 크기와 창 틀의 색은 `gtk4-apps.css`의 `.chromium` 규칙이 맞춘다.
++- Electron 44 and later, with buttons over the page of the app (`titleBarOverlay`), take the button symbols from the icon theme. The GTK 3 module `theme/electron-buttons` gives these apps the icon theme `buntOS-buttons` (`tools/window-buttons/generate.py`): the same colors, but no symbol on the button under the pointer, and the colors stay when the window is not in front.
++- 자기 단추를 직접 그리는 다른 앱은 그 앱의 모양이다. Chromium 계열 브라우저는 설정의 "Use GTK"를 켜면 신호등을 쓴다. 크기와 창 틀의 색은 `gtk4-apps.css`의 `.chromium` 규칙이 맞춘다.
+ 
+ **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
+ 
+diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
+index ba068e9..5bff271 100644
+--- a/docs/dev/app-development.md
++++ b/docs/dev/app-development.md
+@@ -195,7 +195,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는
+ 
+ - **다크 모드**: `org.gnome.desktop.interface color-scheme`(`prefer-dark` 또는 `default`)이고, 포털의 설정(`org.freedesktop.appearance color-scheme`)으로도 읽는다. 사용자가 제어 센터에서 바로 바꾸므로 바뀌면 곧바로 따른다.
+ - **글꼴**: UI는 Pretendard 11, 고정폭은 Noto Sans Mono CJK KR 11이고 Noto CJK가 있다. 글꼴 이름을 박지 말고 fontconfig의 `sans-serif`, `monospace`나 시스템 설정의 글꼴을 쓴다.
+-- **창 단추**: GTK3·GTK4 앱에는 세션이 사용자 CSS(`~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css`)로 macOS 신호등 단추를 입힌다(`/usr/share/buntos/gtk-*/buntos.css`를 읽는다). 앱이 자기 CSS로 창 단추를 다시 그리면 이 모양이 사라진다.
++- **창 단추**: GTK3·GTK4 앱에는 세션이 사용자 CSS(`~/.config/gtk-3.0/gtk.css`, `~/.config/gtk-4.0/gtk.css`)로 macOS 신호등 단추를 입힌다(`/usr/share/buntos/gtk-*/buntos.css`를 읽는다). 앱이 자기 CSS로 창 단추를 다시 그리면 이 모양이 사라진다. An Electron app gets them with `titleBarOverlay`, from Electron 44 on. Buttons that an app draws in its own page stay as they are.
+ - **흐림**: 반투명한 사이드바나 도구 막대 뒤를 흐리려면 `ext_background_effect_manager_v1`로 영역을 알린다. 컴포지터 설정에서 흐림이 꺼져 있으면 능력에 흐림이 없다고 알린다.
+ - **커서**: `wp_cursor_shape_manager_v1`로 모양 이름을 고르는 것이 가장 낫다.
+ - **소리**: XDG 소리 테마 `buntos`다. 이벤트 소리(libcanberra, GSound)는 `bell`, `message`, `message-new-instant`, `complete`, `dialog-information`, `dialog-warning`, `window-attention`, `system-ready` 같은 표준 이름으로 낸다.
+diff --git a/greeter/data/root/usr/libexec/buntos/session b/greeter/data/root/usr/libexec/buntos/session
+index 9b5d032..6658854 100755
+--- a/greeter/data/root/usr/libexec/buntos/session
++++ b/greeter/data/root/usr/libexec/buntos/session
+@@ -20,6 +20,9 @@ export XDG_SESSION_TYPE=wayland
+ export XDG_CURRENT_DESKTOP=buntOS:GNOME
+ export XCURSOR_THEME=Adwaita
+ export XCURSOR_SIZE=24
++# Colored window buttons in Electron apps, which do not read the CSS below: this GTK 3 module gives them the icon theme
++# buntOS-buttons (theme/electron-buttons)
++export GTK_MODULES="${GTK_MODULES:+$GTK_MODULES:}buntos-electron-buttons"
+ # GTK의 렌더러(GSK_RENDERER)는 컴포지터가 자기 렌더러를 보고 정한다. CPU로 그리면 cairo를 주고, GPU가
+ # 있으면 GTK가 고르게 둔다 (comp/src/gpu.rs). 여기서 정하면 컴포지터는 그 값을 그대로 물려준다
+ 
+diff --git a/theme/electron-buttons/Cargo.toml b/theme/electron-buttons/Cargo.toml
+new file mode 100644
+index 0000000..859a670
+--- /dev/null
++++ b/theme/electron-buttons/Cargo.toml
+@@ -0,0 +1,19 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++[package]
++name = "buntos-electron-buttons"
++description = "GTK 3 module that gives Electron apps the colored window buttons of buntOS"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++repository.workspace = true
++publish.workspace = true
++
++[lib]
++# GTK 3이 GTK_MODULES=buntos-electron-buttons로 읽는 모듈 (tools/image/stage.sh가 libbuntos-electron-buttons.so로 넣는다)
++name = "buntos_electron_buttons"
++crate-type = ["cdylib"]
++
++[dependencies]
++libc = "0.2"
+diff --git a/theme/electron-buttons/src/lib.rs b/theme/electron-buttons/src/lib.rs
+new file mode 100644
+index 0000000..8953b3f
+--- /dev/null
++++ b/theme/electron-buttons/src/lib.rs
+@@ -0,0 +1,97 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! GTK 3 module `libbuntos-electron-buttons.so`: colored window buttons in Electron apps that draw them over their
++//! page (`titleBarOverlay`), such as T3 Code.
++//!
++//! Since version 44, Electron takes the symbols of these buttons from the icon theme, through GTK 3
++//! (`window-close-symbolic` and three more, <https://github.com/electron/electron/pull/52461>). This module sets the icon
++//! theme `buntOS-buttons` (tools/window-buttons/generate.py) in the process of such an app. Other GTK 3 programs keep
++//! their icons, because they use the same names in other places, for example to close a tab. GTK 4 loads no modules.
++//!
++//! The session script (greeter/data/root/usr/libexec/buntos/session) names it in `GTK_MODULES`. It does not link to GTK
++//! and looks up the two functions in the process, so buntos-desktop does not depend on GTK 3. It must never stop an app:
++//! if something is missing, it does nothing.
++
++use std::{
++    env,
++    ffi::{CStr, c_char, c_int, c_void},
++    mem,
++    path::Path,
++    ptr,
++};
++
++const ICON_THEME: &CStr = c"buntOS-buttons";
++
++/// Electron has the code of the app in `resources/` next to its program.
++fn is_electron(program: &Path) -> bool {
++    program.parent().is_some_and(|dir| {
++        ["app.asar", "app", "default_app.asar"]
++            .iter()
++            .any(|name| dir.join("resources").join(name).exists())
++    })
++}
++
++/// Looks a function up in the program and the libraries it has loaded.
++fn symbol(name: &CStr) -> Option<ptr::NonNull<c_void>> {
++    // SAFETY: the name ends with a zero byte.
++    ptr::NonNull::new(unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) })
++}
++
++/// GTK 3 calls this one time, at the end of `gtk_init`.
++#[unsafe(no_mangle)]
++pub extern "C" fn gtk_module_init(_argc: *mut c_int, _argv: *mut *mut *mut c_char) {
++    if !env::current_exe().is_ok_and(|program| is_electron(&program)) {
++        return;
++    }
++    let (Some(get_default), Some(set)) =
++        (symbol(c"gtk_settings_get_default"), symbol(c"g_object_set"))
++    else {
++        return;
++    };
++    // SAFETY: the types are those of GTK 3 and GObject. The list of properties ends with a null pointer, and GObject
++    // copies the string. A value that the program sets goes before the one of the desktop.
++    unsafe {
++        let get_default: extern "C" fn() -> *mut c_void = mem::transmute(get_default);
++        let set: unsafe extern "C" fn(*mut c_void, *const c_char, ...) = mem::transmute(set);
++        let settings = get_default();
++        if !settings.is_null() {
++            set(
++                settings,
++                c"gtk-icon-theme-name".as_ptr(),
++                ICON_THEME.as_ptr(),
++                ptr::null::<c_char>(),
++            );
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::fs;
++
++    use super::*;
++
++    #[test]
++    fn finds_electron_by_its_resources() {
++        let root = env::temp_dir().join(format!("buntos-electron-buttons-{}", std::process::id()));
++        let program = root.join("app");
++        let resources = root.join("resources");
++        fs::create_dir_all(&resources).unwrap();
++        assert!(!is_electron(&program));
++        for name in ["app.asar", "app", "default_app.asar"] {
++            fs::write(resources.join(name), "").unwrap();
++            assert!(is_electron(&program), "{name}");
++            fs::remove_file(resources.join(name)).unwrap();
++        }
++        // The usual place of a program: nothing next to it
++        assert!(!is_electron(Path::new("/usr/bin/firefox-esr")));
++        fs::remove_dir_all(&root).unwrap();
++    }
++
++    #[test]
++    fn does_nothing_without_gtk() {
++        gtk_module_init(ptr::null_mut(), ptr::null_mut());
++        assert!(symbol(c"gtk_settings_get_default").is_none());
++    }
++}
+diff --git a/tools/image/stage.sh b/tools/image/stage.sh
+index 3089061..e23c8f0 100755
+--- a/tools/image/stage.sh
++++ b/tools/image/stage.sh
+@@ -72,6 +72,9 @@ rust=(
+ 	# sudo와 관리자 인증의 PAM 모듈(face/pam, ADR-016 3단계). PAM은 다중 아키텍처 디렉터리에서 모듈을 찾는다. 쓰는
+ 	# PAM 서비스는 image/mkosi.extra/etc/pam.d/{sudo,sudo-i,polkit-1}이다
+ 	libpam_buntos_face.so "/usr/lib/$host-linux-gnu/security/pam_buntos_face.so"
++	# Colored window buttons in Electron apps: a GTK 3 module (theme/electron-buttons) that the session script names in
++	# GTK_MODULES. GTK looks for lib<name>.so in this directory
++	libbuntos_electron_buttons.so "/usr/lib/$host-linux-gnu/gtk-3.0/modules/libbuntos-electron-buttons.so"
+ )
+ elfs=()
+ for ((i = 0; i < ${#rust[@]}; i += 2)); do
+@@ -177,6 +180,8 @@ install -D -m 0644 "$repo/shell/data/org.buntos.shell.gschema.xml" \
+ # 앱 창에 입히는 모양(창 단추 신호등). 세션 스크립트가 사용자 CSS에서 읽게 한다
+ install -D -m 0644 "$repo/theme/gtk4-apps.css" "$stage/usr/share/buntos/gtk-4.0/buntos.css"
+ install -D -m 0644 "$repo/theme/gtk3-apps.css" "$stage/usr/share/buntos/gtk-3.0/buntos.css"
++# The icons of these buttons for Electron apps, which do not read the CSS (theme/electron-buttons)
++python3 -I "$repo/tools/window-buttons/generate.py" "$stage/usr/share/icons/buntOS-buttons"
+ # 기본 배경화면 (tools/wallpapers/generate.py). 만드는 데 몇 분 걸리므로 생성기가 바뀌었을 때만
+ # 다시 만든다
+ wallpapers="$build_root/wallpapers"
+diff --git a/tools/package/files.list b/tools/package/files.list
+index 9180c4b..c48e602 100644
+--- a/tools/package/files.list
++++ b/tools/package/files.list
+@@ -41,6 +41,9 @@ buntos-desktop /usr/share/applications/org.buntos.PackageManager.desktop
+ buntos-desktop /usr/share/glib-2.0/schemas/org.buntos.shell.gschema.xml
+ buntos-desktop /usr/share/buntos/gtk-4.0/buntos.css
+ buntos-desktop /usr/share/buntos/gtk-3.0/buntos.css
++# Colored window buttons in Electron apps: the GTK 3 module and its icons (theme/electron-buttons)
++buntos-desktop /usr/lib/*-linux-gnu/gtk-3.0/modules/libbuntos-electron-buttons.so
++buntos-desktop /usr/share/icons/buntOS-buttons/*
+ buntos-desktop /usr/share/backgrounds/buntos/*.png
+ buntos-desktop /usr/share/sounds/buntos/index.theme
+ buntos-desktop /usr/share/sounds/buntos/stereo/*.wav
+diff --git a/tools/package/test.sh b/tools/package/test.sh
+index 8076d24..d99ef6c 100755
+--- a/tools/package/test.sh
++++ b/tools/package/test.sh
+@@ -151,7 +151,8 @@ for b in bins:
+     if b in ("bunt-lock", "buntd-setup"):
+         crate, target = "bunt-greeter", {"name": b, "kind": ["bin"]}
+     elif b.endswith(".so"):
+-        crate, target = "pam-buntos-face", {"name": "pam-buntos-face", "kind": ["cdylib"]}
++        crate = b[3:-3].replace("_", "-")
++        target = {"name": crate, "kind": ["cdylib"]}
+     else:
+         crate, target = b, {"name": b, "kind": ["bin"]}
+     pkgs.setdefault(crate, []).append(target)
+@@ -257,6 +258,12 @@ check "desktop은 fcitx5의 후보 부품과 그 라이브러리를 담는다" \
+ 	'grep -qx "/usr/lib/$(uname -m)-linux-gnu/fcitx5/libbuntosk.so" "$work/files.buntos-desktop" &&
+ 	 grep -qx /usr/share/fcitx5/addon/buntosk.conf "$work/files.buntos-desktop" &&
+ 	 [[ $(field "$(deb buntos-desktop)" Depends) == *"libfcitx5core7 (>= 5.1.12)"* ]]'
++check "desktop has the module and the icons for the window buttons of Electron apps, and does not depend on GTK 3 for them" \
++	'grep -qx "/usr/lib/$(uname -m)-linux-gnu/gtk-3.0/modules/libbuntos-electron-buttons.so" "$work/files.buntos-desktop" &&
++	 grep -qx /usr/share/icons/buntOS-buttons/index.theme "$work/files.buntos-desktop" &&
++	 [[ $(grep -c "^/usr/share/icons/buntOS-buttons/.*/window-[a-z]*-symbolic.png$" "$work/files.buntos-desktop") == 16 ]] &&
++	 grep -q "^export GTK_MODULES=.*buntos-electron-buttons" "$work/stage/usr/libexec/buntos/session" &&
++	 [[ $(field "$(deb buntos-desktop)" Depends) != *libgtk-3* ]]'
+ # 기기의 apt는 Recommends도 깐다. fcitx5-pinyin의 fcitx5-pinyin-gui는 Qt WebEngine을 끌어오므로 그 자리를 채워 둔다
+ # (image/mkosi.conf.d/25-input-method.conf)
+ check "desktop은 이미지의 입력기 셋에 기대고, 병음의 사전 관리 창은 끌어오지 않는다" \
+@@ -320,13 +327,13 @@ notice() { dpkg-deb --fsys-tarfile "$(deb "$1")" | tar -xO "./usr/share/doc/$1/T
+ check "Rust 프로그램이 든 꾸러미 셋에 THIRD-PARTY-LICENSES(0644)가 있고 foot에는 없다" \
+ 	'for n in buntos-desktop buntos-agent buntos-face; do grep -q "^-rw-r--r-- .* ./usr/share/doc/$n/THIRD-PARTY-LICENSES$" "$work/list" || return 1; done &&
+ 	 ! grep -q "/usr/share/doc/buntos-foot/THIRD-PARTY-LICENSES" "$work/list"'
+-check "같은 원문은 꾸러미에 한 번, 그 크레이트들은 모두(desktop: 크레이트 다섯과 shared·shared-b)" \
++check "같은 원문은 꾸러미에 한 번, 그 크레이트들은 모두(desktop: 크레이트 여섯과 shared·shared-b)" \
+ 	'notice buntos-desktop >"$work/n.desktop" &&
+ 	 [[ $(grep -c "^MIT shared text$" "$work/n.desktop") == 1 && $(grep -o "shared 1\.0\.0" "$work/n.desktop" | wc -l) == 1 &&
+ 	    $(grep -o "shared-b 2\.0\.0" "$work/n.desktop" | wc -l) == 1 &&
+ 	    $(grep -c "^Apache text of bunt-greeter$" "$work/n.desktop") == 1 ]] &&
+-	 for c in bunt-comp bunt-shell bunt-settings bunt-packages bunt-greeter; do grep -q "dep-$c 0\.1\.0" "$work/n.desktop" || return 1; done &&
+-	 [[ $(grep -c "^Apache text of " "$work/n.desktop") == 5 ]]'
++	 for c in bunt-comp bunt-shell bunt-settings bunt-packages bunt-greeter buntos-electron-buttons; do grep -q "dep-$c 0\.1\.0" "$work/n.desktop" || return 1; done &&
++	 [[ $(grep -c "^Apache text of " "$work/n.desktop") == 6 ]]'
+ check "agent·face의 고지는 그 꾸러미 프로그램의 크레이트만" \
+ 	'notice buntos-agent >"$work/n.agent" && notice buntos-face >"$work/n.face" &&
+ 	 [[ $(grep -o "dep-[a-z-]* " "$work/n.agent" | LC_ALL=C sort | tr -d "\n") == "dep-bunt dep-bunt-access-helper dep-buntd-agent " ]] &&
+diff --git a/tools/window-buttons/generate.py b/tools/window-buttons/generate.py
+new file mode 100644
+index 0000000..f8f9d83
+--- /dev/null
++++ b/tools/window-buttons/generate.py
+@@ -0,0 +1,77 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Makes the icon theme "buntOS-buttons": the colored window buttons for Electron apps (theme/electron-buttons).
++Uses the standard library only.
++
++Usage: generate.py <output directory>
++Output: <output directory>/index.theme, <output directory>/16x16[@<scale>]/ui/window-<name>-symbolic.png
++
++The icons are PNG files, because GTK gives a symbolic SVG one color and leaves a PNG as it is. The colors, the size of
++14 px and the dark edge of 0.5 px are those of theme/gtk4-apps.css.
++"""
++
++import os
++import struct
++import sys
++import zlib
++
++COLORS = {
++    "close": (0xFF, 0x5F, 0x57),
++    "minimize": (0xFE, 0xBC, 0x2E),
++    "maximize": (0x28, 0xC8, 0x40),
++    "restore": (0x28, 0xC8, 0x40),
++}
++ICON = 16  # the size that Electron asks for
++DIAMETER = 14
++EDGE = 0.5
++EDGE_SHADE = 0.12  # how much black the edge has
++SCALES = (1, 2, 3, 4)
++SAMPLES = 8  # per pixel and direction, for a smooth edge
++
++
++def circle(scale):
++    """For each pixel of the icon: how much of it the circle covers, and how much of that is the edge (0 to 1)."""
++    steps = [(i + 0.5) / SAMPLES / scale for i in range(ICON * scale * SAMPLES)]
++    size = ICON * scale
++    for y in range(size):
++        for x in range(size):
++            inside = edge = 0
++            for sy in steps[y * SAMPLES : (y + 1) * SAMPLES]:
++                for sx in steps[x * SAMPLES : (x + 1) * SAMPLES]:
++                    distance = ((sx - ICON / 2) ** 2 + (sy - ICON / 2) ** 2) ** 0.5
++                    inside += distance <= DIAMETER / 2
++                    edge += DIAMETER / 2 - EDGE < distance <= DIAMETER / 2
++            yield inside / SAMPLES**2, edge / inside if inside else 0
++
++
++def png(size, pixels):
++    """An RGBA picture as the bytes of a PNG file."""
++
++    def chunk(kind, data):
++        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
++
++    rows = b"".join(b"\0" + b"".join(pixels[y * size : (y + 1) * size]) for y in range(size))
++    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
++    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
++
++
++def main():
++    out = sys.argv[1]
++    directories = {scale: f"{ICON}x{ICON}{f'@{scale}' if scale > 1 else ''}/ui" for scale in SCALES}
++    for scale, directory in directories.items():
++        os.makedirs(os.path.join(out, directory), exist_ok=True)
++        mask = list(circle(scale))
++        for name, color in COLORS.items():
++            pixels = [
++                bytes([round(c * (1 - EDGE_SHADE * edge)) for c in color] + [round(255 * alpha)]) for alpha, edge in mask
++            ]
++            with open(os.path.join(out, directory, f"window-{name}-symbolic.png"), "wb") as f:
++                f.write(png(ICON * scale, pixels))
++    with open(os.path.join(out, "index.theme"), "w", encoding="utf-8") as f:
++        f.write("[Icon Theme]\nName=buntOS buttons\nInherits=Adwaita\nHidden=true\n")
++        f.write(f"Directories={','.join(directories.values())}\n")
++        for scale, directory in directories.items():
++            f.write(f"\n[{directory}]\nSize={ICON}\nScale={scale}\nType=Fixed\nContext=Actions\n")
++
++
++main()
+-- 
+2.53.0
+
