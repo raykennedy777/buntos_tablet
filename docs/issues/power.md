@@ -520,6 +520,21 @@ On `-10`, `keep_power` was `0` before the dock was used, and the sleep after it 
 `978=d00000f0` (`APSRC_SLEEP`, `EMI_SLEEP`), all display domains and `MM_INFRA` off, 0 mAh on the gauge. The cover woke it, no faults.
 The permanent version must set `keep_power` before a monitor can go off, or the kernel must release the hold when it changes.
 
+### Battery level on the screen when a charger is plugged in
+
+- **State:** installed on 2026-12-27 17:06, starts with the next login. Tested only with a simulated tablet (48 tests) and on a screen that nobody sees: **the hand test below is open.** Undo: `sudo scripts/charge-screen/install.sh undo`, then log out. Patch `patches/to-apply/0020`, script `scripts/charge-screen/install.sh`, files in `~/buntos-build/charge-screen/ready`.
+- **What it does:** a charger that comes while the tablet sleeps on battery turns the built-in screen on for 5 s with a ring and the level. Then it sleeps on, in the light sleep with a check each 10 s.
+  With a closed cover the screen stays off. A touch or a key in the 5 s opens the lock screen, and the face check starts.
+- **Who does what:** `charge-sleep` decides and writes `/run/buntos/charge-view`. `bunt-comp` (`charge_view.rs`) turns the screen on, and its light 0.4 s later. `bunt-lock` (`charge.rs`) draws.
+- **Protection:** `charge-sleep` sleeps again only when `enabled` or `dpms` of the DSI connector said "off" for 0.5 s. A sleep with the screen on can reset the tablet. If the screen stays on for 4 s, the job
+  ends and the lock screen shows. The hook `tb375fc-display-power` is the second line: it keeps the display power on if a domain is still on.
+- **Limits:** the screen must be locked, so nothing shows if "Lock after" is "Never". Not again within 10 s. A charger that came while the port was muted shows nothing.
+- **Hand test** (about 00:05:00, on battery, work saved, one step at a time):
+  1. Power key, wait 60 s, plug in. **Good:** the ring for 5 s, then dark. `tail /var/log/buntos-charge/sleep.log` has `view: show`, and no `did not come on` or `stays on`.
+  2. Pull out, wait 20 s, plug in, touch the screen during the ring. **Good:** the lock screen stays on.
+  3. Close the cover, wait 60 s, plug in. **Good:** dark. Open it: the lock screen.
+  4. Plug in during a sleep, wait 2 min, power key. **Good:** both the picture and Wi-Fi are back.
+
 ### Music with a closed cover or a dark screen
 
 - **State:** `patches/0044-*` (user's decision, 2026-12-24) runs since 2026-12-24 18:12. The user on 2026-12-25: the buttons of the lock screen
