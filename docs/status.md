@@ -34,7 +34,7 @@ Each one needs the user's yes.
 5. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 6. **Trackpad scroll speed:** half as fast at first, with a slider in Settings › Trackpad. Installed together with the workspaces; done, the user is content. [desktop.md](issues/desktop.md#trackpad-scrolls-too-fast)
 7. **Coloured window buttons in Helium, T3 Code and Foot:** Helium is done, the user is content. T3 Code and Foot are installed since 2026-12-27 15:32, and the user is content. Patches 0016 to 0018 put all three in the packages. Open, free to take: ["Use GTK" as the default in Helium](issues/desktop.md#open-use-gtk-as-the-default-in-helium). [desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)
-8. **New size of the agent terminal** (762 × 545): built and tested, not installed. Needs a logout. [desktop.md](issues/desktop.md#agent-terminal)
+8. **New size of the agent terminal** (762 × 545): installed on 2026-12-27 16:15. Left: a look at it by the user. [desktop.md](issues/desktop.md#agent-terminal)
 
 ## Open
 
