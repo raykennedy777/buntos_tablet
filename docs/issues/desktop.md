@@ -758,14 +758,14 @@ hardware bring-up and sleep are done:
 
 ## Overview of all windows
 
-- **State:** installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
+- **State:** done. Installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
 - **What it is:** a new choice "Overview" for the swipes up and down (Settings › Trackpad › More Gestures). The windows of the workspace come next to each other and follow the fingers; a row at the top shows the workspaces, from two on. A tap opens a window or a workspace. A window dragged onto a workspace goes there and the overview stays open, as the user chose. Escape, a swipe up or down, or an empty place close it. The rules are in `docs/design/DESIGN-SPEC.md`, section 11, of the source.
 - **Default:** the swipe up shows the apps, as before. `~/buntos-build/gestures/for-user-overview.sh` sets it to Overview for this user, `back` undoes that.
 - **How it works:** the windows keep their places, only the picture is smaller (`comp/src/overview.rs`, `overview_scene.rs`). The shell writes the names in a click-through window under them (`shell/src/overview.rs`), at the places that the D-Bus signal `OverviewChanged` gives.
 - **Trap: an older compositor drops all its saved settings** (scale, screens, shortcuts) if `~/.config/buntos/comp-state.toml` holds a value that it does not know, such as `overview` or `workspaces`. Run `for-user-overview.sh back` before an older one goes in. The script keeps a copy of the file, `comp-state-before-overview.toml`.
 - **Tested:** 444 tests of `bunt-comp` (one draws a real client window with the GPU code), 175 of `bunt-shell`, 114 of `bunt-settings`. In a screenless `sway` with a stand-in for the compositor: the names, and the choice in Settings (`headless/rig/run-overview.sh`, `run-trackpad.sh`).
 - **Not checked one by one:** the pen, a second screen, the Dock and the menu bar while it is open. The distance on the touch screen is a guess (`TOUCH_LIFT` in `comp/src/gestures.rs`).
-- **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use from the next login; the user has not tried it yet. Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
+- **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use. The user: "all working perfect". Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
 
 ## Quick swipes on the trackpad fail
