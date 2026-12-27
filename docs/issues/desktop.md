@@ -585,11 +585,11 @@ hardware bring-up and sleep are done:
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`, then `restart` (logs out); `undo` puts back the desktop of 2026-12-26. Install and undo were tested in a copy.
 - **Left half of the menu bar:** a swipe there mostly opened an app menu. GTK opens the menus of a `GtkPopoverMenuBar` on press, the buttons at the right on release. The user wants no left swipe, so it is gone since 2026-12-27.
 - **Reference:** the touch MacBook Pro opens Control Center from the upper-right corner, Notification Center from the right edge, Spotlight from the Dynamic Island, and has no swipe for the left ([Apple](https://support.apple.com/guide/macbook-pro-proled-xdr/wv2xzgrweunx/mac)).
-- **Later, agreed with the user:** an overview of all windows for the swipe up, where windows can be dragged between workspaces.
+- **Overview** of all windows for the swipe up: [below](#overview-of-all-windows).
 
 ## Workspaces
 
-- **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
+- **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready-step3` contain the trackpad scroll speed too.
 - **What it is:** a fixed number (1 at first, Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
 - **Nothing changes by default,** because there is one workspace. With 2 or 3 (Settings › Desktop & Dock) the menu bar shows dots, or numbers. The swipe (Settings › Trackpad › More Gestures) and the shortcuts (Settings › Keyboard) are separate choices. With one workspace their fingers and keys go to the app. The user chose this on 2026-12-27.
 - **Three at most:** Super+Shift+4 and 5 take a screenshot, so more workspaces would clash.
@@ -755,3 +755,14 @@ hardware bring-up and sleep are done:
   - Sister models send the pen data of the touch panel (`TOUCH_INFORMATION`), screen on or off, sleep, and gesture switches. No command for the pressure, a key or a
     frequency was found. The touch driver of this tablet has no `TOUCH_INFORMATION`.
 - **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
+
+## Overview of all windows
+
+- **State:** built and tested without a screen on 2026-12-27, not installed: it waits for a yes from the user. Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready`, the installed ones in `ready-step3`.
+- **What it is:** a new choice "Overview" for the swipes up and down (Settings › Trackpad › More Gestures). The windows of the workspace come next to each other and follow the fingers; a row at the top shows the workspaces, from two on. A tap opens a window or a workspace. A window dragged onto a workspace goes there and the overview stays open, as the user chose. Escape, the swipe back or an empty place close it. The rules are in `docs/design/DESIGN-SPEC.md`, section 11, of the source.
+- **Default:** the swipe up shows the apps, as before. `~/buntos-build/gestures/for-user-overview.sh` sets it to Overview for this user, `back` undoes that.
+- **How it works:** the windows keep their places, only the picture is smaller (`comp/src/overview.rs`, `overview_scene.rs`). The shell writes the names in a click-through window under them (`shell/src/overview.rs`), at the places that the D-Bus signal `OverviewChanged` gives.
+- **Trap: an older compositor drops all its saved settings** (scale, screens, shortcuts) if `~/.config/buntos/comp-state.toml` holds a value that it does not know, such as `overview` or `workspaces`. Run `for-user-overview.sh back` before an older one goes in. The script keeps a copy of the file, `comp-state-before-overview.toml`.
+- **Tested:** 444 tests of `bunt-comp` (one draws a real client window with the GPU code), 175 of `bunt-shell`, 114 of `bunt-settings`. In a screenless `sway` with a stand-in for the compositor: the names, and the choice in Settings (`headless/rig/run-overview.sh`, `run-trackpad.sh`).
+- **Not tested:** the movement on the real screen, real fingers, the pen, a second screen, the Dock and the menu bar while it is open. The distances of the fingers are a guess (`TRACKPAD_LIFT`, `TOUCH_LIFT` in `comp/src/gestures.rs`).
+- **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
