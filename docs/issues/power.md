@@ -522,7 +522,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### Battery level on the screen when a charger is plugged in
 
-- **State:** installed on 2026-12-27 17:06, starts with the next login. Tested only with a simulated tablet (48 tests) and on a screen that nobody sees: **the hand test below is open.** Undo: `sudo scripts/charge-screen/install.sh undo`, then log out. Patch `patches/to-apply/0020`, script `scripts/charge-screen/install.sh`, files in `~/buntos-build/charge-screen/ready`.
+- **State:** works on the tablet (2026-12-27 17:09, by the user, 3 rings). The log shows the screen off before each sleep, and no ring with a closed cover. Seen: the lock screen for about 0.2 s after the ring, because it came back before the light was off. Fixed in `bunt-lock` (black first, installed 17:12), **not looked at yet**. Open too: step 2 of the hand test. Undo: `sudo scripts/charge-screen/install.sh undo`, then log out. Patch `patches/to-apply/0020`, script `scripts/charge-screen/install.sh`, files in `~/buntos-build/charge-screen/ready`.
 - **What it does:** a charger that comes while the tablet sleeps on battery turns the built-in screen on for 5 s with a ring and the level. Then it sleeps on, in the light sleep with a check each 10 s.
   With a closed cover the screen stays off. A touch or a key in the 5 s opens the lock screen, and the face check starts.
 - **Who does what:** `charge-sleep` decides and writes `/run/buntos/charge-view`. `bunt-comp` (`charge_view.rs`) turns the screen on, and its light 0.4 s later. `bunt-lock` (`charge.rs`) draws.

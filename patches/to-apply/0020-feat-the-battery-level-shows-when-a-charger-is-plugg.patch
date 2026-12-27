@@ -1,4 +1,4 @@
-From 7a90865615943ed9531eff092764f8b6d9e83518 Mon Sep 17 00:00:00 2001
+From 56b519311f328f3b95d7af45bd05de8fb5237bda Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 17:06:42 +1100
 Subject: [PATCH] feat: the battery level shows when a charger is plugged in
@@ -21,21 +21,21 @@ the ring was looked at in bunt-lock --preview.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
- .../usr/libexec/buntos/charge-sleep           | 192 ++++++++++-
- comp/src/charge_view.rs                       | 126 ++++++++
+ .../usr/libexec/buntos/charge-sleep           | 192 +++++++++-
+ comp/src/charge_view.rs                       | 126 +++++++
  comp/src/idle.rs                              |   6 +
  comp/src/main.rs                              |   1 +
  comp/src/session.rs                           |   2 +
- comp/src/udev.rs                              |  61 ++++
+ comp/src/udev.rs                              |  61 +++
  docs/design/DESIGN-SPEC.md                    |   4 +-
- greeter/src/lock/charge.rs                    | 306 ++++++++++++++++++
+ greeter/src/lock/charge.rs                    | 347 ++++++++++++++++++
  greeter/src/lock/main.rs                      |  10 +-
- greeter/src/lock/screen.rs                    |  42 +++
+ greeter/src/lock/screen.rs                    |  59 +++
  i18n/en/bunt-greeter.ftl                      |   4 +
  i18n/ko/bunt-greeter.ftl                      |   4 +
  i18n/zh-Hans/bunt-greeter.ftl                 |   4 +
- tests/unit/charge-sleep-test.py               | 174 +++++++++-
- 14 files changed, 928 insertions(+), 8 deletions(-)
+ tests/unit/charge-sleep-test.py               | 174 ++++++++-
+ 14 files changed, 986 insertions(+), 8 deletions(-)
  create mode 100644 comp/src/charge_view.rs
  create mode 100644 greeter/src/lock/charge.rs
 
@@ -604,10 +604,10 @@ index 10357e8..6d8bc7e 100644
  **로그아웃 확인 창** (`shell/src/session.rs`). macOS의 로그아웃 확인을 따른다.
 diff --git a/greeter/src/lock/charge.rs b/greeter/src/lock/charge.rs
 new file mode 100644
-index 0000000..b278104
+index 0000000..30c1ab9
 --- /dev/null
 +++ b/greeter/src/lock/charge.rs
-@@ -0,0 +1,306 @@
+@@ -0,0 +1,347 @@
 +// SPDX-FileCopyrightText: 2026 buntOS contributors
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -679,6 +679,28 @@ index 0000000..b278104
 +    }
 +}
 +
++/// What the lock screen shows
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Show {
++    Level(Charge),
++    /// The level goes: black at once, and the lock screen only after [`DARK`]. The compositor sees the end up to 0.1 s
++    /// later and then turns the light off, so the lock screen was seen for a moment
++    Dark,
++    /// A person ended the sleep
++    Lock,
++}
++
++/// Longer than the compositor needs for the light, and shorter than the time until the system sleeps again: the next
++/// wake-up must find the lock screen
++pub const DARK: Duration = Duration::from_millis(350);
++
++fn show(file: Option<&str>) -> Show {
++    match file {
++        None => Show::Dark,
++        Some(text) => Charge::parse(text).map_or(Show::Lock, Show::Level),
++    }
++}
++
 +/// How much of its way the ring has gone after this time: fast first, then slower
 +fn filled(passed: Duration) -> f64 {
 +    let part = passed.saturating_sub(FILL_AFTER).as_secs_f64() / FILL.as_secs_f64();
@@ -694,6 +716,8 @@ index 0000000..b278104
 +        pub charge: Cell<Charge>,
 +        pub text: RefCell<String>,
 +        pub filled: Cell<f64>,
++        /// Only black
++        pub dark: Cell<bool>,
 +    }
 +
 +    impl Default for Ring {
@@ -705,6 +729,7 @@ index 0000000..b278104
 +                }),
 +                text: RefCell::default(),
 +                filled: Cell::new(1.0),
++                dark: Cell::new(false),
 +            }
 +        }
 +    }
@@ -750,6 +775,9 @@ index 0000000..b278104
 +            let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
 +            let all = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
 +            snapshot.append_color(&gdk::RGBA::BLACK, &all);
++            if self.dark.get() {
++                return;
++            }
 +            let charge = self.charge.get();
 +            // The sizes of the drawing that the user chose: a ring as wide as 57 % of the short side
 +            let ring = width.min(height) * 0.57;
@@ -829,9 +857,19 @@ index 0000000..b278104
 +            "{}%, {text}",
 +            charge.level
 +        ))]);
++        self.imp().dark.set(false);
 +        self.imp().charge.set(charge);
 +        self.imp().text.replace(text);
 +        self.queue_draw();
++    }
++
++    pub fn darken(&self) {
++        self.imp().dark.set(true);
++        self.queue_draw();
++    }
++
++    pub fn is_dark(&self) -> bool {
++        self.imp().dark.get()
 +    }
 +
 +    /// Fills the ring from empty. The clock begins with the first frame, so with the screen
@@ -860,20 +898,16 @@ index 0000000..b278104
 +}
 +
 +/// Calls `changed` with what to show, now if there is something, and at each change. Watches as long as the value lives
-+pub fn watch(path: &str, changed: impl Fn(Option<Charge>) + 'static) -> Option<gio::FileMonitor> {
++pub fn watch(path: &str, changed: impl Fn(Show) + 'static) -> Option<gio::FileMonitor> {
 +    let file = gio::File::for_path(path);
 +    let path = std::path::PathBuf::from(path);
-+    let read = move || {
-+        std::fs::read_to_string(&path)
-+            .ok()
-+            .and_then(|text| Charge::parse(&text))
-+    };
++    let read = move || show(std::fs::read_to_string(&path).ok().as_deref());
 +    let monitor = file
 +        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
 +        .inspect_err(|err| eprintln!("bunt-lock: cannot wait for the charger: {err}"))
 +        .ok()?;
-+    if let Some(charge) = read() {
-+        changed(Some(charge));
++    if let level @ Show::Level(_) = read() {
++        changed(level);
 +    }
 +    monitor.connect_changed(move |_, _, _, _| changed(read()));
 +    Some(monitor)
@@ -895,6 +929,13 @@ index 0000000..b278104
 +        for text in ["", "end\n", "show", "show x charging", "show 5"] {
 +            assert_eq!(Charge::parse(text), None, "{text}");
 +        }
++    }
++
++    #[test]
++    fn the_end_is_dark_but_a_person_gets_the_lock_screen() {
++        assert_eq!(show(None), Show::Dark);
++        assert_eq!(show(Some("end\n")), Show::Lock);
++        assert!(matches!(show(Some("show 63 slow\n")), Show::Level(_)));
 +    }
 +
 +    #[test]
@@ -967,14 +1008,14 @@ index d10d92e..2b035a3 100644
                  assert_ne!(tr.get(id), id, "{language} has no {id}");
              }
 diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
-index fcaf66c..9fd896f 100644
+index fcaf66c..8ca8c45 100644
 --- a/greeter/src/lock/screen.rs
 +++ b/greeter/src/lock/screen.rs
 @@ -25,6 +25,7 @@ use crate::{
      WINDOW_TITLE,
      accounts::account_details,
      avatar, background,
-+    charge::{self, Charge, Ring},
++    charge::{self, Ring, Show},
      clock::clock,
      face::{self, Face},
      fingerprint::{self, Fingerprint},
@@ -1012,28 +1053,28 @@ index fcaf66c..9fd896f 100644
          });
          if self.main.borrow().is_none() {
              self.build_main(&window, &overlay);
-@@ -247,6 +254,41 @@ impl LockScreen {
+@@ -247,6 +254,58 @@ impl LockScreen {
          }
      }
  
 +    /// Shows the battery level while the suspend job asks for it (charge.rs)
 +    pub fn watch_charger(self: &Rc<Self>, file: &str) {
 +        let weak = Rc::downgrade(self);
-+        let monitor = charge::watch(file, move |charge| {
++        let monitor = charge::watch(file, move |show| {
 +            if let Some(screen) = weak.upgrade() {
-+                screen.show_charge(charge);
++                screen.show_charge(show);
 +            }
 +        });
 +        self.charger.replace(monitor);
 +    }
 +
 +    /// On all screens: only the built-in one is on, and which one that is only the compositor knows
-+    fn show_charge(&self, charge: Option<Charge>) {
++    fn show_charge(self: &Rc<Self>, show: Show) {
 +        for screen in self.screens.borrow().iter() {
 +            let mut ring = screen.ring.borrow_mut();
-+            match (charge, ring.as_ref()) {
-+                (Some(charge), Some(ring)) => ring.set(&self.tr, charge),
-+                (Some(charge), None) => {
++            match (show, ring.as_ref()) {
++                (Show::Level(charge), Some(ring)) => ring.set(&self.tr, charge),
++                (Show::Level(charge), None) => {
 +                    let new = Ring::new();
 +                    new.set(&self.tr, charge);
 +                    // Over all that is there, also over the screen keyboard
@@ -1041,13 +1082,30 @@ index fcaf66c..9fd896f 100644
 +                    new.fill();
 +                    ring.replace(new);
 +                }
-+                (None, Some(_)) => {
++                (Show::Dark, Some(ring)) => ring.darken(),
++                (Show::Lock, Some(_)) => {
 +                    if let Some(old) = ring.take() {
 +                        screen.overlay.remove_overlay(&old);
 +                    }
 +                }
-+                (None, None) => {}
++                (Show::Dark | Show::Lock, None) => {}
 +            }
++        }
++        if show == Show::Dark {
++            let weak = Rc::downgrade(self);
++            glib::timeout_add_local_once(charge::DARK, move || {
++                if let Some(screen) = weak.upgrade() {
++                    // Not if a new charger shows its level meanwhile
++                    let dark = screen
++                        .screens
++                        .borrow()
++                        .iter()
++                        .any(|screen| screen.ring.borrow().as_ref().is_some_and(Ring::is_dark));
++                    if dark {
++                        screen.show_charge(Show::Lock);
++                    }
++                }
++            });
 +        }
 +    }
 +

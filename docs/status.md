@@ -43,7 +43,7 @@ Each one needs the user's yes.
 - **GPS:** the driver works, the kernel patch (`patches/to-apply/0002`) is not installed. Left: reception at a window or outdoors, a sleep after its use, and a service for apps ([gps.md](issues/gps.md)).
 - **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
-- **Battery level when a charger is plugged in during a sleep:** installed on 2026-12-27, never seen on the tablet. Hand test of 4 steps: [power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in).
+- **Battery level when a charger is plugged in during a sleep:** works, since 2026-12-27. Left: a look at the end of the ring (the lock screen flickered, fixed 17:12), and a touch during the ring: [power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in).
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
 - **AI processor for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([apu.md](issues/apu.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
