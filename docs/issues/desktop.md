@@ -589,7 +589,7 @@ hardware bring-up and sleep are done:
 
 ## Workspaces
 
-- **State:** built on 2026-12-27, **not installed**: it needs a logout. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
+- **State:** installed on 2026-12-27 13:58, in use from the next login; not tried by the user yet. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
 - **What it is:** a fixed number (1 at first, Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
 - **Nothing changes by default,** because there is one workspace. With 2 or 3 (Settings › Desktop & Dock) the menu bar shows dots, or numbers. The swipe (Settings › Trackpad › More Gestures) and the shortcuts (Settings › Keyboard) are separate choices. With one workspace their fingers and keys go to the app. The user chose this on 2026-12-27.
 - **Three at most:** Super+Shift+4 and 5 take a screenshot, so more workspaces would clash.
@@ -602,12 +602,12 @@ hardware bring-up and sleep are done:
 
 ## Trackpad scrolls too fast
 
-- **State:** built on 2026-12-27, **not installed**: it comes together with the workspaces, in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
+- **State:** installed on 2026-12-27 13:58 together with the workspaces, in use from the next login; not tried by the user yet. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
 - **Cause:** the trackpad used the scroll speed of the mouse wheel (1.0, Settings › Mouse). It had no value of its own.
 - **Fix:** its own value from 0.1 to 1.0, default 0.5. 1.0 is the old speed, and the user wants that as the fastest one. The mouse wheel does not change.
 - **Setting:** Settings › Trackpad › Scroll & Zoom › Scrolling speed. The value is `scroll_speed` in `[touchpad]` of `comp-state.toml`, over D-Bus `GetTouchpadScrollSpeed` and `SetTouchpadScrollSpeed`.
 - **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. **Not tested:** real fingers.
-- **Install:** with the workspaces (section above). `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
+- `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
 
 ## Agent terminal
 
