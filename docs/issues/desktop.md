@@ -578,11 +578,11 @@ hardware bring-up and sleep are done:
 - **Cause:** `bunt-comp` dropped each gesture that libinput reported, so a pinch on the trackpad reached no app. The trackpad reports up to 4 fingers. On the touch screen the apps already got their fingers, so a pinch worked there.
 - **Pinch:** `bunt-comp` offers the protocol `zwp_pointer_gestures_v1`. Firefox, Chromium, Helium, T3 Code and GTK 4 contain the client side.
 - **Swipes with three fingers**, on both: left or right switches apps, up shows all apps, down minimizes the window. Settings › Trackpad › More Gestures has a menu for each, and a switch for the touch screen. Three fingers only, because the trackpad is small (`comp/src/gestures.rs`, `comp/src/touch.rs`).
-- **Swipe down from the menu bar**, one finger on the touch screen: installed is left half Notification Center (off for `ray`), right half Control Center. The next version has the agent terminal in the middle third, Control Center in the right third and nothing at the left (`shell/src/bar_swipe.rs`).
-- **Values:** `[gestures]` in `~/.config/buntos/comp-state.toml`, over D-Bus `GetGestures` and `SetGestures`; `menu-bar-swipe-left` and `menu-bar-swipe-right` in the GSettings schema `org.buntos.shell`. The new programs need the new schema, so the install script puts both in.
+- **Swipe down from the menu bar**, one finger on the touch screen: the agent terminal in the middle third, Control Center in the right third, nothing at the left (`shell/src/bar_swipe.rs`).
+- **Values:** `[gestures]` in `~/.config/buntos/comp-state.toml`, over D-Bus `GetGestures` and `SetGestures`; `menu-bar-swipe-middle` and `menu-bar-swipe-right` in the GSettings schema `org.buntos.shell`. The new programs need the new schema, so the install script puts both in.
 - **Tested:** all 418 tests of `bunt-comp`, 113 of `bunt-settings`, 168 of `bunt-shell`. Both Settings pages opened on a screenless Weston. **Not tested:** real fingers, so the distances are a guess: `TRACKPAD` and `TOUCH_SCREEN` in `gestures.rs`, `DISTANCE` in `bar_swipe.rs`. libinput does not know the size of this trackpad.
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`, then `restart` (logs out); `undo` puts back the desktop of 2026-12-26. Install and undo were tested in a copy.
-- **Left half of the menu bar:** a swipe there mostly opened an app menu. GTK opens the menus of a `GtkPopoverMenuBar` on press, the buttons at the right on release. The user wants no left swipe: off by `gsettings` since 2026-12-27, and gone in the next version.
+- **Left half of the menu bar:** a swipe there mostly opened an app menu. GTK opens the menus of a `GtkPopoverMenuBar` on press, the buttons at the right on release. The user wants no left swipe, so it is gone since 2026-12-27.
 - **Reference:** the touch MacBook Pro opens Control Center from the upper-right corner, Notification Center from the right edge, Spotlight from the Dynamic Island, and has no swipe for the left ([Apple](https://support.apple.com/guide/macbook-pro-proled-xdr/wv2xzgrweunx/mac)).
 - **Later, agreed with the user, in this order:**
   1. Workspaces: a fixed number, 3 at first, shown in the menu bar. A swipe to the left goes to the next one, as on a Mac.
@@ -590,7 +590,7 @@ hardware bring-up and sleep are done:
 
 ## Agent terminal
 
-- **State:** built and tested on 2026-12-27, **not installed**: that needs a yes from the user and a logout. Patch `patches/to-apply/0010`, on top of 0006.
+- **State:** installed on 2026-12-27 at 12:33, after a yes from the user; counts from the logout right after. Not yet tried by hand. Patch `patches/to-apply/0010`, on top of 0006.
 - **What it is:** `foot` with the agent of the user, in a window that `bunt-comp` drops from the top (`comp/src/agent_terminal.rs`). The user wants it as in Omarchy (`default/hypr/qconsole.lua`), so no program of its own.
 - **Open:** a swipe down from the middle third of the menu bar, or the choice "Show or Hide Agent Terminal" for three fingers up or down (Settings › Trackpad). **Hide:** a tap outside, a swipe up from the handle, ⌘M, ⌘H, or another window that gets the keyboard. Escape stays free for the agent.
 - **Size:** 980 px wide, half of the height under the menu bar. The user wants to try half first (`WIDTH` and `place` in the file).
