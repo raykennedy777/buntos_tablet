@@ -250,6 +250,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Cause:** a build with 6 jobs competes with the apps as an equal. On 2026-12-26 two threads also built at the same time, each
   with its own copy of all libraries: 11 to 13 minutes for a test build.
 - **Fix:** the build gets only idle CPU time, 4 jobs and 3 GB before it gives memory back. A second build waits. Compiled libraries are shared.
+- **Trap, repaired on 2026-12-27:** Cargo gives the crates of all source trees the same name and compares only dates. After a build in another tree it took `bunt-settings` of that tree as finished. `cargo-gentle.sh` now sets a new date on each crate when the tree changes, so it compiles them again.
 - **Measured** with a test program that works for about 3 ms in each frame of 120 Hz, during the first 45 s of a build of `bunt-comp` from zero, one run each:
 
   | | Late frames | 99% done within |
@@ -584,18 +585,27 @@ hardware bring-up and sleep are done:
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`, then `restart` (logs out); `undo` puts back the desktop of 2026-12-26. Install and undo were tested in a copy.
 - **Left half of the menu bar:** a swipe there mostly opened an app menu. GTK opens the menus of a `GtkPopoverMenuBar` on press, the buttons at the right on release. The user wants no left swipe, so it is gone since 2026-12-27.
 - **Reference:** the touch MacBook Pro opens Control Center from the upper-right corner, Notification Center from the right edge, Spotlight from the Dynamic Island, and has no swipe for the left ([Apple](https://support.apple.com/guide/macbook-pro-proled-xdr/wv2xzgrweunx/mac)).
-- **Later, agreed with the user, in this order:**
-  1. Workspaces: a fixed number, 3 at first, shown in the menu bar. A swipe to the left goes to the next one, as on a Mac.
-  2. An overview of all windows for the swipe up.
+- **Later, agreed with the user:** an overview of all windows for the swipe up, where windows can be dragged between workspaces.
+
+## Workspaces
+
+- **State:** built on 2026-12-27, **not installed**: it needs a logout. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready` contain the trackpad scroll speed too.
+- **What it is:** a fixed number (3, Settings 2 to 5), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
+- **Nothing changes by default.** To turn on: the swipe (Settings › Trackpad › More Gestures), dots or numbers (Settings › Desktop & Dock), the shortcuts (Settings › Keyboard). `~/buntos-build/gestures/for-user.sh` sets the choices of the user; `for-user.sh back` takes them away.
+- **Choices of the user:** dots at the right side of the menu bar; Super+1, 2, 3 go there; Super+Shift+1, 2, 3 move the window and go with it, as in Omarchy. The picture of the whole screen moves from Super+Shift+3 to Super+Alt+Shift+4. One shared set for all screens "to begin with"; Omarchy has one for each.
+- **Values:** `workspaces` in `comp-state.toml`, over D-Bus `GetWorkspaces`, `SetWorkspaceCount`, `SwitchWorkspace`, `MoveWindowToWorkspace` and the signal `WorkspacesChanged`; `menu-bar-workspaces` in the GSettings schema `org.buntos.shell`.
+- **Tested:** 433 tests of `bunt-comp`, 172 of `bunt-shell`, 114 of `bunt-settings`. `the_thread_follows_a_proxy_on_a_bus` fails now and then, as before. The real shell and Settings in a screenless `sway` with a stand-in for the compositor (`headless/rig/run.sh`, `run-settings.sh`): look, a click on a dot, the menu, the Settings page.
+- **Not tested before the install:** the compositor part on a screen: the slide, the shortcuts, dialogs, a second screen, and the click on "Move to Workspace n" (`sway` takes the focus from the app at the press; the old menu items fail there too).
+- **If it goes wrong:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step2`, then log out.
 
 ## Trackpad scrolls too fast
 
-- **State:** built on 2026-12-27, **not installed**: it needs a logout. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
+- **State:** built on 2026-12-27, **not installed**: it comes together with the workspaces, in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
 - **Cause:** the trackpad used the scroll speed of the mouse wheel (1.0, Settings › Mouse). It had no value of its own.
 - **Fix:** its own value from 0.1 to 1.0, default 0.5. 1.0 is the old speed, and the user wants that as the fastest one. The mouse wheel does not change.
 - **Setting:** Settings › Trackpad › Scroll & Zoom › Scrolling speed. The value is `scroll_speed` in `[touchpad]` of `comp-state.toml`, over D-Bus `GetTouchpadScrollSpeed` and `SetTouchpadScrollSpeed`.
 - **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. **Not tested:** real fingers.
-- **Install:** `sudo scripts/install-gestures.sh install ~/buntos-build/scroll-speed/ready`, then log out. Back: the same with `~/buntos-build/gestures/ready`.
+- **Install:** with the workspaces (section above). `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
 
 ## Agent terminal
 

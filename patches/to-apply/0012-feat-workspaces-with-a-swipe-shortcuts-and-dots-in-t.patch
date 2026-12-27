@@ -1,0 +1,2985 @@
+From a0660beccb835f424f2c2903282d11811b946f44 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 13:41:33 +1100
+Subject: [PATCH] feat: workspaces, with a swipe, shortcuts and dots in the
+ menu bar
+
+There is a fixed number of workspaces, 3 at first and 2 to 5 in System
+Settings. All screens show the same one. "Switch Workspaces" is a new choice
+for the swipe to the left or right with three fingers; the windows follow the
+fingers. The Dock and Command-Tab still show all apps, and an app on another
+workspace brings its workspace with it.
+
+Nothing changes until a person turns it on. The menu bar can show dots or
+numbers (default: hidden). The shortcuts Command-1 to 5 (go there) and
+Shift-Command-1 to 5 (move the window there and go with it) are off at first,
+because apps use these keys.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs                         |  86 +++-
+ comp/src/gestures.rs                     |  51 ++
+ comp/src/input.rs                        |   2 +
+ comp/src/main.rs                         |   1 +
+ comp/src/prefs.rs                        |  11 +-
+ comp/src/render.rs                       |   2 +-
+ comp/src/shortcuts.rs                    | 147 +++++-
+ comp/src/state.rs                        | 138 ++++--
+ comp/src/touch.rs                        |  11 +-
+ comp/src/udev.rs                         |  27 +-
+ comp/src/windows.rs                      |  53 +-
+ comp/src/workspaces.rs                   | 602 +++++++++++++++++++++++
+ docs/design/DESIGN-SPEC.md               |  24 +-
+ i18n/en/bunt-settings-shortcuts.ftl      |  13 +
+ i18n/en/bunt-settings.ftl                |   9 +
+ i18n/en/bunt-shell.ftl                   |   6 +
+ i18n/ko/bunt-settings-shortcuts.ftl      |  13 +
+ i18n/ko/bunt-settings.ftl                |   9 +
+ i18n/ko/bunt-shell.ftl                   |   6 +
+ i18n/zh-Hans/bunt-settings-shortcuts.ftl |  13 +
+ i18n/zh-Hans/bunt-settings.ftl           |   9 +
+ i18n/zh-Hans/bunt-shell.ftl              |   6 +
+ settings/src/pages/desktop_dock.rs       | 146 +++++-
+ settings/src/pages/keyboard/shortcuts.rs |  17 +-
+ settings/src/pages/trackpad.rs           |   5 +-
+ shell/data/org.buntos.shell.gschema.xml  |  10 +
+ shell/data/style.css                     |  59 +++
+ shell/src/appmenu.rs                     |  75 ++-
+ shell/src/control_center.rs              |   1 +
+ shell/src/main.rs                        |   2 +
+ shell/src/menubar.rs                     |   9 +-
+ shell/src/workspaces.rs                  | 314 ++++++++++++
+ 32 files changed, 1783 insertions(+), 94 deletions(-)
+ create mode 100644 comp/src/workspaces.rs
+ create mode 100644 shell/src/workspaces.rs
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 40f2fb7..907b8fc 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -53,6 +53,7 @@ use zbus::{
+ };
+ // AI 제어 상태 (GetAgentState, AgentStateChanged)
+ use crate::agent_guard::AgentStatus;
++use crate::workspaces;
+ 
+ const BUS_NAME: &str = "org.buntos.Compositor";
+ const OBJECT_PATH: &str = "/org/buntos/Compositor";
+@@ -200,6 +201,8 @@ pub struct Snapshot {
+     pub gestures: GesturePrefs,
+     /// The command and the folder of the agent terminal (agent_terminal.rs)
+     pub agent_terminal: AgentTerminalPrefs,
++    /// How many workspaces there are, and the one that is shown, from 1 (workspaces.rs)
++    pub workspaces: (u32, u32),
+     pub pointer_devices: Vec<PointerDevice>,
+     pub focus: Option<Focus>,
+     pub shortcuts: Vec<ShortcutInfo>,
+@@ -630,6 +633,10 @@ pub enum Request {
+     /// The agent terminal comes down (agent_terminal.rs)
+     ShowAgentTerminal,
+     AgentTerminal(AgentTerminalPrefs),
++    /// Workspaces (workspaces.rs). They count from 0 here
++    WorkspaceCount(u32),
++    SwitchWorkspace(u32),
++    MoveToWorkspace(u32),
+     /// 단축키 하나를 바꾼다 (가속기는 확인해 바르게 썼다. 비면 키가 없다)
+     Shortcut {
+         id: String,
+@@ -713,6 +720,8 @@ pub enum Command {
+     Notify { title: String, body: String },
+     /// MinimizedWindowsChanged 신호를 보낸다
+     MinimizedWindowsChanged,
++    /// Send the signal WorkspacesChanged: how many there are, and the one that is shown, from 1
++    WorkspacesChanged(u32, u32),
+     /// AppSwitcherChanged 신호를 보낸다: 앱 전환 창의 앱(앱 ID, 최근 차례)과 고른 앱. -1이면 숨긴다
+     AppSwitcher { apps: Vec<String>, selected: i32 },
+     /// ScreenshotSaved 신호를 보낸다: 저장한 스크린샷 파일의 경로 (셸이 미리 보기를 띄운다)
+@@ -876,6 +885,9 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+             Command::ShortcutActivated(id) => emit(&connection, "ShortcutActivated", &(id,)),
+             Command::Notify { title, body } => notify(&connection, &title, &body),
+             Command::MinimizedWindowsChanged => emit(&connection, "MinimizedWindowsChanged", &()),
++            Command::WorkspacesChanged(count, current) => {
++                emit(&connection, "WorkspacesChanged", &(count, current))
++            }
+             Command::AppSwitcher { apps, selected } => {
+                 emit(&connection, "AppSwitcherChanged", &(apps, selected))
+             }
+@@ -1000,6 +1012,18 @@ struct Api {
+ }
+ 
+ impl Api {
++    /// The workspace that people call `number`, from 0
++    fn workspace(&self, number: u32) -> fdo::Result<u32> {
++        let count = self.snapshot.lock().unwrap().workspaces.0;
++        if (1..=count).contains(&number) {
++            Ok(number - 1)
++        } else {
++            Err(fdo::Error::InvalidArgs(format!(
++                "there is no workspace {number}: they go from 1 to {count}"
++            )))
++        }
++    }
++
+     fn request(&self, request: Request) -> fdo::Result<()> {
+         self.requests
+             .lock()
+@@ -2072,7 +2096,8 @@ impl Api {
+         )
+     }
+ 
+-    /// Change the gestures. They stay for the next login. Left and right: "switch-apps", "halves" or "off". Up and down:
++    /// Change the gestures. They stay for the next login. Left and right: "switch-apps",
++    /// "workspaces", "halves" or "off". Up and down:
+     /// "all-apps", "maximize", "minimize", "agent-terminal" or "off"
+     fn set_gestures(
+         &self,
+@@ -2084,7 +2109,7 @@ impl Api {
+     ) -> fdo::Result<()> {
+         let Some(sideways) = SidewaysAction::from_name(sideways) else {
+             return Err(fdo::Error::InvalidArgs(format!(
+-                "left and right must be switch-apps, halves or off (got {sideways})"
++                "left and right must be switch-apps, workspaces, halves or off (got {sideways})"
+             )));
+         };
+         let vertical = |name: &str| {
+@@ -2124,6 +2149,34 @@ impl Api {
+         }))
+     }
+ 
++    /// Workspaces: (how many there are, the one that is shown, from 1)
++    fn get_workspaces(&self) -> (u32, u32) {
++        self.snapshot.lock().unwrap().workspaces
++    }
++
++    /// Change the number of workspaces. It stays for the next login
++    fn set_workspace_count(&self, count: u32) -> fdo::Result<()> {
++        let range = workspaces::FEWEST..=workspaces::MOST;
++        if !range.contains(&count) {
++            return Err(fdo::Error::InvalidArgs(format!(
++                "the number of workspaces must be from {} to {} (got {count})",
++                range.start(),
++                range.end()
++            )));
++        }
++        self.request(Request::WorkspaceCount(count))
++    }
++
++    /// Go to a workspace, from 1
++    fn switch_workspace(&self, workspace: u32) -> fdo::Result<()> {
++        self.request(Request::SwitchWorkspace(self.workspace(workspace)?))
++    }
++
++    /// Move the window in front to a workspace, from 1, and go there
++    fn move_window_to_workspace(&self, workspace: u32) -> fdo::Result<()> {
++        self.request(Request::MoveToWorkspace(self.workspace(workspace)?))
++    }
++
+     /// 연결된 포인터 장치. 물리 장치마다 하나이고, name(s), vendor(u), product(u), bus(s: usb, bluetooth 등.
+     /// 모르면 빈 문자열), touchpad(b)
+     fn get_pointer_devices(&self) -> Vec<HashMap<String, Value<'static>>> {
+@@ -2517,6 +2570,14 @@ impl Api {
+     #[zbus(signal)]
+     async fn minimized_windows_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+ 
++    /// The person went to another workspace, or the number changed. As GetWorkspaces
++    #[zbus(signal)]
++    async fn workspaces_changed(
++        emitter: &SignalEmitter<'_>,
++        count: u32,
++        current: u32,
++    ) -> zbus::Result<()>;
++
+     /// ⌘⇥로 앱을 고르는 동안 보낸다: 늘어놓을 앱(앱 ID, 최근 차례)과 고른 앱의 차례. ⌘를 떼거나
+     /// 그만두면 빈 목록과 -1을 보낸다
+     #[zbus(signal)]
+@@ -3239,6 +3300,27 @@ mod tests {
+         proxy.call::<_, _, ()>("ShowAgentTerminal", &()).unwrap();
+         assert!(matches!(next(), Request::ShowAgentTerminal));
+ 
++        // The workspaces: the copy, and requests that count from 0
++        service.update(|snapshot| snapshot.workspaces = (3, 2));
++        let workspaces = proxy.call::<_, _, (u32, u32)>("GetWorkspaces", &());
++        assert_eq!(workspaces.unwrap(), (3, 2));
++        let ask = |method: &str, number: u32| proxy.call::<_, _, ()>(method, &(number,));
++        ask("SwitchWorkspace", 1).unwrap();
++        assert!(matches!(next(), Request::SwitchWorkspace(0)));
++        ask("MoveWindowToWorkspace", 3).unwrap();
++        assert!(matches!(next(), Request::MoveToWorkspace(2)));
++        ask("SetWorkspaceCount", 5).unwrap();
++        assert!(matches!(next(), Request::WorkspaceCount(5)));
++        for (method, number) in [
++            ("SwitchWorkspace", 0),
++            ("SwitchWorkspace", 4),
++            ("MoveWindowToWorkspace", 4),
++            ("SetWorkspaceCount", 1),
++            ("SetWorkspaceCount", 6),
++        ] {
++            assert!(ask(method, number).is_err(), "{method} {number}");
++        }
++
+         // The automatic rotation: the copy, the signal, and the switch
+         let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
+         assert_eq!(auto_rotate().unwrap(), (false, false));
+diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
+index 64f86ad..b0100db 100644
+--- a/comp/src/gestures.rs
++++ b/comp/src/gestures.rs
+@@ -44,6 +44,9 @@ pub const TRACKPAD: Distances = Distances {
+     step: 80.0,
+ };
+ 
++/// The way on the trackpad that moves the workspaces by one screen, in the same units: about 5 cm
++const TRACKPAD_WIDTH: f64 = 600.0;
++
+ /// In logical pixels of the screen: about 1 cm and 1.7 cm on the TB375FC
+ pub const TOUCH_SCREEN: Distances = Distances {
+     first: 50.0,
+@@ -68,6 +71,8 @@ pub struct Tracker {
+     distances: Distances,
+     total: Point<f64, Logical>,
+     course: Option<Course>,
++    /// Where the fingers were when a swipe to the side began to count
++    from_x: f64,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -83,6 +88,7 @@ impl Tracker {
+             distances,
+             total: Point::default(),
+             course: None,
++            from_x: 0.0,
+         }
+     }
+ 
+@@ -102,6 +108,7 @@ impl Tracker {
+                 if total.x.abs() > total.y.abs() {
+                     let steps = self.step_at(total.x);
+                     self.course = Some(Course::Sideways(steps));
++                    self.from_x = self.distances.first.copysign(total.x);
+                     Some(Moved::Sideways { steps, first: true })
+                 } else {
+                     self.course = Some(Course::Vertical);
+@@ -125,6 +132,15 @@ impl Tracker {
+         }
+     }
+ 
++    /// How far a swipe to the left or right came since it counts, to the right. So the picture starts to move from its place
++    pub fn sideways(&self) -> Option<f64> {
++        let Some(Course::Sideways(_)) = self.course else {
++            return None;
++        };
++        // From the side on which it started: back over the start, it goes on to the other side
++        Some(self.total.x - self.from_x)
++    }
++
+     fn step_at(&self, x: f64) -> i32 {
+         let beyond = x.abs() - self.distances.first;
+         if beyond < 0.0 {
+@@ -145,6 +161,8 @@ pub struct Gestures {
+     holding: bool,
+     /// This swipe opened the app switcher. It closes when the fingers lift
+     switching: bool,
++    /// This swipe moves the workspaces. They go to their place when the fingers lift
++    sliding: bool,
+ }
+ 
+ impl GesturePrefs {
+@@ -219,8 +237,19 @@ impl BuntState {
+         }
+     }
+ 
++    /// The swipe moves the workspaces by `moved`, a part of the width of the screen
++    pub(crate) fn swipe_slides(&mut self, moved: f64) {
++        if self.gesture_prefs().sideways == SidewaysAction::Workspaces && self.swipes_work() {
++            self.gestures.sliding = true;
++            self.drag_workspaces(moved);
++        }
++    }
++
+     /// The fingers are up: the marked app comes to the front
+     pub(crate) fn swipe_ended(&mut self) {
++        if std::mem::take(&mut self.gestures.sliding) {
++            self.release_workspaces(!self.swipes_work());
++        }
+         if !std::mem::take(&mut self.gestures.switching) {
+             return;
+         }
+@@ -233,6 +262,9 @@ impl BuntState {
+ 
+     /// The swipe ends without a choice: the screen locks, or the touch screen is gone
+     pub(crate) fn swipe_abandoned(&mut self) {
++        if std::mem::take(&mut self.gestures.sliding) {
++            self.release_workspaces(true);
++        }
+         if std::mem::take(&mut self.gestures.switching) {
+             self.switcher_key_pressed(SwitcherKey::Cancel);
+         }
+@@ -258,6 +290,9 @@ impl BuntState {
+         if let Some(moved) = moved {
+             self.swipe_moved(moved);
+         }
++        if let Some(x) = self.gestures.swipe.as_ref().and_then(Tracker::sideways) {
++            self.swipe_slides(x / TRACKPAD_WIDTH);
++        }
+     }
+ 
+     /// libinput also calls a swipe cancelled when the fingers do not lift at the same time. The app that is marked then
+@@ -409,6 +444,22 @@ mod tests {
+         assert_eq!(swipe(&[(-210.0, 0.0)]), [side(-3, true)]);
+     }
+ 
++    #[test]
++    fn the_workspaces_start_at_their_place() {
++        let mut tracker = Tracker::new(HERE);
++        tracker.moved_to((-40.0, 0.0).into());
++        assert_eq!(tracker.sideways(), None);
++        tracker.moved_to((-55.0, 5.0).into());
++        assert_eq!(tracker.sideways(), Some(-5.0));
++        tracker.moved_to((-350.0, 90.0).into());
++        assert_eq!(tracker.sideways(), Some(-300.0));
++        tracker.moved_to((20.0, 0.0).into());
++        assert_eq!(tracker.sideways(), Some(70.0));
++        let mut up = Tracker::new(HERE);
++        up.moved_to((0.0, -80.0).into());
++        assert_eq!(up.sideways(), None);
++    }
++
+     #[test]
+     fn small_movements_add_up() {
+         let mut tracker = Tracker::new(HERE);
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 56ea5b9..4b38476 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -585,6 +585,8 @@ impl BuntState {
+             Builtin::ToggleFullscreen => self.toggle_fullscreen(),
+             Builtin::Snap(side) => self.snap_active(side),
+             Builtin::ToggleMaximized => self.toggle_maximized(),
++            Builtin::SwitchWorkspace(to) => self.switch_workspace(to),
++            Builtin::MoveToWorkspace(to) => self.move_to_workspace(to),
+             Builtin::CloseWindow => {
+                 let focus = self
+                     .seat
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 8ce19e6..2151b61 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -54,6 +54,7 @@ mod texture_shader;
+ mod toplevels;
+ mod udev;
+ mod windows;
++mod workspaces;
+ // 세션: 화면 잠금, 로그아웃, 강제 종료, logind
+ mod logind;
+ mod media;
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index e2cbc41..0e9925f 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -42,6 +42,9 @@ pub struct Prefs {
+     /// 와야 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub lock_after_blank_secs: Option<u32>,
++    /// How many workspaces there are (workspaces.rs). Must stand before the tables
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub workspaces: Option<u32>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub keyboard: Option<KeyRepeat>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+@@ -215,6 +218,8 @@ impl Default for AgentTerminalPrefs {
+ #[serde(rename_all = "kebab-case")]
+ pub enum SidewaysAction {
+     SwitchApps,
++    /// The next workspace comes with the fingers (workspaces.rs)
++    Workspaces,
+     /// The window goes to the left or right half of the screen
+     Halves,
+     #[serde(other)]
+@@ -226,13 +231,14 @@ impl SidewaysAction {
+     pub fn name(self) -> &'static str {
+         match self {
+             Self::SwitchApps => "switch-apps",
++            Self::Workspaces => "workspaces",
+             Self::Halves => "halves",
+             Self::Off => "off",
+         }
+     }
+ 
+     pub fn from_name(name: &str) -> Option<Self> {
+-        [Self::SwitchApps, Self::Halves, Self::Off]
++        [Self::SwitchApps, Self::Workspaces, Self::Halves, Self::Off]
+             .into_iter()
+             .find(|choice| choice.name() == name)
+     }
+@@ -523,7 +529,7 @@ mod tests {
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
+ 
+         // From a newer version. The other settings in the file stay
+-        let newer = "clamshell = false\n[gestures]\nsideways = \"workspaces\"\nup = \"overview\"\n";
++        let newer = "clamshell = false\n[gestures]\nsideways = \"desktops\"\nup = \"overview\"\n";
+         let prefs: Prefs = toml::from_str(newer).unwrap();
+         assert_eq!(prefs.clamshell, Some(false));
+         assert_eq!(
+@@ -536,6 +542,7 @@ mod tests {
+         );
+         for choice in [
+             SidewaysAction::SwitchApps,
++            SidewaysAction::Workspaces,
+             SidewaysAction::Halves,
+             SidewaysAction::Off,
+         ] {
+diff --git a/comp/src/render.rs b/comp/src/render.rs
+index 225f696..f537dea 100644
+--- a/comp/src/render.rs
++++ b/comp/src/render.rs
+@@ -108,7 +108,7 @@ pub fn place_bars(
+ }
+ 
+ /// 레이어 표면과 그 하위 표면, 팝업의 렌더 요소 ID
+-fn surface_ids(layer: &LayerSurface) -> HashSet<Id> {
++pub(crate) fn surface_ids(layer: &LayerSurface) -> HashSet<Id> {
+     let mut ids = HashSet::new();
+     let mut add_tree = |root: &WlSurface| {
+         with_surface_tree_downward(
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index e78fb47..08a4402 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -188,6 +188,10 @@ pub enum Builtin {
+     Snap(Side),
+     /// Maximizes the window, or puts a maximized window back
+     ToggleMaximized,
++    /// Goes to a workspace, from 0 (workspaces.rs)
++    SwitchWorkspace(u32),
++    /// Takes the window in front along to a workspace
++    MoveToWorkspace(u32),
+     CloseWindow,
+     OpenTerminal,
+     SwitchInputSource,
+@@ -357,6 +361,8 @@ impl Action {
+ pub enum Category {
+     Launcher,
+     Windows,
++    /// Workspaces. Off until the person turns them on: a Mac has other keys, and ⇧⌘3 takes a screenshot
++    Workspaces,
+     Input,
+     Screenshots,
+     Text,
+@@ -368,9 +374,10 @@ pub enum Category {
+ }
+ 
+ impl Category {
+-    pub const ALL: [Category; 8] = [
++    pub const ALL: [Category; 9] = [
+         Category::Launcher,
+         Category::Windows,
++        Category::Workspaces,
+         Category::Input,
+         Category::Screenshots,
+         Category::Text,
+@@ -383,6 +390,7 @@ impl Category {
+         match self {
+             Category::Launcher => "launcher",
+             Category::Windows => "windows",
++            Category::Workspaces => "workspaces",
+             Category::Input => "input",
+             Category::Screenshots => "screenshots",
+             Category::Text => "text",
+@@ -405,6 +413,13 @@ pub struct Def {
+     pub repeat: bool,
+ }
+ 
++impl Def {
++    /// Whether the shortcut works before the person changes anything
++    fn on_at_first(&self) -> bool {
++        self.category != Category::Workspaces
++    }
++}
++
+ const fn run(id: &'static str, category: Category, default: &'static str, builtin: Builtin) -> Def {
+     Def {
+         id,
+@@ -554,6 +569,67 @@ pub const DEFS: &[Def] = &[
+         Builtin::OpenTerminal,
+     ),
+     // macOS의 "이전 입력 소스 선택". 한/영 키는 표에 없는 고정 키다
++    // As in Omarchy: ⌘1 goes to the workspace, ⇧⌘1 takes the window along
++    run(
++        "workspaces.switch-1",
++        Category::Workspaces,
++        "<Super>1",
++        Builtin::SwitchWorkspace(0),
++    ),
++    run(
++        "workspaces.switch-2",
++        Category::Workspaces,
++        "<Super>2",
++        Builtin::SwitchWorkspace(1),
++    ),
++    run(
++        "workspaces.switch-3",
++        Category::Workspaces,
++        "<Super>3",
++        Builtin::SwitchWorkspace(2),
++    ),
++    run(
++        "workspaces.switch-4",
++        Category::Workspaces,
++        "<Super>4",
++        Builtin::SwitchWorkspace(3),
++    ),
++    run(
++        "workspaces.switch-5",
++        Category::Workspaces,
++        "<Super>5",
++        Builtin::SwitchWorkspace(4),
++    ),
++    run(
++        "workspaces.move-1",
++        Category::Workspaces,
++        "<Shift><Super>1",
++        Builtin::MoveToWorkspace(0),
++    ),
++    run(
++        "workspaces.move-2",
++        Category::Workspaces,
++        "<Shift><Super>2",
++        Builtin::MoveToWorkspace(1),
++    ),
++    run(
++        "workspaces.move-3",
++        Category::Workspaces,
++        "<Shift><Super>3",
++        Builtin::MoveToWorkspace(2),
++    ),
++    run(
++        "workspaces.move-4",
++        Category::Workspaces,
++        "<Shift><Super>4",
++        Builtin::MoveToWorkspace(3),
++    ),
++    run(
++        "workspaces.move-5",
++        Category::Workspaces,
++        "<Shift><Super>5",
++        Builtin::MoveToWorkspace(4),
++    ),
+     run(
+         "input.switch-source",
+         Category::Input,
+@@ -974,7 +1050,7 @@ impl Shortcuts {
+                 },
+                 None => Entry {
+                     accel: Accel::parse(def.default),
+-                    enabled: true,
++                    enabled: def.on_at_first(),
+                 },
+             })
+             .collect();
+@@ -998,7 +1074,7 @@ impl Shortcuts {
+                     .map(|accel| accel.name())
+                     .unwrap_or_default(),
+                 enabled: entry.enabled,
+-                default_enabled: true,
++                default_enabled: def.on_at_first(),
+             })
+             .collect()
+     }
+@@ -1180,7 +1256,7 @@ pub fn remember(
+     let default = Accel::parse(def.default)
+         .map(|accel| accel.name())
+         .unwrap_or_default();
+-    if accelerator == default && enabled {
++    if accelerator == default && enabled == def.on_at_first() {
+         prefs.remove(id);
+     } else {
+         prefs.insert(
+@@ -1312,8 +1388,11 @@ mod tests {
+                 "write {} in canonical form",
+                 def.id
+             );
+-            assert!(!seen.contains(&accel), "{} reuses {}", def.id, def.default);
+-            seen.push(accel);
++            // A shortcut that is off may wait for a key that another one has
++            if def.on_at_first() {
++                assert!(!seen.contains(&accel), "{} reuses {}", def.id, def.default);
++                seen.push(accel);
++            }
+         }
+         for (index, def) in DEFS.iter().enumerate() {
+             assert!(
+@@ -1330,6 +1409,62 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn workspaces_take_their_keys_only_when_they_are_on() {
++        let picture = Hit::Run(Builtin::Screenshot {
++            area: false,
++            clipboard: false,
++        });
++        let mut prefs = BTreeMap::new();
++        let shortcuts = Shortcuts::new(&prefs);
++        assert_eq!(
++            shortcuts.lookup(accel("<Super>1"), APP),
++            send(&["<Control>1"])
++        );
++        assert_eq!(
++            shortcuts.lookup(accel("<Shift><Super>3"), APP),
++            Some(picture.clone())
++        );
++        // The key has to be free first
++        let info = shortcuts.info();
++        let entry = info.iter().find(|info| info.id == "workspaces.move-3");
++        assert!(entry.is_some_and(|entry| !entry.enabled && !entry.default_enabled));
++        assert_eq!(
++            check(&info, "workspaces.move-3", "<Shift><Super>3", true),
++            Err("<Shift><Super>3 is already used by screenshot.screen".into())
++        );
++        let full = "<Alt><Shift><Super>4";
++        assert_eq!(
++            check(&info, "screenshot.screen", full, true),
++            Ok(full.into())
++        );
++
++        remember(&mut prefs, "screenshot.screen", full.into(), true);
++        for (id, key) in [
++            ("workspaces.switch-1", "<Super>1"),
++            ("workspaces.move-3", "<Shift><Super>3"),
++        ] {
++            remember(&mut prefs, id, key.into(), true);
++            assert!(prefs[id].enabled);
++        }
++        let shortcuts = Shortcuts::new(&prefs);
++        for place in [APP, TYPING, TERMINAL] {
++            let lookup = |key: &str| shortcuts.lookup(accel(key), place);
++            assert_eq!(
++                lookup("<Super>1"),
++                Some(Hit::Run(Builtin::SwitchWorkspace(0)))
++            );
++            assert_eq!(
++                lookup("<Shift><Super>3"),
++                Some(Hit::Run(Builtin::MoveToWorkspace(2)))
++            );
++            assert_eq!(lookup(full), Some(picture.clone()));
++        }
++        // Off again is the default, so nothing stays in the file
++        remember(&mut prefs, "workspaces.switch-1", "<Super>1".into(), false);
++        assert!(!prefs.contains_key("workspaces.switch-1"));
++    }
++
+     #[test]
+     fn command_keys_become_the_apps_ctrl_keys() {
+         let shortcuts = Shortcuts::new(&BTreeMap::new());
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 9b85fb4..2b2688b 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -132,6 +132,7 @@ use crate::{
+     toplevels::ForeignToplevelState,
+     udev::UdevData,
+     windows::{self, HiddenWindow, Side, Switching},
++    workspaces::Workspaces,
+ };
+ 
+ /// 새 창을 계단식으로 놓을 때의 간격 (논리 픽셀)
+@@ -258,6 +259,7 @@ pub struct BuntState {
+     /// Swipes, pinch and hold (gestures.rs)
+     pub gestures: crate::gestures::Gestures,
+     pub agent_terminal: AgentTerminal,
++    pub workspaces: Workspaces,
+     /// The active pen (pen.rs)
+     pub pen: crate::pen::Pen,
+     /// 붙은 입력 장치와 입력 모드 (input_mode.rs)
+@@ -356,12 +358,14 @@ impl BuntState {
+             })
+             .map_err(|err| err.error)?;
+         let dbus = dbus::Service::start(requests);
++        let workspaces = Workspaces::new(prefs.workspaces);
+         dbus.update(|snapshot| {
+             snapshot.repeat_delay = repeat.delay;
+             snapshot.repeat_rate = repeat.rate;
+             snapshot.back_is_escape = back_is_escape;
+             snapshot.gestures = prefs.gestures.unwrap_or_default();
+             snapshot.agent_terminal = prefs.agent_terminal.clone().unwrap_or_default();
++            snapshot.workspaces = (workspaces.count, workspaces.current + 1);
+             snapshot.shortcuts = shortcuts.info();
+         });
+         let (input_method_exited, exited_channel) = channel::channel();
+@@ -472,6 +476,7 @@ impl BuntState {
+             touch: crate::touch::Touch::default(),
+             gestures: crate::gestures::Gestures::default(),
+             agent_terminal: AgentTerminal::default(),
++            workspaces,
+             pen: crate::pen::Pen::default(),
+             input_devices,
+             osk,
+@@ -718,7 +723,7 @@ impl BuntState {
+     }
+ 
+     /// `window`가 `ancestor` 창의 대화 상자이거나 그 대화 상자의 대화 상자인지
+-    fn descends_from(&self, window: &Window, ancestor: &WlSurface) -> bool {
++    pub(crate) fn descends_from(&self, window: &Window, ancestor: &WlSurface) -> bool {
+         let mut parent = window.toplevel().and_then(ToplevelSurface::parent);
+         // 부모 고리가 잘못 이어져 있어도 끝나도록 창 수만큼만 따라간다
+         for _ in 0..self.space.elements().count() {
+@@ -759,14 +764,24 @@ impl BuntState {
+     /// 키보드 포커스를 가진 창과 그 대화 상자를 다시 맨 위로 올린다. 사람의 창 뒤에 뜬 새 창(R3)이 자리를 정하거나
+     /// 크기를 바꾸며 위로 올라와도 사람의 창을 덮지 않게 한다. 활성 상태는 바꾸지 않는다
+     fn keep_focused_in_front(&mut self) {
+-        let Some(mut top) = self
++        let Some(window) = self
+             .keyboard_focus()
+             .map(|surface| self.root_surface(&surface))
+             .and_then(|root| self.window_for_surface(&root))
+         else {
+             return;
+         };
+-        // 대화 상자에 포커스가 있으면 그 부모부터 올린다. 부모 고리가 잘못 이어져 있어도 끝나도록 창 수만큼만 따라간다
++        // 대화 상자에 포커스가 있으면 그 부모부터 올린다
++        let top = self.first_parent(&window);
++        if self.space.element_geometry(&top).is_some() {
++            self.raise_with_dialogs(&top);
++        }
++    }
++
++    /// The window at the start of the chain of parents: the window itself if it is no dialog
++    pub(crate) fn first_parent(&self, window: &Window) -> Window {
++        let mut top = window.clone();
++        // 부모 고리가 잘못 이어져 있어도 끝나도록 창 수만큼만 따라간다
+         for _ in 0..self.space.elements().count() {
+             match top
+                 .toplevel()
+@@ -777,9 +792,7 @@ impl BuntState {
+                 None => break,
+             }
+         }
+-        if self.space.element_geometry(&top).is_some() {
+-            self.raise_with_dialogs(&top);
+-        }
++        top
+     }
+ 
+     /// 모달 대화 상자인지 (xdg-dialog-v1. 부모가 없는 창의 모달 표시는 뜻이 없다)
+@@ -826,6 +839,15 @@ impl BuntState {
+             return;
+         }
+         pending.0.set(false);
++        // A dialog goes to the workspace of its window (workspaces.rs)
++        let away = window
++            .toplevel()
++            .and_then(ToplevelSurface::parent)
++            .and_then(|parent| self.window_for_surface(&parent))
++            .and_then(|parent| self.other_workspace_of(&parent));
++        if let Some(workspace) = away {
++            self.send_to_workspace(window, workspace);
++        }
+         let (Some(toplevel), Some(area)) = (window.toplevel(), self.usable_area()) else {
+             return;
+         };
+@@ -839,7 +861,7 @@ impl BuntState {
+         let parent = toplevel
+             .parent()
+             .and_then(|parent| self.window_for_surface(&parent))
+-            .and_then(|parent| self.space.element_geometry(&parent));
++            .and_then(|parent| self.window_geometry(&parent));
+         let (center, offset) = match parent {
+             Some(parent) => (parent.loc + parent.size.downscale(2).to_point(), 0),
+             None => {
+@@ -868,7 +890,7 @@ impl BuntState {
+             fit(center.x + offset, size.w, area.loc.x, area.size.w),
+             fit(center.y + offset, size.h, area.loc.y, area.size.h),
+         ));
+-        self.space.map_element(window.clone(), location, false);
++        self.put_window(window, location, false);
+         // 사람의 창 뒤에 뜬 새 창은 자리를 정한 뒤에도 그 뒤에 둔다 (map_element는 맨 위로 올린다)
+         if Self::opened_behind(window) {
+             self.keep_focused_in_front();
+@@ -1046,7 +1068,7 @@ impl BuntState {
+     }
+ 
+     fn window_screen(&self, window: &Window) -> Option<Output> {
+-        match self.space.element_geometry(window) {
++        match self.window_geometry(window) {
+             Some(geo) => self.output_for(geo),
+             None => self.space.outputs().next().cloned(),
+         }
+@@ -1584,7 +1606,8 @@ impl BuntState {
+             return;
+         }
+         // 내린 창의 크기를 바꾸면(앱이 스스로 최대화를 청하면) 다시 놓고 바꾼다
+-        if windows::is_hidden(&window) {
++        // A window on another workspace stays there: only the person goes to another workspace
++        if windows::is_hidden(&window) && self.other_workspace_of(&window).is_none() {
+             self.restore_hidden(&window);
+         }
+         let restore = window.user_data().get_or_insert(RestoreGeometry::default);
+@@ -1595,7 +1618,7 @@ impl BuntState {
+         });
+         // 보통 창이던 자리만 기억한다: 왼쪽에서 오른쪽으로, 최대화로 바꿔도 처음 자리로 돌아간다
+         if was_free && !is_free {
+-            *restore.0.borrow_mut() = self.space.element_geometry(&window);
++            *restore.0.borrow_mut() = self.window_geometry(&window);
+         }
+ 
+         // 사람의 창 뒤에 뜬 새 창(R3)이 처음부터 최대화를 청해도 활성화하거나 사람의 창 위로 올리지 않는다
+@@ -1606,7 +1629,7 @@ impl BuntState {
+         match filled {
+             Some(area) => {
+                 surface.with_pending_state(|pending| pending.size = Some(area.size));
+-                self.space.map_element(window.clone(), area.loc, !behind);
++                self.put_window(&window, area.loc, !behind);
+             }
+             None => {
+                 let previous = restore.0.borrow_mut().take();
+@@ -1615,7 +1638,7 @@ impl BuntState {
+                     pending.size = previous.map(|geo| geo.size).filter(|size| !size.is_empty());
+                 });
+                 if let Some(geo) = previous {
+-                    self.space.map_element(window.clone(), geo.loc, !behind);
++                    self.put_window(&window, geo.loc, !behind);
+                 }
+             }
+         }
+@@ -2616,44 +2639,11 @@ impl BuntState {
+     pub fn refit_windows(&mut self) {
+         let windows: Vec<Window> = self.space.elements().cloned().collect();
+         for window in &windows {
+-            let Some(toplevel) = window.toplevel() else {
+-                continue;
+-            };
+-            // 창은 지금 있는 화면에 맞춘다. 빠진 화면에 있던 창은 주 디스플레이로 온다
+-            let Some(output) = self.window_screen(window) else {
+-                continue;
+-            };
+-            let Some(usable) = self.window_area_on(&output, Fill::Normal) else {
+-                continue;
+-            };
+-            toplevel.with_pending_state(|state| state.bounds = Some(usable.size));
+-            if let Some(restore) = window.user_data().get::<RestoreGeometry>() {
+-                let mut restore = restore.0.borrow_mut();
+-                if let Some(geo) = restore.as_mut() {
+-                    *geo = fit_into(*geo, usable);
+-                }
+-            }
+-            match self.filled_area(&output, toplevel) {
+-                Some(area) => {
+-                    toplevel.with_pending_state(|state| state.size = Some(area.size));
+-                    self.space.map_element(window.clone(), area.loc, false);
+-                }
+-                None => {
+-                    let Some(geo) = self.space.element_geometry(window) else {
+-                        continue;
+-                    };
+-                    let fitted = fit_into(geo, usable);
+-                    if fitted.size != geo.size {
+-                        toplevel.with_pending_state(|state| state.size = Some(fitted.size));
+-                    }
+-                    if fitted.loc != geo.loc {
+-                        self.space.map_element(window.clone(), fitted.loc, false);
+-                    }
+-                }
+-            }
+-            if toplevel.is_initial_configure_sent() {
+-                toplevel.send_pending_configure();
+-            }
++            self.refit_window(window, true);
++        }
++        // The windows of the other workspaces follow when they are shown
++        for hidden in &mut self.hidden {
++            hidden.stale = true;
+         }
+         // map_element는 옮긴 창을 맨 위로 올린다. 원래 쌓인 순서(아래부터)대로 다시 올려 되돌린다
+         for window in &windows {
+@@ -2663,6 +2653,49 @@ impl BuntState {
+         self.watch_window_areas();
+     }
+ 
++    /// One window for `refit_windows`. Without `fit` only a window that fills the screen or a half of it changes
++    pub(crate) fn refit_window(&mut self, window: &Window, fit: bool) {
++        let Some(toplevel) = window.toplevel() else {
++            return;
++        };
++        // 창은 지금 있는 화면에 맞춘다. 빠진 화면에 있던 창은 주 디스플레이로 온다
++        let Some(output) = self.window_screen(window) else {
++            return;
++        };
++        let Some(usable) = self.window_area_on(&output, Fill::Normal) else {
++            return;
++        };
++        toplevel.with_pending_state(|state| state.bounds = Some(usable.size));
++        if let Some(restore) = window.user_data().get::<RestoreGeometry>().filter(|_| fit) {
++            let mut restore = restore.0.borrow_mut();
++            if let Some(geo) = restore.as_mut() {
++                *geo = fit_into(*geo, usable);
++            }
++        }
++        match self.filled_area(&output, toplevel) {
++            Some(area) => {
++                toplevel.with_pending_state(|state| state.size = Some(area.size));
++                self.space.map_element(window.clone(), area.loc, false);
++            }
++            None if !fit => {}
++            None => {
++                let Some(geo) = self.space.element_geometry(window) else {
++                    return;
++                };
++                let fitted = fit_into(geo, usable);
++                if fitted.size != geo.size {
++                    toplevel.with_pending_state(|state| state.size = Some(fitted.size));
++                }
++                if fitted.loc != geo.loc {
++                    self.space.map_element(window.clone(), fitted.loc, false);
++                }
++            }
++        }
++        if toplevel.is_initial_configure_sent() {
++            toplevel.send_pending_configure();
++        }
++    }
++
+     pub fn handle_request(&mut self, request: Request) {
+         match request {
+             Request::OutputMode {
+@@ -2694,6 +2727,9 @@ impl BuntState {
+             Request::Gestures(prefs) => self.set_gesture_prefs(prefs),
+             Request::ShowAgentTerminal => self.show_agent_terminal(),
+             Request::AgentTerminal(prefs) => self.set_agent_terminal_prefs(prefs),
++            Request::WorkspaceCount(count) => self.set_workspace_count(count),
++            Request::SwitchWorkspace(to) => self.switch_workspace(to),
++            Request::MoveToWorkspace(to) => self.move_to_workspace(to),
+             Request::Shortcut {
+                 id,
+                 accelerator,
+diff --git a/comp/src/touch.rs b/comp/src/touch.rs
+index e69de65..61ef8e2 100644
+--- a/comp/src/touch.rs
++++ b/comp/src/touch.rs
+@@ -1053,6 +1053,15 @@ impl BuntState {
+         };
+         let verdict = three.update(slot, pos);
+         let claimed = three.claimed;
++        let sideways = three.tracker.sideways().filter(|_| claimed);
++        // On the screen the windows stay under the fingers
++        let width = self
++            .touch_output()
++            .and_then(|output| self.space.output_geometry(&output))
++            .map(|geo| f64::from(geo.size.w));
++        if let (Some(x), Some(width)) = (sideways, width) {
++            self.swipe_slides(x / width);
++        }
+         match verdict {
+             Three::Undecided => claimed,
+             Three::Failed => {
+@@ -1371,7 +1380,7 @@ impl BuntState {
+         }
+     }
+ 
+-    fn close_menus_outside(&mut self, touched: Option<&WlSurface>) {
++    pub(crate) fn close_menus_outside(&mut self, touched: Option<&WlSurface>) {
+         let Some(mut grab) = self.touch.popup_grab.take() else {
+             return;
+         };
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index f777fb6..077d838 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -112,6 +112,8 @@ use crate::{
+     screenshot,
+     state::{BuntState, follows_primary},
+     texture_shader,
++    windows::Hidden,
++    workspaces,
+ };
+ 
+ type Allocator = GbmAllocator<DrmDeviceFd>;
+@@ -1661,10 +1663,16 @@ impl BuntState {
+         let windows: Vec<(Window, Option<Output>)> = self
+             .space
+             .elements()
++            // Windows on other workspaces move with their screen too (workspaces.rs)
++            .chain(
++                self.hidden
++                    .iter()
++                    .filter(|hidden| hidden.kind == Hidden::Workspace)
++                    .map(|hidden| &hidden.window),
++            )
+             .map(|window| {
+                 let output = self
+-                    .space
+-                    .element_geometry(window)
++                    .window_geometry(window)
+                     .and_then(|geo| self.output_for(geo));
+                 (window.clone(), output)
+             })
+@@ -1691,8 +1699,8 @@ impl BuntState {
+             }) else {
+                 continue;
+             };
+-            if let Some(loc) = self.space.element_location(window) {
+-                self.space.map_element(window.clone(), loc + *shift, false);
++            if let Some(geo) = self.window_geometry(window) {
++                self.put_window(window, geo.loc + *shift, false);
+                 moved = true;
+             }
+         }
+@@ -3560,6 +3568,7 @@ impl BuntState {
+         self.update_bars(None);
+         self.update_minimize_effects();
+         self.update_agent_terminal();
++        self.update_workspaces();
+         self.check_recording();
+         let bar_places = match self.backend.outputs.get(&crtc) {
+             Some(surface) => self.bar_places(&surface.output),
+@@ -3571,6 +3580,12 @@ impl BuntState {
+             }
+             _ => None,
+         };
++        let workspace_scene = self
++            .backend
++            .outputs
++            .get(&crtc)
++            .filter(|_| !self.session_lock.is_locked())
++            .and_then(|surface| self.workspace_scene(&surface.output));
+         // AI 대상 강조 (agent_target.rs): 창의 지금 자리를 따르고, 그 창의 쌓인 자리에 그린다. 잠긴 동안에는 그리지 않는다
+         let agent_target = if self.session_lock.is_locked() {
+             None
+@@ -3739,6 +3754,9 @@ impl BuntState {
+             Ok(_) if locked => {}
+             Ok(mut space_elements) => {
+                 render::place_bars(renderer, &mut space_elements, &bar_places, scale);
++                if let Some(scene) = &workspace_scene {
++                    workspaces::place_windows(renderer, &mut space_elements, scene, &output, scale);
++                }
+                 // 최소화 칸에서 나오는 창은 효과가 그리는 동안 공간에서 빼 둔다
+                 self.minimize_effects.hide_restoring(&mut space_elements);
+                 elements.extend(space_elements.into_iter().map(OutputRenderElements::Space))
+@@ -4434,6 +4452,7 @@ impl BuntState {
+         self.bars_sliding()
+             || self.minimize_effects.is_running()
+             || self.agent_terminal_slides()
++            || self.workspaces_slide()
+             || self
+                 .recording
+                 .as_ref()
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index 5272ba4..2830820 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -55,6 +55,8 @@ pub enum Hidden {
+     App,
+     /// The agent terminal went away (agent_terminal.rs)
+     AgentTerminal,
++    /// The window is on a workspace that is not shown (workspaces.rs)
++    Workspace,
+ }
+ 
+ /// 공간에서 내린 창과 돌아올 자리
+@@ -62,6 +64,10 @@ pub struct HiddenWindow {
+     pub window: Window,
+     pub location: Point<i32, Logical>,
+     pub kind: Hidden,
++    /// The workspace that the window was on (workspaces.rs)
++    pub workspace: u32,
++    /// The screens changed while the window was away, so its place may not fit any more
++    pub stale: bool,
+     /// 최소화한 창의 번호와 내리기 전에 뜬 그림 (가린 창은 없다)
+     minimized: Option<(u32, Option<Arc<Image>>)>,
+ }
+@@ -239,27 +245,42 @@ impl BuntState {
+ 
+     /// 내린 창을 제자리에 다시 놓는다. 가린 앱의 창이면 그 앱의 가린 창을 모두 놓는다
+     pub fn restore_hidden(&mut self, window: &Window) {
+-        let Some(kind) = self
++        let Some((kind, workspace)) = self
+             .hidden
+             .iter()
+             .find(|hidden| hidden.window == *window)
+-            .map(|hidden| hidden.kind)
++            .map(|hidden| (hidden.kind, hidden.workspace))
+         else {
+             return;
+         };
++        // The window brings its workspace. A minimized window comes back on the one that is shown, as on a Mac
++        if matches!(kind, Hidden::Workspace | Hidden::App) && workspace != self.workspaces.current {
++            self.go_to_workspace(workspace, Vec::new());
++        }
++        if kind == Hidden::Workspace {
++            return;
++        }
+         let client = client_of(window);
+         let (restore, keep): (Vec<HiddenWindow>, Vec<HiddenWindow>) =
+             std::mem::take(&mut self.hidden)
+                 .into_iter()
+                 .partition(|hidden| match kind {
+-                    Hidden::Minimized | Hidden::AgentTerminal => hidden.window == *window,
++                    Hidden::Minimized | Hidden::AgentTerminal | Hidden::Workspace => {
++                        hidden.window == *window
++                    }
+                     Hidden::App => {
+                         hidden.kind == Hidden::App && client_of(&hidden.window) == client
+                     }
+                 });
+         self.hidden = keep;
+         let minimized = restore.iter().any(|hidden| hidden.minimized.is_some());
+-        for hidden in restore {
++        for mut hidden in restore {
++            // The other windows of the app are not hidden any more either, but stay on their workspace
++            if hidden.kind == Hidden::App && hidden.workspace != self.workspaces.current {
++                hidden.kind = Hidden::Workspace;
++                self.hidden.push(hidden);
++                continue;
++            }
+             // 최소화한 창은 칸에서 나와 제자리로 가는 효과를 그린다. 창은 바로 놓여 입력을 받는다 (minimize.rs)
+             if let Some((id, _)) = &hidden.minimized {
+                 self.start_restore_effect(&hidden.window, *id, hidden.location);
+@@ -274,6 +295,22 @@ impl BuntState {
+         }
+     }
+ 
++    /// Puts the windows of the current workspace on the screen, in the order in which they were (workspaces.rs)
++    pub(crate) fn show_current_workspace(&mut self) {
++        let current = self.workspaces.current;
++        let (show, keep): (Vec<HiddenWindow>, Vec<HiddenWindow>) = std::mem::take(&mut self.hidden)
++            .into_iter()
++            .partition(|hidden| hidden.kind == Hidden::Workspace && hidden.workspace == current);
++        self.hidden = keep;
++        for hidden in show {
++            set_hidden(&hidden.window, false);
++            self.space
++                .map_element(hidden.window.clone(), hidden.location, false);
++            self.refit_window(&hidden.window, hidden.stale);
++            self.refresh_window_info(&hidden.window);
++        }
++    }
++
+     /// 셸이 Dock의 최소화 칸에서 누른 창을 제자리에 놓고 포커스를 준다
+     pub fn restore_minimized(&mut self, id: u32) {
+         let window = self
+@@ -354,6 +391,8 @@ impl BuntState {
+             window: window.clone(),
+             location,
+             kind,
++            workspace: self.workspaces.current,
++            stale: false,
+             minimized,
+         });
+         self.refresh_window_info(window);
+@@ -525,9 +564,11 @@ impl BuntState {
+                 }
+             }
+             // Over the agent terminal the first app is the one behind it, not the next one
+-            let over_terminal = self.agent_terminal_shown();
++            // The same on a workspace without windows
++            let over_terminal = self.agent_terminal_shown()
++                || order.first().is_some_and(|first| !self.is_shown(first));
+             // 앱이 하나뿐이면 그 앱이 가려져 있을 때만 할 일이 있다
+-            if order.len() == 1 && (over_terminal || !self.is_shown(&order[0])) {
++            if order.len() == 1 && over_terminal {
+                 self.focus_window(&order[0].clone(), SERIAL_COUNTER.next_serial());
+                 return;
+             }
+diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
+new file mode 100644
+index 0000000..6760eec
+--- /dev/null
++++ b/comp/src/workspaces.rs
+@@ -0,0 +1,602 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Workspaces: a fixed number of places for windows, next to each other. All screens show the same one.
++//!
++//! - The windows of the workspace that is shown are in the space. The others are in the list of hidden windows
++//!   (windows.rs, `Hidden::Workspace`), as minimized windows are, so they get no input and draw no frames.
++//! - A swipe with three fingers (gestures.rs), a shortcut, or the shell (SwitchWorkspace) goes to another one. A window
++//!   that gets the keyboard (Dock, ⌘⇥) brings its own workspace with it.
++//! - Only the windows slide. The wallpaper, the bars and the agent terminal stay where they are. The other workspace
++//!   counts at once; the slide is only a picture, so a quick click never lands on the old one.
++//! - A window that comes along (⇧⌘1…, or one that is dragged while the person goes to another workspace) does not slide.
++//!
++//! The number of workspaces is in the saved settings. The one that is shown is not: a login starts on the first.
++
++use std::{
++    collections::HashSet,
++    time::{Duration, Instant},
++};
++
++use smithay::{
++    backend::renderer::element::AsRenderElements,
++    backend::renderer::{
++        element::{Element, Id, surface::WaylandSurfaceRenderElement},
++        gles::GlesRenderer,
++    },
++    desktop::{Window, layer_map_for_output, space::SpaceRenderElements},
++    output::Output,
++    reexports::wayland_server::Resource,
++    utils::{Logical, Point, Rectangle, Scale},
++    wayland::shell::wlr_layer::Layer,
++};
++
++use crate::{
++    dbus::Command,
++    grabs::{MoveSurfaceGrab, TouchMoveSurfaceGrab},
++    render::{self, SpaceElement},
++    screenshot,
++    state::BuntState,
++    windows::Hidden,
++};
++
++pub const FEWEST: u32 = 2;
++pub const MOST: u32 = 5;
++pub const DEFAULT: u32 = 3;
++
++const SLIDE: Duration = Duration::from_millis(280);
++/// How far a swipe has to come until the other workspace stays, as a part of the width of the screen
++const STAYS_AT: f64 = 0.35;
++/// A swipe that is still fast goes on in the mind of the person: it counts as if it moved for this long
++const LOOK_AHEAD: f64 = 0.15;
++/// The speed of the fingers is measured over this time
++const RECENT: Duration = Duration::from_millis(80);
++/// Beyond the first and the last workspace the windows follow the fingers only a little
++const RESISTANCE: f64 = 0.12;
++
++/// State of the workspaces (BuntState::workspaces). They count from 0 here, and from 1 for people and on D-Bus
++pub struct Workspaces {
++    pub count: u32,
++    pub current: u32,
++    slide: Option<Slide>,
++}
++
++/// Two workspaces side by side on their way. Positions are parts of the width of the screen, to the right
++struct Slide {
++    /// The workspace next to the current one. None beyond the first and the last
++    other: Option<u32>,
++    /// Where the current workspace is at `since`. 0 is its place
++    from: f64,
++    motion: Motion,
++    /// Windows that belong to the current workspace and do not slide
++    carried: Vec<Window>,
++}
++
++enum Motion {
++    /// The fingers hold it
++    Held {
++        /// Where the current workspace was when the fingers took it
++        start: f64,
++        trail: Vec<(Instant, f64)>,
++    },
++    /// Goes to its place
++    Free { since: Instant },
++}
++
++impl Default for Workspaces {
++    fn default() -> Self {
++        Self {
++            count: DEFAULT,
++            current: 0,
++            slide: None,
++        }
++    }
++}
++
++/// On which side of the current workspace the other one is
++fn side(current: u32, other: u32) -> f64 {
++    if other > current { 1.0 } else { -1.0 }
++}
++
++/// The fingers moved the current workspace to `at`: the one that comes into view, and where the current one is drawn
++fn pulled(current: u32, count: u32, at: f64) -> (Option<u32>, f64) {
++    let at = at.clamp(-1.0, 1.0);
++    let other = if at < 0.0 {
++        Some(current + 1).filter(|next| *next < count)
++    } else if at > 0.0 {
++        current.checked_sub(1)
++    } else {
++        None
++    };
++    (other, if other.is_some() { at } else { at * RESISTANCE })
++}
++
++/// The fingers lift at `at` with `speed` (widths in a second): whether the other workspace stays
++fn stays(at: f64, speed: f64) -> bool {
++    let ahead = at + speed * LOOK_AHEAD;
++    ahead * at > 0.0 && ahead.abs() > STAYS_AT
++}
++
++/// Widths in a second over the last part of the way
++fn speed(trail: &[(Instant, f64)], now: Instant) -> f64 {
++    let recent = trail
++        .iter()
++        .find(|(at, _)| now.saturating_duration_since(*at) <= RECENT);
++    let (Some((start, from)), Some((_, to))) = (recent, trail.last()) else {
++        return 0.0;
++    };
++    let time = now.saturating_duration_since(*start).as_secs_f64();
++    if time < 0.001 {
++        0.0
++    } else {
++        (to - from) / time
++    }
++}
++
++impl Slide {
++    fn at(&self, now: Instant) -> f64 {
++        match &self.motion {
++            Motion::Held { .. } => self.from,
++            Motion::Free { since } => {
++                let t = now.saturating_duration_since(*since).as_secs_f64() / SLIDE.as_secs_f64();
++                self.from * (1.0 - t.min(1.0)).powi(3)
++            }
++        }
++    }
++
++    fn arrived(&self, now: Instant) -> bool {
++        matches!(self.motion, Motion::Free { since } if now.saturating_duration_since(since) >= SLIDE)
++    }
++}
++
++impl Workspaces {
++    pub fn new(count: Option<u32>) -> Self {
++        Self {
++            count: count.unwrap_or(DEFAULT).clamp(FEWEST, MOST),
++            ..Self::default()
++        }
++    }
++
++    /// Goes to `to`. What is on the screen now stays in its place and starts to move from there
++    fn go(&mut self, to: u32, carried: Vec<Window>, now: Instant) {
++        let left = self.current;
++        let at = self.slide.as_ref().map_or(0.0, |slide| slide.at(now));
++        self.current = to;
++        self.slide = Some(Slide {
++            other: Some(left),
++            from: at + side(left, to),
++            motion: Motion::Free { since: now },
++            carried,
++        });
++    }
++
++    fn hold(&mut self, moved: f64, now: Instant) {
++        let at = self.slide.as_ref().map_or(0.0, |slide| slide.at(now));
++        let (start, mut trail) = match self.slide.take().map(|slide| slide.motion) {
++            Some(Motion::Held { start, trail }) => (start, trail),
++            _ => (at, Vec::new()),
++        };
++        let (other, from) = pulled(self.current, self.count, start + moved);
++        trail.retain(|(when, _)| now.saturating_duration_since(*when) <= RECENT);
++        trail.push((now, start + moved));
++        self.slide = Some(Slide {
++            other,
++            from,
++            motion: Motion::Held { start, trail },
++            carried: Vec::new(),
++        });
++    }
++
++    /// The fingers lift. The workspace to go to, if the swipe came far enough; else the current one goes back
++    fn release(&mut self, now: Instant) -> Option<u32> {
++        let slide = self.slide.as_mut()?;
++        let Motion::Held { trail, .. } = &slide.motion else {
++            return None;
++        };
++        let next = slide.other.filter(|_| stays(slide.from, speed(trail, now)));
++        slide.motion = Motion::Free { since: now };
++        next
++    }
++}
++
++/// The windows on one screen during a slide, from front to back
++pub struct Scene {
++    /// Windows that the space draws in their place, and that are drawn here instead
++    moving: HashSet<Id>,
++    /// Each window with the place of its surface on this screen
++    windows: Vec<(Window, Point<i32, Logical>)>,
++}
++
++/// Takes the windows that slide out of what the space drew, and puts them and the windows of the other workspace over the
++/// wallpaper at their place on the way. The IDs of the elements come from the surfaces, so damage and blur follow
++pub fn place_windows(
++    renderer: &mut GlesRenderer,
++    elements: &mut Vec<SpaceElement>,
++    scene: &Scene,
++    output: &Output,
++    scale: Scale<f64>,
++) {
++    elements.retain(|element| match element {
++        SpaceRenderElements::Element(window) => !scene.moving.contains(window.id()),
++        _ => true,
++    });
++    let lower: HashSet<Id> = layer_map_for_output(output)
++        .layers()
++        .filter(|layer| matches!(layer.layer(), Layer::Background | Layer::Bottom))
++        .flat_map(render::surface_ids)
++        .collect();
++    let under = elements
++        .iter()
++        .position(|element| match element {
++            SpaceRenderElements::Surface(surface) => lower.contains(surface.id()),
++            _ => false,
++        })
++        .unwrap_or(elements.len());
++    let mut windows = Vec::new();
++    for (window, at) in &scene.windows {
++        let drawn = window.render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
++            renderer,
++            at.to_physical_precise_round(scale),
++            scale,
++            1.0,
++        );
++        windows.extend(
++            drawn
++                .into_iter()
++                .map(|element| SpaceRenderElements::Element(element.into())),
++        );
++    }
++    elements.splice(under..under, windows);
++}
++
++impl BuntState {
++    /// The new number of workspaces. The windows of those that go away move to the last one that is left
++    pub fn set_workspace_count(&mut self, count: u32) {
++        let count = count.clamp(FEWEST, MOST);
++        self.prefs.workspaces = Some(count);
++        self.prefs.save();
++        self.workspaces.count = count;
++        self.workspaces.slide = None;
++        for hidden in &mut self.hidden {
++            hidden.workspace = hidden.workspace.min(count - 1);
++        }
++        if self.workspaces.current >= count {
++            self.workspaces.current = count - 1;
++        }
++        let front = self.active_window();
++        self.show_current_workspace();
++        if let Some(front) = front.filter(|front| self.space.elements().last() != Some(front)) {
++            self.space.raise_element(&front, false);
++        }
++        self.publish_workspaces();
++    }
++
++    pub fn publish_workspaces(&self) {
++        let now = (self.workspaces.count, self.workspaces.current + 1);
++        self.dbus.update(|snapshot| snapshot.workspaces = now);
++        self.dbus.send(Command::WorkspacesChanged(now.0, now.1));
++    }
++
++    fn can_switch_to(&self, to: u32) -> bool {
++        to < self.workspaces.count && to != self.workspaces.current && self.swipes_work()
++    }
++
++    /// ⌘1…, the menu bar and the swipe. A window that the person drags comes along
++    pub fn switch_workspace(&mut self, to: u32) {
++        if !self.can_switch_to(to) {
++            return;
++        }
++        let dragged = self.dragged_window();
++        let carried = dragged.as_ref().map(|window| self.family(window));
++        self.go_to_workspace(to, carried.unwrap_or_default());
++        // The agent terminal belongs to no workspace and keeps the keyboard
++        if !self.agent_terminal_shown() && dragged.is_none() {
++            self.focus_next_shown(None);
++        }
++    }
++
++    /// ⇧⌘1…: the window in front and its dialogs go to the workspace, and the person goes with them
++    pub fn move_to_workspace(&mut self, to: u32) {
++        let Some(window) = self
++            .active_window()
++            .filter(|window| !self.agent_terminal.is(window))
++        else {
++            return;
++        };
++        if !self.can_switch_to(to) {
++            return;
++        }
++        let family = self.family(&window);
++        self.go_to_workspace(to, family);
++        if self.dragged_window().is_none() {
++            self.focus_window(&window, smithay::utils::SERIAL_COUNTER.next_serial());
++        }
++    }
++
++    /// The window with its parents and all their dialogs, from back to front
++    fn family(&self, window: &Window) -> Vec<Window> {
++        let root = self.first_parent(window);
++        let Some(surface) = root.toplevel().map(|root| root.wl_surface().clone()) else {
++            return vec![window.clone()];
++        };
++        self.space
++            .elements()
++            .filter(|other| **other == root || self.descends_from(other, &surface))
++            .cloned()
++            .collect()
++    }
++
++    /// The window that the pointer or a finger moves now
++    fn dragged_window(&self) -> Option<Window> {
++        let pointer = self.seat.get_pointer().and_then(|pointer| {
++            pointer
++                .with_grab(|_, grab| {
++                    grab.downcast_ref::<MoveSurfaceGrab>()
++                        .map(|grab| grab.window.clone())
++                })
++                .flatten()
++        });
++        pointer.or_else(|| {
++            self.seat.get_touch().and_then(|touch| {
++                touch
++                    .with_grab(|_, grab| {
++                        grab.downcast_ref::<TouchMoveSurfaceGrab>()
++                            .map(|grab| grab.window.clone())
++                    })
++                    .flatten()
++            })
++        })
++    }
++
++    /// Changes the workspace. `carried` windows come along. The caller gives the keyboard to a window
++    pub(crate) fn go_to_workspace(&mut self, to: u32, carried: Vec<Window>) {
++        // An open menu holds the keyboard, and the window that comes to the front would not get it
++        self.close_menus_outside(None);
++        let leaving: Vec<Window> = self
++            .space
++            .elements()
++            .filter(|window| !self.agent_terminal.is(window) && !carried.contains(window))
++            .cloned()
++            .collect();
++        for window in &leaving {
++            self.hide_window(window, Hidden::Workspace);
++        }
++        self.workspaces.go(to, carried.clone(), Instant::now());
++        self.show_current_workspace();
++        for window in &carried {
++            self.space.raise_element(window, false);
++        }
++        self.pointer_finds_workspace();
++        self.publish_workspaces();
++        self.queue_redraw_all();
++    }
++
++    /// The pointer is over another window now, though it did not move: the next click must not go to a window that is
++    /// gone. After a touch the pointer is in no app and stays so (touch.rs)
++    fn pointer_finds_workspace(&mut self) {
++        let Some(pointer) = self.seat.get_pointer() else {
++            return;
++        };
++        if pointer.is_grabbed() || pointer.current_focus().is_none() {
++            return;
++        }
++        let time = self.start_time.elapsed().as_millis() as u32;
++        self.pointer_moved(pointer.current_location(), time);
++    }
++
++    /// A new dialog of a window on another workspace goes there and does not appear over other work
++    pub(crate) fn send_to_workspace(&mut self, window: &Window, workspace: u32) {
++        let active = self.active_window().as_ref() == Some(window);
++        self.hide_window(window, Hidden::Workspace);
++        if let Some(hidden) = self
++            .hidden
++            .iter_mut()
++            .find(|hidden| hidden.window == *window)
++        {
++            hidden.workspace = workspace;
++        }
++        if active {
++            self.focus_next_shown(None);
++        }
++    }
++
++    /// The workspace of a window that is not on the one that is shown
++    pub(crate) fn other_workspace_of(&self, window: &Window) -> Option<u32> {
++        self.hidden
++            .iter()
++            .find(|hidden| hidden.window == *window && hidden.kind == Hidden::Workspace)
++            .map(|hidden| hidden.workspace)
++    }
++
++    /// Where the window is, or where it is when its workspace is shown
++    pub(crate) fn window_geometry(&self, window: &Window) -> Option<Rectangle<i32, Logical>> {
++        self.space.element_geometry(window).or_else(|| {
++            self.hidden
++                .iter()
++                .find(|hidden| hidden.window == *window && hidden.kind == Hidden::Workspace)
++                .map(|hidden| Rectangle::new(hidden.location, window.geometry().size))
++        })
++    }
++
++    /// Puts the window at `location`. A window on another workspace stays there and gets the place for later
++    pub(crate) fn put_window(
++        &mut self,
++        window: &Window,
++        location: Point<i32, Logical>,
++        activate: bool,
++    ) {
++        match self
++            .hidden
++            .iter_mut()
++            .find(|hidden| hidden.window == *window && hidden.kind == Hidden::Workspace)
++        {
++            Some(hidden) => hidden.location = location,
++            None => self.space.map_element(window.clone(), location, activate),
++        }
++    }
++
++    /// The fingers are at `moved` now, in widths of the screen to the right from where the swipe began
++    pub(crate) fn drag_workspaces(&mut self, moved: f64) {
++        self.workspaces.hold(moved, Instant::now());
++        self.queue_redraw_all();
++    }
++
++    /// The fingers lift. `cancel`: the swipe does not count
++    pub(crate) fn release_workspaces(&mut self, cancel: bool) {
++        if let Some(next) = self.workspaces.release(Instant::now()).filter(|_| !cancel) {
++            self.switch_workspace(next);
++        }
++        self.queue_redraw_all();
++    }
++
++    /// Before each frame (udev.rs)
++    pub(crate) fn update_workspaces(&mut self) {
++        let now = Instant::now();
++        if self
++            .workspaces
++            .slide
++            .as_ref()
++            .is_some_and(|slide| slide.arrived(now))
++        {
++            self.workspaces.slide = None;
++        }
++    }
++
++    /// Another frame has to come (udev.rs, is_animating)
++    pub(crate) fn workspaces_slide(&self) -> bool {
++        self.workspaces
++            .slide
++            .as_ref()
++            .is_some_and(|slide| matches!(slide.motion, Motion::Free { .. }))
++    }
++
++    /// What to draw on this screen in place of the windows of the space, while the workspaces slide
++    pub(crate) fn workspace_scene(&self, output: &Output) -> Option<Scene> {
++        let slide = self.workspaces.slide.as_ref()?;
++        let screen = self.space.output_geometry(output)?;
++        let at = slide.at(Instant::now());
++        // A window that reaches over two screens slides on both
++        let place = |window: &Window, location: Point<i32, Logical>, at: f64| {
++            let surface = location - window.geometry().loc;
++            let mut area = window.bbox_with_popups();
++            area.loc += surface;
++            let by = Point::from(((at * f64::from(screen.size.w)).round() as i32, 0));
++            screen
++                .overlaps(area)
++                .then(|| (window.clone(), surface - screen.loc + by))
++        };
++        let mut moving = HashSet::new();
++        let mut windows = Vec::new();
++        for window in self.space.elements().rev() {
++            if self.agent_terminal.is(window) || slide.carried.contains(window) {
++                continue;
++            }
++            let (Some(toplevel), Some(location)) =
++                (window.toplevel(), self.space.element_location(window))
++            else {
++                continue;
++            };
++            moving.extend(screenshot::surface_ids(toplevel.wl_surface()));
++            windows.extend(place(window, location, at));
++        }
++        if let Some(other) = slide.other {
++            let at = at + side(self.workspaces.current, other);
++            windows.extend(
++                self.hidden
++                    .iter()
++                    .rev()
++                    .filter(|hidden| hidden.kind == Hidden::Workspace && hidden.workspace == other)
++                    .filter(|hidden| {
++                        hidden
++                            .window
++                            .toplevel()
++                            .is_some_and(|toplevel| toplevel.wl_surface().is_alive())
++                    })
++                    .filter_map(|hidden| place(&hidden.window, hidden.location, at)),
++            );
++        }
++        Some(Scene { moving, windows })
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_number_stays_in_its_range() {
++        assert_eq!(Workspaces::new(None).count, 3);
++        assert_eq!(Workspaces::new(Some(0)).count, FEWEST);
++        assert_eq!(Workspaces::new(Some(4)).count, 4);
++        assert_eq!(Workspaces::new(Some(99)).count, MOST);
++    }
++
++    #[test]
++    fn fingers_to_the_left_bring_the_next_workspace() {
++        assert_eq!(pulled(0, 3, -0.25), (Some(1), -0.25));
++        assert_eq!(pulled(1, 3, 0.25), (Some(0), 0.25));
++        assert_eq!(pulled(1, 3, -4.0), (Some(2), -1.0));
++        assert_eq!(pulled(1, 3, 0.0), (None, 0.0));
++        // Nothing comes before the first or after the last
++        assert_eq!(pulled(0, 3, 0.5), (None, 0.5 * RESISTANCE));
++        assert_eq!(pulled(2, 3, -0.5), (None, -0.5 * RESISTANCE));
++    }
++
++    #[test]
++    fn a_long_or_a_fast_swipe_stays() {
++        assert!(stays(-0.4, 0.0));
++        assert!(!stays(-0.3, 0.0));
++        // A short flick
++        assert!(stays(-0.1, -2.0));
++        // Far, but on the way back
++        assert!(!stays(-0.5, 2.0));
++        assert!(!stays(-0.1, 9.0));
++    }
++
++    #[test]
++    fn the_picture_does_not_jump_when_the_fingers_lift() {
++        let start = Instant::now();
++        let mut spaces = Workspaces::default();
++        spaces.hold(-0.2, start);
++        spaces.hold(-0.5, start + Duration::from_millis(100));
++        let lift = start + Duration::from_millis(400);
++        // The first workspace is half of a screen to the left, the second one follows it
++        assert_eq!(spaces.slide.as_ref().unwrap().at(lift), -0.5);
++        assert_eq!(spaces.release(lift), Some(1));
++        spaces.go(1, Vec::new(), lift);
++        let slide = spaces.slide.as_ref().unwrap();
++        assert_eq!(spaces.current, 1);
++        assert_eq!(slide.at(lift), 0.5);
++        assert_eq!(slide.at(lift) + side(1, slide.other.unwrap()), -0.5);
++        assert!(!slide.arrived(lift));
++        assert_eq!(slide.at(lift + SLIDE), 0.0);
++        assert!(slide.arrived(lift + SLIDE));
++    }
++
++    #[test]
++    fn a_short_swipe_goes_back() {
++        let start = Instant::now();
++        let mut spaces = Workspaces::default();
++        spaces.hold(-0.2, start);
++        let lift = start + Duration::from_millis(500);
++        assert_eq!(spaces.release(lift), None);
++        assert_eq!(spaces.current, 0);
++        assert_eq!(spaces.slide.as_ref().unwrap().at(lift), -0.2);
++        assert_eq!(spaces.slide.as_ref().unwrap().at(lift + SLIDE), 0.0);
++        // A second lift does nothing
++        assert_eq!(spaces.release(lift), None);
++    }
++
++    #[test]
++    fn new_fingers_take_a_slide_where_it_is() {
++        let start = Instant::now();
++        let mut spaces = Workspaces::default();
++        spaces.go(1, Vec::new(), start);
++        let now = start + SLIDE / 4;
++        let at = spaces.slide.as_ref().unwrap().at(now);
++        assert!(at > 0.1 && at < 1.0);
++        spaces.hold(0.0, now);
++        assert_eq!(spaces.slide.as_ref().unwrap().at(now), at);
++        assert_eq!(spaces.slide.as_ref().unwrap().other, Some(0));
++    }
++}
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 35dac7b..36fce76 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.52
++# buntOS 디자인 스펙 v0.6.53
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -61,6 +61,7 @@
+   - v0.6.50 (2026-12-24): 제어 항목 편집 갤러리의 스크롤 막대는 둥근 모서리 아래에서 시작한다(6.1절)
+   - v0.6.51 (2026-12-27): Swipes with three fingers on the trackpad and the touch screen (section 11), a swipe down from the menu bar (section 4), and their settings (section 9). Differences from macOS (section 15)
+   - v0.6.52 (2026-12-27): The agent terminal (section 11). It takes the middle of the menu bar for the swipe down, Control Center keeps the right third, and the left has no swipe (sections 4, 9)
++  - v0.6.53 (2026-12-27): Workspaces (section 11), their dots or numbers in the menu bar (section 4), the Window menu, and their settings (section 9). Differences from macOS (section 15). The trackpad has its own scroll speed (section 9)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -273,13 +274,17 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **오른쪽.** 순서는 macOS를 따른다. 앱 항목이 왼쪽 끝이다.
+ 
+   ```
+-  [기록 중단(기록 중)] [AI(제어 중·멈춤)] [카메라(얼굴 인식이 켠 동안)] [앱 항목들] [깨어 있기(켠 동안)] [방해 금지(켠 동안)] [입력 소스] [Bluetooth] [사운드] [배터리] [Wi-Fi] [제어 센터] [날짜·시간]
++  [Workspaces (if on)] [기록 중단(기록 중)] [AI(제어 중·멈춤)] [카메라(얼굴 인식이 켠 동안)] [앱 항목들] [깨어 있기(켠 동안)] [방해 금지(켠 동안)] [입력 소스] [Bluetooth] [사운드] [배터리] [Wi-Fi] [제어 센터] [날짜·시간]
+   ```
+ 
+ - **단추.** 가로 여백 9px, 모서리 `--radius-sm`. 가리키거나 열면 흰색 22% 바탕.
+ - **아이콘.** 16px 기호(symbolic) 아이콘이다. 메뉴 막대에서는 흰색과 그림자로 그린다.
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
++**Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). Hidden at first; System Settings > Desktop & Dock turns them on. A click goes to that workspace.
++- Each takes 20px and the whole height of the bar. A dot is 8px. The one that is shown has the full colour of the text, the others 42%. A number is 12px, 600, on a 20×18px capsule; the one that is shown has the background of a hover, the others 70%.
++- They are on the menu bar of each screen. While they are visible, the Window menu has "Move to Workspace n" for each; the one that is shown is grey.
++
+ **Swipe down.** One finger that starts on the menu bar and goes 44px down opens a panel: the agent terminal from the middle third (section 11), Control Center from the right third, as on an iPad. The left third has no swipe, because the menus of the app are there. System Settings picks the panel of the middle and the right (section 9).
+ - Control Center and Notification Center open under their item in the menu bar, so at the right. A panel opens while the finger is down and stays when it lifts. It does not slide with the finger.
+ - A tap opens the item under the finger, as before. A menu of the app that reaches into a part with a swipe opens when the finger lifts, not when it lands. The mouse does not swipe. While the menu bar is hidden, the first swipe shows it (section 3.2) and a second one opens the panel.
+@@ -860,6 +865,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - "Dock" 묶음: 크기(작게 ↔ 크게), 투명도(불투명 ↔ 투명), 최소화된 윈도우 애니메이션(지니 효과, 크기 조절 효과), 자동으로 Dock 가리기(항상, 전체 화면일 때, 안 함. 전체 화면일 때는 최대화한 창도 포함한다), 열린 응용 프로그램에 대한 표시기 보기.
+ - 투명도는 macOS에 없고 buntOS에서 더했다. 슬라이더를 끄는 동안 Dock이 바로 따라 바뀐다.
+ - "데스크탑" 묶음: 항목 보기(☑ 데스크탑에서). macOS의 "데스크탑 및 스테이지 매니저" 묶음에서 스테이지 매니저를 뺐다.
++- "Workspaces": the number (2 to 5, default 3) and "Show in Menu Bar" (Hidden, Dots, Numbers. Default Hidden) (sections 4, 11).
+ - 그 아래 "기본 웹 브라우저" 행과, 기본 앱 페이지로 가는 "기본 앱…" 단추.
+ 
+ **모든 앱 페이지.** macOS 26의 Spotlight 설정에 해당한다(사이드바의 같은 자리: 데스크탑 및 Dock 다음). 묶음 "클립보드": 클립보드 기록(스위치), 모든 앱에서 클립보드 기록을 사용할 수 있음(30분, 8시간, 7일. 기본 8시간), 설명("…민감한 정보가 클립보드에 나타날 수 있습니다…"). 아래에 [클립보드 기록 지우기…]가 있고 시트에서 한 번 더 묻는다. 끄면 기록을 지운다.
+@@ -906,8 +912,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 포인트 및 클릭: 이동 속도(느리게 ↔ 빠르게, 마우스와 따로), 보조 클릭(두 손가락으로 클릭 또는 탭하기, 오른쪽 아래 모서리 클릭), 탭하여 클릭하기("한 손가락으로 탭하기").
+   - 탭하여 클릭하기는 기본으로 켠다. macOS와 iPadOS는 꺼 두지만, 키보드 덮개의 트랙패드를 두고 사용자가 골랐다(2026-11-11). 두 손가락 탭은 보조 클릭, 세 손가락 탭은 가운데 클릭이다.
+   - 누르는 트랙패드(clickpad)는 두 손가락으로 누르면 보조 클릭이다. "오른쪽 아래 모서리 클릭"을 고르면 오른쪽 아래를 눌러야 보조 클릭이다(두 손가락 탭은 그대로 보조 클릭이다).
+-- 스크롤 및 확대/축소: 자연스러운 스크롤("손가락 움직임에 따라 콘텐츠 이동"). macOS처럼 마우스 페이지와 같은 값이다. "Zoom in or out" (pinch with two fingers) sends the pinch to the app; on by default.
+-- More Gestures: a menu for each swipe with three fingers. Left or right: Switch Apps (default), Move Window to Half of Screen, Off. Up: Show Apps (default). Down: Minimize Window (default). Up and down offer Show Apps, Maximize Window, Minimize Window, Show or Hide Agent Terminal and Off. A switch lets the same swipes work on the touch screen; on by default. The swipes themselves are in section 11.
++- 스크롤 및 확대/축소: 자연스러운 스크롤("손가락 움직임에 따라 콘텐츠 이동"). macOS처럼 마우스 페이지와 같은 값이다. "Zoom in or out" (pinch with two fingers) sends the pinch to the app; on by default. "Scrolling speed" has 10 steps from 0.1 to 1.0; the fastest is the distance of libinput, the default is half of it. The mouse wheel has its own.
++- More Gestures: a menu for each swipe with three fingers. Left or right: Switch Apps (default), Switch Workspaces, Move Window to Half of Screen, Off. Up: Show Apps (default). Down: Minimize Window (default). Up and down offer Show Apps, Maximize Window, Minimize Window, Show or Hide Agent Terminal and Off. A switch lets the same swipes work on the touch screen; on by default. The swipes themselves are in section 11.
+ - 연결된 트랙패드가 없으면 맨 위에 "연결된 트랙패드가 없습니다. 연결하면 이 설정을 씁니다."를 보인다. 설정은 그대로 바꿀 수 있다.
+ - 컴포지터가 연결된 트랙패드(libinput에서 탭을 아는 장치)에 쓰고 다음 로그인에도 남는다(`comp-state.toml`의 `[touchpad]`). 마우스 페이지의 보조 클릭(왼쪽 클릭)은 트랙패드에 쓰지 않는다.
+ 
+@@ -1011,9 +1017,16 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ **Swipes with three fingers.** The same on the trackpad and the touch screen. System Settings > Trackpad picks what they do (section 9).
+ - Left or right switches apps with the window of ⌘⇥. The mark follows the fingers, one app for each step; lifting them opens the marked app. Up and down act once for each swipe.
++- With "Switch Workspaces" the windows follow the fingers: on the touch screen they stay under them, on the trackpad about 5cm is one screen. The other workspace stays if it came 35% of the way or the swipe was fast; else it goes back. Before the first and after the last one the windows follow only a little.
+ - On the touch screen the fingers must land within 0.3 s and move together for about 1 cm. Until then the app gets them, then it gets a cancel. A pinch or a tap with three fingers, and fingers that start on the on-screen keyboard, stay with the app. A direction that is off stays with the app too.
+ - No swipes on the lock screen, on the login screen, or while a person picks the area of a screenshot.
+ 
++**Workspaces.** A fixed number of places for windows, next to each other (`comp/src/workspaces.rs`). All screens show the same one. A login starts on the first.
++- Ways to go there: the swipe, a click in the menu bar (section 4), and ⌘1 to ⌘5. ⇧⌘1 to ⇧⌘5 move the window in front with its dialogs, and the person goes with it, as in Omarchy. A window that is dragged while the workspace changes comes along. The shortcuts are off at first, because apps get these keys as Ctrl shortcuts.
++- Only the windows slide, for 280ms. The wallpaper, the bars and the agent terminal stay. The other workspace counts at once, so a quick click goes to the right window.
++- The Dock and ⌘⇥ show the apps of all workspaces. An app on another workspace brings its workspace with it. A minimized window comes back on the one that is shown.
++- A new dialog goes to the workspace of its window. If there are fewer workspaces than before, the windows of those that went away move to the last one.
++
+ **Agent terminal.** A terminal with the coding agent of the person drops from the top over the other windows (`comp/src/agent_terminal.rs`), as the Quake console of Omarchy does. It is the normal terminal (foot) in a window that the compositor places.
+ - Place: under the menu bar, in the middle, 980px wide or the whole width of a smaller screen, half of the height under the menu bar. It stays above the on-screen keyboard. Over a full screen window it starts at the top of the screen.
+ - It slides in and out in 0.2 s, as the bars do. The windows behind it get 40% darker; the bars do not.
+@@ -1219,7 +1232,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ | Flatpak 앱의 창 단추 | 샌드박스가 `~/.config/gtk-*/gtk.css`와 `/usr/share/buntos`를 읽지 못해 신호등이 아닌 런타임 기본 단추로 보인다 | 런타임 재정의를 정할 때 |
+ | 스크린샷 | 마우스 포인터 보기(스크린샷은 늘 빼고 화면 기록은 늘 넣는다), Mail·메시지·미리보기로 보내기가 없다. 창 찍기에 그림자를 넣지 않고(macOS는 넣는다), 가리킨 창을 덮는 파랑의 모서리가 둥글지 않다. 미리 보기에 단축 메뉴와 밀어서 치우기가 없다. 선택 영역은 놓인 화면 안에서만 옮기고(다른 화면은 새로 드래그해 고른다), 마지막 선택 영역은 로그아웃하면 잊는다. 화면 기록에 ⌃⌘⎋(기록 중단)와 기록 중 ⇧⌘5의 중단 단추, 마이크·마우스 클릭 보기 옵션이 없고, 화면 하나만 기록한다 | |
+ | 키보드 단축키 시트 | 같은 키를 쓰면 받지 않고 안내한다(macOS는 노란 경고 표시). Mission Control·서비스·손쉬운 사용·기능 키·보조 키 분류와 앱별 메뉴 단축키(+/−)가 없다. 줄마다 Tab이 멈춘다(GTK ListBox) | |
+-| 트랙패드 페이지 | 탭하여 클릭하기가 기본으로 켜져 있다(macOS는 꺼짐, 사용자 선택). 보조 클릭에 왼쪽 아래 모서리와 끔이 없다(libinput에 맞는 방식이 없다). 강제 클릭, 스마트 확대가 없다. Swipes use three fingers only, because the trackpads of keyboard covers are small. Left and right switch apps, because there are no spaces; up opens the apps, because there is no Mission Control | Spaces and Mission Control |
++| 트랙패드 페이지 | 탭하여 클릭하기가 기본으로 켜져 있다(macOS는 꺼짐, 사용자 선택). 보조 클릭에 왼쪽 아래 모서리와 끔이 없다(libinput에 맞는 방식이 없다). 강제 클릭, 스마트 확대가 없다. Swipes use three fingers only, because the trackpads of keyboard covers are small. Left and right switch apps, because workspaces are a choice (section 11); up opens the apps, because there is no Mission Control | Spaces and Mission Control |
++| Workspaces | macOS makes and removes spaces in Mission Control, and a full screen window gets its own. Here the number is fixed, a full screen window stays on its workspace, and all screens change together | An overview of all windows (three fingers up), where windows move between workspaces |
+ | Agent terminal | Not in macOS. The middle of the menu bar is the place where a MacBook Pro with a Dynamic Island opens Spotlight | |
+ | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
+ | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
+diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
+index 4bd0f1e..b03d815 100644
+--- a/i18n/en/bunt-settings-shortcuts.ftl
++++ b/i18n/en/bunt-settings-shortcuts.ftl
+@@ -113,3 +113,16 @@ shortcut-session-log-out-now = Log Out Without Confirming
+ # AI control (the compositor's agent.pause; same words as the menu bar AI control panel)
+ shortcut-category-agent = AI Agents
+ shortcut-agent-pause = Pause or Resume AI Control
++# Workspaces (comp/src/workspaces.rs)
++shortcut-category-workspaces = Workspaces
++shortcuts-note-workspaces = These are off until you turn them on, because apps use the same keys. The window in front moves, and you go with it.
++shortcut-workspaces-switch-1 = Go to workspace 1
++shortcut-workspaces-switch-2 = Go to workspace 2
++shortcut-workspaces-switch-3 = Go to workspace 3
++shortcut-workspaces-switch-4 = Go to workspace 4
++shortcut-workspaces-switch-5 = Go to workspace 5
++shortcut-workspaces-move-1 = Move window to workspace 1
++shortcut-workspaces-move-2 = Move window to workspace 2
++shortcut-workspaces-move-3 = Move window to workspace 3
++shortcut-workspaces-move-4 = Move window to workspace 4
++shortcut-workspaces-move-5 = Move window to workspace 5
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 1f0a879..09ed407 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -296,6 +296,14 @@ desktop-dock-autohide-description = With “In Full Screen”, the Dock hides wh
+ desktop-dock-desktop = Desktop
+ desktop-dock-show-items = Show Items
+ desktop-dock-on-desktop = On Desktop
++workspaces = Workspaces
++workspaces-description = Windows stay on their workspace. All screens show the same one. Choose “Switch Workspaces” in Trackpad to swipe between them with three fingers, and turn on the shortcuts in Keyboard.
++workspaces-number = Number of Workspaces
++workspaces-in-menu-bar = Show in Menu Bar
++workspaces-in-menu-bar-hidden = Hidden
++workspaces-in-menu-bar-dots = Dots
++workspaces-in-menu-bar-numbers = Numbers
++workspaces-error = Couldn’t change the workspaces: { $error }
+ desktop-dock-browser = Default web browser
+ desktop-dock-default-apps = Default Apps…
+ desktop-dock-unavailable-title = Dock Settings Are Unavailable
+@@ -349,6 +357,7 @@ trackpad-swipe-down = Swipe down
+ trackpad-swipe-touch-screen = Swipe on the touch screen too
+ trackpad-swipe-touch-screen-description = Three fingers on the screen do the same. Turn this off if an app needs them.
+ trackpad-swipe-switch-apps = Switch Apps
++trackpad-swipe-workspaces = Switch Workspaces
+ trackpad-swipe-halves = Move Window to Half of Screen
+ trackpad-swipe-all-apps = Show Apps
+ trackpad-swipe-maximize = Maximize Window
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 132201f..04f2649 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -27,6 +27,7 @@ app-menu-window = Window
+ app-menu-zoom = Zoom
+ app-menu-fullscreen-enter = Enter Full Screen
+ app-menu-fullscreen-leave = Exit Full Screen
++app-menu-move-to-workspace = Move to Workspace { $number }
+ app-menu-help = Help
+ app-menu-help-app = { $app } Help
+ 
+@@ -260,6 +261,11 @@ recording-preview = Screen recording preview
+ # The menu bar button while recording the screen
+ recording-stop = Stop Recording
+ 
++# The workspaces in the menu bar, for a screen reader and as a tooltip
++workspaces = Workspaces
++workspace = Workspace { $number }
++workspace-current = Workspace { $number }, shown now
++
+ ## Session items in the logo menu (like the Apple menu on macOS)
+ menu-force-quit = Force Quit…
+ menu-sleep = Sleep
+diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
+index 66564c8..525c488 100644
+--- a/i18n/ko/bunt-settings-shortcuts.ftl
++++ b/i18n/ko/bunt-settings-shortcuts.ftl
+@@ -113,3 +113,16 @@ shortcut-session-log-out-now = 확인 없이 로그아웃
+ # AI 제어 (컴포지터의 agent.pause. 메뉴 막대 AI 표시의 제어 창과 같은 말)
+ shortcut-category-agent = AI 에이전트
+ shortcut-agent-pause = AI 제어 멈추기 또는 다시 허용
++# 작업공간 (comp/src/workspaces.rs)
++shortcut-category-workspaces = 작업공간
++shortcuts-note-workspaces = 앱도 같은 키를 쓰므로 켜기 전에는 꺼져 있습니다. 앞에 있는 윈도우가 옮겨 가고 화면도 함께 갑니다.
++shortcut-workspaces-switch-1 = 작업공간으로 가기 1
++shortcut-workspaces-switch-2 = 작업공간으로 가기 2
++shortcut-workspaces-switch-3 = 작업공간으로 가기 3
++shortcut-workspaces-switch-4 = 작업공간으로 가기 4
++shortcut-workspaces-switch-5 = 작업공간으로 가기 5
++shortcut-workspaces-move-1 = 윈도우를 작업공간으로 이동 1
++shortcut-workspaces-move-2 = 윈도우를 작업공간으로 이동 2
++shortcut-workspaces-move-3 = 윈도우를 작업공간으로 이동 3
++shortcut-workspaces-move-4 = 윈도우를 작업공간으로 이동 4
++shortcut-workspaces-move-5 = 윈도우를 작업공간으로 이동 5
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index a16294f..865fb23 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -290,6 +290,14 @@ desktop-dock-autohide-description = “전체 화면일 때”를 고르면 창
+ desktop-dock-desktop = 데스크탑
+ desktop-dock-show-items = 항목 보기
+ desktop-dock-on-desktop = 데스크탑에서
++workspaces = 작업공간
++workspaces-description = 윈도우는 자기 작업공간에 남습니다. 모든 화면이 같은 작업공간을 보여 줍니다. 세 손가락으로 쓸어넘겨 오가려면 트랙패드에서 “작업공간 전환”을 고르고, 단축키는 키보드에서 켜십시오.
++workspaces-number = 작업공간 수
++workspaces-in-menu-bar = 메뉴 막대에서 보기
++workspaces-in-menu-bar-hidden = 가림
++workspaces-in-menu-bar-dots = 점
++workspaces-in-menu-bar-numbers = 숫자
++workspaces-error = 작업공간을 바꾸지 못했습니다: { $error }
+ desktop-dock-browser = 기본 웹 브라우저
+ desktop-dock-default-apps = 기본 앱…
+ desktop-dock-unavailable-title = Dock 설정을 사용할 수 없습니다
+@@ -343,6 +351,7 @@ trackpad-swipe-down = 아래로 쓸어내리기
+ trackpad-swipe-touch-screen = 터치 화면에서도 쓸어넘기기
+ trackpad-swipe-touch-screen-description = 화면에서 세 손가락도 같은 일을 합니다. 앱에서 세 손가락을 써야 하면 끄십시오.
+ trackpad-swipe-switch-apps = 앱 전환
++trackpad-swipe-workspaces = 작업공간 전환
+ trackpad-swipe-halves = 윈도우를 화면 절반으로 이동
+ trackpad-swipe-all-apps = 모든 앱 보기
+ trackpad-swipe-maximize = 윈도우 최대화
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index c96f881..205b5fb 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -27,6 +27,7 @@ app-menu-window = 창
+ app-menu-zoom = 확대/축소
+ app-menu-fullscreen-enter = 전체 화면 시작
+ app-menu-fullscreen-leave = 전체 화면 종료
++app-menu-move-to-workspace = 작업공간 { $number }(으)로 이동
+ app-menu-help = 도움말
+ app-menu-help-app = { $app } 도움말
+ 
+@@ -259,6 +260,11 @@ recording-preview = 화면 기록 미리 보기
+ # 화면 기록 중 메뉴 막대의 단추
+ recording-stop = 기록 중단
+ 
++# The workspaces in the menu bar, for a screen reader and as a tooltip
++workspaces = 작업공간
++workspace = 작업공간 { $number }
++workspace-current = 작업공간 { $number }, 지금 표시됨
++
+ ## 로고 메뉴의 세션 항목 (macOS의 Apple 메뉴)
+ menu-force-quit = 강제 종료…
+ menu-sleep = 잠자기
+diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+index 89805e2..3b03124 100644
+--- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
++++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+@@ -113,3 +113,16 @@ shortcut-session-log-out-now = 不经确认直接退出登录
+ # AI 控制（合成器的 agent.pause；与菜单栏 AI 控制面板的用词相同）
+ shortcut-category-agent = AI 智能体
+ shortcut-agent-pause = 暂停或恢复 AI 控制
++# 工作区（comp/src/workspaces.rs）
++shortcut-category-workspaces = 工作区
++shortcuts-note-workspaces = 应用也使用这些按键，因此默认关闭。最前面的窗口会移过去，您也会一同前往。
++shortcut-workspaces-switch-1 = 前往工作区 1
++shortcut-workspaces-switch-2 = 前往工作区 2
++shortcut-workspaces-switch-3 = 前往工作区 3
++shortcut-workspaces-switch-4 = 前往工作区 4
++shortcut-workspaces-switch-5 = 前往工作区 5
++shortcut-workspaces-move-1 = 将窗口移到工作区 1
++shortcut-workspaces-move-2 = 将窗口移到工作区 2
++shortcut-workspaces-move-3 = 将窗口移到工作区 3
++shortcut-workspaces-move-4 = 将窗口移到工作区 4
++shortcut-workspaces-move-5 = 将窗口移到工作区 5
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 46a0725..0f83db4 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -290,6 +290,14 @@ desktop-dock-autohide-description = 选择“全屏时”后，窗口最大化
+ desktop-dock-desktop = 桌面
+ desktop-dock-show-items = 显示项目
+ desktop-dock-on-desktop = 在桌面上
++workspaces = 工作区
++workspaces-description = 窗口会留在各自的工作区。所有屏幕显示同一个工作区。若要用三指轻扫切换，请在“触控板”中选择“切换工作区”；快捷键可在“键盘”中打开。
++workspaces-number = 工作区数量
++workspaces-in-menu-bar = 在菜单栏中显示
++workspaces-in-menu-bar-hidden = 隐藏
++workspaces-in-menu-bar-dots = 圆点
++workspaces-in-menu-bar-numbers = 数字
++workspaces-error = 无法更改工作区：{ $error }
+ desktop-dock-browser = 默认网页浏览器
+ desktop-dock-default-apps = 默认应用…
+ desktop-dock-unavailable-title = 程序坞设置不可用
+@@ -343,6 +351,7 @@ trackpad-swipe-down = 向下轻扫
+ trackpad-swipe-touch-screen = 在触摸屏上也可轻扫
+ trackpad-swipe-touch-screen-description = 在屏幕上用三指轻扫可执行相同操作。如果应用需要使用三指，请关闭此项。
+ trackpad-swipe-switch-apps = 切换应用
++trackpad-swipe-workspaces = 切换工作区
+ trackpad-swipe-halves = 将窗口移到半边屏幕
+ trackpad-swipe-all-apps = 显示应用
+ trackpad-swipe-maximize = 最大化窗口
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index f598d81..7150e2e 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -27,6 +27,7 @@ app-menu-window = 窗口
+ app-menu-zoom = 缩放
+ app-menu-fullscreen-enter = 进入全屏
+ app-menu-fullscreen-leave = 退出全屏
++app-menu-move-to-workspace = 移到工作区 { $number }
+ app-menu-help = 帮助
+ app-menu-help-app = { $app }帮助
+ 
+@@ -260,6 +261,11 @@ recording-preview = 录屏预览
+ # 录屏时菜单栏中的按钮
+ recording-stop = 停止录制
+ 
++# The workspaces in the menu bar, for a screen reader and as a tooltip
++workspaces = 工作区
++workspace = 工作区 { $number }
++workspace-current = 工作区 { $number }，当前显示
++
+ ## 标志菜单中的会话项目（类似 macOS 的苹果菜单）
+ menu-force-quit = 强制退出…
+ menu-sleep = 睡眠
+diff --git a/settings/src/pages/desktop_dock.rs b/settings/src/pages/desktop_dock.rs
+index b49a8e6..24b54b8 100644
+--- a/settings/src/pages/desktop_dock.rs
++++ b/settings/src/pages/desktop_dock.rs
+@@ -6,15 +6,28 @@
+ //! 바로 따른다(최소화 효과는 셸이 컴포지터에 알린다). 투명도는 macOS에 없고 buntOS에서 더했다.
+ //! 자동으로 Dock 가리기는 macOS의 켜고 끄는 "자동으로 Dock 가리기와 보기" 대신 숨는 때를 고른다.
+ //! 기본 웹 브라우저는 기본 앱 페이지와 같은 값이다
++//!
++//! "Workspaces": how many there are (the compositor, GetWorkspaces and SetWorkspaceCount), and how the menu bar shows them
++//! (org.buntos.shell)
+ 
+-use std::rc::Rc;
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
+ 
+-use gtk4::{self as gtk, prelude::*};
++use gtk4::{self as gtk, gio, glib, prelude::*};
+ 
+ use super::{
+     Context, Page, bind_choice, bind_scale, bind_switch, default_apps, has_key, shell_settings,
+ };
+-use crate::widgets::{self, BadgeSize, Tint, badge};
++use crate::{
++    dbus::{self, Remote},
++    widgets::{self, BadgeSize, Tint, badge},
++};
++
++const COMPOSITOR: &str = "org.buntos.Compositor";
++const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
++const COMPOSITOR_INTERFACE: &str = "org.buntos.Compositor1";
+ 
+ /// 셸이 설치하는 아이콘 (shell/data/icons)
+ const ICON: &str = "org.buntos.Dock-symbolic";
+@@ -31,6 +44,15 @@ const SIZE_RANGE: (f64, f64) = (32.0, 96.0);
+ /// 드롭다운 항목 순서대로의 minimize-effect 값 (지니 효과, 크기 조절 효과. macOS의 차례)
+ const MINIMIZE_EFFECTS: [&str; 2] = ["genie", "scale"];
+ const MINIMIZE_LABELS: [&str; 2] = ["desktop-dock-minimize-genie", "desktop-dock-minimize-scale"];
++/// The numbers of workspaces in the order of the menu (FEWEST and MOST in comp/src/workspaces.rs)
++const WORKSPACE_COUNTS: [u32; 4] = [2, 3, 4, 5];
++/// The values of menu-bar-workspaces in the order of the menu (shell/src/workspaces.rs)
++const WORKSPACES_IN_BAR: [&str; 3] = ["hidden", "dots", "numbers"];
++const WORKSPACES_IN_BAR_LABELS: [&str; 3] = [
++    "workspaces-in-menu-bar-hidden",
++    "workspaces-in-menu-bar-dots",
++    "workspaces-in-menu-bar-numbers",
++];
+ 
+ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     let tr = &context.tr;
+@@ -99,6 +121,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+                 &tr.get("desktop-dock-show-items"),
+                 &on_desktop,
+             ));
++
++            workspaces(context, &scroller, &column, &settings);
+         }
+         None => column.append(&widgets::placeholder(
+             ICON,
+@@ -123,6 +147,112 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     scroller.upcast()
+ }
+ 
++/// The menu with the number of workspaces
++struct WorkspaceCount {
++    context: Rc<Context>,
++    compositor: RefCell<Option<Remote>>,
++    menu: gtk::DropDown,
++    /// While the number of the compositor goes into the menu, it is not sent back
++    loading: Cell<bool>,
++}
++
++/// The group "Workspaces"
++fn workspaces(
++    context: &Rc<Context>,
++    page: &gtk::ScrolledWindow,
++    column: &gtk::Box,
++    settings: &gio::Settings,
++) {
++    let tr = &context.tr;
++    let group = widgets::group(
++        column,
++        Some(&tr.get("workspaces")),
++        Some(&tr.get("workspaces-description")),
++    );
++    let labels = WORKSPACE_COUNTS.map(|count| count.to_string());
++    let menu = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
++    menu.set_valign(gtk::Align::Center);
++    // The compositor may be older than this program
++    menu.set_sensitive(false);
++    group.append(&widgets::row(&tr.get("workspaces-number"), &menu));
++
++    let labels = WORKSPACES_IN_BAR_LABELS.map(|id| tr.get(id));
++    let look = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
++    look.set_valign(gtk::Align::Center);
++    bind_choice(settings, "menu-bar-workspaces", &look, &WORKSPACES_IN_BAR);
++    group.append(&widgets::row(&tr.get("workspaces-in-menu-bar"), &look));
++
++    let count = Rc::new(WorkspaceCount {
++        context: context.clone(),
++        compositor: RefCell::new(None),
++        menu: menu.clone(),
++        loading: Cell::new(false),
++    });
++    let weak = Rc::downgrade(&count);
++    menu.connect_selected_notify(move |_| {
++        if let Some(count) = weak.upgrade() {
++            count.apply();
++        }
++    });
++    let weak = Rc::downgrade(&count);
++    widgets::while_mapped(
++        page,
++        move || {
++            if let Some(count) = weak.upgrade() {
++                glib::spawn_future_local(async move { count.refresh().await });
++            }
++        },
++        || {},
++    );
++    widgets::keep_alive(page, count);
++}
++
++impl WorkspaceCount {
++    async fn refresh(&self) {
++        let Ok(bus) = dbus::session().await else {
++            return;
++        };
++        let compositor = Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH);
++        let reply = compositor
++            .call(COMPOSITOR_INTERFACE, "GetWorkspaces", None)
++            .await;
++        let index = reply
++            .ok()
++            .and_then(|reply| reply.get::<(u32, u32)>())
++            .and_then(|(count, _)| WORKSPACE_COUNTS.iter().position(|known| *known == count));
++        self.menu.set_sensitive(index.is_some());
++        let Some(index) = index else {
++            return;
++        };
++        self.compositor.replace(Some(compositor));
++        self.loading.set(true);
++        self.menu.set_selected(index as u32);
++        self.loading.set(false);
++    }
++
++    fn apply(self: &Rc<Self>) {
++        if self.loading.get() {
++            return;
++        }
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        let Some(count) = WORKSPACE_COUNTS.get(self.menu.selected() as usize) else {
++            return;
++        };
++        let (args, this) = ((*count,).to_variant(), self.clone());
++        glib::spawn_future_local(async move {
++            if let Err(err) = compositor
++                .call(COMPOSITOR_INTERFACE, "SetWorkspaceCount", Some(args))
++                .await
++            {
++                this.context
++                    .notify_error("workspaces-error", dbus::message(&err));
++            }
++        });
++    }
++}
++
+ /// 너비는 widgets::slider_row가 정한다
+ fn slider((low, high): (f64, f64), step: f64) -> gtk::Scale {
+     let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, step);
+@@ -141,6 +271,7 @@ mod tests {
+         for (key, values) in [
+             ("dock-autohide", &AUTOHIDE[..]),
+             ("minimize-effect", &MINIMIZE_EFFECTS[..]),
++            ("menu-bar-workspaces", &WORKSPACES_IN_BAR[..]),
+         ] {
+             let start = schema
+                 .find(&format!("<key name=\"{key}\""))
+@@ -156,4 +287,13 @@ mod tests {
+         assert_eq!(MINIMIZE_EFFECTS.len(), MINIMIZE_LABELS.len());
+         assert_eq!(AUTOHIDE.len(), AUTOHIDE_LABELS.len());
+     }
++
++    #[test]
++    fn the_menu_has_every_number_of_workspaces() {
++        let source = include_str!("../../../comp/src/workspaces.rs");
++        let (fewest, most) = (WORKSPACE_COUNTS[0], WORKSPACE_COUNTS[3]);
++        assert!(source.contains(&format!("pub const FEWEST: u32 = {fewest};")));
++        assert!(source.contains(&format!("pub const MOST: u32 = {most};")));
++        assert_eq!(most - fewest + 1, WORKSPACE_COUNTS.len() as u32);
++    }
+ }
+diff --git a/settings/src/pages/keyboard/shortcuts.rs b/settings/src/pages/keyboard/shortcuts.rs
+index c196f11..6dab234 100644
+--- a/settings/src/pages/keyboard/shortcuts.rs
++++ b/settings/src/pages/keyboard/shortcuts.rs
+@@ -51,9 +51,10 @@ pub(super) const CAPS_LOCK: &str = "input.caps-lock";
+ 
+ /// 분류: ID, 배지 기호, 배지 색. 사이드바는 이 순서이고, 모르는 분류(새 컴포지터)는 맨 뒤에 회색
+ /// 키보드 배지로 붙인다
+-const CATEGORIES: [(&str, &str, Tint); 8] = [
++const CATEGORIES: [(&str, &str, Tint); 9] = [
+     ("launcher", "view-app-grid-symbolic", Tint::Graphite),
+     ("windows", "focus-windows-symbolic", Tint::Blue),
++    ("workspaces", "view-grid-symbolic", Tint::Indigo),
+     // 화면 잠금과 로그아웃 (macOS의 Apple 메뉴 단축키)
+     ("session", "system-lock-screen-symbolic", Tint::Graphite),
+     // AI 제어 멈추기 (컴포지터의 agent.pause). 배지는 AI 에이전트 페이지와 같다
+@@ -1205,7 +1206,7 @@ mod tests {
+     use super::*;
+ 
+     /// 컴포지터가 처음 내놓는 단축키 (분류마다 보이는 순서)
+-    const KNOWN: [&str; 63] = [
++    const KNOWN: [&str; 73] = [
+         "launcher.show",
+         "launcher.dock-autohide",
+         "windows.next-app",
+@@ -1222,6 +1223,16 @@ mod tests {
+         "windows.maximize",
+         "windows.close",
+         "windows.terminal",
++        "workspaces.switch-1",
++        "workspaces.switch-2",
++        "workspaces.switch-3",
++        "workspaces.switch-4",
++        "workspaces.switch-5",
++        "workspaces.move-1",
++        "workspaces.move-2",
++        "workspaces.move-3",
++        "workspaces.move-4",
++        "workspaces.move-5",
+         "input.switch-source",
+         "input.caps-lock",
+         "screenshot.screen",
+@@ -1293,7 +1304,7 @@ mod tests {
+             for (category, ..) in CATEGORIES {
+                 assert_ne!(category_label(&tr, category), category, "{language}");
+             }
+-            for category in ["input", "text", "app"] {
++            for category in ["input", "text", "app", "workspaces"] {
+                 assert!(category_note(&tr, category).is_some(), "{language}");
+             }
+             assert_eq!(category_note(&tr, "launcher"), None);
+diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
+index 9e22c54..6d3bf8a 100644
+--- a/settings/src/pages/trackpad.rs
++++ b/settings/src/pages/trackpad.rs
+@@ -40,8 +40,9 @@ const SECONDARY: [(&str, &str); 2] = [
+     ("bottom-right", "trackpad-secondary-bottom-right"),
+ ];
+ /// What a swipe to the left or right does: the name for the compositor and the Fluent message, in the order of the menu
+-const SIDEWAYS: [(&str, &str); 3] = [
++const SIDEWAYS: [(&str, &str); 4] = [
+     ("switch-apps", "trackpad-swipe-switch-apps"),
++    ("workspaces", "trackpad-swipe-workspaces"),
+     ("halves", "trackpad-swipe-halves"),
+     ("off", "trackpad-swipe-off"),
+ ];
+@@ -565,7 +566,7 @@ mod tests {
+ 
+     #[test]
+     fn swipe_names_map_to_the_menus() {
+-        assert_eq!(index_of(&SIDEWAYS, "halves"), Some(1));
++        assert_eq!(index_of(&SIDEWAYS, "halves"), Some(2));
+         assert_eq!(index_of(&VERTICAL, "all-apps"), Some(0));
+         assert_eq!(index_of(&VERTICAL, "agent-terminal"), Some(3));
+         assert_eq!(index_of(&VERTICAL, "mission-control"), None);
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 88aceaf..7a6286e 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -58,6 +58,16 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <default>false</default>
+       <summary>메뉴 막대 배경 보기 (흐린 유리 바탕)</summary>
+     </key>
++    <key name="menu-bar-workspaces" type="s">
++      <choices>
++        <choice value="hidden"/>
++        <choice value="dots"/>
++        <choice value="numbers"/>
++      </choices>
++      <default>'hidden'</default>
++      <summary>How the menu bar shows the workspaces</summary>
++      <description>At the left of the items on the right. A click on a dot or a number goes to that workspace</description>
++    </key>
+     <key name="menu-bar-swipe-middle" type="s">
+       <choices>
+         <choice value="notification-center"/>
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 9b85e30..1f7fe3f 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -118,6 +118,65 @@ window.bunt-agent-control.background {
+   -gtk-icon-shadow: none;
+ }
+ 
++/* The workspaces (workspaces.rs). The whole height of the bar takes the click, a dot alone is too small for a finger */
++.bar .workspaces {
++  margin: 0 6px;
++}
++
++.bar button.workspace {
++  min-width: 20px;
++  min-height: 28px;
++  padding: 0;
++  border: none;
++  border-radius: 0;
++  background: none;
++  box-shadow: none;
++  color: inherit;
++}
++
++.workspace-dot {
++  min-width: 8px;
++  min-height: 8px;
++  border-radius: var(--radius-capsule);
++  background: currentColor;
++  box-shadow: var(--on-wallpaper-shadow);
++  opacity: 0.42;
++  transition: opacity 200ms ease-out;
++}
++
++.workspace-number {
++  min-width: 20px;
++  min-height: 18px;
++  border-radius: var(--radius-sm);
++  font-size: var(--text-callout);
++  font-weight: 600;
++  opacity: 0.7;
++  transition: opacity 200ms ease-out, background-color 200ms ease-out;
++}
++
++.workspace:hover .workspace-dot,
++.workspace:hover .workspace-number {
++  opacity: 0.85;
++}
++
++.workspace.current .workspace-dot,
++.workspace.current .workspace-number {
++  opacity: 1;
++}
++
++.workspace.current .workspace-number {
++  background: var(--on-wallpaper-hover);
++}
++
++.bar.background .workspace.current .workspace-number {
++  background: var(--hover);
++}
++
++.bar.solid .workspace-dot,
++.bar.background .workspace-dot {
++  box-shadow: none;
++}
++
+ /* 메뉴 막대의 AI 표시(agent_control.rs): AI가 제어하는 동안과 사람이 멈춘 동안만 보인다. 메뉴가 없는 단추라 메뉴
+  * 막대 단추 모양을 따로 준다(기록 중단 단추와 같다). 캡슐이 아이콘보다 넓어 좌우 여백은 좁다 */
+ .bar button.agent-indicator {
+diff --git a/shell/src/appmenu.rs b/shell/src/appmenu.rs
+index f7a1dfc..f66bd43 100644
+--- a/shell/src/appmenu.rs
++++ b/shell/src/appmenu.rs
+@@ -5,12 +5,18 @@
+ //! GNOME 앱 같은 GApplication은 창 안의 메뉴를 밖으로 내보내지 않지만, 동작(정보, 설정, 새 창,
+ //! 종료, 도움말)은 D-Bus로 내보낸다. 그 동작으로 메뉴를 만들고, 창 조작은 창 목록 프로토콜로 한다.
+ 
+-use std::{cell::RefCell, rc::Rc};
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
+ 
+ use bunt_i18n::{FluentArgs, Translations};
+ use gtk4::{self as gtk, gio, prelude::*};
+ 
+-use crate::toplevels::{Toplevel, Toplevels};
++use crate::{
++    toplevels::{Toplevel, Toplevels},
++    workspaces::{self, Workspaces},
++};
+ 
+ /// 메뉴 모델이 앱의 원격 동작과 셸의 창 동작을 가리킬 때 쓰는 이름 앞부분
+ const APP_ACTIONS: &str = "focused";
+@@ -22,15 +28,21 @@ struct AppMenuState {
+     menubar: gtk::PopoverMenuBar,
+     app_id: RefCell<Option<String>>,
+     remote: RefCell<Option<gio::DBusActionGroup>>,
++    /// The number of workspaces in the menu. 0 if the menu bar does not show them
++    offered: Cell<u32>,
+     /// 지금 메뉴를 만든 창의 (앱 ID, 전체 화면). 창 제목처럼 메뉴에 없는 것만 바뀌면 다시 만들지
+     /// 않는다. 메뉴 막대를 다시 만드는 일은 느려서 자동 가리기 같은 다른 처리를 늦춘다
+     built: RefCell<Option<(String, bool)>>,
+ }
+ 
+-pub fn build(tr: &Rc<Translations>, toplevels: &Toplevels) -> gtk::PopoverMenuBar {
++pub fn build(
++    tr: &Rc<Translations>,
++    toplevels: &Toplevels,
++    workspaces: &Workspaces,
++) -> gtk::PopoverMenuBar {
+     let menubar = gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>);
+     menubar.add_css_class("app-menus");
+-    menubar.insert_action_group(WINDOW_ACTIONS, Some(&window_actions(toplevels)));
++    menubar.insert_action_group(WINDOW_ACTIONS, Some(&window_actions(toplevels, workspaces)));
+ 
+     let state = Rc::new(AppMenuState {
+         tr: tr.clone(),
+@@ -38,14 +50,24 @@ pub fn build(tr: &Rc<Translations>, toplevels: &Toplevels) -> gtk::PopoverMenuBa
+         menubar: menubar.clone(),
+         app_id: RefCell::new(None),
+         remote: RefCell::new(None),
++        offered: Cell::new(0),
+         built: RefCell::new(None),
+     });
++    let weak = Rc::downgrade(&state);
++    workspaces.subscribe(move |workspaces| {
++        let count = workspaces.visible().map_or(0, |(count, _)| count);
++        if let Some(state) = weak.upgrade()
++            && state.offered.replace(count) != count
++        {
++            rebuild(&state, state.toplevels.active());
++        }
++    });
+     toplevels.subscribe(move |toplevels| update(&state, toplevels.active()));
+     menubar
+ }
+ 
+ /// 앞에 있는 창을 다루는 동작
+-fn window_actions(toplevels: &Toplevels) -> gio::SimpleActionGroup {
++fn window_actions(toplevels: &Toplevels, workspaces: &Workspaces) -> gio::SimpleActionGroup {
+     let group = gio::SimpleActionGroup::new();
+     let add = |name: &str, run: fn(&Toplevels, &Toplevel)| {
+         let action = gio::SimpleAction::new(name, None);
+@@ -67,9 +89,30 @@ fn window_actions(toplevels: &Toplevels) -> gio::SimpleActionGroup {
+     add("fullscreen", |toplevels, active| {
+         toplevels.set_fullscreen(active, !active.fullscreen)
+     });
++    for number in 1..=workspaces::MOST {
++        let action = gio::SimpleAction::new(&workspace_action(number), None);
++        let target = workspaces.clone();
++        action.connect_activate(move |_, _| target.move_window(number));
++        // The window is on the workspace that is shown: that item is grey
++        let weak = action.downgrade();
++        workspaces.subscribe(move |workspaces| {
++            if let Some(action) = weak.upgrade() {
++                action.set_enabled(
++                    workspaces
++                        .visible()
++                        .is_some_and(|(_, current)| current != number),
++                );
++            }
++        });
++        group.add_action(&action);
++    }
+     group
+ }
+ 
++fn workspace_action(number: u32) -> String {
++    format!("move-to-workspace-{number}")
++}
++
+ fn update(state: &Rc<AppMenuState>, active: Option<Toplevel>) {
+     let app_id = active.as_ref().map(|toplevel| toplevel.app_id.clone());
+     if *state.app_id.borrow() != app_id {
+@@ -131,7 +174,13 @@ fn rebuild(state: &AppMenuState, active: Option<Toplevel>) {
+     let model = active.map(|active| {
+         let remote = state.remote.borrow();
+         let has = |action: &str| remote.as_ref().is_some_and(|r| r.has_action(action));
+-        menu_model(&state.tr, &active, &app_name(&active.app_id), &has)
++        menu_model(
++            &state.tr,
++            &active,
++            &app_name(&active.app_id),
++            state.offered.get(),
++            &has,
++        )
+     });
+     state.menubar.set_menu_model(model.as_ref());
+     // 펼친 메뉴의 항목도 로고 메뉴처럼 이름 없이 나왔다(GTK 4.24의 GtkModelButton). 막대는 모델을 바꿀 때마다
+@@ -143,6 +192,7 @@ fn menu_model(
+     tr: &Translations,
+     active: &Toplevel,
+     name: &str,
++    workspaces: u32,
+     has: &dyn Fn(&str) -> bool,
+ ) -> gio::Menu {
+     let mut args = FluentArgs::new();
+@@ -195,6 +245,19 @@ fn menu_model(
+         "app-menu-fullscreen-enter"
+     };
+     window.append_item(&item(tr.get(fullscreen), "toplevel.fullscreen"));
++    if workspaces > 0 {
++        let moves: Vec<gio::MenuItem> = (1..=workspaces)
++            .map(|number| {
++                let mut args = FluentArgs::new();
++                args.set("number", number.to_string());
++                item(
++                    tr.get_with("app-menu-move-to-workspace", &args),
++                    &format!("{WINDOW_ACTIONS}.{}", workspace_action(number)),
++                )
++            })
++            .collect();
++        window.append_section(None, &section(&moves));
++    }
+     menubar.append_submenu(Some(&tr.get("app-menu-window")), &window);
+ 
+     if has("help") {
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index 394338e..aec3b17 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -40,6 +40,7 @@ pub struct Services {
+     pub stay_awake: CompositorSwitch,
+     /// The built-in screen turns with the device. No state without an accelerometer
+     pub auto_rotate: CompositorSwitch,
++    pub workspaces: crate::workspaces::Workspaces,
+ }
+ 
+ pub fn notification_settings() -> Option<gio::Settings> {
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 3b2cb7c..16648d1 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -63,6 +63,7 @@ mod switcher;
+ mod toplevels;
+ mod volume_hud;
+ mod wallpaper;
++mod workspaces;
+ // 로고 메뉴의 강제 종료, 잠자기, 화면 잠금, 로그아웃
+ mod session;
+ // 시스템 서비스가 사람에게 묻는 창: Bluetooth 페어링(BlueZ 에이전트), Wi-Fi 암호(NetworkManager 비밀
+@@ -150,6 +151,7 @@ fn main() -> glib::ExitCode {
+             sound: Sound::start(),
+             stay_awake: CompositorSwitch::start("StayAwake"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
++            workspaces: workspaces::Workspaces::start(shell_settings()),
+         };
+         // 배터리가 20, 10, 5 %로 내려가면 알린다
+         crate::power::watch_low_battery(&services.power, &tr);
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index 928ae8d..02a18ad 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -28,6 +28,7 @@ use crate::{
+     notifications::Notifications,
+     popups, power, recording, session, shell_settings, sound, status_items, stay_awake,
+     toplevels::Toplevels,
++    workspaces,
+ };
+ 
+ /// 시스템 설정 앱의 실행 파일. 인자는 처음 보여 줄 페이지 이름이다
+@@ -88,11 +89,15 @@ fn bar_window(
+     let start = gtk::Box::builder().spacing(2).build();
+     start.append(&logo_menu(tr));
+     if let Some(toplevels) = toplevels {
+-        start.append(&appmenu::build(tr, toplevels));
++        start.append(&appmenu::build(tr, toplevels, &services.workspaces));
+     }
+     // 오른쪽 항목은 macOS와 같은 순서다: ... 배터리, Wi-Fi, 제어 센터, 시계
+     // 화면 기록 중에만 보이는 기록 중단 단추는 맨 왼쪽에 둔다 (macOS)
+-    let mut items: Vec<gtk::Widget> = vec![recording::stop_button(tr).upcast()];
++    // The workspaces come before it: they do not move when an item appears for a short time
++    let mut items: Vec<gtk::Widget> = vec![
++        workspaces::indicator(tr, &services.workspaces).upcast(),
++        recording::stop_button(tr).upcast(),
++    ];
+     if monitor.is_none() {
+         // AI가 제어하는 동안과 사람이 멈춘 동안만 보이는 AI 표시. 누르면 사람만 누르는 AI 제어 창을 연다
+         items.push(agent_control::indicator(app, tr).upcast());
+diff --git a/shell/src/workspaces.rs b/shell/src/workspaces.rs
+new file mode 100644
+index 0000000..b014921
+--- /dev/null
++++ b/shell/src/workspaces.rs
+@@ -0,0 +1,314 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The workspaces in the menu bar: one dot or one number for each, and the one that is shown is brighter. A click goes
++//! there. System Settings > Desktop & Dock picks dots, numbers or nothing (the default). While they are visible, the
++//! Window menu of the app in front (appmenu.rs) moves a window to a workspace too.
++//!
++//! The compositor has the workspaces (comp/src/workspaces.rs): GetWorkspaces, SwitchWorkspace, MoveWindowToWorkspace and
++//! the signal WorkspacesChanged. They count from 1.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
++
++use bunt_i18n::{FluentArgs, Translations};
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++use crate::extras::Listeners;
++
++const NAME: &str = "org.buntos.Compositor";
++const PATH: &str = "/org/buntos/Compositor";
++const INTERFACE: &str = "org.buntos.Compositor1";
++const KEY: &str = "menu-bar-workspaces";
++/// The most that the compositor offers (MOST in comp/src/workspaces.rs)
++pub const MOST: u32 = 5;
++
++/// How the menu bar shows them
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++enum Look {
++    #[default]
++    Hidden,
++    Dots,
++    Numbers,
++}
++
++impl Look {
++    /// The look with this name in the settings. A name of a later version shows nothing
++    fn named(name: &str) -> Self {
++        match name {
++            "dots" => Self::Dots,
++            "numbers" => Self::Numbers,
++            _ => Self::Hidden,
++        }
++    }
++}
++
++/// The state of the workspaces. A clone is the same state
++#[derive(Clone)]
++pub struct Workspaces(Rc<Inner>);
++
++struct Inner {
++    /// How many there are, and the one that is shown. None while the compositor does not answer
++    state: Cell<Option<(u32, u32)>>,
++    look: Cell<Look>,
++    proxy: RefCell<Option<gio::DBusProxy>>,
++    subscription: RefCell<Option<gio::SignalSubscription>>,
++    listeners: Listeners<Workspaces>,
++}
++
++impl Workspaces {
++    pub fn start(settings: Option<gio::Settings>) -> Self {
++        let this = Self(Rc::new(Inner {
++            state: Cell::new(None),
++            look: Cell::default(),
++            proxy: RefCell::default(),
++            subscription: RefCell::default(),
++            listeners: Listeners::default(),
++        }));
++        // The program may be newer than the installed schema
++        if let Some(settings) = settings.filter(|settings| {
++            settings
++                .settings_schema()
++                .is_some_and(|schema| schema.has_key(KEY))
++        }) {
++            this.0.look.set(Look::named(&settings.string(KEY)));
++            // The handler keeps the settings until the shell ends
++            let (keep_alive, state) = (settings.clone(), this.clone());
++            settings.connect_changed(Some(KEY), move |settings, _| {
++                let _ = &keep_alive;
++                state.0.look.set(Look::named(&settings.string(KEY)));
++                state.notify();
++            });
++        }
++        let state = this.clone();
++        gio::DBusProxy::for_bus(
++            gio::BusType::Session,
++            gio::DBusProxyFlags::DO_NOT_LOAD_PROPERTIES
++                | gio::DBusProxyFlags::DO_NOT_CONNECT_SIGNALS,
++            None,
++            NAME,
++            PATH,
++            INTERFACE,
++            gio::Cancellable::NONE,
++            move |result| match result {
++                Ok(proxy) => state.follow(proxy),
++                Err(err) => eprintln!("bunt-shell: {NAME}: {err}"),
++            },
++        );
++        this
++    }
++
++    /// How many the person sees, and the one that is shown. None if they are hidden
++    pub fn visible(&self) -> Option<(u32, u32)> {
++        self.0
++            .state
++            .get()
++            .filter(|_| self.0.look.get() != Look::Hidden)
++    }
++
++    pub fn show(&self, number: u32) {
++        self.call("SwitchWorkspace", number);
++    }
++
++    /// Moves the window in front there. The person goes with it
++    pub fn move_window(&self, number: u32) {
++        self.call("MoveWindowToWorkspace", number);
++    }
++
++    pub fn subscribe(&self, listener: impl Fn(&Workspaces) + 'static) {
++        listener(self);
++        self.0.listeners.borrow_mut().push(Box::new(listener));
++    }
++
++    fn call(&self, method: &'static str, number: u32) {
++        let Some(proxy) = self.0.proxy.borrow().clone() else {
++            return;
++        };
++        glib::spawn_future_local(async move {
++            let reply = proxy
++                .call_future(
++                    method,
++                    Some(&(number,).to_variant()),
++                    gio::DBusCallFlags::NO_AUTO_START,
++                    2000,
++                )
++                .await;
++            if let Err(err) = reply {
++                eprintln!("bunt-shell: {method}: {err}");
++            }
++        });
++    }
++
++    fn follow(&self, proxy: gio::DBusProxy) {
++        let weak = Rc::downgrade(&self.0);
++        let subscription = proxy.connection().subscribe_to_signal(
++            Some(NAME),
++            Some(INTERFACE),
++            Some("WorkspacesChanged"),
++            Some(PATH),
++            None,
++            gio::DBusSignalFlags::NONE,
++            move |signal| {
++                if let Some(inner) = weak.upgrade() {
++                    Workspaces(inner).update(signal.parameters.get());
++                }
++            },
++        );
++        self.0.subscription.replace(Some(subscription));
++        let weak = Rc::downgrade(&self.0);
++        proxy.connect_notify_local(Some("g-name-owner"), move |_, _| {
++            if let Some(inner) = weak.upgrade() {
++                Workspaces(inner).read();
++            }
++        });
++        self.0.proxy.replace(Some(proxy));
++        self.read();
++    }
++
++    fn read(&self) {
++        let Some(proxy) = self.0.proxy.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let reply = proxy
++                .call_future(
++                    "GetWorkspaces",
++                    None,
++                    gio::DBusCallFlags::NO_AUTO_START,
++                    2000,
++                )
++                .await;
++            this.update(reply.ok().and_then(|reply| reply.get()));
++        });
++    }
++
++    fn update(&self, state: Option<(u32, u32)>) {
++        if self.0.state.replace(state) != state {
++            self.notify();
++        }
++    }
++
++    fn notify(&self) {
++        for listener in self.0.listeners.borrow().iter() {
++            listener(self);
++        }
++    }
++}
++
++/// The dots or the numbers for one menu bar
++pub fn indicator(tr: &Rc<Translations>, workspaces: &Workspaces) -> gtk::Box {
++    let row = gtk::Box::builder()
++        .css_classes(["workspaces"])
++        .visible(false)
++        .build();
++    row.update_property(&[gtk::accessible::Property::Label(&tr.get("workspaces"))]);
++    let (weak, tr) = (row.downgrade(), tr.clone());
++    // The buttons are made again only for another number or look: a new one would lose the finger that is on it
++    let made: Cell<(u32, Look)> = Cell::default();
++    workspaces.subscribe(move |workspaces| {
++        let Some(row) = weak.upgrade() else {
++            return;
++        };
++        let Some((count, current)) = workspaces.visible() else {
++            return row.set_visible(false);
++        };
++        let look = workspaces.0.look.get();
++        if made.replace((count, look)) != (count, look) {
++            while let Some(button) = row.first_child() {
++                row.remove(&button);
++            }
++            for number in 1..=count {
++                row.append(&button(look, number, workspaces));
++            }
++        }
++        mark(&tr, &row, current);
++        row.set_visible(true);
++    });
++    row
++}
++
++fn button(look: Look, number: u32, workspaces: &Workspaces) -> gtk::Button {
++    let mark: gtk::Widget = if look == Look::Numbers {
++        gtk::Label::builder()
++            .label(number.to_string())
++            .css_classes(["workspace-number"])
++            .build()
++            .upcast()
++    } else {
++        gtk::Box::builder()
++            .css_classes(["workspace-dot"])
++            .build()
++            .upcast()
++    };
++    mark.set_halign(gtk::Align::Center);
++    mark.set_valign(gtk::Align::Center);
++    let button = gtk::Button::builder()
++        .child(&mark)
++        .css_classes(["workspace"])
++        .build();
++    let workspaces = workspaces.clone();
++    button.connect_clicked(move |_| workspaces.show(number));
++    button
++}
++
++/// Makes the one that is shown brighter, and says so to a screen reader
++fn mark(tr: &Translations, row: &gtk::Box, current: u32) {
++    let mut next = row.first_child();
++    let mut number = 0;
++    while let Some(button) = next {
++        number += 1;
++        let message = if number == current {
++            button.add_css_class("current");
++            "workspace-current"
++        } else {
++            button.remove_css_class("current");
++            "workspace"
++        };
++        let mut args = FluentArgs::new();
++        args.set("number", number.to_string());
++        let label = tr.get_with(message, &args);
++        button.set_tooltip_text(Some(&label));
++        button.update_property(&[gtk::accessible::Property::Label(&label)]);
++        next = button.next_sibling();
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_name_that_is_not_known_shows_nothing() {
++        assert_eq!(Look::named("dots"), Look::Dots);
++        assert_eq!(Look::named("numbers"), Look::Numbers);
++        assert_eq!(Look::named("hidden"), Look::Hidden);
++        assert_eq!(Look::named("names"), Look::Hidden);
++    }
++
++    /// The default does not change the menu bar of anybody
++    #[test]
++    fn the_schema_offers_the_looks() {
++        let schema = include_str!("../data/org.buntos.shell.gschema.xml");
++        let key = schema
++            .split_once(&format!("<key name=\"{KEY}\""))
++            .and_then(|(_, rest)| rest.split_once("</key>"))
++            .map(|(key, _)| key)
++            .expect("the key is in the schema");
++        for name in ["hidden", "dots", "numbers"] {
++            assert!(
++                key.contains(&format!("<choice value=\"{name}\"/>")),
++                "{name}"
++            );
++        }
++        assert!(key.contains("<default>'hidden'</default>"));
++    }
++
++    #[test]
++    fn the_compositor_offers_no_more_than_the_menu_knows() {
++        let source = include_str!("../../comp/src/workspaces.rs");
++        assert!(source.contains(&format!("pub const MOST: u32 = {MOST};")));
++    }
++}
+-- 
+2.53.0
+

@@ -19,6 +19,15 @@ mkdir -p "$W/cargo-build"
 exec 9>"$W/cargo-build.lock"
 flock -n 9 || { echo "another build runs: waiting" >&2; flock 9; }
 
+# Cargo names the crates of all source trees the same and compares only dates. After a build in another tree it would take
+# the programs of that tree as finished. A new date on the first file of each crate makes it compile them again.
+L=$W/cargo-build/last-tree; V=$(find third_party -type f -print0 2>/dev/null | sort -z | xargs -0r cat | sha256sum)
+if [ "$(sed -n 1p "$L" 2>/dev/null)" != "$SRC" ]; then
+	git ls-files -z '*src/main.rs' '*src/lib.rs' '*src/bin/*.rs' ':!third_party' | xargs -0r touch -c
+fi
+[ "$(sed -n 2p "$L" 2>/dev/null)" = "$V" ] || find third_party -path '*/src/lib.rs' -exec touch {} +
+printf '%s\n' "$SRC" "$V" >"$L"
+
 # The lock stays with this shell (9>&-), so a process that Cargo leaves behind cannot hold it
 systemd-run --user --scope -q -p CPUWeight=idle -p IOWeight=10 -p MemoryHigh="${MEM:-3G}" \
 	bwrap --unshare-pid --die-with-parent --bind "$W/root" / --bind "$W" "$W" --dev /dev --proc /proc \
