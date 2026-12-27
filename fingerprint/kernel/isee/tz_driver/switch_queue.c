@@ -18,7 +18,6 @@
 #include <linux/cpu.h>
 #include <linux/notifier.h>
 #include <fdrv.h>
-#include <linux/vmalloc.h>
 #include "switch_queue.h"
 #include "utdriver_macro.h"
 #include "sched_status.h"
@@ -61,13 +60,11 @@ int add_work_entry(unsigned long long work_type, unsigned long long x0,
 	struct task_entry_struct *task_entry = NULL;
 	int retVal = 0;
 
-	task_entry = vmalloc(sizeof(struct task_entry_struct));
+	task_entry = kzalloc(sizeof(*task_entry), GFP_KERNEL);
 	if (task_entry == NULL) {
-		IMSG_ERROR("Failed to vmalloc task_entry_struct!\n");
+		IMSG_ERROR("Failed to kzalloc task_entry_struct!\n");
 		return -ENOMEM;
 	}
-
-	memset(task_entry, 0, sizeof(struct task_entry_struct));
 
 	task_entry->work_type = work_type;
 	task_entry->x0 = x0;
@@ -79,7 +76,7 @@ int add_work_entry(unsigned long long work_type, unsigned long long x0,
 	retVal = add_entry_to_task_link(task_entry);
 	if (retVal != 0) {
 		IMSG_ERROR("Failed to insert the entry to link!\n");
-		vfree(task_entry);
+		kfree(task_entry);
 		return retVal;
 	}
 
@@ -159,12 +156,11 @@ static int handle_all_switch_task(void)
 			return 0;
 
 		retVal = handle_one_switch_task(entry);
+		kfree(entry);
 		if (retVal != 0) {
 			IMSG_ERROR("Failed to handle the task %d\n", retVal);
 			return retVal;
 		}
-
-		vfree(entry);
 	}
 
 	return 0;
