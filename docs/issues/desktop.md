@@ -609,6 +609,15 @@ hardware bring-up and sleep are done:
 - **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. Real fingers: by the user.
 - `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
 
+## Switches have pointed ends in touch mode
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0022`, on top of `0020`.
+- **Seen:** in touch mode the ends of switches, of the category chips in the app drawer, of slider grooves and of Clear in the notification center are pointed.
+- **Cause:** touch mode gives them a transparent border so that a finger finds them. Where it is wider at the top than at the side, GTK mixes up the two axes when it works out the round corner (`gtk_css_boxes_shrink_corners`, seen in GTK 4.22).
+- **Fix:** switches have the same border on all sides, which avoids the fault. The others have a radius written for it. The areas that take a touch keep their size.
+- **Tested:** 175 tests of `bunt-shell` and 115 of `bunt-settings`, and before and after in a headless session with GTK 4.22.
+- **To check on the tablet:** **the ends themselves, because the tablet has another GTK version (4.24).** If GTK has repaired the fault there, the chips and slider grooves need the two values of their radius swapped (comment in `shell/data/style.css`). The switches are right in both cases.
+
 ## Agent terminal
 
 - **State:** installed on 2026-12-27 at 12:33, after a yes from the user; in use since the login after that. The user: "all good", "looks great". Patch `patches/to-apply/0010`, on top of 0006.
