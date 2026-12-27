@@ -73,7 +73,7 @@
 
 ## Only the first sleep after a start is deep
 
-- **State:** **open**, cause found on 2026-12-28. No fix yet. A restart is necessary to get deep sleeps back in this start.
+- **State:** **open**, a fix is installed on 2026-12-28 (proposal 1), not tested in a sleep. It works from the next start on.
 - **Seen:** 2026-12-28 09:31 to 10:48, no video, display off: 142 mAh in 4610 s, **110 mA**. The log says `before the sleep: voltage command 21 is not as before`, then
   `registers NOT as before, 0 repairs, stage 3 not allowed`, and `stage 2 … released 0x0`. The sleep before it in the same start (09:17) was deep.
 - **Cause (from the logs of two starts, not proven by a test):** the check of patch 0410 compares with the values from before the first use of memory scaling. The first deep sleep of a start
@@ -86,9 +86,11 @@
 
   The service `tb375fc-memory-scale` starts scaling at the boot, so this is the normal case after each restart. The long start before had it switched on by hand, after three sleeps.
 - **Not the cause:** the decoder modules of 2026-12-28. They do not write these registers.
-- **Proposal 1, without a new kernel:** the service starts scaling only after the first deep sleep of a start. Until then the memory stays fast, which costs more power while awake.
+- **Proposal 1, installed, without a new kernel:** `scripts/memory-scale/` starts scaling only 5 s after the first deep sleep of a start (sleep hook `tb375fc-memory-scale`). Until then the
+  memory stays fast, which costs more power while awake. `scripts/memory-scale/test.sh` tests the rule with simulated files.
 - **Proposal 2, for the next kernel:** 0410 takes command 21 again after the first good deep sleep (1 s after the wake-up). What command 21 sets is not known: find that out first.
-- **Test:** after a restart, two sleeps on battery. Both must log `stage 3 allowed` and `released 0x1f`.
+- **Test:** after a restart, two sleeps on battery, 30 s awake between them. Both must log `stage 3` and `released 0x1f`, the second also `registers as before … stage 3 allowed`.
+  Between them `cat /sys/module/mtk_dvfsrc/parameters/scale` must be `2`.
 
 ## A sleep with a video open keeps the display hardware on
 
