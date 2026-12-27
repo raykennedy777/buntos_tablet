@@ -406,6 +406,15 @@ Move the slider one time, or let the automatic do it.
 - **On the tablet:** the real keys send the normal codes. `~/.config/buntos/auto-brightness-curve` did not exist before and was written at 22:27, so the service learned a level.
 - **Not proven:** the check after 60 ms on a real fade.
 
+## The volume and brightness bars do not line up
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0021`, on top of `0020`.
+- **Seen:** the brightness bar in the panel of the keys starts 20 px further left than the volume bar (10 px in pointer mode) and is longer. It jumps when one follows the other.
+- **Cause:** the volume icon is a button of 36 px (26 px in pointer mode), the brightness icon a plain image of 16 px.
+- **Fix:** the image takes the same room as the button. The two bars in Control Center also stay in place when the input mode changes, and the volume bar in the sound menu keeps the distance to the edge that its title has.
+- **Tested:** 175 tests of `bunt-shell`, and before and after in touch mode in a headless session.
+- **To check on the tablet:** the panel of both keys, in touch and pointer mode; both bars in Control Center.
+
 ## The on-screen keyboard does not come up in Chromium and Electron apps
 
 - **State:** installed on 2026-12-26 at 22:34 and confirmed by the user in T3 Code and Helium. The patch waits in `patches/to-apply/` (0005) for the branches `tablet` and `up105b`.
