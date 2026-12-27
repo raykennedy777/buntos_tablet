@@ -590,14 +590,22 @@ hardware bring-up and sleep are done:
 
 ## Agent terminal
 
-- **State:** installed on 2026-12-27 at 12:33, after a yes from the user; counts from the logout right after. Not yet tried by hand. Patch `patches/to-apply/0010`, on top of 0006.
+- **State:** installed on 2026-12-27 at 12:33, after a yes from the user; in use since the login after that. The user: "all good", "looks great". Patch `patches/to-apply/0010`, on top of 0006.
 - **What it is:** `foot` with the agent of the user, in a window that `bunt-comp` drops from the top (`comp/src/agent_terminal.rs`). The user wants it as in Omarchy (`default/hypr/qconsole.lua`), so no program of its own.
 - **Open:** a swipe down from the middle third of the menu bar, or the choice "Show or Hide Agent Terminal" for three fingers up or down (Settings › Trackpad). **Hide:** a tap outside, a swipe up from the handle, ⌘M, ⌘H, or another window that gets the keyboard. Escape stays free for the agent.
 - **Size:** 980 px wide, half of the height under the menu bar. The user wants to try half first (`WIDTH` and `place` in the file).
 - **Start:** at the first opening after the login, then it stays in memory. An agent that ends closes the window. A command that fails within 5 s leaves a shell.
 - **Values:** command (`claude`) and folder (`~/Projects`) in `[agent_terminal]` of `comp-state.toml`, over D-Bus `GetAgentTerminal` and `SetAgentTerminal`; Settings › Menu Bar. `ShowAgentTerminal` opens it. The GSettings key `menu-bar-swipe-left` is gone, `menu-bar-swipe-middle` is new.
-- **Tested:** all 425 tests of `bunt-comp`, 113 of `bunt-settings`, 169 of `bunt-shell`. The real `foot` with the same command line on a screenless Weston: a good command, a wrong command and an end. **Not tested:** the slide, the dark layer, the handle and all touches. These need the real compositor.
+- **Tested:** all 425 tests of `bunt-comp`, 113 of `bunt-settings`, 169 of `bunt-shell`. The real `foot` with the same command line on a screenless Weston: a good command, a wrong command and an end. The user tried the swipes, the slide and the handle by hand. **Not tested:** its place above the on-screen keyboard (next section).
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`. Back to the first gestures: the same with `ready-step1`. `undo` goes back to the desktop of 2026-12-26.
+
+## No on-screen keyboard after the cover is off, while the pen is paired
+
+- **State:** rule installed on 2026-12-27 at 12:37, counts at once. The compositor dropped the device; a try with the cover off is left.
+- **Seen by the user:** the cover came off at 12:35:16 and no on-screen keyboard came up in the agent terminal. It affects each app.
+- **Cause:** the pen reports a mouse over Bluetooth (`Lenovo Tab Pen Plus Mouse`, `17ef:617f`). `bunt-comp` goes to touch mode only without a keyboard and without a pointer device (`comp/src/input_mode.rs`), and the shell shows its keyboard only in touch mode. `GetInputMode` said `pointer`; without the pen the log has `input mode: touch` at each removal.
+- **Fix:** `scripts/pen-test/71-tb375fc-pen-mouse.rules` in `/etc/udev/rules.d/` lets libinput ignore this one device. The stylus on the screen and the pen's Consumer Control stay.
+- **Loss:** if a button of the pen can move the pointer from a distance, that is off. A rule in `input_mode.rs` for pens could keep it, but needs a new compositor.
 
 ## The keyboard cover has no Escape
 

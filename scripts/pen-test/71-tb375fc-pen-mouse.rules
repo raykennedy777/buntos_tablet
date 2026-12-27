@@ -1,0 +1,3 @@
+# The Lenovo Tab Pen Plus reports a mouse over Bluetooth. The desktop then never goes to touch mode when the keyboard cover
+# is off, so the on-screen keyboard stays away. Ignore only this mouse: the pen on the screen is another device.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{id/vendor}=="17ef", ATTRS{id/product}=="617f", ATTRS{name}=="* Mouse", ENV{LIBINPUT_IGNORE_DEVICE}="1"
