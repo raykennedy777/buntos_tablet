@@ -134,6 +134,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | Storage cleanup (2026-12-27), after a yes from the user, about 15 GB. Deleted in `~/buntos-build`: `cargo-build`, `kbuild/tb375fc/linux-scan` (all its changes are in the saved patches), and the unpacked packages `k4/x`, `k5/x` and `k5/debs-x/{agent,desktop,face,foot}`. Emptied: the `apt` package caches of the tablet and the build chroot. The kernel package files in `debs/` stay | None needed. The next `scripts/cargo-gentle.sh` makes `cargo-build` again and compiles everything one time |
 | Build folder `~/buntos-build` (12 GB): Debian chroot, kernel tree, stock vendor files | `scripts/build-chroot-umount.sh`, then delete the folder |
 | Touch driver with the pen decoder, only loaded, not installed (2026-12-27 09:09, second version), by `scripts/pen-test/load-driver.sh` | A restart, or `scripts/pen-test/load-driver.sh back` |
+| `~/buntos-build/video-power` and `~/buntos-build/hw-tests/drv-now` (2026-12-28): source and builds of the decoder and coprocessor test modules, test videos and results. The modules were loaded for tests and are out again. Nothing is installed | Delete both folders |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change
 to the release start-up image.

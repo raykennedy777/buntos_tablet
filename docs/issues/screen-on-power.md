@@ -162,6 +162,32 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 - **It counts from the next start of each browser.** A browser that was open before still uses the old driver.
 - **Before:** a paused video cost 25 to 40 mA, and would have held the memory of patch 0375 at the top level.
 
+## A video holds the memory at its top level
+
+- **State:** fixed in two test modules, **not installed** (2026-12-28). They ran on the tablet for the tests, and the installed ones are back.
+- **Seen:** with `mtk_dvfsrc.scale` on, the level stays at core 5, memory 8 during each video.
+- **Cause:** `mt6897_vcp_start()` takes `mtk_dvfsrc_hold()` for the decoder and the camera (0375). The decoder also asks for a CPU wake-up time of
+  100 us at most, so all CPUs stay in the lightest idle state (82 % of the time in WFI).
+- **Fix:** the decoder starts the coprocessor without the hold, and asks for no wake-up time. The camera keeps its hold, also during a video. A picture above
+  2560x1600 pixels keeps the old settings, because 4K AV1 drops frames without them
+  ([kernel.md](kernel.md#4k-av1-at-60-fps-drops-frames-when-the-decoder-saves-power)).
+- **Measured:** Helium in fullscreen, on battery, order old, new, new, old (light 139 of 400, stages of 15 to 20 s):
+
+  | Video | Old | New | Less |
+  |---|---|---|---|
+  | AV1 1080p, 30 fps | 763 mA | 671 mA | 92 mA |
+  | AV1 1080p, 60 fps | 905 mA | 849 mA | 56 mA, with one high reading |
+  | AV1 1440p, 60 fps | 966 mA | 888 mA | 78 mA |
+
+  A second run at 30 fps gave 55 mA, also with one high reading. The memory alone gives 47 mA at 30 fps and 88 mA at 60 fps. The wake-up time alone gives nothing.
+- **No gain:** a lower clock of the decoder (`op_rate` 60 and not 480). It stays at 480.
+- **Checked:** 870 frames in H.264, HEVC, AV1 and VP9 are the same as with software decoding, 1080p and 4K, also with memory load. At most 0.5 % dropped frames up to 1440p.
+  Front and rear camera during a video: memory at the top level, 120 of 120 frames each. The modules load and unload without a restart.
+- **Not checked:** YouTube, Firefox, a deep sleep after a video, a monitor.
+- **Files:** `~/buntos-build/video-power` on the tablet: `change.diff`, `load2.sh` (load and way back), `heavy.sh` (frames), `ab.py` (power), `cam.sh`, `results/`.
+- **Trap for tests:** a screenshot over the debug port of the browser ends its wake lock, and the screen goes dark 120 s later. `dpms` stays `On` in the dark while the
+  decoder runs: read the backlight.
+
 ## The Wi-Fi chip never goes to its low-power state
 
 - **State:** patches `0390` to `0392` are in the kernel since `-17`, off by default (`mt7921soc.runtime_pm`). Reviewed, and

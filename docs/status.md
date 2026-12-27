@@ -1,4 +1,4 @@
-# State on 2026-12-27
+# State on 2026-12-28
 
 Start here after a break. Details are in the linked files.
 
@@ -33,6 +33,7 @@ Each one needs the user's yes.
 1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 3. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
+4. **Video with slower memory** (two test modules): 55 to 92 mA less up to 1440p. Tested with local videos and both cameras; left: YouTube and a deep sleep. [screen-on-power.md](issues/screen-on-power.md#a-video-holds-the-memory-at-its-top-level)
 
 ## Open
 
@@ -41,6 +42,7 @@ Each one needs the user's yes.
 - **Pen pressure:** solved, waits for the next kernel (`patches/to-apply/0009`, kernel patch 0421). The touch driver decodes the format of the pen. Slow strokes are good, fast ones smooth but not exact; sometimes a wrong level for a moment. Until then a restart brings the random pressure back; `scripts/pen-test/load-driver.sh` loads the decoder again ([desktop.md](issues/desktop.md)).
 - **Memory scaling:** the test goes on. Left: a day of use with a video, the camera and a monitor (table above). On 2026-12-28 at 07:15 the tablet hung with a black screen at a wake-up, with the scaling on; the user held the power key. Most likely cause: a faulty test program of ours had filled the memory. Not proven, so if the tablet hangs again without a heavy load, look at the scaling first. On again since 07:36 the same day.
 - **Video, power:** 874 mA with YouTube in fullscreen (light 29 %), 536 mA paused. The memory scaling saves nothing during a video: the decoder holds the top level ([frames.md](issues/frames.md#each-picture-was-shown-two-times)).
+- **4K AV1 at 60 fps drops 1.6 to 1.8 % of its frames** with the power settings of the test modules. A rule keeps 4K at the old settings until the cause is known ([kernel.md](issues/kernel.md#4k-av1-at-60-fps-drops-frames-when-the-decoder-saves-power)).
 - **Deep sleep at 30 mA, not 12 mA:** cause not known. The test is two sleeps of 6 h or more, with no restart and no GPS or APU test before them ([power.md](issues/power.md)).
 - **GPS:** the driver works, the kernel patch (`patches/to-apply/0002`) is not installed. Left: reception at a window or outdoors, a sleep after its use, and a service for apps ([gps.md](issues/gps.md)).
 - **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
