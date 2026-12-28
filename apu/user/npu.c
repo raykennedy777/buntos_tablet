@@ -363,6 +363,9 @@ static void on_cpu(const uint8_t *in, uint8_t *out, int threads)
 	}
 }
 
+static volatile sig_atomic_t stop;	/* SIGTERM: end after this run and show the result */
+static void on_stop(int s) { stop = 1; }
+
 static int model(const char *file, int times, const char *size, const char *options)
 {
 	void *l = lib("libneuron_adapter_mgvi.so"), *m, *c, *e, *d, *mdla = NULL;
@@ -380,8 +383,8 @@ static int model(const char *file, int times, const char *size, const char *opti
 	uint32_t dim[4] = { 1, 0, 0, C }, wdim[4] = { C, 3, 3, C }, bdim[1] = { C }, id = 0, last = 0, n, i, k;
 	struct { uint8_t major, minor, patch; } ver = {};
 	size_t bytes, left[8] = {};
-	uint8_t *in = NULL, *out = NULL, *ref, *right[2], *want[2];	/* each second run has the inverted input, so an old result shows */
-	int wrong = 0;
+	uint8_t *in = NULL, *in2 = NULL, *out = NULL, *ref, *right[2], *want[2];	/* each second run has the inverted input, so an old result shows */
+	int wrong = 0, look, looked = 0, each = getenv("CHECK") ? (int)strtoull(getenv("CHECK"), NULL, 10) : 1;	/* CHECK=16: look at each 16th pair of results only, for less heat of the CPU */
 	const char *text;
 	double t0, sum = 0, first = 0, max = 0, cpu;
 	int t, ret, worst = 0;
@@ -452,20 +455,22 @@ static int model(const char *file, int times, const char *size, const char *opti
 		in[i] = 128 + (int)((i * 2654435761u >> 26) & 63) - 32;
 	on_cpu(in, ref, 4);
 	t0 = now();
-	for (t = 0; t < 5; t++)
+	for (t = 0; t < 5 && each <= 1; t++)
 		on_cpu(in, ref, 4);
 	cpu = (now() - t0) / 5;
 	want[0] = ref;
 	want[1] = malloc(bytes); right[0] = malloc(bytes); right[1] = malloc(bytes);
+	posix_memalign((void **)&in2, 4096, bytes);
 	for (i = 0; i < bytes; i++)
-		in[i] ^= 0xff;
-	on_cpu(in, want[1], 4);
-	for (t = 0; t < times; t++) {
-		for (i = 0; i < bytes; i++)
-			in[i] ^= 0xff;
-		memset(out, 0xa5, bytes);
+		in2[i] = in[i] ^ 0xff;
+	on_cpu(in2, want[1], 4);
+	signal(SIGTERM, on_stop);
+	for (t = 0; t < times && !stop; t++) {
+		look = each <= 1 || t < 2 || t / 2 % each == 0 || stop;
+		if (look)
+			memset(out, 0xa5, bytes);
 		DO(e_new(c, &e));
-		DO(e_in(e, 0, NULL, in, bytes));
+		DO(e_in(e, 0, NULL, t & 1 ? in2 : in, bytes));
 		DO(e_out(e, 0, NULL, out, bytes));
 		t0 = now();
 		DO(run(e));
@@ -478,8 +483,9 @@ static int model(const char *file, int times, const char *size, const char *opti
 		ref = want[t & 1];
 		if (t < 2)
 			memcpy(right[t], out, bytes);
-		wrong += !!memcmp(right[t & 1], out, bytes);
-		if (t < 2 || t >= times - 2)
+		looked += look;
+		wrong += look && memcmp(right[t & 1], out, bytes);
+		if (t < 2 || (look && (t >= times - 2 || stop)))
 			for (i = 0; i < bytes; i++) {
 				int x = out[i] > ref[i] ? out[i] - ref[i] : ref[i] - out[i];
 
@@ -487,8 +493,9 @@ static int model(const char *file, int times, const char *size, const char *opti
 				worst = x > worst ? x : worst;
 			}
 	}
+	times = t;
 	printf("NPU: %d runs, first %.2f ms, then mean %.2f ms, longest %.2f ms. CPU, 4 threads: %.2f ms\n", times, first, times > 1 ? sum / (times - 1) : 0, max, cpu);
-	printf("%d of %d runs differ from the first run with the same input\n", wrong, times);
+	printf("%d of %d runs differ from the first run with the same input\n", wrong, looked);
 	printf("difference to the CPU: 0: %zu, 1: %zu, 2: %zu, 3 or more: %zu, largest %d\n", left[0], left[1], left[2], left[3] + left[4] + left[5] + left[6] + left[7], worst);
 	return worst > 2 || wrong;
 }

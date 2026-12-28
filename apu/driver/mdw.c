@@ -24,6 +24,7 @@
 #include <linux/sched/signal.h>
 #include <linux/slab.h>
 #include <linux/sync_file.h>
+#include <linux/thermal.h>
 #include <linux/uaccess.h>
 #include <linux/vmalloc.h>
 #include "apu.h"
@@ -50,6 +51,12 @@ MODULE_PARM_DESC(mem_limit, "MB of memory for all programs together");
 static unsigned int boost_max = 100;
 module_param(boost_max, uint, 0644);
 MODULE_PARM_DESC(boost_max, "limit for the speed that a program asks for, 0 to 100");
+static unsigned int heat_limit = 85;
+module_param(heat_limit, uint, 0644);
+MODULE_PARM_DESC(heat_limit, "degrees Celsius of the APU at a long load. The speed goes down from 100 at 7 degrees less to 10 at 3 degrees more");
+static unsigned int heat_speed = 100;
+module_param(heat_speed, uint, 0444);
+MODULE_PARM_DESC(heat_speed, "highest speed that the heat allows now");
 static bool times;
 module_param(times, bool, 0644);
 MODULE_PARM_DESC(times, "log start, end and speed of each part of a command");
@@ -196,6 +203,7 @@ struct cmd {
 	u8 *adj;
 	struct piece cbs, rv;		/* copies of the command buffers, and the command itself */
 	struct cb exec;
+	u32 sc_ofs;
 	u32 exec_size, exec_ofs;	/* the copy in rv is not to be trusted: the APU can write there */
 	u64 inference;
 	/* one run */
@@ -963,12 +971,47 @@ void mdw_message(const void *data, u32 len)
 }
 
 /* s->lock is held, c->fence is set. After an error the caller ends the run */
+/*
+ * Heat. Nothing else slows the APU: at full speed it goes from 65 to 90 degrees in 2 s. The sensors have no value while it is
+ * off. The next command takes the new speed. Runs as long as there is work or the speed is not back.
+ */
+#define HEAT_MS 50
+static struct thermal_zone_device *zone[2];
+static void heat_fn(struct work_struct *w);
+static DECLARE_DELAYED_WORK(heat_work, heat_fn);
+static void heat_fn(struct work_struct *w)
+{
+	int i, t, hot = 0, free = (clamp(heat_limit, 40U, 100U) - 7) * 1000, speed;
+	bool busy;
+
+	for (i = 0; i < 2; i++)
+		if (!IS_ERR_OR_NULL(zone[i]) && !thermal_zone_get_temp(zone[i], &t))
+			hot = max(hot, t);
+	/* The speed follows the temperature directly. Steps up and down from the last speed overshoot by 5 degrees */
+	speed = 100 - (hot - free) * 9 / 1000;
+	WRITE_ONCE(heat_speed, clamp(speed, 10, min((int)heat_speed + 5, 100)));
+	spin_lock(&run_lock);
+	busy = !list_empty(&running);
+	spin_unlock(&run_lock);
+	if (busy || heat_speed < 100)
+		queue_delayed_work(system_freezable_wq, &heat_work, msecs_to_jiffies(HEAT_MS));
+}
+
+static unsigned int speed_limit(void)
+{
+	return min(boost_max, IS_ERR_OR_NULL(zone[0]) ? 40 : READ_ONCE(heat_speed));
+}
+
 static int cmd_start(struct cmd *c)
 {
 	struct rv_cmd *rv = c->rv.cpu;
+	struct rv_sc *sc = c->rv.cpu + c->sc_ofs;
 	struct mdw_msg m = { .id = IPI_CMD };
+	unsigned int i;
 	int ret;
 
+	for (i = 0; i < c->in.exec.num_subcmds; i++)
+		sc[i].boost = min(c->sc[i].boost, speed_limit());
 	memset(c->rv.cpu + c->exec_ofs, 0, c->exec_size);
 	rv->cmd_done = 0;
 	c->inference = BIT_ULL(60) | (u64)(c->s->id & 0xfffffff) << 32 | c->s->count++;
@@ -983,6 +1026,7 @@ static int cmd_start(struct cmd *c)
 	spin_lock(&run_lock);
 	list_add_tail(&c->node, &running);
 	spin_unlock(&run_lock);
+	queue_delayed_work(system_freezable_wq, &heat_work, 0);
 	mod_delayed_work(wq, &c->timeout, max(cmd_timeout, 1U) * HZ);
 	ret = apu_send(MSG_MIDWARE, &m, sizeof(m));
 	if (!ret)
@@ -1157,6 +1201,7 @@ static int cmd_build(struct cmd *c)
 	h.ammu_offset = ALIGN(h.cmdbuf_infos_offset + c->num_cb * sizeof(*cb), ALIGN_DEF);
 	h.exec_infos_offset = h.ammu_offset + sizeof(*ammu);
 	c->exec_ofs = h.exec_infos_offset;
+	c->sc_ofs = h.subcmds_offset;
 	size = h.exec_infos_offset + c->exec_size;
 	if (links) {
 		h.link_offset = size;
@@ -1195,7 +1240,7 @@ static int cmd_build(struct cmd *c)
 
 		sc[i] = (struct rv_sc) {
 			.type = u->type, .suggest_time = u->suggest_time, .vlm_usage = u->vlm_usage, .vlm_ctx_id = u->vlm_ctx_id,
-			.vlm_force = u->vlm_force, .boost = min(u->boost, boost_max), .turbo_boost = u->turbo_boost, .min_boost = u->min_boost,
+			.vlm_force = u->vlm_force, .boost = u->boost, .turbo_boost = u->turbo_boost, .min_boost = u->min_boost,
 			.max_boost = u->max_boost, .hse_en = u->hse_en, .driver_time = u->driver_time, .ip_time = u->ip_time,
 			.bw = u->bw, .pack_id = u->pack_id, .affinity = u->affinity, .trigger_type = u->trigger_type,
 			.cmdbuf_start_idx = k, .num_cmdbufs = u->num_cmdbufs,
@@ -1653,6 +1698,10 @@ int mdw_init(void)
 	wq = alloc_workqueue("mtk_apu", WQ_UNBOUND | WQ_HIGHPRI, 0);
 	if (!wq)
 		return -ENOMEM;
+	zone[0] = thermal_zone_get_zone_by_name("apu0-thermal");
+	zone[1] = thermal_zone_get_zone_by_name("apu1-thermal");
+	if (IS_ERR(zone[0]) || IS_ERR(zone[1]))
+		pr_warn("mtk_apu: no temperature sensors, the speed stays at 40\n");
 	for (i = 0; i < RANGES; i++)
 		init_iova_domain(&dom[i], PAGE_SIZE, range_start[i] >> PAGE_SHIFT);
 	ret = ask_all() ?: mdla_memory() ?: misc_register(&misc);
@@ -1677,6 +1726,7 @@ void mdw_exit(void)
 		goto out;
 	misc_deregister(&misc);
 	flush_workqueue(wq);
+	cancel_delayed_work_sync(&heat_work);
 	if (vlm_dram)
 		chunk_free(vlm_dram);
 out:

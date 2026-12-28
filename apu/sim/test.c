@@ -21,7 +21,7 @@
 #include <linux/sync_file.h>
 #include "mdw_uapi.h"
 
-#define P "/sys/module/fake_apu/parameters/"
+static const char *P = "/sys/module/fake_apu/parameters/";
 struct work { uint32_t magic, size; uint64_t src, dst; uint32_t xor, pad; };
 static int fails, checks;
 
@@ -45,7 +45,7 @@ static void set(const char *n, int v)
 	char p[128];
 	FILE *f;
 
-	snprintf(p, sizeof(p), P "%s", n);
+	snprintf(p, sizeof(p), "%s%s", P, n);
 	f = fopen(p, "w");
 	if (!f || fprintf(f, "%d\n", v) < 0 || fclose(f))
 		printf("  FAIL: write %s: %s\n", n, strerror(errno)), fails++;
@@ -57,7 +57,7 @@ static long get(const char *n)
 	long v = -1;
 	FILE *f;
 
-	snprintf(p, sizeof(p), P "%s", n);
+	snprintf(p, sizeof(p), "%s%s", P, n);
 	f = fopen(p, "r");
 	if (f) {
 		if (fscanf(f, "%ld", &v) != 1)
@@ -588,7 +588,7 @@ static void t_random(int seconds, int chaos, long mem, long mapped)
 		set("mode", i2 % 4 == 3 ? 5 : 2);
 		usleep(1700000);
 		set("mode", 0);
-		f = fopen(P "recover", "w");
+		f = fopen(!strncmp(P, "/sys/module/fake", 16) ? "/sys/module/fake_apu/parameters/recover" : "/sys/module/mtk_apu/parameters/recover", "w");
 		if (f && fprintf(f, "1\n") > 0 && !fclose(f))
 			n++;
 		else
@@ -600,7 +600,7 @@ static void t_random(int seconds, int chaos, long mem, long mapped)
 	}
 	wait(NULL);
 	if (chaos) {	/* a failure right at the end */
-		FILE *f = fopen(P "recover", "w");
+		FILE *f = fopen(!strncmp(P, "/sys/module/fake", 16) ? "/sys/module/fake_apu/parameters/recover" : "/sys/module/mtk_apu/parameters/recover", "w");
 
 		if (f) {
 			fprintf(f, "1\n");
@@ -614,11 +614,74 @@ static void t_random(int seconds, int chaos, long mem, long mapped)
 	base("after the random part", mem, mapped);
 }
 
+/* On the real NPU: a command buffer with a wrong content. The firmware must end it, and nothing else may fail */
+static void t_wrong(int unit, int fill, uint32_t size)
+{
+	int d = dev(), f, st;
+	struct mdw_cmd_exec_info *e;
+	struct mdw_subcmd_exec_info *x;
+	struct command c;
+	struct timespec a, b;
+
+	cmd_make(d, &c, 1);
+	c.sc[0].type = unit;
+	c.cbs[0][0].size = size;
+	if (fill == 2)
+		noise(c.cb[0].p, 4096);
+	else
+		memset(c.cb[0].p, fill ? 0xff : 0, 4096);
+	clock_gettime(CLOCK_MONOTONIC, &a);
+	f = cmd_go(d, &c, MDW_CMD_IOCTL_RUN, 0, -1);
+	st = f < 0 ? 0 : fence_wait(f, 20000);
+	clock_gettime(CLOCK_MONOTONIC, &b);
+	e = (void *)c.exec.p;
+	x = (void *)(e + 1);
+	printf("unit %d, content %s, %u bytes: fence %d, result %lld, failed parts %#llx, part %d, after %ld ms\n", unit, fill == 2 ? "random" : fill ? "ff" : "0", size, st,
+	       (long long)e->ret, (long long)e->sc_rets, x->ret, (b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000);
+	check(st, "no answer");
+	if (f >= 0)
+		close(f);
+	cmd_drop(d, &c);
+	close(d);
+}
+
+/* real: the parts that the driver itself must refuse. wrong UNIT FILL SIZE: one wrong command for the firmware */
+static int real(int n, char **v)
+{
+	long mem;
+	int d;
+
+	P = "/sys/module/mtk_apu/parameters/";
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	if (n == 5) {
+		srand(atoi(v[4]) + atoi(v[2]));
+		t_wrong(atoi(v[2]), atoi(v[3]), atoi(v[4]));
+		return !!fails;
+	}
+	d = dev();
+	if (d < 0)
+		return perror("/dev/apusys"), 1;
+	t_bad(d);	/* the first command makes the memory for the VLM, which stays */
+	close(d);
+	usleep(300000);
+	mem = get("mem_used");
+	printf("base: %ld MB\n", mem);
+	d = dev(); t_handshake(d); close(d); base("handshake", mem, -1);
+	d = dev(); t_memory(d); close(d); base("memory", mem, -1);
+	d = dev(); t_bad(d); close(d); base("bad commands", mem, -1);
+	printf("RESULT: %d checks, %d failed\n", checks, fails);
+	return !!fails;
+}
+
 int main(int n, char **v)
 {
-	int heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC), d = dev();
+	int heap, d;
 	long mem, mapped;
 
+	if (n > 1 && (!strcmp(v[1], "real") || !strcmp(v[1], "wrong")))
+		return real(n, v);
+	heap = open("/dev/dma_heap/system", O_RDWR | O_CLOEXEC);
+	d = dev();
 	setvbuf(stdout, NULL, _IOLBF, 0);
 	if (d < 0)
 		return perror("/dev/apusys"), 1;
