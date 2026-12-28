@@ -138,7 +138,8 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    `-21` corrects them too: **40 of 40 rounds good** (19:54). **24 of 24 deep sleeps with it on were good** (2026-12-25 21:09 to 21:29, 3 of them after a repair of the bank).
    The order of the restart with the dock is good too (21:57, step 5 there).
    Ten more sleeps at 22:00, 8 of them after a repair: all good, so 35 of 35. A night of 8 hours in one piece is good too (2026-12-26).
-   **On at each start since 2026-12-26 06:17** (`scripts/memory-scale/`, the user's decision). **Next:** the result of some days of use.
+   **On at each start since 2026-12-26 06:17** (`scripts/memory-scale/`, the user's decision), since 2026-12-28 only after the first deep sleep of the start
+   ([power.md](power.md#only-the-first-sleep-after-a-start-is-deep)). **Next:** the result of some days of use.
    On `-19` and `-20`, no sleep with `scale`.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.

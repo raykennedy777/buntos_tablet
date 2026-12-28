@@ -6,6 +6,7 @@
 # - One build at a time: a second one waits for the first.
 # - All source trees share the compiled libraries in ~/buntos-build/cargo-build. The finished
 #   programs stay apart, in target/ of each source tree.
+# - FAST=1 compiles only what changed in our own crates (incremental): for tries and tests. Install a build without it.
 W=$HOME/buntos-build; SRC=$PWD
 case $SRC/ in "$W"/*) ;; *) echo "start this in a source tree below $W" >&2; exit 1 ;; esac
 [ -f Cargo.toml ] || { echo "no Cargo.toml in $SRC" >&2; exit 1; }
@@ -36,4 +37,5 @@ systemd-run --user --scope -q -p CPUWeight=idle -p IOWeight=10 -p MemoryHigh="${
 	--setenv XDG_RUNTIME_DIR /tmp --setenv CARGO_HOME "$W/cargo-home" \
 	--setenv CARGO_BUILD_BUILD_DIR "$W/cargo-build" --setenv CARGO_TARGET_DIR "$SRC/target" \
 	--setenv CARGO_BUILD_JOBS "${JOBS:-4}" --setenv CARGO_PROFILE_DEV_DEBUG line-tables-only \
+	${FAST:+--setenv CARGO_PROFILE_RELEASE_INCREMENTAL true} \
 	--chdir "$SRC" -- cargo "$@" 9>&-

@@ -71,23 +71,54 @@
   after about 30 seconds (upstream, `0xEC4`/`0xECC`/`0xED4`). A failed switch-off
   of a display domain does the same.
 
+## Only the first sleep after a start is deep
+
+- **State:** **works around it since 2026-12-28** (proposal 1), tested after a restart. Left: the current of a long sleep, and proposal 2 for the next kernel.
+- **Test passed (2026-12-28, start 10:56):** at the boot `waits for the first deep sleep of this start`. Sleep 1 (10:58, 64 s): stage 3, `released 0x1f`. Scaling on 5 s after it.
+  Sleep 2 (10:59, 64 s): `registers as before, 0 repairs, stage 3 allowed`, `released 0x1f`. Command 21 was now different directly after the sleep and normal again later, as in the long start.
+- **Seen:** 2026-12-28 09:31 to 10:48, no video, display off: 142 mAh in 4610 s, **110 mA**. The log says `before the sleep: voltage command 21 is not as before`, then
+  `registers NOT as before, 0 repairs, stage 3 not allowed`, and `stage 2 … released 0x0`. The sleep before it in the same start (09:17) was deep.
+- **Cause (from the logs of two starts; the test above agrees):** the check of patch 0410 compares with the values from before the first use of memory scaling. The first deep sleep of a start
+  changes voltage command 21 for good. So the check fails if scaling was used before that first deep sleep, and then it refuses each later one.
+
+  | Start | Deep sleeps before the first use | Command 21 directly after a deep sleep | Later deep sleeps |
+  |---|---|---|---|
+  | 2026-12-25 19:55 | 3 | different, normal again 0.5 s later | allowed, more than 50 |
+  | 2026-12-28 07:15 | 0 | the same as at the start | refused, 1 of 1 |
+
+  The service `tb375fc-memory-scale` starts scaling at the boot, so this is the normal case after each restart. The long start before had it switched on by hand, after three sleeps.
+- **Not the cause:** the decoder modules of 2026-12-28. They do not write these registers.
+- **Proposal 1, installed, without a new kernel:** `scripts/memory-scale/` starts scaling only 5 s after the first deep sleep of a start (sleep hook `tb375fc-memory-scale`). Until then the
+  memory stays fast, which costs more power while awake. `scripts/memory-scale/test.sh` tests the rule with simulated files.
+- **Proposal 2, for the next kernel:** 0410 takes command 21 again after the first good deep sleep (1 s after the wake-up). What command 21 sets is not known: find that out first.
+- **Test:** after a restart, two sleeps on battery, 30 s awake between them. Both must log `stage 3` and `released 0x1f`, the second also `registers as before … stage 3 allowed`.
+  Between them `cat /sys/module/mtk_dvfsrc/parameters/scale` must be `2`.
+
 ## A sleep with a video open keeps the display hardware on
 
-- **State:** **open**, cause found on 2026-12-28. No fix yet.
+- **State:** **open**, a fix is installed (`patches/to-apply/0023`, 457 tests pass, 2026-12-28 11:11). Not tested on the tablet yet.
 - **Seen:** the night of 2026-12-27 23:56 to 06:40 took 415 mAh in 24233 s: **61 mA**. The other long sleeps took 12 to 30 mA.
 - **Cause:** the four display domains stayed on for the whole sleep.
   - 23:56:47 `the built-in screen gets dark (the video decoder needs the display)`: the compositor only switched the backlight off.
   - 23:56:51 `the display is still on: its power stays on in this sleep`: the hook `tb375fc-display-power` waited 3 s, then held the domains, as it should. Without that the tablet resets.
   - The votes for the display domains (`hwv 0198`) read `0x79` in that sleep. In the good sleep of 2026-12-28 09:17 they read `0x01`.
+  - So VCORE and the 26 MHz clock stayed on for the whole sleep: their counters (`stat suspend vcore` and `26m`) did not move. The CPUs slept all the time (`ap`, +24230 s).
   - No other long sleep has these lines. So they do not explain the night with 30 mA.
 - **Rule in the code:** `Media::needs_display()` in `src/comp/src/media.rs` is true while the decoder has power, **and also while Firefox, Helium, Chromium or an Electron app has a
   media player on the session bus. A paused video is enough.** That rule is right for music with a dark screen. For a sleep it is not needed: `idle_blank()` uses it there too, but
   systemd freezes all programs of the user, so nothing can start the decoder.
 - **Not proven:** that this is all of the 49 mA more. A sleep of 2 hours or more with a paused video, against one without, shows it.
-- **Until the fix:** close pages with a video before the power key. A pause is not enough.
-- **Fix, a proposal:** at the start of a sleep the compositor pauses the players (`Media::control`), waits until the decoder has no power (2 s at most), and switches the screen off
-  completely. If the decoder still runs, it stays with "dark". After the wake-up the screen must be on before a program can start the decoder: the programs and the compositor
-  thaw at the same time, and a decoder that starts in the dark can reset the tablet. That order needs a test of its own.
+- **Until the test is good:** close pages with a video before the power key. A pause is not enough.
+- **Measured (2026-12-28, Helium, YouTube 1080p):** 10.3 s after a pause Helium gives the decoder back. Its media player stays on the session bus until the tab closes.
+  So only the media player keeps the display on in most cases. At 480p Helium decodes in software.
+- **Fix (`idle.rs`, `media.rs`, `udev.rs`):**
+  - In a sleep the screen goes off if the decoder is stopped and no player of `DECODES_LATER` plays. No player gets a pause.
+  - If the decoder still runs, the power key, the cover and the idle clock wait for it in the dark, 20 s at most. If it runs on, the sleep starts with a dark screen, as before.
+  - A wake-up with a closed cover brings the dark screen back, because a media key can start the player then.
+- **Limits:** "Sleep" in the power menu does not wait: less than 10 s after a pause the display stays on in that sleep. A browser that starts a video by itself in the first moment after
+  the wake-up, before the screen is on, could reset the tablet. A browser without a media player had that risk before too.
+- **Test on the tablet, on battery, work saved:** (1) pause a 1080p video, wait 15 s, power key, 60 s, wake, play. (2) The same with the power key 3 s after the pause: dark at once, asleep
+  about 10 s later. (3) Pause, close the cover, open it after 60 s. Good: `released 0x1f`, no line `the display is still on`, `stat suspend vcore` goes up, the picture is back.
 
 ## Test plan for sleep
 

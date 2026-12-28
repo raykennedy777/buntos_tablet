@@ -1,0 +1,89 @@
+From 943dda6cea9d5069f6b6f89bfbe32b41bd3d1a85 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:38 +0000
+Subject: [PATCH] fix(shell): the volume and brightness bars start at the same
+ place
+
+In the panel of the volume and brightness keys the brightness bar was longer
+and started 20 px further left (10 px in pointer mode), so it jumped when one
+followed the other. The volume icon is a button of 36 px (26 px), the
+brightness icon a plain image of 16 px.
+
+The image now takes the same room as the button. The two bars in Control
+Center also stay in place when the input mode changes, and the volume bar in
+the sound menu keeps the distance to the edge that its title has.
+
+Tested: the unit tests of bunt-shell, and before and after in a headless
+session in touch mode. Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ shell/data/style.css | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/shell/data/style.css b/shell/data/style.css
+index a8c9351..eef4c30 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -869,6 +869,11 @@ popover.menu separator {
+   font-weight: 700;
+ }
+ 
++/* The volume bar of the sound menu keeps the 10px of the title and the separators. The icon has 5px of its own */
++.extra-menu > .slider-row {
++  margin: 0 10px 0 5px;
++}
++
+ .extra-value {
+   font-weight: 400;
+   color: var(--label-secondary);
+@@ -1008,9 +1013,15 @@ button.extra-row {
+   outline-offset: 1px;
+ }
+ 
++/* The icon of the brightness bar is no button. It takes the room of the volume button, so that both bars start at the
++ * same place and are equally high (the panel of the volume and brightness keys) */
++.slider-row > image,
+ button.slider-icon {
+   min-width: 26px;
+   min-height: 26px;
++}
++
++button.slider-icon {
+   padding: 0;
+   border: none;
+   border-radius: 13px;
+@@ -1143,8 +1154,9 @@ button.cc-control.small:checked,
+   border-radius: 26px;
+ }
+ 
++/* 36px in both modes: the bar is in the middle of its tile and does not move when the mode changes */
+ .cc-control.wide .slider-row {
+-  min-height: 26px;
++  min-height: 36px;
+ }
+ 
+ /* 두 막대의 아이콘을 이름의 왼쪽 끝과 같은 줄에 맞춘다 */
+@@ -1997,6 +2009,10 @@ window.touch button.extra-row {
+   min-height: 28px;
+ }
+ 
++window.touch .extra-menu > .slider-row {
++  margin-left: 0;
++}
++
+ window.touch .extra-title {
+   min-height: 36px;
+   padding-top: 0;
+@@ -2020,6 +2036,7 @@ window.touch .slider-row scale > trough {
+   background-clip: padding-box;
+ }
+ 
++window.touch .slider-row > image,
+ window.touch button.slider-icon {
+   min-width: 36px;
+   min-height: 36px;
+-- 
+2.43.0
+

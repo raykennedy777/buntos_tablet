@@ -1,0 +1,337 @@
+From 4ab8fd6ee98995bf6fe78826e96f390537ee9faf Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 11:09:27 +1100
+Subject: [PATCH] fix(comp): a paused video no longer keeps the display on in a
+ sleep
+
+On the TB375FC the display must stay on while the hardware decoder runs or can
+start. A browser with a paused video counts too, and that was also the rule for
+a sleep: the screen only got dark, so the display, VCORE and the 26 MHz clock
+stayed on for all of it. One night took 61 mA instead of 12.
+
+In a sleep the programs are frozen. So the screen now goes off if the decoder is
+stopped and no player plays. Helium keeps the decoder for 10 s after a pause:
+the power key, the lid and the idle clock wait in the dark for it, 20 s at most.
+After that the screen stays dark and not off, as before. A wake-up with a closed
+lid brings the dark screen back, for a player that starts by a media key.
+
+All 457 tests pass. Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/idle.rs  | 37 ++++++++++++++++++++++
+ comp/src/media.rs | 25 +++++++++++++--
+ comp/src/udev.rs  | 81 +++++++++++++++++++++++++++++++++++++----------
+ 3 files changed, 124 insertions(+), 19 deletions(-)
+
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index c4ba09b..f38e88f 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -54,6 +54,8 @@ pub const TICK: Duration = Duration::from_secs(1);
+ /// How long to wait before asking for sleep again after a refusal. A program can hold a block for hours
+ /// (a download, an agent at work); the device must sleep soon after the block goes away
+ pub const SLEEP_RETRY: Duration = Duration::from_secs(60);
++/// A sleep waits this long at most for the hardware video decoder to stop. Helium keeps it for 10 s after a pause
++pub const DECODER_WAIT: Duration = Duration::from_secs(20);
+ 
+ /// 깨운 뒤 전원 키를 logind에 돌려주기까지 기다리는 시간. 깨운 누름을 logind가 늦게 읽어도 잠들지 않게 한다
+ pub const POWER_KEY_GRACE: Duration = Duration::from_millis(1500);
+@@ -211,6 +213,17 @@ pub fn should_sleep(
+     on_battery && !inhibited && !requested && now.saturating_duration_since(last_input) >= timeout
+ }
+ 
++/// Whether the sleep waits because the hardware video decoder still runs. While it does, the display must stay on, and
++/// that costs more in a sleep than these seconds in the dark. `since` is when the wait began. A video that goes on, one
++/// without sound for example, does not hold the sleep up for good
++pub fn waits_for_decoder(since: &mut Option<Instant>, runs: bool, now: Instant) -> bool {
++    if !runs {
++        *since = None;
++        return false;
++    }
++    now.saturating_duration_since(*since.get_or_insert(now)) < DECODER_WAIT
++}
++
+ /// Whether a refused request for sleep can be made again
+ pub fn sleep_retry_due(refused_at: Option<Instant>, now: Instant) -> bool {
+     refused_at.is_some_and(|at| now.saturating_duration_since(at) >= SLEEP_RETRY)
+@@ -302,6 +315,8 @@ pub struct Idle {
+     pub blanked: bool,
+     /// The built-in screen is dark, but not off: only its backlight is off (media.rs)
+     pub dark: bool,
++    /// It was dark before this sleep, and went off for it
++    pub dark_before_sleep: bool,
+     /// 화면을 깨운 손가락. 이 손가락의 이벤트는 앱에 보내지 않는다
+     pub swallowed: HashSet<TouchSlot>,
+     /// idle-inhibit으로 끄지 말라는 창
+@@ -310,6 +325,8 @@ pub struct Idle {
+     pub sleep_requested: bool,
+     /// When logind refused that request. Cleared by input
+     pub sleep_refused_at: Option<Instant>,
++    /// Since when a sleep waits for the hardware video decoder
++    pub decoder_wait: Option<Instant>,
+     /// The power key asked for sleep, so the time without input and the charger do not matter
+     pub sleep_by_key: bool,
+     /// The screen came on during music (media.rs). While it stays locked and nobody touches it, it goes off again
+@@ -369,10 +386,12 @@ impl Default for Idle {
+             last_input: Instant::now(),
+             blanked: false,
+             dark: false,
++            dark_before_sleep: false,
+             swallowed: HashSet::new(),
+             inhibitors: Vec::new(),
+             sleep_requested: false,
+             sleep_refused_at: None,
++            decoder_wait: None,
+             sleep_by_key: false,
+             peek: false,
+             power_key_timer: None,
+@@ -433,6 +452,24 @@ delegate_idle_inhibit!(BuntState);
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_sleep_waits_for_the_decoder_but_not_for_good() {
++        let start = Instant::now();
++        let at = |secs| start + Duration::from_secs(secs);
++        let mut since = None;
++        assert!(!waits_for_decoder(&mut since, false, start));
++        assert_eq!(since, None);
++        assert!(waits_for_decoder(&mut since, true, start));
++        assert!(waits_for_decoder(&mut since, true, at(10)));
++        // The browser gave it back
++        assert!(!waits_for_decoder(&mut since, false, at(11)));
++        // The next wait has all its time again
++        assert!(waits_for_decoder(&mut since, true, at(100)));
++        assert!(waits_for_decoder(&mut since, true, at(119)));
++        assert!(!waits_for_decoder(&mut since, true, at(120)));
++        assert!(!waits_for_decoder(&mut since, true, at(121)));
++    }
++
+     #[test]
+     fn a_plugged_screen_stays_dark_with_the_others() {
+         // The screens are on: a new one comes on
+diff --git a/comp/src/media.rs b/comp/src/media.rs
+index 5510c6d..da706ab 100644
+--- a/comp/src/media.rs
++++ b/comp/src/media.rs
+@@ -18,6 +18,11 @@
+ //! would go off only gets dark: the backlight is off, the display hardware runs on ([`Media::needs_display`], `set_dark`
+ //! in udev.rs). That costs power, so all other players let the screen go off.
+ //!
++//! In a sleep the display must go off, or the memory and VCORE stay on for all of it: 61 mA instead of 12 (TB375FC,
++//! 2026-12-28). The programs are frozen then, so a player that is only paused starts no decoder
++//! ([`Media::needs_display_asleep`]). A decoder that still runs gets some time to stop before the sleep (idle.rs):
++//! Helium lets it go 10 s after a pause.
++//!
+ //! The media keys of a keyboard or a headset go to the player that plays, or to the last one that did, also while the
+ //! screen is locked or off ([`Media::control`]). The lock screen has buttons for the same (greeter/src/lock/media.rs).
+ //! So music can be paused without the password, and the device then sleeps.
+@@ -48,6 +53,7 @@ const PATH: &str = "/org/mpris/MediaPlayer2";
+ const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
+ const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+ const BUS: &str = "org.freedesktop.DBus";
++const VIDEO_DEVICES: &str = "/sys/class/video4linux";
+ 
+ /// Names after [`PREFIX`] that are no players of this device: playerctld repeats the last player, KDE Connect shows
+ /// the players of a phone
+@@ -170,11 +176,26 @@ impl Media {
+     /// Whether the built-in screen must only get dark and not go off, because the hardware decoder runs or can start
+     pub fn needs_display(&self) -> bool {
+         needs_display(
+-            decoder(Path::new("/sys/class/video4linux")),
++            decoder(Path::new(VIDEO_DEVICES)),
+             self.known.decodes_later.load(Ordering::Relaxed),
+         )
+     }
+ 
++    /// The same for a sleep. A player that was paused stays paused after the wake-up, but one that plays goes on at
++    /// once, maybe before the screen is on
++    pub fn needs_display_asleep(&self) -> bool {
++        needs_display(
++            decoder(Path::new(VIDEO_DEVICES)),
++            self.known.decodes_later.load(Ordering::Relaxed)
++                && self.known.playing.load(Ordering::Relaxed),
++        )
++    }
++
++    /// Whether a program has the hardware decoder now, also for a video that was paused a moment ago
++    pub fn decoder_runs(&self) -> bool {
++        decoder(Path::new(VIDEO_DEVICES)) == Decoder::Running
++    }
++
+     /// Whether a media key has a player to go to. Without one it goes to the app as any key
+     pub fn has_player(&self) -> bool {
+         self.known.player.load(Ordering::Relaxed)
+@@ -225,7 +246,7 @@ enum Decoder {
+     Running,
+ }
+ 
+-/// Looks in `root` (/sys/class/video4linux) for the decoder of the TB375FC (patch 0222). Its driver holds the power
++/// Looks in `root` ([`VIDEO_DEVICES`]) for the decoder of the TB375FC (patch 0222). Its driver holds the power
+ /// for as long as a program decodes
+ fn decoder(root: &Path) -> Decoder {
+     let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index c2ac5ea..e6f4009 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2175,21 +2175,7 @@ impl BuntState {
+         );
+         self.idle.dark = dark;
+         self.session.darken_screen(dark);
+-        let Some((crtc, now, slow)) = self
+-            .backend
+-            .outputs
+-            .iter()
+-            .find(|(_, surface)| {
+-                surface.builtin
+-                    && !surface.off
+-                    && !(surface.variable_rate && rate_can_vary(mode_key(&surface.mode)))
+-            })
+-            .and_then(|(crtc, surface)| {
+-                let keys: Vec<_> = surface.modes.iter().map(mode_key).collect();
+-                let slow = slowest_mode(&keys, mode_key(&surface.mode))?;
+-                Some((*crtc, surface.mode, surface.modes[slow]))
+-            })
+-        else {
++        let Some((crtc, now, slow)) = self.dark_modes() else {
+             return;
+         };
+         // The programs do not learn about the lower rate: it ends before anybody sees the screen again
+@@ -2200,6 +2186,33 @@ impl BuntState {
+         }
+     }
+ 
++    /// The built-in screen that is on, its mode, and its slowest one for the dark. None if it needs no change
++    fn dark_modes(&self) -> Option<(CrtcId, DrmMode, DrmMode)> {
++        let (crtc, surface) = self.backend.outputs.iter().find(|(_, surface)| {
++            surface.builtin
++                && !surface.off
++                && !(surface.variable_rate && rate_can_vary(mode_key(&surface.mode)))
++        })?;
++        let keys: Vec<_> = surface.modes.iter().map(mode_key).collect();
++        let slow = slowest_mode(&keys, mode_key(&surface.mode))?;
++        Some((*crtc, surface.mode, surface.modes[slow]))
++    }
++
++    /// From dark to off, for a sleep. The backlight stays off: the end of the sleep turns it on again (session.rs). The
++    /// screen comes back with its own mode
++    fn leave_dark_for_sleep(&mut self) {
++        if !std::mem::take(&mut self.idle.dark) {
++            return;
++        }
++        self.idle.dark_before_sleep = true;
++        tracing::info!("the built-in screen goes from dark to off for the sleep");
++        if let Some((crtc, now, _)) = self.dark_modes()
++            && let Err(err) = self.backend.use_mode(crtc, now)
++        {
++            tracing::warn!("failed to restore the refresh rate before the sleep: {err:?}");
++        }
++    }
++
+     /// 덮개로 끈 화면이 Space에 있어야 하는지 다시 맞춘다. 클램쉘로 쓰는 중이면 화면을 뺀 것처럼 Space에서 빼
+     /// (메뉴 막대, Dock, 창이 바깥 화면으로 간다), 아니면 어두운 채로 Space에 둔다. 켠 화면은 wl_output을 다시 알린다.
+     /// 바뀐 것이 있으면 true
+@@ -2511,6 +2524,11 @@ impl BuntState {
+                             tracing::info!("power key: screen off, a media player plays");
+                             self.idle.sleep_by_key = true;
+                             self.idle_blank();
++                        } else if self.waits_for_decoder(Instant::now()) {
++                            // The device sleeps when the decoder has stopped (idle check)
++                            tracing::info!("power key: screen off, the video decoder still runs");
++                            self.idle.sleep_by_key = true;
++                            self.idle_blank();
+                         } else {
+                             tracing::info!("power key: sleep");
+                             self.idle.sleep_by_key = true;
+@@ -2856,6 +2874,7 @@ impl BuntState {
+                 .lid
+                 .sleep_due(self.idle.last_input, self.idle.resumed_at, now)
+             && !self.media.keeps_awake(now)
++            && !self.waits_for_decoder(now)
+         {
+             tracing::info!("lid: closed, asking logind to sleep");
+             self.ask_for_sleep();
+@@ -2878,7 +2897,7 @@ impl BuntState {
+             let env = std::env::var(crate::idle::SLEEP_ENV).ok();
+             let limit = crate::idle::sleep_timeout(self.prefs.idle_sleep_secs, env.as_deref());
+             if self.idle.sleep_by_key {
+-                if !self.media.keeps_awake(now) {
++                if !self.media.keeps_awake(now) && !self.waits_for_decoder(now) {
+                     self.ask_for_sleep();
+                 }
+             } else if crate::idle::should_sleep(
+@@ -2889,6 +2908,7 @@ impl BuntState {
+                 inhibited,
+                 false,
+             ) && !self.media.keeps_awake(now)
++                && !self.waits_for_decoder(now)
+             {
+                 tracing::info!("idle: on battery and unused, asking logind to sleep");
+                 self.ask_for_sleep();
+@@ -2896,6 +2916,11 @@ impl BuntState {
+         }
+     }
+ 
++    /// Whether the sleep must wait for the hardware video decoder (idle.rs)
++    fn waits_for_decoder(&mut self, now: Instant) -> bool {
++        crate::idle::waits_for_decoder(&mut self.idle.decoder_wait, self.media.decoder_runs(), now)
++    }
++
+     /// Ask logind for sleep. False if it refused; the idle check then asks again later
+     fn ask_for_sleep(&mut self) -> bool {
+         self.idle.sleep_requested = true;
+@@ -2906,7 +2931,14 @@ impl BuntState {
+ 
+     /// 켜진 화면을 모두 끄고, 정한 시간이 지나면 잠근다(lock_when_blanked). 덮개가 끈 화면과 같은 길(set_output_power)이다
+     pub(crate) fn idle_blank(&mut self) {
+-        let needs_display = self.media.needs_display();
++        let needs_display = if self.idle.sleeping {
++            self.media.needs_display_asleep()
++        } else {
++            self.media.needs_display()
++        };
++        if self.idle.sleeping && !needs_display {
++            self.leave_dark_for_sleep();
++        }
+         let mut crtcs = Vec::new();
+         let mut dark = false;
+         for (crtc, surface) in &self.backend.outputs {
+@@ -3011,17 +3043,32 @@ impl BuntState {
+         self.idle.last_input = Instant::now();
+         self.idle.sleep_requested = false;
+         self.idle.sleep_refused_at = None;
++        self.idle.decoder_wait = None;
+         self.idle.sleep_by_key = false;
+         self.idle.peek = self.media.holds();
+         self.media.reset();
+         if let Some(token) = self.idle.lock_timer.take() {
+             self.loop_handle.remove(token);
+         }
++        let dark_before_sleep = std::mem::take(&mut self.idle.dark_before_sleep);
+         if !self.lid.closed {
+             self.set_dark(false);
+         } else if self.idle.dark {
+             // The end of a sleep turned the backlight on (session.rs)
+             self.session.darken_screen(true);
++        } else if dark_before_sleep && self.media.needs_display() {
++            // Still closed: a player can start the decoder now, so the display runs in the dark as before the sleep
++            let builtin = self
++                .backend
++                .outputs
++                .iter()
++                .find(|(_, surface)| surface.builtin)
++                .map(|(crtc, _)| *crtc);
++            if let Some(crtc) = builtin {
++                self.set_output_power(crtc, true);
++                self.set_dark(true);
++                self.queue_redraw(crtc);
++            }
+         }
+         if !std::mem::take(&mut self.idle.blanked) {
+             return;
+-- 
+2.53.0
+
