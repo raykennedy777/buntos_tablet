@@ -96,7 +96,7 @@
 
 ## A sleep with a video open keeps the display hardware on
 
-- **State:** **open**, cause found on 2026-12-28. No fix yet.
+- **State:** **open**, a fix is installed (`patches/to-apply/0023`, 457 tests pass, 2026-12-28 11:11). Not tested on the tablet yet.
 - **Seen:** the night of 2026-12-27 23:56 to 06:40 took 415 mAh in 24233 s: **61 mA**. The other long sleeps took 12 to 30 mA.
 - **Cause:** the four display domains stayed on for the whole sleep.
   - 23:56:47 `the built-in screen gets dark (the video decoder needs the display)`: the compositor only switched the backlight off.
@@ -108,10 +108,17 @@
   media player on the session bus. A paused video is enough.** That rule is right for music with a dark screen. For a sleep it is not needed: `idle_blank()` uses it there too, but
   systemd freezes all programs of the user, so nothing can start the decoder.
 - **Not proven:** that this is all of the 49 mA more. A sleep of 2 hours or more with a paused video, against one without, shows it.
-- **Until the fix:** close pages with a video before the power key. A pause is not enough.
-- **Fix, a proposal:** at the start of a sleep the compositor pauses the players (`Media::control`), waits until the decoder has no power (2 s at most), and switches the screen off
-  completely. If the decoder still runs, it stays with "dark". After the wake-up the screen must be on before a program can start the decoder: the programs and the compositor
-  thaw at the same time, and a decoder that starts in the dark can reset the tablet. That order needs a test of its own.
+- **Until the test is good:** close pages with a video before the power key. A pause is not enough.
+- **Measured (2026-12-28, Helium, YouTube 1080p):** 10.3 s after a pause Helium gives the decoder back. Its media player stays on the session bus until the tab closes.
+  So only the media player keeps the display on in most cases. At 480p Helium decodes in software.
+- **Fix (`idle.rs`, `media.rs`, `udev.rs`):**
+  - In a sleep the screen goes off if the decoder is stopped and no player of `DECODES_LATER` plays. No player gets a pause.
+  - If the decoder still runs, the power key, the cover and the idle clock wait for it in the dark, 20 s at most. If it runs on, the sleep starts with a dark screen, as before.
+  - A wake-up with a closed cover brings the dark screen back, because a media key can start the player then.
+- **Limits:** "Sleep" in the power menu does not wait: less than 10 s after a pause the display stays on in that sleep. A browser that starts a video by itself in the first moment after
+  the wake-up, before the screen is on, could reset the tablet. A browser without a media player had that risk before too.
+- **Test on the tablet, on battery, work saved:** (1) pause a 1080p video, wait 15 s, power key, 60 s, wake, play. (2) The same with the power key 3 s after the pause: dark at once, asleep
+  about 10 s later. (3) Pause, close the cover, open it after 60 s. Good: `released 0x1f`, no line `the display is still on`, `stat suspend vcore` goes up, the picture is back.
 
 ## Test plan for sleep
 
