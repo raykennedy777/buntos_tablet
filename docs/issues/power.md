@@ -836,7 +836,8 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ## The time left on the battery jumps by hours
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0037`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28 15:06 as `buntos-upower` 1.91.5-1+buntos2, built on the tablet. Patch `patches/to-apply/0037`, on top of `0020`.
+- **Measured on the tablet** (13 readings in 5 min 30 s, mixed load of 2.8 to 8.6 W, both numbers from the same readings): the old time went between 1 h 38 and 5 h 02 with steps of up to 161 min, the new one between 2 h 01 and 3 h 13 with steps of up to 18 min. All 99 tests pass.
 - **Seen:** the time left in the battery menu and in System Settings can change by hours from one look to the next.
 - **Cause:** both show the number of UPower, which divides the energy that is left by a single reading of the power draw, about every 30 seconds. A short burst of work is enough to halve the time.
 - **Fix:** the power draw is averaged with the filter that KDE uses for the same number: about 80 % of a change has come through after five minutes. It is a second small patch for the UPower that buntOS already builds for this tablet (about 15 lines). The shell and Settings do not change, and the energy rate and the time to full stay as they are.

@@ -280,6 +280,8 @@ It is for modules and programs. Kernels and images still come from the VM.
   Install a build without `FAST`.
 - **Put several patches in one source tree and build them together.** A change of tree compiles all our crates again: 124 s for the shell and Settings.
   Keep the same set of `-p` packages: each new set compiles the shared libraries again, one time.
+- **Trap, video driver:** the chroot has no `libavcodec-dev`. Without its headers the driver builds with no error but without its software decoder (`strings … | grep 'built without'`). Unpack
+  `libavcodec-dev` and `libavutil-dev` in a folder and give `make` that path as `AV_CFLAGS`. `mock/test.sh` starts all cases at once: on the tablet, run 4 at a time. The way `dark` then still fails now and then, with the installed driver too.
 - In the chroot, `~` is `~/buntos-build`.
 - `sudo` needs a terminal. An agent without one puts the password in a private file
   and sets `SUDO_FILE` to its path.
