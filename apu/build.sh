@@ -1,5 +1,5 @@
 #!/bin/bash
-# build.sh [warm|driver]...: the NPU modules for the running kernel, on the tablet, without sudo. Loads nothing. Output: ~/buntos-build/apu/out
+# build.sh [warm|driver|sim]...: the NPU modules for the running kernel, on the tablet, without sudo. Loads nothing. Output: ~/buntos-build/apu/out
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd) W=$HOME/buntos-build A=$HOME/buntos-build/apu REL=$(uname -r)
 LV=${REL#7.2.12-tb375fc}
@@ -9,6 +9,7 @@ mkdir -p "$A/out"
 grep -q "\"$REL\"" "$A/kout/include/generated/utsrelease.h" || { echo "$A/kout is not for $REL: delete it, and make gps/kout again with gps/build.sh"; exit 1; }
 one() {	# folder, module
 	rm -rf "${A:?}/$1"; cp -a "$here/$1" "$A/$1"
+	[ "$1" != sim ] || cp "$here"/driver/{mdw.c,apu.h,mdw_uapi.h} "$A/sim/"
 	nice -n 15 "$W/k5/userchroot.sh" "
 		set -e -o pipefail
 		make -s -j2 -C \$HOME/kbuild/tb375fc/linux-7.2.12-tb375fc O=\$HOME/apu/kout ARCH=arm64 CC=gcc-14 LOCALVERSION=$LV M=\$HOME/apu/$1 W=1 KBUILD_MODPOST_WARN=1 modules 2>&1 |
@@ -27,4 +28,4 @@ one() {	# folder, module
 	ls -l "$A/out/$2.ko"
 }
 [ $# -gt 0 ] || set -- warm driver
-for p in "$@"; do case $p in warm) one warm apuwarm ;; driver) one driver mtk_apu ;; *) sed -n 2p "$0"; exit 2 ;; esac; done
+for p in "$@"; do case $p in warm) one warm apuwarm ;; driver) one driver mtk_apu ;; sim) one sim fake_apu ;; *) sed -n 2p "$0"; exit 2 ;; esac; done

@@ -756,7 +756,10 @@ static int cb_open(struct cb *b, u64 handle, u32 size)
 		b->dbuf = NULL;
 		return ret;
 	}
-	ret = size && size <= b->dbuf->size ? dma_buf_vmap_unlocked(b->dbuf, &b->cpu) : -EINVAL;
+	ret = -EINVAL;
+	/* Memory inside the APU has no address for the CPU, and dma_buf_vmap() gives a kernel warning for it */
+	if (size && size <= b->dbuf->size && (b->dbuf->ops != &exp_ops || ((struct buf *)b->dbuf->priv)->pages))
+		ret = dma_buf_vmap_unlocked(b->dbuf, &b->cpu);
 	if (!ret && b->cpu.is_iomem) {	/* memory of a device: memcpy() is not right for it */
 		dma_buf_vunmap_unlocked(b->dbuf, &b->cpu);
 		ret = -EINVAL;
