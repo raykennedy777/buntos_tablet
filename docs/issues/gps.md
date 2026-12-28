@@ -11,7 +11,7 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 | 1 | Baseline: a long sleep without GPS or NPU | Moved to the end (2026-12-28, the user agreed), and perhaps not needed: the sleep of row 6 comes first. At 18 mA or less there, GPS leaves nothing large on. Above it: restart, then the baseline. One sleep per round is enough, because the [method](#baseline-sleep) does not depend on a gauge jump |
 | 2 | Reception: satellites with C/N0 above 0, then a fix | **Good** (2026-12-28 16:26, outdoors): 42 satellites with a signal, best C/N0 38 dB-Hz, a fix. [Details](#outdoor-run). So the antenna is there |
 | 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. Open: the user compares the position with a map. L1 only: the stock setup has `L1Only = 1` |
-| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): 178 of 178 connections to the router during the cycles. 19 of 19 new logins with GPS on and 19 of 19 with it off; slow ones (over 4 s, the router refuses for a moment) came 3 times with GPS and 4 times without. Open: a connected Bluetooth device |
+| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): 178 of 178 connections to the router during the cycles. 19 of 19 new logins with GPS on and 19 of 19 with it off; slow ones (over 4 s, the router refuses for a moment) came 3 times with GPS and 4 times without. Bluetooth stayed on. A connected Bluetooth device is not tested: the user skipped it for now (2026-12-28, no device there) |
 | 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
 | 6 | Sleep after GPS, and a sleep with a client open | Two short sleeps good (2026-12-28 16:55, kernel `-21`, new driver): GPS closed, then [GPS open](#sleep-with-a-client-open). Both `released 0x1f`, VCORE off for 99.9 % or more, no restart. **Open: the current in a long sleep.** 20 s say nothing about it. One night from full to full, after GPS and with no NPU test in this start |
 | 7 | Power with GPS on, and after the close | Good (2026-12-28), indoors while it searches: about 6 mA, 8 pairs of 12 s, each between -5 and 14 mA. After the close the current is the idle value again, within 15 mA. Tracking outdoors is not measured |
@@ -164,7 +164,7 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 ## What is not tested
 
 - **The current of a long sleep after GPS:** the night of 2026-12-26 used 30 mA, not 12 mA, after GPS and the NPU were tested on the same evening ([power.md](power.md)).
-- **A connected Bluetooth device while GPS is on.**
+- **A connected Bluetooth device while GPS is on:** skipped for now by the user (2026-12-28, no device there). Test: `gps/start-test.sh run 60` while it plays sound.
 - **A service for apps** (`gpsd` or GeoClue). Not part of the all clear.
 
 ## Next steps
