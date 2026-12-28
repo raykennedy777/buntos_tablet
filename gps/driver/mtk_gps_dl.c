@@ -199,6 +199,7 @@ enum mtk_gps_irq_idx {
 #define GPS_EMI_TX_BASE_OFF			0x51000U
 #define GPS_EMI_RX_BASE_OFF			0x57000U
 #define GPS_EMI_LINK_STRIDE			0x03000U
+#define GPS_COMMON_ON_TRIES	5
 #define GPS_DMA_BUF_SIZE			SZ_8K
 #define GPS_RX_FIFO_SIZE			SZ_32K
 
@@ -758,12 +759,21 @@ static int mtk_gps_common_on(struct mtk_gps_dl *gps)
 	struct arm_smccc_res res;
 	phys_addr_t emi_phys;
 	u32 emi_msb;
-	int ret;
+	int ret, tries;
 
 	/* Wait 3T 32k clock (~200 us) after waking conninfra top_off */
 	udelay(200);
 
-	mtk_gps_smc(SMC_GPS_COMMON_ON_PART1, 0, 0, 0, 0, 0, 0, &res);
+	/*
+	 * With Wi-Fi and Bluetooth off, mtk-connsys has just started the common
+	 * part, and the firmware refuses this at once until it has settled.
+	 */
+	for (tries = 1; ; tries++) {
+		mtk_gps_smc(SMC_GPS_COMMON_ON_PART1, 0, 0, 0, 0, 0, 0, &res);
+		if ((int)res.a0 != -1 || tries == GPS_COMMON_ON_TRIES)
+			break;
+		usleep_range(10000, 12000);
+	}
 	if ((int)res.a0 == -1) {
 		dev_err(gps->dev, "GPS common_on part1 failed (%ld)\n",
 			(long)res.a0);
@@ -788,8 +798,8 @@ static int mtk_gps_common_on(struct mtk_gps_dl *gps)
 		return ret;
 
 	dev_info(gps->dev,
-		 "common_on part1 ok, ver=%#010x mcu_remap=%#x gps_remap=%#x emi=%pa\n",
-		 gps->conn_infra_ver, gps->hw_mcu_remap,
+		 "common_on part1 ok on try %d, ver=%#010x mcu_remap=%#x gps_remap=%#x emi=%pa\n",
+		 tries, gps->conn_infra_ver, gps->hw_mcu_remap,
 		 gps->hw_gps_remap_before, &gps->emi_phys);
 
 	emi_msb = (u32)((gps->emi_phys & ~0xffffULL) >> 16);

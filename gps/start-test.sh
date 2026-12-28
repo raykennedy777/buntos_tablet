@@ -5,6 +5,8 @@ set -e
 H=$(dirname "$(readlink -f "$0")") D=/var/lib/gps-test
 L=$D/gps-mnl-$(date +%Y%m%d-%H%M%S).log
 mkdir -p "$D"; install -m 640 -g ray /dev/null "$L"; ln -sfn "$L" "$D/last-mnl.log"
+block=(systemd-inhibit --what=sleep:idle --mode=block --who=gps-test --why="GPS is open")
+[ "$1" != sleep ] || block=()
 systemd-run --quiet --collect --unit=gps-test -p StandardOutput="append:$L" -p StandardError="append:$L" -p KillMode=mixed \
-	systemd-inhibit --what=sleep:idle --mode=block --who=gps-test --why="GPS is open" "$H/test-mnl.sh" "$@"
+	"${block[@]}" "$H/test-mnl.sh" "$@"
 echo "$L"

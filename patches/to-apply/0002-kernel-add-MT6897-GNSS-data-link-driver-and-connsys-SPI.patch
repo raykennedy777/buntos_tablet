@@ -1,4 +1,4 @@
-From 1f58a70c495aceaf665cefb59597e833cbdb4fba Mon Sep 17 00:00:00 2001
+From 7cd7d99f9949016a12e4428f7f1a500f148bfd6f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 20:31:56 +1100
 Subject: [PATCH] kernel: add MT6897 GNSS data-link driver and connsys A-die
@@ -15,11 +15,11 @@ Signed-off-by: buntOS contributors <buntos@local>
  kernel/tb375fc/config/tb375fc.config          |    3 +
  kernel/tb375fc/dts/mediatek/mt6897.dtsi       |   31 +
  ...nnsys-export-A-die-RFSPI-SMC-helpers.patch |  181 ++
- ...tek-add-MT6897-GNSS-data-link-driver.patch | 2146 +++++++++++++++++
+ ...tek-add-MT6897-GNSS-data-link-driver.patch | 2156 +++++++++++++++++
  kernel/tb375fc/patches/series                 |    4 +
  kernel/tb375fc/test-kernel/builtin-dtb.py     |    2 +
  kernel/tb375fc/test-kernel/test-stage.dtsi    |    4 +
- 7 files changed, 2371 insertions(+)
+ 7 files changed, 2381 insertions(+)
  create mode 100644 kernel/tb375fc/patches/0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
  create mode 100644 kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 
@@ -265,10 +265,10 @@ index 0000000..6823388
 + #endif /* __SOC_MEDIATEK_MTK_CONNSYS_H */
 diff --git a/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 new file mode 100644
-index 0000000..4594c1d
+index 0000000..46f9da6
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
-@@ -0,0 +1,2146 @@
+@@ -0,0 +1,2156 @@
 +From: buntOS contributors
 +Subject: [PATCH] soc: mediatek: add MT6897 GNSS data-link driver
 +
@@ -342,7 +342,7 @@ index 0000000..4594c1d
 +index 0000000..e6f80d9
 +--- /dev/null
 ++++ b/drivers/soc/mediatek/mtk-gps-dl.c
-+@@ -0,0 +1,2072 @@
++@@ -0,0 +1,2082 @@
 ++// SPDX-License-Identifier: GPL-2.0-only
 ++/*
 ++ * MediaTek MT6897 GNSS data-link driver (v051 / CONNSYS ATF path)
@@ -544,6 +544,7 @@ index 0000000..4594c1d
 ++#define GPS_EMI_TX_BASE_OFF			0x51000U
 ++#define GPS_EMI_RX_BASE_OFF			0x57000U
 ++#define GPS_EMI_LINK_STRIDE			0x03000U
+++#define GPS_COMMON_ON_TRIES	5
 ++#define GPS_DMA_BUF_SIZE			SZ_8K
 ++#define GPS_RX_FIFO_SIZE			SZ_32K
 ++
@@ -1103,12 +1104,21 @@ index 0000000..4594c1d
 ++	struct arm_smccc_res res;
 ++	phys_addr_t emi_phys;
 ++	u32 emi_msb;
-++	int ret;
+++	int ret, tries;
 ++
 ++	/* Wait 3T 32k clock (~200 us) after waking conninfra top_off */
 ++	udelay(200);
 ++
-++	mtk_gps_smc(SMC_GPS_COMMON_ON_PART1, 0, 0, 0, 0, 0, 0, &res);
+++	/*
+++	 * With Wi-Fi and Bluetooth off, mtk-connsys has just started the common
+++	 * part, and the firmware refuses this at once until it has settled.
+++	 */
+++	for (tries = 1; ; tries++) {
+++		mtk_gps_smc(SMC_GPS_COMMON_ON_PART1, 0, 0, 0, 0, 0, 0, &res);
+++		if ((int)res.a0 != -1 || tries == GPS_COMMON_ON_TRIES)
+++			break;
+++		usleep_range(10000, 12000);
+++	}
 ++	if ((int)res.a0 == -1) {
 ++		dev_err(gps->dev, "GPS common_on part1 failed (%ld)\n",
 ++			(long)res.a0);
@@ -1133,8 +1143,8 @@ index 0000000..4594c1d
 ++		return ret;
 ++
 ++	dev_info(gps->dev,
-++		 "common_on part1 ok, ver=%#010x mcu_remap=%#x gps_remap=%#x emi=%pa\n",
-++		 gps->conn_infra_ver, gps->hw_mcu_remap,
+++		 "common_on part1 ok on try %d, ver=%#010x mcu_remap=%#x gps_remap=%#x emi=%pa\n",
+++		 tries, gps->conn_infra_ver, gps->hw_mcu_remap,
 ++		 gps->hw_gps_remap_before, &gps->emi_phys);
 ++
 ++	emi_msb = (u32)((gps->emi_phys & ~0xffffULL) >> 16);

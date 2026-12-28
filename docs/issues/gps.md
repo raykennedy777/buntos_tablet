@@ -11,10 +11,10 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 | 1 | Baseline: a long sleep without GPS or NPU | Moved to the end (2026-12-28, the user agreed), and perhaps not needed: the sleep of row 6 comes first. At 18 mA or less there, GPS leaves nothing large on. Above it: restart, then the baseline. One sleep per round is enough, because the [method](#baseline-sleep) does not depend on a gauge jump |
 | 2 | Reception: satellites with C/N0 above 0, then a fix | **Good** (2026-12-28 16:26, outdoors): 42 satellites with a signal, best C/N0 38 dB-Hz, a fix. [Details](#outdoor-run). So the antenna is there |
 | 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. Open: the user compares the position with a map. L1 only: the stock setup has `L1Only = 1` |
-| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good indoors (2026-12-28): during the cycles 178 of 178 connections to the router, median 2.0 ms, against 1.8 ms after them. Outdoors its logins often timed out. That began 10 s before GPS got power, at a weak signal. Open: new logins indoors with GPS on, and a connected Bluetooth device |
+| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): 178 of 178 connections to the router during the cycles. 19 of 19 new logins with GPS on and 19 of 19 with it off; slow ones (over 4 s, the router refuses for a moment) came 3 times with GPS and 4 times without. Open: a connected Bluetooth device |
 | 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
 | 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open). The new driver runs (rows 4 and 5), its sleep part has not run yet |
-| 7 | Power with GPS on, and after the close | Open |
+| 7 | Power with GPS on, and after the close | Good (2026-12-28), indoors while it searches: about 6 mA, 8 pairs of 12 s, each between -5 and 14 mA. After the close the current is the idle value again, within 15 mA. Tracking outdoors is not measured |
 | 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
 
 ### Outdoor run
@@ -70,6 +70,13 @@ missing for the same reason. Now it takes each line. Indoors there are still no 
   end of the file, `EPOLLHUP` and `-EPIPE`, and must close and open again. `mnltest` ends by itself then.
 - **New case in it:** GPS is then the last radio, because the hook unloads Wi-Fi and Bluetooth first. All earlier runs had both on, so the full power-off of `mtk_connsys` by GPS never ran.
   Test it awake first (both radio drivers out, GPS open and closed), then one sleep of 60 s, then the long one.
+
+### GPS without Wi-Fi and Bluetooth
+
+- **Found on 2026-12-28 (`test-mnl.sh alone`):** with both radio drivers unloaded GPS did not start: `common_on part1 failed`, 3 of 3. It switched off cleanly. In normal use both drivers are loaded.
+- **Cause:** `mtk_connsys` has then just started the common part, and the secure firmware refuses the first GPS step until it has settled. The same call works 10 to 20 ms later.
+- **Fix:** at most 5 tries with 10 ms between. 3 of 3 starts are good on try 2. With another radio on, try 1 is good as before.
+- **Good too:** GPS as the last radio, as in a sleep: open, both drivers unloaded, then closed: `radios 0x0`, no warning.
 
 ## Scope
 
