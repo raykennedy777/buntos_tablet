@@ -86,12 +86,12 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 ## What is not tested
 
 - **Outdoor / window RF reception:** testing `sudo gps/test-mnl.sh -d run 60` near a window or outdoors to check for `$..GSV` satellites (`C/N0 > 0`) and confirm physical GNSS antenna connectivity (and whether external LNA GPIOs exist in stock `dtbo`).
-- **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but the first night after the GPS tests (2026-12-26) used 30 mA, not 12 mA. The APU was tested on the same evening, so the cause is not known: [power.md](power.md).
+- **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but the first night after the GPS tests (2026-12-26) used 30 mA, not 12 mA. The NPU was tested on the same evening, so the cause is not known: [power.md](power.md).
 - **GeoClue / Linux location daemon integration:** wrapping `mnltest` / `libmnl.so` into an on-demand NMEA/GeoClue service (starting GPS only when an app requests location, keeping zero idle draw otherwise).
 
 ## Next steps
 
 1. Run an outdoor or window-side 60–90 s `sudo gps/test-mnl.sh -d run 60` test to confirm `$..GSV` satellite `C/N0` reception and prove the TB375FC's physical GNSS antenna.
-2. Run a battery `s2idle` deep-sleep check after a GPS open/run/close cycle (coordinating with the APU thread via `scripts/tablet-lock.sh`) to measure zero sleep regression.
+2. Run a battery `s2idle` deep-sleep check after a GPS open/run/close cycle (coordinating with the NPU thread via `scripts/tablet-lock.sh`) to measure zero sleep regression.
 3. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, re-export `patches/`, and include `CONFIG_MTK_GPS_DL=m` in the next kernel build.
 4. If outdoor RF reception succeeds, build a minimal on-demand GPS daemon (`gpsd` / GeoClue NMEA bridge) that opens `/dev/gpsdl0` only while location is requested so idle power/sleep stay at zero.

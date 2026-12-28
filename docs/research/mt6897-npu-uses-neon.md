@@ -1,4 +1,6 @@
-> **Report by Gemini Neon, 2026-12-27, read only. Not a result:** no model has run on this APU yet. The state of the APU is in [apu.md](../issues/apu.md).
+> **Name:** the report says APU, the name of MediaTek. We call it the NPU.
+>
+> **Report by Gemini Neon, 2026-12-27, read only. Not a result:** no model has run on this APU yet. The state of the APU is in [npu.md](../issues/npu.md).
 > The report judged the driver draft of commit `12c58cd`. Checked after it by the APU thread:
 >
 > - **Good:** MT6897 is in Google's list of chips for LiteRT with NeuroPilot. The compiler library in the vendor files names `BATCH_MATMUL`, `DEPTH_TO_SPACE`,
@@ -28,13 +30,13 @@
 
 ### APU & open-compiler status (**FACT**)
 * **Open compiler check:** Still **no open-source compiler** for MediaTek MDLA 5.0 (no native backend in Apache TVM, MLIR, or IREE; MediaTek's ISA and firmware remain closed — [mediatek.com](https://genio.mediatek.com/doc/iot-aihub/ai_hub/related_resource.html), [mediatek.com](https://genio.mediatek.com/doc/iot-aihub/ai_hub/ai-workflow/neuron-sdk.html)). The practical paths for custom models are:
-  1. On-device JIT/AOT compilation via stock `libneuron_adapter_mgvi.so` in the bionic chroot ([mt6897-apu.md](../research/mt6897-apu.md#L28)), or
+  1. On-device JIT/AOT compilation via stock `libneuron_adapter_mgvi.so` in the bionic chroot ([mt6897-npu.md](../research/mt6897-npu.md#L28)), or
   2. Host-side AOT compilation via MediaTek NeuroPilot 7 (`ncc-tflite`) / Google **LiteRT NeuroPilot Accelerator** (`ai-edge-litert-sdk-mediatek`), which explicitly lists MT6897 ([developers.google.com](https://developers.google.com/edge/litert/next/mediatek), [googleblog.com](https://developers.googleblog.com/mediatek-npu-and-litert-powering-the-next-generation-of-on-device-ai/)).
 * **Sub-units in public GPL driver (`lmod/drivers/misc/mediatek/apusys/`):**
   * **MDLA 5.0 (2 cores, 1 firmware unit):** Fixed-function INT8/FP16 matrix/convolution engine; supports INT8/INT4 quantized weights and FP16 activations/layers under NeuroPilot 7 ([mediatek.com](https://www.mediatek.com/press-room/mediateks-new-dimensity-8300-chipset-redefines-premium-experiences-in-5g-smartphones), [github.com](https://github.com/google-ai-edge/LiteRT/issues/9250)).
   * **MVPU (1 unit, 64 PEs):** Currently **masked out** in the drafted driver ([mdw.c](../../apu/driver/mdw.c#L1424-L1426)). Public GPL source reveals `MVPU_SECURITY`: MVPU kernels are hash-checked against `mvpu_algo.img` and kernel-side buffer relocation/validation (`mvpu_driver.c`, `mvpu_sec.c`), so arbitrary hand-written MVPU code is **not** straightforward without stock kernel bundles or firmware bypass (which we won't do).
   * **EDMA (2 units):** **Not masked out** in [mdw.c](../../apu/driver/mdw.c#L1425). Public GPL `edma_driver.h` exposes hardware strided 2D/3D copy (`NORMAL`), `FILL`, **numerical quantize/scale (`NUMERICAL`)**, **hardware YUV↔RGB format conversion & plane unpack (`FORMAT`)**, and **compress/decompress** (`COMPRESS`/`DECOMPRESS`), driven on MT6897 by the RISC-V firmware (`edma_rv.c`). Exact RISC-V subcmd wire layout from userspace is **unverified**.
-  * **Memory:** 6 MB VLM + 3 MB local SRAM reported by firmware ([apu.md](../issues/apu.md#L25)), plus 34-bit IOMMU space over `dma-buf` (which [mdw.c](../../apu/driver/mdw.c#L583-L619) already imports zero-copy!).
+  * **Memory:** 6 MB VLM + 3 MB local SRAM reported by firmware ([npu.md](../issues/npu.md#L27)), plus 34-bit IOMMU space over `dma-buf` (which [mdw.c](../../apu/driver/mdw.c#L583-L619) already imports zero-copy!).
 
 ---
 
@@ -98,7 +100,7 @@ This tablet already has a fast CPU (4× Cortex-A715 with `i8mm`/`bf16`) and a be
 | **7B–10B Local LLMs** (despite MediaTek's "up to 10B" marketing) | **FACT:** Total RAM is **7.4 GiB**, with only ~2–3 GiB free alongside Firefox/Helium/T3 Code/Wayland. A 7B INT4 model needs ~4.5–5.5 GB + KV cache, triggering heavy zram/swap thrashing. |
 | **On-Device Stable Diffusion / Image Generation** | **INFERENCE:** 1.5–3 GB RAM pressure, tens of seconds of sustained high power/heat on a fanless slab, complex multi-stage U-Net+VAE+CLIP graphs needing MVPU/FP16—low daily value vs a remote host. |
 | **Replacing Face Unlock (`face-engine`) on the APU** | **FACT/INFERENCE:** Face unlock already works and runs briefly for ~1 s at unlock using tiny models (e.g., YuNet ~76K params / MobileFaceNet ~1M params — [kornia.org](https://www.kornia.org/playground/models/face-detection-yunet/), [qualcomm.com](https://aihub.qualcomm.com/models/mobile_facenet)). Porting `pam_buntos_face.so` to talk to a root bionic chroot adds attack surface and latency for ~zero battery savings. |
-| **Tiny Ultra-Low-Rate Models Alone (e.g., Silero VAD or OpenWakeWord at 1 Hz)** | **INFERENCE:** Silero VAD is ~260K params ([cekura.ai](https://www.cekura.ai/blogs/what-is-silero-vad)); OpenWakeWord classifiers are ~1.5–2 MB ([github.com](https://github.com/dscripka/openWakeWord/blob/main/docs/models/timers.md)). Waking the APU triggers a **1000 ms firmware auto-off timer** ([apu.md](../issues/apu.md#L21))—calling the APU once per second keeps it powered 100% of the time, burning far *more* power than 1% of a Cortex-A510 core. |
+| **Tiny Ultra-Low-Rate Models Alone (e.g., Silero VAD or OpenWakeWord at 1 Hz)** | **INFERENCE:** Silero VAD is ~260K params ([cekura.ai](https://www.cekura.ai/blogs/what-is-silero-vad)); OpenWakeWord classifiers are ~1.5–2 MB ([github.com](https://github.com/dscripka/openWakeWord/blob/main/docs/models/timers.md)). Waking the APU triggers a **1000 ms firmware auto-off timer** ([npu.md](../issues/npu.md#L23))—calling the APU once per second keeps it powered 100% of the time, burning far *more* power than 1% of a Cortex-A510 core. |
 | **"Always-On While Asleep" Voice Wake / Background Watcher** | **FACT:** Deep sleep (`s2idle`) turns off INFRA, VCORE, 26 MHz, and radios to achieve ~12 mA ([power.md](../issues/power.md#L6-L17)), and `sleep_event()` refuses suspend while the APU has power ([fw.c](../../apu/driver/fw.c#L611-L621)). The APU cannot run during deep sleep. |
 | **General FP32 / Irregular-Control-Flow Scientific Code** | **FACT/INFERENCE:** MDLA 5.0 is fixed-function INT8/FP16; FP32 ops or branchy graphs fall back to CPU or fail `.dla` compilation ([proventusnova.com](https://proventusnova.com/blog/mediatek-genio-inference-offline-neuropilot)). Mali-G615 Vulkan compute (1 TFLOPS FP32) is far better for arbitrary FP32 shaders. |
 
@@ -230,7 +232,7 @@ Pick experiments that **progressively de-risk the stack** (custom compile → ze
 Reading [fw.c](../../apu/driver/fw.c) and [mdw.c](../../apu/driver/mdw.c) reveals concrete design forks that are cheap to get right **now** and painful to retrofit later:
 
 ### 1. Measure Real Power, Idle Tail, DVFSRC Coupling, and Deep Sleep (Before Building Daemons)
-* **Measure APU active vs idle-tail power (`measure-power.sh ab`):** We know warm start is ~0.6 ms and firmware auto-powers off after **1000 ms** ([apu.md](../issues/apu.md#L21)), triggered by `nudge_fn()` 50 ms after work finishes ([fw.c](../../apu/driver/fw.c#L325-L355)). Measure:
+* **Measure APU active vs idle-tail power (`measure-power.sh ab`):** We know warm start is ~0.6 ms and firmware auto-powers off after **1000 ms** ([npu.md](../issues/npu.md#L23)), triggered by `nudge_fn()` 50 ms after work finishes ([fw.c](../../apu/driver/fw.c#L325-L355)). Measure:
   1. Active mA during a 10 s MDLA loop vs idle-while-waiting-1000ms mA.
   2. Does a real `MSG_MIDWARE` command start the firmware's 1000 ms timer itself (so `nudge_fn()` is only a safety net)?
   3. Does `power_dtime` in `rv_cmd` ([mdw.c](../../apu/driver/mdw.c#L973)) let us tune that 1000 ms idle tail down (e.g., 100–200 ms) for 1–5 Hz workloads?
@@ -253,7 +255,7 @@ Reading [fw.c](../../apu/driver/fw.c) and [mdw.c](../../apu/driver/mdw.c) reveal
 * **Device permissions:** `/dev/apusys` is `mode = 0600` ([mdw.c](../../apu/driver/mdw.c#L1399)). Keeping `/dev/apusys` root-only behind a carefully sandboxed chroot broker daemon (with Unix socket permissions for `ray`, matching the fingerprint service pattern) is safer than exposing raw IOMMU/firmware ioctls to every desktop app.
 
 ### 4. Lock Down the Custom-Model Compilation Path Early
-* **Test `libneuron_adapter_mgvi.so` on-device compilation right after Step 4** ([mt6897-apu.md](../research/mt6897-apu.md#L59-L60)). Specifically verify:
+* **Test `libneuron_adapter_mgvi.so` on-device compilation right after Step 4** ([mt6897-npu.md](../research/mt6897-npu.md#L59-L60)). Specifically verify:
   1. Can we feed standard TFLite (`.tflite`) or Neuron C API graphs into `libneuron_adapter_mgvi.so` inside the chroot and **cache the resulting `.dla` binary to disk** (so apps pay compile cost once, not every boot)?
   2. Alternatively, does Google's public LiteRT MediaTek AOT SDK (`ai-edge-litert-sdk-mediatek` targeting MT6897) produce `.dla` / compiled bundles compatible with the tablet's stock `libneuron_runtime.7.so` ABI?
   3. Record an **exact operator compatibility matrix** on this tablet (with MVPU off): INT8 Conv2D, DepthwiseConv2D, FP16 Conv2D, `BatchMatMul` with two dynamic inputs, `DepthToSpace`, `ResizeBilinear`, `Softmax`, `LayerNorm`, `GELU`, `GLU`/`SimpleGate`.

@@ -14,8 +14,8 @@
 - **Longest sleep (2026-12-26 06:20 to 19:30, 47394 s in one piece, kernel `-21`, memory scaling on): 169 mAh, 12 to 13 mA.** VCORE was off for more than 99.99 % of the time.
 - **Open: third night (2026-12-26 22:37 to 2026-12-27 06:20, 27769 s in one piece, same start of the tablet): 232 mAh, 30 mA.** About 130 mAh more than expected.
   - VCORE was off for more than 99.99 % of the time, all registers of memory scaling were as before, 0 repairs. So memory scaling is probably not the cause.
-  - **Suspect 1, not proven:** a part that the SPM counters do not show stayed on. Between the two sleeps, GPS (20:25 to 21:23) and the APU (22:01 to 22:09) were
-    tested for the first time. Both reported a clean power-off ([gps.md](gps.md), [apu.md](apu.md)). The compositor was also replaced and restarted (22:27, 22:34).
+  - **Suspect 1, not proven:** a part that the SPM counters do not show stayed on. Between the two sleeps, GPS (20:25 to 21:23) and the NPU (22:01 to 22:09) were
+    tested for the first time. Both reported a clean power-off ([gps.md](gps.md), [npu.md](npu.md)). The compositor was also replaced and restarted (22:27, 22:34).
   - **Suspect 2, more probable, not proven:** the gauge corrected itself in the sleep. In the four long sleeps the loss follows the difference between the raw charge
     (as % of `charge_full`) and the shown %, not the time. All of them end at almost the same difference. Only four points, and the shown % is rounded:
 
@@ -32,9 +32,9 @@
     So 12 to 13 mA is not exact either. The shown % stands still in every sleep, so "60 % before and after" proves nothing.
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
-  - **Test:** no restart, no GPS or APU test. 15 minutes of light use, then two sleeps of 6 h or more, one after the other. The second one counts, because the first can hold
+  - **Test:** no restart, no GPS or NPU test. 15 minutes of light use, then two sleeps of 6 h or more, one after the other. The second one counts, because the first can hold
     the correction. About 12 mA: no constant leak. About 30 mA: a part stays on; restart, compare with `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet, sleep
-    again, then test the APU and GPS on separate days.
+    again, then test the NPU and GPS on separate days.
   - **`sleep/gauge-series.sh` does not fit this kernel and service:** it looks for `take back ok` in `dmesg`, which is gone after some hours, and the hook of
     `tb375fc-deep-sleep` loads the radios again after each sleep. 5 sleeps of 600 s are also too short: 12 and 30 mA differ by only 15 mAh.
 - The rest of this section is the way to that result.
@@ -675,15 +675,15 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 - **State:** the cause is found and the cure works (2026-12-24, kernel `-13`). All 32 sleeps passed, with the
   permanent version too, 0 `off failed`. The user checked the power key, the cover and the external display by hand.
-- **Cause (proven): the AI processor (APU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the APU (`0x1c001414` bit 4) and waits, without
-  a limit, for the answer (bit 8) to clear. The APU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
+- **Cause (proven): the AI processor (NPU) never answers the SPM.** Before INFRA goes off, the SPM clears its request to the NPU (`0x1c001414` bit 4) and waits, without
+  a limit, for the answer (bit 8) to clear. The NPU answers only after its processor has run one time. The bootloader loads that firmware, but the stock kernel starts it, and
   Linux has no driver for it. So the SPM waited until the watchdog reset the tablet. `sleep/apu-ack.py` shows the two bits.
 - **How it was found:** the crash dump (`/var/lib/buntos/kedump/`) has the SPM registers (`SYS_LAST_SPM_DATA`, `PCM_WDT_LATCH_*`) and the SPM program
   (`SYS_LAST_SPM_SRAM_DATA`). The first latch is the program counter, a **byte** address: `0x150e` and `0x1468` are the half-words `0xa87` and `0xa34`, both in the INFRA
   part of the program. The marks of 0345 are at the file offset `0xe3000`, magic `CR42`. The dumps stay private.
-- **Cure:** `insmod apuboot.ko` one time after each start (`sleep/apuwake/`). It starts the APU firmware, answers its first messages and lets it go to sleep. It then tests
+- **Cure:** `insmod apuboot.ko` one time after each start (`sleep/apuwake/`). It starts the NPU firmware, answers its first messages and lets it go to sleep. It then tests
   the request of the SPM: `release ok, take back ok`. Never start it a second time: that reset the tablet. The module refuses it (`-EALREADY`).
-- **Never write to the power registers of the APU (`0x190f0000`) from Linux:** SError and reset (`apuwake.ko` with `steps=4`).
+- **Never write to the power registers of the NPU (`0x190f0000`) from Linux:** SError and reset (`apuwake.ko` with `steps=4`).
 
   | Time | Test on `-13` | Result |
   |---|---|---|

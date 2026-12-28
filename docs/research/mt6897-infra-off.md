@@ -9,7 +9,7 @@ inference for this tablet.
 
 ## Result
 
-- **The cause was found later on 2026-12-24, and it is none of the six below:** the AI processor (APU) never ran, so it never answers the SPM, and the SPM waits without a limit.
+- **The cause was found later on 2026-12-24, and it is none of the six below:** the AI processor (NPU) never ran, so it never answers the SPM, and the SPM waits without a limit.
   Cause 2 was the nearest: a step of INFRA off that does not end. See [`power.md`](../issues/power.md), "INFRA, 26 MHz and VCORE off".
 - The rest of this file is the state before that. The six candidates and the tests:
 - **The common factor of the five resets is INFRA off,** not 26 MHz or VCORE. In the three runs with resource 1 masked, UART3 still held 26M,

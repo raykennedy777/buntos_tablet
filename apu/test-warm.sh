@@ -5,7 +5,7 @@
 #   resume	after a failed test: ask the APU that still has power, and let it go off
 # RISK: a fault of the APU can reset the tablet. Save all work first, and take the tablet lock as ray:
 #   scripts/tablet-lock.sh take apu 10
-# The log goes to /var/lib/apu-test and is written to the disk line by line. After a failure the tablet stays awake: docs/issues/apu.md.
+# The log goes to /var/lib/apu-test and is written to the disk line by line. After a failure the tablet stays awake: docs/issues/npu.md.
 set -euo pipefail
 KO=${KO:-/home/ray/buntos-build/apu/out/apuwarm.ko} L=/var/lib/apu-test STATUS=6,5,4,0,0,0,0	# message 6 (power), 5 words, APUTOP_CURR_STATUS
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
