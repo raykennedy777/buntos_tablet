@@ -2,8 +2,8 @@
 
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
-State on 2026-12-28, 17:32: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
-the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** step 6 and the current of step 5 are open, and one stock model (`tcut`)
+State on 2026-12-28, 18:06: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
+the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** the 10 deep sleeps of step 6 and the current of step 5 are open, and one stock model (`tcut`)
 gives wrong results at times. The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
@@ -15,7 +15,7 @@ The study with the parts and the order of work is in `docs/research/mt6897-npu.m
 | 3. IOMMU and driver | **Good.** Builds without warnings as a module for `-21`, so no new kernel is needed. `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back, 0 IOMMU faults. Start in 0.57 to 0.65 ms |
 | 4. Chroot and a stock model | **Good, with one open point.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **Open: `tcut`, see below** |
 | 5. A model of our own | **The result is good:** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Open: the current of both** |
-| 6. Robustness | In the virtual machine: hangs, errors, killed clients, wrong commands, 8 recoveries under load. On the tablet only one part: a model that hangs ends after 2 s with an error, and the next one runs. **Open: the rest** |
+| 6. Robustness | **Good, but the sleeps are open.** On the tablet: 159 checks with wrong requests, 8 commands with a wrong content, 60 killed programs, 5 hangs next to a second program, 10 minutes of full load. No wrong result in the other programs, no IOMMU fault, all memory back. See below. **Open: 10 deep sleeps with a run before and after, and one long sleep** |
 | 7. A service and a real use | Not part of the all clear |
 
 Open: the first deep sleep after these tests used 30 mA, not 12 mA (2026-12-26, night). GPS was tested on the same evening, so the cause is not known: [power.md](power.md).
@@ -39,7 +39,23 @@ No effect, each with 1000 runs or more: all memory uncached for the CPU, 500 us 
 a wish for the one or the other MDLA core (which core then ran was not checked). The registers for the write order of the IOMMU (`0x48`, `0x54`) are not written by
 our driver, and stock does not change them. A lower speed (`boost_max`) helps only without the load: with it, 8 % are wrong at 40.
 
+## Robustness on the tablet (2026-12-28, 17:41 to 18:06, on the charger)
+
+| Test | Result |
+|---|---|
+| Wrong requests to `/dev/apusys` (`simtest real`) | 159 checks, 0 failed |
+| 60 programs killed at a random time, 47 with their memory in use, next to a program that checks each result | 0 of 61,136 results wrong, memory back |
+| Command buffers for the EDMA and the MDLA with 0, ff and random content (`simtest wrong`) | 7 of 8 refused in 2 ms or less, the EDMA takes the empty one as "no work". Our model is right after each |
+| `tiny` with an input that hangs it, 5 times, next to a second program | Ends after 2 s with an error each time. The second program is right, but waits for these 2 s |
+| 3 programs without a pause for 10 minutes (`apu/test-heat.sh`) | 706,576 runs, 0 of 44,164 checked results wrong. NPU 84 °C on average, peak 86, battery 37 °C at most |
+
+**Heat:** at full speed the NPU goes from 65 to 90 °C in 2 s, and nothing else slows it. So the driver reads its two sensors each 50 ms and sets the speed from them:
+100 up to 78 °C, 10 from 88 °C on (`heat_limit`, `heat_speed`). A long load then runs at a speed of about 45, with about half of the work. The first control changed the
+speed in steps, went over by 5 °C and is replaced. Without sensors the speed stays at 40. The hard limit of the chip is 115 °C.
+
 ## Facts from the test
+
+- **The first command after a load of the driver can take 1.4 s:** the kernel then has to find the 192 MB (see below).
 
 - **Test each model with two inputs in turn and a load on the memory** (`ALT=1` for `npu dla`, and `dd`). With one input, old data looks right. Compare with the most
   frequent result: the first run can be the wrong one.
@@ -86,6 +102,7 @@ off (2 of 2 times good). If that fails too, restart the tablet before a sleep.
 1. Build: `apu/build.sh driver` and `apu/user/make.sh`. The second makes the Android folder `~/buntos-build/apu/root`.
 2. Ask the user. No GPS module may be loaded. As `ray`: `scripts/tablet-lock.sh take npu 30`.
 3. As root: `apu/test-driver.sh load`, then `apu/test-driver.sh first`. Good is: "first test good", and the picture `dog.jpg` gives a dog, a bicycle and a truck.
+   Then `~/buntos-build/apu/out/simtest real` (made by `apu/sim/run.sh`), and `apu/test-heat.sh` for the long load. It stops at 90 °C.
 4. As root: `apu/test-driver.sh run ARGUMENTS` for one program. The module parameter `times=1` logs each part and each buffer, `boost_max` limits the speed.
 5. As root: `apu/test-driver.sh unload`. As `ray`: `scripts/tablet-lock.sh free npu`.
 
