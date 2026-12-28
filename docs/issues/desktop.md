@@ -274,12 +274,28 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The shell wakes up 20 times a second for nothing
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0046`, on top of `0045`: it needs the menus of `0041`.
+- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patch `patches/to-apply/0046`, on top of `0045`: it needs the menus of `0041`.
 - **Seen:** the shell looks at its window list every 50 ms, and at the text input state every 20 to 50 ms in touch mode. That is up to 50 ms late, and it wakes the processor while nothing happens.
 - **Cause:** GTK reads the Wayland socket, but does not say when events wait for another client of its connection.
 - **Fix:** a GLib source (`keyboard/src/events.rs`) looks at the shared event queue each time the main loop wakes anyway. A look every 5 s stays as a safety net.
 - **Tested:** 175 tests of `bunt-shell` and 42 of `bunt-keyboard`. Measured in a headless session in touch mode: 235 → 37 wake-ups of the main thread in 10 s without input. Over 15 window changes the app name in the menu bar follows after 29 → 2 ms on average, 50 → 8 ms at most. **Not run:** the on-screen keyboard path, because it needs `bunt-comp`.
-- **To check on the tablet:** the on-screen keyboard in touch mode (it comes up, goes away, and shows candidates), the Dock and the menu bar when windows change. `powertop` or `perf` for the wake-ups. The gain in battery life was not measured.
+- **Measured on the tablet at rest** (main thread, 6 to 8 s each): hidden sway session 37 and 23 -> 3 and 3 wake-ups a second, 6.7 and 3.3 -> 0.8 and 0.7 ms of CPU time a second. On the desktop of the user 27 to 30 -> 6 to 7. That is under 1 % of a core, so do not expect a longer battery life that shows.
+- **Trap:** a shell that a test compositor starts from `startup` gets no window list, so it has no timer to measure. Use `shell` in the config, or sway.
+
+## The compositor waits for the GPU in each frame
+
+- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patches `patches/to-apply/0033` (fence) and `0035` (comparison of CPU pictures).
+- **Cause of 0033:** smithay gives the kernel the fence of a frame only if the display driver has `SYNCOBJ`. `mediatek` has `IN_FENCE_FD` on all planes, but `SYNCOBJ` = 0 (read with ioctls), so `bunt-comp` waited on its only thread. The kernel waits for the fence itself, in `commit_tail`, before it writes the planes.
+- **Measured** on console 3 with the shell, one build with a switch for each change, 2 runs each. The waiting time of `bunt-comp` per frame:
+
+  | | Waits | Waits with 0033 |
+  |---|---|---|
+  | Window that draws each frame | 2.0 and 2.1 ms | under 0.001 ms |
+  | Terminal with new text all the time | 3.0 and 3.2 ms | under 0.001 ms |
+
+  CPU time is the same. Frames per second of the window: 112 and 117 with it, 92 to 117 without it. That varies too much for a result.
+- **0035:** `shmdiff` compares a CPU picture with the one before only if the app reports 90 % of the window or more as new. Foot in a 1100x620 window reports 88 %, so it never ran there. In larger windows it does. The code alone, timed on the tablet: 3 to 9 ms for a picture of 2225x1247, 7 to 12 ms for 2944x1840. Not measured: what the GPU does more without it.
+- **Tools:** `~/buntos-build/pr-batches/ab/rig.sh` and the switches in `~/buntos-build/pr-batches/measure-switches.diff`.
 
 ## The desktop stutters while Rust compiles
 
