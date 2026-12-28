@@ -956,7 +956,7 @@ hardware bring-up and sleep are done:
 
 ## Selected text has no colour in Helium
 
-- **State:** fixed and installed for the user on 2026-12-29. Helium reads it at its next start. Patch `0047` in `patches/to-apply/`.
+- **State:** fixed and installed on 2026-12-29, confirmed by the user. Patch `0047` in `patches/to-apply/`.
 - **Seen:** no blue behind selected text in pages, fields and the address bar. Other apps are good.
 - **Cause:** our CSS for "Use GTK" (patch `0016`). Chromium puts the class `chromium` on each node that it asks GTK about, also on `selection`. So the white of the window background became the colour of a selection.
 - **Fix:** `.chromium:not(selection)`, above the rules of the frame because `:not()` raises its rank.
@@ -964,7 +964,7 @@ hardware bring-up and sleep are done:
 
 ## Google Maps flickers in Helium while the map is dragged
 
-- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. Helium uses it from its next start. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
+- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. Not yet confirmed by the user on the real screen. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
 - **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
 - **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
   and the second one is not submitted yet, its submit clears the stencil. All later stencil tests fail.
@@ -979,4 +979,6 @@ hardware bring-up and sleep are done:
 
 - **No help:** `PAN_MESA_DEBUG` = `sync`, `noafbc`, `nocrc`, `noidvs`; the tiler heap settings `pan_csf_*`; the Helium option `--disable_discard_framebuffer`.
 - **Hardware video** with the new driver: H.264 2160p and AV1 1080p decode in hardware, pictures right. Not tested: other WebGL pages, a long use.
+- **Trap, the Dock keeps the old start command (2026-12-29):** `bunt-shell` reads the `Exec` line of a pinned app only when it builds the Dock (`rebuild_pins()` in `shell/src/dock.rs`), not when the file changes. So the user's first test ran the old driver and still flickered.
+  Start Helium from Apps, or log in again. Check: `grep gallium /proc/<GPU process of Helium>/maps` must show `helium-mesa`. Open: let the Dock watch the files, as Apps does.
 - **After `buntos-mesa` 26.3.0~rc3-2 or newer:** remove the Helium driver ([tablet-state.md](../tablet-state.md)).
