@@ -841,7 +841,7 @@ hardware bring-up and sleep are done:
 
 ## Text in menus and notifications is larger than elsewhere
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0038`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28 in the shell, System Settings and the package manager, the user is content. The login screen (`bunt-greeter`, `bunt-lock`, `buntd-setup`) follows with the next desktop packages. Patch `patches/to-apply/0038`, on top of `0020`.
 - **Seen:** text in menus, in the lists of System Settings, in notifications, in the calendar and in the screenshot toolbar is 14.7 px, next to 13 px everywhere else. Titles of the same kind are 600 in one program and 700 in another.
 - **Cause:** the GTK theme resets the font of every popover (`font: initial`), so they fall back to the default of GTK, 11pt. Some windows of the shell set no size at all.
 - **Fix:** the font and the base size are set in one place, `theme/tokens.css`, for all windows and popovers. Titles of the package manager and of the clipboard message are 700, names in the list of the package manager 400. The clock and the battery percentage have digits of one width, so the items beside them do not move. The line about weights in the design spec is now a table.

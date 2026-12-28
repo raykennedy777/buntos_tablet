@@ -139,6 +139,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | `~/buntos-build/video-power` and `~/buntos-build/hw-tests/drv-now` (2026-12-28): source and builds of those modules, test videos and results. Branch `video-power` in `~/buntos-build/double-refresh/src` has the commit of patch 0022 | Delete both folders and the branch |
 | `bunt-shell` (sha256 `3da14233…`) and `bunt-settings` (`ebd4ac7b…`) with the shell and Settings parts of pull requests 1, 2, 3, 4, 8, 11, 21, 22, 23, 24 and 25 (2026-12-28 14:29). `bunt-comp` is the same as before. Source: branch `pr-batches` in `~/buntos-build/pr-batches/src` | `sudo ~/buntos-build/pr-batches/install-step1.sh before`, then restart the shell or log out |
 | `bunt-comp` (sha256 `33ed72a2…`) with the compositor parts of pull requests 9, 10, 11 and 24, on top of the row above. Active since 2026-12-28 14:35 | `sudo sh speed/install.sh undo-comp`, then log out. If the older one drops its settings: `~/buntos-build/pr-batches/before/state-comp-state.toml` goes back to `~/.config/buntos/comp-state.toml` while logged out |
+| `bunt-packages` (sha256 `bef3d6a7…`) with pull request 21 (2026-12-28 14:53) | As root: copy `~/buntos-build/pr-batches/before/bunt-packages` over `/usr/bin/bunt-packages` |
 | `~/buntos-build/pr-batches` (2026-12-28): source, new programs in `ready/`, the programs of before in `before/` | Delete the folder when the pull requests are done |
 
 Not done: `buntos-bootconf init`; tests of a wired headset and the pen in the desktop; change
