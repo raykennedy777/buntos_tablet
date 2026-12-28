@@ -51,6 +51,10 @@ missing for the same reason. Now it takes each line. Indoors there are still no 
   in) adds up to what the two sleeps took. A jump of the gauge in a sleep has no part in it.
   `gps/gauge-log.py` records the current, the voltage and each sleep, as `ray`, in `~/buntos-build/gps/baseline/gauge.tsv`. "Full" is the same charge current near the end, both times.
 - **Expected error:** about 1 % of the charge that goes in, and some 20 mAh for "full". That is 2 to 3 mA over 13 h. 12 and 30 mA differ by 230 mAh.
+- **Trap: "Full" is not always full.** On 2026-12-28 the charge from 24 % ended at 21:18 with 354 mA at 4338 mV. After 14 minutes on battery (153 mAh out), the next one ended after
+  3 minutes with about 800 mA at 4330 mV and only 47 mAh in: 106 mAh short, or 13 mA over a night of 8 h. So compare the charge at the same current in the last part of the charge, not
+  the word "Full". Start that charge at about 90 % or less, and keep the tablet awake in it.
+- **Start of the round of 2026-12-28:** the full battery of 21:18:09. All use since then is recorded.
 - **Rule, fixed before the first sleep** (mean of both sleeps by this measure):
 
   | Result | Meaning |
