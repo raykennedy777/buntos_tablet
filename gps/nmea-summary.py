@@ -13,8 +13,19 @@ def degrees(value, side):
     return (d + m / 60) * (-1 if side in "SW" else 1)
 
 
-def sentences(path):
+def parts(path):
+    """The log, cut at the lines "=== Part <name>" of the outdoor run"""
+    name, lines = "run", []
     for line in open(path, errors="replace"):
+        if line.startswith("=== Part "):
+            yield name, lines
+            name, lines = line.split()[2].rstrip(":"), []
+        lines.append(line)
+    yield name, lines
+
+
+def sentences(lines):
+    for line in lines:
         m = re.match(r"\[NMEA t=(\d+)\] \$([^*]*)\*([0-9A-Fa-f]{2})", line)
         if m:
             x = 0
@@ -25,8 +36,17 @@ def sentences(path):
 
 
 def main():
+    found = [(n, x) for n, x in parts(sys.argv[1]) if any(True for _ in sentences(x))]
+    if not found:
+        print("no NMEA in this log")
+    for name, lines in found:
+        print(f"== {name}")
+        report(lines)
+
+
+def report(lines):
     cn0, seen_at, fixes, last = {}, None, [], 0
-    for t, f in sentences(sys.argv[1]):
+    for t, f in sentences(lines):
         last = max(last, t)
         kind = f[0][2:]
         if kind == "GSV":

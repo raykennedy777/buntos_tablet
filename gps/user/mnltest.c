@@ -48,7 +48,7 @@ static volatile int g_log_lines;
 
 static void outf(const char *fmt, ...)
 {
-	char buf[512];
+	char buf[768];
 	va_list ap;
 	int n;
 
@@ -116,40 +116,49 @@ static int str_has(const char *s, const char *sub)
 	return 0;
 }
 
+static void one_line(const char *line)
+{
+	if (line[0] == '$') {
+		g_sentence_count++;
+		if (str_has(line, "GSV"))
+			g_gsv_count++;
+		outf("[NMEA t=%d] %s\n", g_secs, line);
+		return;
+	}
+
+	g_log_lines++;
+	if (g_log_lines <= 200 ||
+	    str_has(line, "BotUrV2") || str_has(line, "DSP") ||
+	    str_has(line, "MVCD") || str_has(line, "ChipID") ||
+	    str_has(line, "RAM") || str_has(line, "fail") ||
+	    str_has(line, "error") || str_has(line, "Error"))
+		outf("[MNL] %s\n", line);
+}
+
+/* One buffer can hold a whole epoch: GGA, GSA, GSV and more, one per line */
 static int cb_nmea_to_app(const char *buf, uint32_t len)
 {
 	char tmp[256];
-	uint32_t n;
-	int is_nmea;
+	uint32_t i, n = 0;
 
 	if (!buf || !len)
 		return 0;
 
 	g_nmea_count++;
-	n = len < sizeof(tmp) - 1 ? len : sizeof(tmp) - 1;
-	memcpy(tmp, buf, n);
-	tmp[n] = '\0';
-
-	/* Strip trailing CR/LF for clean single-line output */
-	while (n > 0 && (tmp[n - 1] == '\r' || tmp[n - 1] == '\n'))
-		tmp[--n] = '\0';
-
-	is_nmea = (n > 0 && tmp[0] == '$');
-	if (is_nmea) {
-		g_sentence_count++;
-		if (str_has(tmp, "GSV"))
-			g_gsv_count++;
-		outf("[NMEA t=%d] %s\n", g_secs, tmp);
-		return 0;
+	for (i = 0; i < len && buf[i]; i++) {
+		if (buf[i] != '\r' && buf[i] != '\n') {
+			if (n < sizeof(tmp) - 1)
+				tmp[n++] = buf[i];
+			continue;
+		}
+		tmp[n] = '\0';
+		if (n)
+			one_line(tmp);
+		n = 0;
 	}
-
-	g_log_lines++;
-	if (g_log_lines <= 200 ||
-	    str_has(tmp, "BotUrV2") || str_has(tmp, "DSP") ||
-	    str_has(tmp, "MVCD") || str_has(tmp, "ChipID") ||
-	    str_has(tmp, "RAM") || str_has(tmp, "fail") ||
-	    str_has(tmp, "error") || str_has(tmp, "Error"))
-		outf("[MNL] %s\n", tmp);
+	tmp[n] = '\0';
+	if (n)
+		one_line(tmp);
 	return 0;
 }
 

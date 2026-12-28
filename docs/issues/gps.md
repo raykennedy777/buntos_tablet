@@ -8,14 +8,19 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 
 | # | Test | State |
 |---|---|---|
-| 1 | Baseline: two sleeps of 6 h or more without GPS or NPU | Open. No sleep since the start of 2026-12-28 14:38. [Method](#baseline-sleep) is fixed, the recorder runs |
-| 2 | Reception: satellites with C/N0 above 0, then a fix | Open. `run 900` outdoors after `cold`, before the antenna counts as absent |
+| 1 | Baseline: a long sleep without GPS or NPU | Moved to the end (2026-12-28, the user agreed), and perhaps not needed: the sleep of row 6 comes first. At 18 mA or less there, GPS leaves nothing large on. Above it: restart, then the baseline. One sleep per round is enough, because the [method](#baseline-sleep) does not depend on a gauge jump |
+| 2 | Reception: satellites with C/N0 above 0, then a fix | Open. `sudo gps/start-test.sh outdoor`: 2 min to walk out, 12 min from a cold start, 90 s from a warm one |
 | 3 | Fix quality: first fix cold and warm, satellites, spread | Open. L1 only: the stock setup has `L1Only = 1` |
-| 4 | Wi-Fi and Bluetooth during and after a run | Open |
-| 5 | 20 cycles and one kill in the middle of a run | Open. Script ready: `test-mnl.sh cycles 20` |
-| 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open), builds, not loaded yet |
+| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): during the cycles 178 of 178 connections to the router, median 2.0 ms, against 1.8 ms after them. Bluetooth stayed up; a connected device is not tested |
+| 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
+| 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open). The new driver runs (rows 4 and 5), its sleep part has not run yet |
 | 7 | Power with GPS on, and after the close | Open |
 | 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
+
+### The earlier "0 satellites" proves nothing
+
+`libmnl.so` gives a whole epoch in one buffer. Until 2026-12-28 `mnltest` cut each buffer at 255 characters, so it could lose the satellite lines (GSV), which come late in it. RMC, AGC and TIA lines were
+missing for the same reason. Now it takes each line. Indoors there are still no GSV lines in 15 s.
 
 ### Baseline sleep
 

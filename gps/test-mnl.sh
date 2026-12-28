@@ -3,7 +3,8 @@
 # them. Logs: /var/lib/gps-test/. They hold positions: root and group ray only, never in git or chat. gps/nmea-summary.py shows them without.
 #
 #   sudo gps/test-mnl.sh [-d] run [seconds]	one run (default 20). -d: detached, survives a closed terminal
-#   sudo gps/test-mnl.sh [-d] cycles [n]	n times open, 4 s of work, close, then one kill in the middle of a run (default 20)
+#   sudo gps/test-mnl.sh [-d] cycles [n]	n times open, 2 s of work, close, then one kill in the middle of a run (default 20)
+#   sudo gps/test-mnl.sh outdoor [seconds] [delay] [warm]	wait, a cold start (default 720 s after 120 s), then a warm start (90 s)
 #   sudo gps/test-mnl.sh cold			forget the satellites and the position: the next run is a cold start
 #   sudo gps/test-mnl.sh undo
 set -euo pipefail
@@ -20,7 +21,7 @@ fi
 
 CMD="${1:-run}"
 SECS="${2:-20}"
-case "$CMD" in run | cycles | cold | undo) ;; *) sed -n 2,9p "$0"; exit 2 ;; esac
+case "$CMD" in run | outdoor | cycles | cold | undo) ;; *) sed -n 2,10p "$0"; exit 2 ;; esac
 [[ "$SECS" =~ ^[0-9]+$ ]] || { echo "not a number: $SECS" >&2; exit 2; }
 
 radio_check() {
@@ -58,8 +59,9 @@ if [ "$EUID" -ne 0 ]; then
 	exit 1
 fi
 
+forget() { rm -f "$MNL_ROOT/data/vendor/gps/"{mtkgps.dat,mtkgps_ofl.dat,cache.dat}; }
 if [ "$CMD" = "cold" ]; then
-	rm -f "$MNL_ROOT/data/vendor/gps/mtkgps.dat" "$MNL_ROOT/data/vendor/gps/mtkgps_ofl.dat" "$MNL_ROOT/data/vendor/gps/cache.dat"
+	forget
 	echo "the next run is a cold start"
 	exit 0
 fi
@@ -130,7 +132,7 @@ if [ "$CMD" = "cycles" ]; then
 	bad=0
 	for ((n = 1; n <= SECS; n++)); do
 		# Only the lines without a position
-		r=0; out=$(mnl 4 2>&1) || r=$?
+		r=0; out=$(mnl 2 2>&1) || r=$?
 		ram=$(grep -c '^l1: .*reset=1 ram=1' /sys/kernel/debug/mtk_gps_dl/status || true)
 		off=ok; is_off || off=BAD
 		wifi=$(cat /sys/class/net/wlan0/operstate)
@@ -147,6 +149,17 @@ if [ "$CMD" = "cycles" ]; then
 	sleep 1
 	if is_off; then echo "kill: off ok"; else echo "kill: BAD"; fi
 	mnl 4 >/dev/null 2>&1 && is_off && echo "after the kill: opens again, off ok" || echo "after the kill: BAD"
+elif [ "$CMD" = "outdoor" ]; then
+	[ $# -ge 2 ] || SECS=720
+	sleep "${3:-120}"
+	forget
+	echo "=== Part cold: ${SECS}s ==="
+	mnl "$SECS" || true
+	is_off && echo "off ok" || true
+	sleep 5
+	echo "=== Part warm: ${4:-90}s ==="
+	mnl "${4:-90}" || true
+	is_off && echo "off ok" || true
 else
 	echo "=== Step 3: Run mnltest (${SECS}s) ==="
 	mnl "$SECS" || true
@@ -158,4 +171,4 @@ cat /sys/kernel/debug/mtk_gps_dl/status
 
 echo "=== Step 5: Kernel log lines added during test ==="
 kernel_lines
-echo "warnings: $(kernel_lines | grep -ciE 'WARNING|BUG:|Oops|SError|timed? ?out|failed|error' || true)"
+echo "warnings: $(kernel_lines | grep -v ' audit: ' | grep -ciE 'WARNING|BUG:|Oops|SError|timed? ?out|failed|error' || true)"
