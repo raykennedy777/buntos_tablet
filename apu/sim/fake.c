@@ -16,13 +16,16 @@
 #include <linux/xarray.h>
 #include "apu.h"
 
-#define VLM		0x1d800000ULL
-#define VLM_SIZE	0x400000
+/* Units and memory as the firmware of the tablet reports them (warm-20261226-220847.log) */
+#define VLM		0x2000000ULL
+#define VLM_SIZE	0x600000
 #define TEST_MAGIC	0x5445u
 
 enum { M_GOOD, M_STATUS, M_HANG, M_PART, M_TWICE, M_NO_SEND, M_GARBAGE, M_LATE };
 static int mode;
 module_param(mode, int, 0644);
+static bool stock;	/* commands of the stock software: check and show them, and answer without any work */
+module_param(stock, bool, 0644);
 static int delay_us = 100;
 module_param(delay_us, int, 0644);
 static int faults, runs, bad;	/* bad: a command in a wrong format */
@@ -156,6 +159,20 @@ static int run(int cpu, struct job *j, u64 *fails, bool hung)
 			access(&b, c.va, &w, min_t(u32, sizeof(w), c.size), false);
 		if (ret)
 			break;
+		if (stock) {
+			pr_info("fake: command %llu, part %u of %u: unit %u, suggest %u, VLM %#x, context %u, boost %u, pack %u, affinity %#x, trigger %u\n",
+				h.cmd_id, i, h.num_subcmds, s.type, s.x[0], s.x[1], s.x[2], s.x[4], s.x[12], s.x[13], s.x[14]);
+			for (k = 0; !ret && k < s.num; k++) {
+				u8 first[48] = {};
+
+				ret = access(&b, j->iova + h.cmdbuf_infos_offset + (s.first + k) * sizeof(c), &c, sizeof(c), false);
+				for (off = 0; !ret && off < c.size; off += PAGE_SIZE)
+					ret = access(&b, c.va + off, page, min_t(u32, PAGE_SIZE, c.size - off), false);
+				ret = ret ?: access(&b, c.va, first, min_t(u32, sizeof(first), c.size), false);
+				pr_info("fake:   buffer %u: %#llx, %u bytes: %*ph\n", k, c.va, c.size, 48, first);
+			}
+			continue;
+		}
 		if (w.magic != TEST_MAGIC) {
 			ret = wrong("magic", w.magic);
 			break;
@@ -297,9 +314,9 @@ int apu_call(u32 id, const void *req, void *reply, u32 len)
 	if (id == MSG_APUMMU) {
 		if (r[0] == 0) {	/* question */
 			r[3] = 7;
-			r[4] = 8;	/* 8 pages of 512 KB */
+			r[4] = 12;	/* pages of 512 KB */
 			r[5] = VLM;
-			r[6] = VLM_SIZE / 8;
+			r[6] = VLM_SIZE / 12;
 		}
 		r[2] = 0;
 	} else if (id == MSG_MIDWARE) {
@@ -310,15 +327,26 @@ int apu_call(u32 id, const void *req, void *reply, u32 len)
 		switch (m->what) {
 		case 0:
 			*(u32 *)(h + 16) = 4;
-			*(u64 *)(h + 24) = BIT(2) | BIT(3) | BIT(6);
-			*(u64 *)(h + 32) = BIT(1) | BIT(2);
+			*(u64 *)(h + 24) = 0xd6;
+			*(u64 *)(h + 32) = 0x36;
 			break;
 		case 1:
-			*(u32 *)(h + 12) = 2;
+			switch (*(u32 *)(h + 8)) {
+			case 1:
+				*(u32 *)(h + 12) = 2;
+				memcpy(h + 16, "0x15556", 7);
+				break;
+			case 4:
+				*(u32 *)(h + 12) = 2;
+				memcpy(h + 16, "\x0b\x01\x01", 3);
+				break;
+			default:
+				*(u32 *)(h + 12) = 1;
+			}
 			break;
 		case 3:
-			*(u64 *)(h + 16) = VLM;
-			*(u32 *)(h + 24) = VLM_SIZE;
+			*(u64 *)(h + 16) = *(u32 *)(h + 8) == 1 ? VLM : 0;
+			*(u32 *)(h + 24) = *(u32 *)(h + 8) == 1 ? VLM_SIZE : 0x300000;
 			break;
 		}
 	}

@@ -1,6 +1,6 @@
 #!/bin/bash
-# run.sh [seconds]: tests mdw.c in a virtual machine on the tablet, against the simulated NPU of fake.c. No sudo, and nothing is loaded
-# on the tablet itself. Needs QEMU, unpacked (not installed) in ~/buntos-build/apu/qemu/root, and the package of the kernel in kdeb/.
+# run.sh [seconds] | run.sh stock 'ARGUMENTS OF npu'...: tests mdw.c in a virtual machine on the tablet, against the simulated NPU of fake.c. No sudo, and nothing is loaded
+# on the tablet itself. "stock" runs the stock libraries (apu/user/make.sh) there: the commands are checked and shown, but have no result. Needs QEMU, unpacked (not installed) in ~/buntos-build/apu/qemu/root, and the package of the kernel in kdeb/.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd) W=$HOME/buntos-build Q=$HOME/buntos-build/apu/qemu REL=$(uname -r) S=${1:-20}
 "$here/../build.sh" sim
@@ -14,7 +14,9 @@ fi
 "$W/k5/userchroot.sh" "gcc-14 -O2 -Wall -Wextra -Wno-unused-parameter -static -pthread -I\$HOME/apu/sim -o \$HOME/apu/out/simtest \$HOME/apu/sim/test.c"
 rm -rf "$Q/ram"; mkdir -p "$Q/ram"/{bin,proc,sys,dev}
 cp /usr/bin/busybox "$W/apu/out/simtest" "$Q/ram/bin/"; cp "$W/apu/out/fake_apu.ko" "$Q/ram/"
-cp "$(find /lib/modules/"$REL" -name system_heap.ko)" "$Q/ram/"
+for m in system_heap 9pnet 9pnet_virtio netfs 9p; do cp "$(find /lib/modules/"$REL" -name $m.ko)" "$Q/ram/"; done
+[ "${1:-}" != stock ] || printf '%s\n' "${@:2}" > "$Q/ram/list"
+echo "${ENV:-LOG=4}" > "$Q/ram/env"
 cat > "$Q/ram/init" <<'I'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin; export PATH=/bin
@@ -24,6 +26,17 @@ insmod /system_heap.ko
 for f in /sys/kernel/slab/*/validate; do echo 1 > $f; done
 echo "control, without the module: $(dmesg | grep -oE 'BUG [a-z_0-9-]+' | sort -u | tr '\n' ' ')"
 dmesg -c >/dev/null
+if [ "$what" = stock ]; then
+	for m in netfs 9pnet 9pnet_virtio 9p; do insmod /$m.ko; done
+	mkdir /a; mount -t 9p -o trans=virtio,version=9p2000.L,msize=512000,ro android /a || exit
+	insmod /fake_apu.ko stock=1
+	mount --bind /proc /a/proc; mount --bind /sys /a/sys; mount --bind /dev /a/dev; mount -t tmpfs t /a/tmp
+	export LD_LIBRARY_PATH=/system/lib64:/vendor/lib64 $(cat /env)
+	while read -r l; do echo "=== npu $l"; dmesg -c >/dev/null; chroot /a /system/bin/npu $l 2>&1 | grep -v linkerconfig; dmesg | grep -E "fake|mtk_apu" | cut -c1-330 | head -${show:-40}; done < /list
+	echo "memory $(cat /sys/module/fake_apu/parameters/mem_used) MB, faults $(cat /sys/module/fake_apu/parameters/faults), wrong $(cat /sys/module/fake_apu/parameters/bad)"
+	rmmod fake_apu; dmesg | grep -A25 -E 'BUG|WARNING|Oops' && echo "THE KERNEL COMPLAINS"
+	echo "END OF THE TEST"; poweroff -f
+fi
 for i in 1 2; do		# also the second load must work
 	insmod /fake_apu.ko && simtest $what; echo "exit $?"
 	rmmod fake_apu && echo "unloaded"
@@ -47,9 +60,13 @@ P
 vm() {	# fixed or seconds
 	LD_LIBRARY_PATH=$Q/root/usr/lib/aarch64-linux-gnu timeout 300 nice -n 15 "$Q/root/usr/bin/qemu-system-aarch64" -L "$Q/root/usr/share/qemu" \
 		-M virt,gic-version=3 -cpu cortex-a76 -accel tcg,thread=multi -smp 2 -m 1024 -nographic -nic none -no-reboot -kernel "$Q/Image-qemu-$REL" \
-		-initrd "$Q/ram.gz" -append "console=ttyAMA0 loglevel=3 log_buf_len=16M slub_debug=FZPU panic=-1 what=$1" </dev/null > "$Q/log-$2" 2>&1 || true
+		-initrd "$Q/ram.gz" -append "console=ttyAMA0 loglevel=3 log_buf_len=16M slub_debug=FZPU panic=-1 what=$1 ${3:-}" "${@:4}" </dev/null > "$Q/log-$2" 2>&1 || true
 	grep -q "END OF THE TEST" "$Q/log-$2" || echo "THE MACHINE DID NOT COME TO THE END"  >> "$Q/log-$2"
 }
+if [ "${1:-}" = stock ]; then	# ENV: more variables, such as "LOG=3 MTKNN_...". SHOW=lines of the kernel log for each program
+	vm stock stock "show=${SHOW:-40}" -virtfs "local,path=$W/apu/root,mount_tag=android,security_model=none,readonly=on"
+	grep -vE '^\[ +0\.' "$Q/log-stock"; exit
+fi
 vm fixed fixed & vm "$S" random & vm chaos chaos & wait
 for l in fixed random chaos; do echo "== $l"; grep -vE '^\[ +0\.' "$Q/log-$l" | tail -60; done
 ! grep -lE "DID NOT COME|COMPLAINS|[1-9][0-9]* failed$|exit [1-9]" "$Q"/log-{fixed,random,chaos}

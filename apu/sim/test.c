@@ -140,7 +140,7 @@ static void cmd_make(int d, struct command *c, int n)
 		c->out[i] = buf(d, 4096, 0);
 		c->cbs[i][0] = (struct mdw_subcmd_cmdbuf) { c->cb[i].h, sizeof(struct work), 64, MDW_CB_IN };
 		c->cbs[i][1] = (struct mdw_subcmd_cmdbuf) { c->out[i].h, 4, 0, MDW_CB_OUT };
-		c->sc[i] = (struct mdw_subcmd_info) { .type = 2 + i % 2, .boost = 100, .max_boost = 100, .num_cmdbufs = 2, .cmdbufs = (uintptr_t)c->cbs[i] };
+		c->sc[i] = (struct mdw_subcmd_info) { .type = i % 2 ? 4 : 2, .boost = 100, .max_boost = 100, .num_cmdbufs = 2, .cmdbufs = (uintptr_t)c->cbs[i] };
 		if (i)
 			c->adj[(i - 1) * n + i] = 1;
 	}
@@ -227,16 +227,16 @@ static void t_handshake(int d)
 {
 	union mdw_hs_args a = { .in = { .op = MDW_HS_IOCTL_OP_BASIC } };
 
-	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.basic.version == 4 && a.out.basic.dev_bitmask == 0xc, "basic %llx",
+	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.basic.version == 4 && a.out.basic.dev_bitmask == 0x96, "basic %llx",
 	      (long long)a.out.basic.dev_bitmask);
 	memset(&a, 0, sizeof(a)); a.in.op = MDW_HS_IOCTL_OP_DEV; a.in.dev.type = 2;
-	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.dev.num == 2, "unit 2");
+	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.dev.num == 1, "unit 2");
 	memset(&a, 0, sizeof(a)); a.in.op = MDW_HS_IOCTL_OP_DEV; a.in.dev.type = 6;
 	check(ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) == -1 && errno == EINVAL, "MVPU is refused");
 	memset(&a, 0, sizeof(a)); a.in.op = MDW_HS_IOCTL_OP_DEV; a.in.dev.type = 0xffffffff;
 	check(ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) == -1, "unit -1");
 	memset(&a, 0, sizeof(a)); a.in.op = MDW_HS_IOCTL_OP_MEM; a.in.mem.type = 1;
-	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.mem.size == 0x400000, "VLM");
+	check(!ioctl(d, APU_MDW_IOCTL_HANDSHAKE, &a) && a.out.mem.size == 0x600000, "VLM");
 	check(ioctl(d, APU_MDW_IOCTL_HANDSHAKE, (void *)8) == -1 && errno == EFAULT, "bad pointer");
 	check(ioctl(d, _IOWR('A', 36, int), &a) == -1 && errno == ENOTTY, "unknown ioctl");
 	check(ioctl(d, _IOWR('A', 34, int), &a) == -1 && errno == ENOTTY, "wrong size of an ioctl");
@@ -269,9 +269,9 @@ static void t_memory(int d)
 	check(mem_alloc(d, 0, 0xffffffff, 0, 0) == -1, "4 GB");
 	check(mem_alloc(d, 0, 4096, 3, 0) == -1 && mem_alloc(d, 0, 4096, 1U << 31, 0) == -1, "alignment");
 	check(mem_alloc(d, 3, 4096, 0, 0) == -1 && mem_alloc(d, 77, 4096, 0, 0) == -1, "type");
-	check(mem_alloc(d, 1, 5 << 20, 0, 0) == -1, "VLM too large");
+	check(mem_alloc(d, 1, 7 << 20, 0, 0) == -1, "VLM too large");
 	h = mem_alloc(d, 1, 1 << 20, 0, 0);
-	check(h >= 0 && mem_map(d, h, 1 << 20, 0) == 0x1d800000, "VLM");
+	check(h >= 0 && mem_map(d, h, 1 << 20, 0) == 0x2000000, "VLM");
 	check(mmap(NULL, 4096, PROT_READ, MAP_SHARED, h, 0) == MAP_FAILED, "mmap of VLM");
 	close(h);
 	/* the limit */
