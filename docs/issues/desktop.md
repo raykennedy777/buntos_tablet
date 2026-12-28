@@ -52,6 +52,16 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   back. A plain GTK app showed no difference.
 - **Next:** ask the user.
 
+## Restart and Shut Down ask in a window that looks foreign
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0042`, on top of `0020`.
+- **Seen:** in the logo menu, Restart… and Shut Down… open a small box with square buttons, next to the glass panel of Log Out…. While it is open, the menu bar shows "bunt-shell", File and Window. The logo menu has an arrow and touches the edge of the screen. "seconds." stands alone on a line of the log-out question. File › Close has an empty strip below it.
+- **Cause:** the two questions were `gtk::AlertDialog`, the last one in the shell, which is an ordinary window. The logo menu never turned GTK's arrow off, as all other menus do. GTK puts each menu in a scroller, and the slider of its hidden scroll bar is 40 px high at least.
+- **Fix:** both questions use the panel of the log-out question (`ask` in `shell/src/session.rs`), with a blue button for Shut Down too and no countdown. The logo menu has no arrow and starts at the left edge of its button. The log-out text is shorter in English, and its digits have one width. These panels, the power menu and Force Quit fade in within 0.2 s.
+- **Tested:** 175 tests of `bunt-shell`, 185 together with the open shell patches `0021` to `0040`. The real shell in a headless `sway` with a stand-in for `logind`: Enter, Esc and both buttons of each question, a second question over the first, light and dark, touch mode, English, Korean and Chinese.
+- **Trap:** a key that `wtype` sends at once after its start gets lost now and then in headless `sway`, also with the old shell. Use `wtype -s 300 -k <key> -s 300`.
+- **To check on the tablet:** the blur behind the panel while it fades in, whether that is smooth, and a real finger on the buttons. A restart from the menu.
+
 ## Mouse input is late
 
 - **State:** the largest cost is fixed and installed. The late reports are open.
