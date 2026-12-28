@@ -24,6 +24,8 @@ git -C source am -3 "$PWD"/patches/to-apply/0*.patch
 | `0018` | `Cargo.toml` | Add `theme/electron-buttons` to the members, not `packagekit` |
 | `0031` | `comp/src/dbus.rs`, `settings/src/pages/update.rs` | Not solved on the tablet. Compile and test after it |
 
+- **New since then:** `0047` (selection colour in Helium) and `0048` (Mesa). `0048` needs a new `buntos-mesa` package from `bsp/lenovo-tb375fc/mesa/build.sh`: not built yet with 26.3.0-rc3.
+
 ## 2. Before the kernel build
 
 - **Pull request 17** (GPU speed steps, kernel patch 0450) is open and has never run on a tablet. Merge it first if it goes into this kernel.
@@ -43,4 +45,5 @@ Follow [build.md, section 5](build.md#5-rebuild-after-a-change), for the kernel 
 
 1. Test a YouTube Short. If AV1 is good with kernel patch 0440, take the software way (`0007`) out of the video driver. Keep `0032`.
 2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
-3. Export `patches/` again, delete the patches in `patches/to-apply/`, and make `source-backup/` again.
+3. With the new `buntos-mesa`, take the Helium driver out ([tablet-state.md](tablet-state.md)), then run `scripts/maps-flicker/run.sh installed`: it must say `BAD 0`.
+4. Export `patches/` again, delete the patches in `patches/to-apply/`, and make `source-backup/` again.

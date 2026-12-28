@@ -1,0 +1,88 @@
+From e5ebeff15500a948e61155291535945620e330ce Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 07:35:18 +1100
+Subject: [PATCH] fix(mesa): Google Maps in Chromium no longer flickers
+
+While a map was dragged, single frames had no water and no roads. The panfrost
+driver marked the stencil as constant when the app invalidated it, although a
+batch that needs it was not submitted yet. The submit then cleared the stencil,
+and the stencil tests of the rest of the frame failed.
+
+build.sh now applies the patches next to it.
+
+Tested on Mali-G615 with Mesa 26.3.2: 0 of 672 frames are bad, without the fix
+48 of 450. With 26.3.0-rc3 the patch applies, but it was not built.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/mesa/build.sh              |  6 ++++-
+ .../panfrost-invalidate-keeps-stencil.patch   | 25 +++++++++++++++++++
+ 2 files changed, 30 insertions(+), 1 deletion(-)
+ create mode 100644 bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
+
+diff --git a/bsp/lenovo-tb375fc/mesa/build.sh b/bsp/lenovo-tb375fc/mesa/build.sh
+index ab965f3..27e2052 100755
+--- a/bsp/lenovo-tb375fc/mesa/build.sh
++++ b/bsp/lenovo-tb375fc/mesa/build.sh
+@@ -15,7 +15,7 @@ set -euo pipefail
+ 
+ version=26.3.0-rc3
+ sha256=3600c01f11439628d0a85de5ed9cb76f297d13e9783cdeecb91aa685055c9942
+-package_version=26.3.0~rc3-1
++package_version=26.3.0~rc3-2
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+@@ -94,6 +94,9 @@ if [[ ! -f $tarball ]]; then
+ fi
+ echo "$sha256  $tarball" | sha256sum -c -
+ 
++rm -f "$work"/*.patch
++cp "$here"/*.patch "$work/"
++
+ # shellcheck disable=SC2016 # 컨테이너 안의 bash가 펼친다
+ docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
+ 	--env VERSION="$version" --env PACKAGE_VERSION="$package_version" --env CPU_FLAGS="$cpu_flags" \
+@@ -101,6 +104,7 @@ docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
+ rm -rf "mesa-$VERSION" pkg
+ tar --no-same-owner -xf "mesa-$VERSION.tar.xz"
+ cd "mesa-$VERSION"
++for p in ../*.patch; do patch -p1 --fuzz=0 <"$p"; done
+ meson setup build --prefix=/opt/mesa --libdir=lib --buildtype=release \
+ 	-Dgallium-drivers=panfrost,llvmpipe -Dvulkan-drivers=panfrost -Dplatforms=wayland -Dglx=disabled \
+ 	-Dgbm=enabled -Degl=enabled -Dgles2=enabled -Dglvnd=enabled -Dllvm=enabled -Dmesa-clc=auto -Dvideo-codecs= \
+diff --git a/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch b/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
+new file mode 100644
+index 0000000..b55e4c4
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
+@@ -0,0 +1,25 @@
++panfrost: keep the stencil of a batch that waits when the buffer is invalidated
++
++glInvalidateFramebuffer() marked the stencil as constant at once. If a frame was split into two batches, the
++second one was submitted after that, and its stencil was cleared, not preloaded. All of its stencil tests failed:
++Google Maps in Chromium lost water and roads in single frames. Not in upstream Mesa on 2026-12-29.
++
++diff --git a/src/gallium/drivers/panfrost/pan_resource.c b/src/gallium/drivers/panfrost/pan_resource.c
++index 4893705..918298e 100644
++--- a/src/gallium/drivers/panfrost/pan_resource.c
+++++ b/src/gallium/drivers/panfrost/pan_resource.c
++@@ -2452,7 +2452,13 @@ panfrost_invalidate_resource(struct pipe_context *pctx,
++       return;
++    }
++ 
++-   rsrc->constant_stencil = true;
+++   /* The contents are undefined from now on, but a batch that is not submitted
+++    * yet can still need the stencil of an earlier batch. With constant_stencil
+++    * set, panfrost_batch_submit() would clear the stencil of that batch in
+++    * place of a preload, and its stencil tests would fail.
+++    */
+++   if (!panfrost_any_batch_reads_rsrc(ctx, rsrc))
+++      rsrc->constant_stencil = true;
++ 
++    /* Handle the glInvalidateFramebuffer case */
++    if (batch->key.zsbuf.texture == prsrc)
+-- 
+2.53.0
+

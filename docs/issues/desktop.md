@@ -953,3 +953,30 @@ hardware bring-up and sleep are done:
 - **Where to ship it:** `/opt/helium` belongs to `helium-bin`, so a file from a buntOS package there is fragile. If the test works, compare: a request to Helium for a path in `/etc` (public: ask the user first), a step at the installation of Helium, or a line in the buntOS help.
 - **Limits:** the file changes new profiles only. "Use GTK" replaces a colour theme that the user chose in Helium, so do not change existing profiles.
 - **Debian Chromium** is a separate case: its flags are in `/etc/chromium.d/`. Not examined for this.
+
+## Selected text has no colour in Helium
+
+- **State:** fixed and installed for the user on 2026-12-29. Helium reads it at its next start. Patch `0047` in `patches/to-apply/`.
+- **Seen:** no blue behind selected text in pages, fields and the address bar. Other apps are good.
+- **Cause:** our CSS for "Use GTK" (patch `0016`). Chromium puts the class `chromium` on each node that it asks GTK about, also on `selection`. So the white of the window background became the colour of a selection.
+- **Fix:** `.chromium:not(selection)`, above the rules of the frame because `:not()` raises its rank.
+- **Check:** `chrome://theme/colors.css?sets=ui,chrome` lists all interface colours. Before and after, only the selection colours and one link colour differ.
+
+## Google Maps flickers in Helium while the map is dragged
+
+- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. Helium uses it from its next start. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
+- **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
+- **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
+  and the second one is not submitted yet, its submit clears the stencil. All later stencil tests fail.
+- **Fix:** mark it only if no waiting batch uses the buffer.
+- **Measured** with `scripts/maps-flicker/run.sh` (6 s of dragging on a hidden screen), bad pictures:
+
+  | Driver | Bad |
+  |---|---|
+  | Installed 26.3.0-rc3, 2 runs | 24 of 224, 51 of 239 |
+  | 26.3.2 without the fix, 2 runs | 22 of 227, 26 of 223 |
+  | 26.3.2 with the fix, 3 runs | 0 of 672 |
+
+- **No help:** `PAN_MESA_DEBUG` = `sync`, `noafbc`, `nocrc`, `noidvs`; the tiler heap settings `pan_csf_*`; the Helium option `--disable_discard_framebuffer`.
+- **Hardware video** with the new driver: H.264 2160p and AV1 1080p decode in hardware, pictures right. Not tested: other WebGL pages, a long use.
+- **After `buntos-mesa` 26.3.0~rc3-2 or newer:** remove the Helium driver ([tablet-state.md](../tablet-state.md)).
