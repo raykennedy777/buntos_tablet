@@ -1,0 +1,2912 @@
+From d00aea37740d5409bd6001b6167f92f6fa9292bd Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:45:02 +0000
+Subject: [PATCH] feat: the menu bar shows the menus of Chromium and Electron
+ apps
+
+The menu bar had only File and Window for Helium, Chromium and T3 Code.
+These apps do export their whole menu over D-Bus (com.canonical.dbusmenu),
+but only if two things are there: the Wayland protocol
+org_kde_kwin_appmenu_manager and an owner of the D-Bus name
+com.canonical.AppMenu.Registrar. buntOS had neither.
+
+bunt-comp offers the protocol now. It passes the address of the menu and
+the process of each window to the shell with a private protocol,
+bunt_appmenu_v1, together with the title and the app id. bunt-shell owns
+the registrar. Chromium gives an address for each window. Electron gives
+the address to the registrar only, so the process, or the Flatpak
+instance, leads to the window.
+
+The menus of the app take the place of the simple ones. The menu with the
+name of the app stays ours, and Zoom, Full Screen and the workspaces go
+below the items of the app in its Window menu. Apps that export no menu
+have the same menu bar as before.
+
+The reader of dbusmenu moves from status_items.rs into its own module and
+serves both. It makes a menu anew only where a label changed, so an open
+menu stays open, and it asks Electron to fill empty submenus.
+
+Electron loads libdbusmenu-glib4 for this at run time.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MxitZZwdkkKNS9rTZsidmp
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ Cargo.lock                           |  16 +
+ comp/Cargo.toml                      |   3 +
+ comp/protocols/bunt-appmenu-v1.xml   |  37 ++
+ comp/src/appmenu.rs                  | 387 +++++++++++++++
+ comp/src/main.rs                     |   1 +
+ comp/src/state.rs                    |   4 +
+ comp/src/testing.rs                  |  13 +
+ comp/src/toplevels.rs                |  50 +-
+ docs/design/DESIGN-SPEC.md           |   3 +-
+ docs/dev/app-development.md          |   1 +
+ shell/Cargo.toml                     |   2 +
+ shell/src/appmenu.rs                 | 234 ++++++++-
+ shell/src/control_center.rs          |   2 +
+ shell/src/dbus_menu.rs               | 707 +++++++++++++++++++++++++++
+ shell/src/main.rs                    |   3 +
+ shell/src/menu_names.rs              |   2 +-
+ shell/src/menu_registrar.rs          | 433 ++++++++++++++++
+ shell/src/menubar.rs                 |   7 +-
+ shell/src/status_items.rs            | 366 +-------------
+ shell/src/toplevels.rs               |  69 +++
+ tools/package/buntos-desktop/control |   1 +
+ 21 files changed, 1962 insertions(+), 379 deletions(-)
+ create mode 100644 comp/protocols/bunt-appmenu-v1.xml
+ create mode 100644 comp/src/appmenu.rs
+ create mode 100644 shell/src/dbus_menu.rs
+ create mode 100644 shell/src/menu_registrar.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 1cc0f49..0d4655d 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -260,6 +260,7 @@ dependencies = [
+  "tracing-subscriber",
+  "wayland-client",
+  "wayland-protocols",
++ "wayland-protocols-plasma",
+  "wayland-scanner",
+  "wayland-server",
+  "xcursor",
+@@ -363,6 +364,7 @@ dependencies = [
+  "wayland-client",
+  "wayland-protocols",
+  "wayland-protocols-wlr",
++ "wayland-scanner",
+ ]
+ 
+ [[package]]
+@@ -2458,6 +2460,20 @@ dependencies = [
+  "wayland-server",
+ ]
+ 
++[[package]]
++name = "wayland-protocols-plasma"
++version = "0.3.12"
++source = "registry+https://github.com/rust-lang/crates.io-index"
++checksum = "2b6d8cf1eb2c1c31ed1f5643c88a6e53538129d4af80030c8cabd1f9fa884d91"
++dependencies = [
++ "bitflags",
++ "wayland-backend",
++ "wayland-client",
++ "wayland-protocols",
++ "wayland-scanner",
++ "wayland-server",
++]
++
+ [[package]]
+ name = "wayland-protocols-wlr"
+ version = "0.3.12"
+diff --git a/comp/Cargo.toml b/comp/Cargo.toml
+index a8764f1..725beeb 100644
+--- a/comp/Cargo.toml
++++ b/comp/Cargo.toml
+@@ -23,6 +23,8 @@ tracing = "0.1"
+ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ # 셸 전용 화면 키보드 프로토콜(protocols/bunt-osk-v1.xml)의 코드를 만든다. wayland-protocols와 같은 판
+ wayland-scanner = "0.31"
++# org_kde_kwin_appmenu: apps tell where their menu is (src/appmenu.rs)
++wayland-protocols-plasma = { version = "0.3", features = ["server"] }
+ # smithay가 다시 내보내는 것과 같은 판. 클라이언트 버퍼 상한을 정하는 Display::set_default_max_buffer_size를 연다
+ # (state.rs의 CLIENT_BUFFER_MAX). 순수 Rust 백엔드에서는 API만 열고 libwayland를 링크하지 않는다
+ wayland-server = { version = "0.31", features = ["libwayland_1_23"] }
+@@ -34,6 +36,7 @@ zbus = "5"
+ # 시험(src/testing.rs)과 예제(examples/)의 Wayland 클라이언트
+ wayland-client = "0.31"
+ wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
++wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+ # 예제가 dmabuf를 만든다 (examples/glass-window.rs). smithay와 같은 기능만 켠다
+ gbm = { version = "0.18", default-features = false, features = ["drm-support"] }
+ 
+diff --git a/comp/protocols/bunt-appmenu-v1.xml b/comp/protocols/bunt-appmenu-v1.xml
+new file mode 100644
+index 0000000..e5bb2b6
+--- /dev/null
++++ b/comp/protocols/bunt-appmenu-v1.xml
+@@ -0,0 +1,37 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++  SPDX-FileCopyrightText: 2026 buntOS contributors
++  SPDX-License-Identifier: GPL-3.0-or-later
++
++  wayland-scanner looks at three XML events at most before <protocol>. Keep one comment.
++-->
++<protocol name="bunt_appmenu_v1">
++  <description summary="the menus that apps export, for the shell">
++    Only the client that the compositor starts as the shell can see this protocol (comp/src/appmenu.rs). It adds
++    to each window of zwlr_foreign_toplevel_manager_v1 where on the session bus its menu is, and which process
++    it belongs to, so that the menu bar can show the menu of the app itself.
++  </description>
++
++  <interface name="bunt_appmenu_v1" version="1">
++    <description summary="where the menu of each window is"/>
++
++    <request name="destroy" type="destructor">
++      <description summary="stop the events"/>
++    </request>
++
++    <event name="window_menu">
++      <description summary="the menu and the process of a window">
++        Sent for each window that the client knows through zwlr_foreign_toplevel_handle_v1, and again when the app
++        changes the address. It counts from the next zwlr_foreign_toplevel_handle_v1.done of that window, as the
++        title does.
++
++        The app gives the address with org_kde_kwin_appmenu. Both strings are empty without one. The compositor does
++        not check them: they come from the app.
++      </description>
++      <arg name="toplevel" type="object" interface="zwlr_foreign_toplevel_handle_v1" summary="the window"/>
++      <arg name="pid" type="uint" summary="process of the app, 0 if not known"/>
++      <arg name="service" type="string" summary="D-Bus name of the app"/>
++      <arg name="path" type="string" summary="object with the interface com.canonical.dbusmenu"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/comp/src/appmenu.rs b/comp/src/appmenu.rs
+new file mode 100644
+index 0000000..74f5e82
+--- /dev/null
++++ b/comp/src/appmenu.rs
+@@ -0,0 +1,387 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The menus that apps export for the menu bar.
++//!
++//! - Apps tell with `org_kde_kwin_appmenu` where on the session bus the menu of a window is. Chromium, Helium and
++//!   Electron apps export their menu only if the compositor has this protocol, and the shell the D-Bus name
++//!   `com.canonical.AppMenu.Registrar` (shell/src/menu_registrar.rs). Electron only looks whether the protocol is
++//!   there, and gives the address to the registrar.
++//! - The shell gets the address and the pid of each window with `bunt_appmenu_v1` (protocols/bunt-appmenu-v1.xml),
++//!   together with the title and the app id (toplevels.rs). Only the shell sees that protocol.
++//!
++//! The compositor does not read the menu and does not check the address.
++
++use std::sync::Mutex;
++
++use smithay::{
++    reexports::{
++        wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_handle_v1::ZwlrForeignToplevelHandleV1,
++        wayland_server::{
++            Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource, Weak,
++            backend::{ClientId, ObjectId},
++            protocol::wl_surface::WlSurface,
++        },
++    },
++    wayland::compositor::with_states,
++};
++use wayland_protocols_plasma::appmenu::server::{
++    org_kde_kwin_appmenu::{self, OrgKdeKwinAppmenu},
++    org_kde_kwin_appmenu_manager::{self, OrgKdeKwinAppmenuManager},
++};
++
++use crate::state::{BuntState, ClientState};
++
++use protocol::bunt_appmenu_v1::{self, BuntAppmenuV1};
++
++/// The server side of bunt_appmenu_v1, made from the XML as in osk.rs
++mod protocol {
++    #![allow(dead_code, non_camel_case_types, unused_unsafe, unused_variables)]
++    #![allow(non_upper_case_globals, non_snake_case, unused_imports)]
++    #![allow(missing_docs, clippy::all)]
++
++    use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::*;
++    use smithay::reexports::wayland_server;
++    use smithay::reexports::wayland_server::protocol::*;
++
++    pub mod __interfaces {
++        use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::__interfaces::*;
++        use smithay::reexports::wayland_server::backend as wayland_backend;
++        use smithay::reexports::wayland_server::protocol::__interfaces::*;
++        wayland_scanner::generate_interfaces!("protocols/bunt-appmenu-v1.xml");
++    }
++    use self::__interfaces::*;
++
++    wayland_scanner::generate_server_code!("protocols/bunt-appmenu-v1.xml");
++
++    // Cargo does not know the files that a proc macro reads
++    const _: &str = include_str!("../protocols/bunt-appmenu-v1.xml");
++}
++
++/// Version of org_kde_kwin_appmenu_manager
++const MANAGER_VERSION: u32 = 2;
++/// Version of bunt_appmenu_v1
++const VERSION: u32 = 1;
++
++/// Where on the session bus a menu is. Both are empty without a menu
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct MenuAddress {
++    pub service: String,
++    pub path: String,
++}
++
++/// The address of a surface, and the object that gave it: a surface can get a new object before the old one goes
++#[derive(Default)]
++struct SurfaceMenu(Mutex<Option<(ObjectId, MenuAddress)>>);
++
++/// The menu that the app gave for this surface
++pub fn menu_of(surface: &WlSurface) -> MenuAddress {
++    with_states(surface, |states| {
++        states
++            .data_map
++            .get::<SurfaceMenu>()
++            .and_then(|menu| menu.0.lock().unwrap().clone())
++            .map(|(_, address)| address)
++            .unwrap_or_default()
++    })
++}
++
++/// Data of an org_kde_kwin_appmenu object: its surface
++pub struct MenuData {
++    surface: Weak<WlSurface>,
++}
++
++pub trait AppmenuHandler {
++    /// The address of the menu of a surface changed (menu_of)
++    fn menu_changed(&mut self, surface: &WlSurface);
++}
++
++/// The shells that want to know the menus (bunt_appmenu_v1)
++pub struct AppmenuState {
++    watchers: Vec<BuntAppmenuV1>,
++}
++
++impl AppmenuState {
++    pub fn new(display: &DisplayHandle) -> Self {
++        open_for_apps::<BuntState>(display);
++        display.create_global::<BuntState, BuntAppmenuV1, ()>(VERSION, ());
++        Self {
++            watchers: Vec::new(),
++        }
++    }
++
++    /// Tells the client of `handle` the menu of that window. The caller sends `done`
++    pub fn send(&self, handle: &ZwlrForeignToplevelHandleV1, pid: u32, menu: &MenuAddress) {
++        for watcher in self
++            .watchers
++            .iter()
++            .filter(|watcher| watcher.id().same_client_as(&handle.id()))
++        {
++            watcher.window_menu(handle, pid, menu.service.clone(), menu.path.clone());
++        }
++    }
++}
++
++/// Opens the protocol with which apps give the address of a menu
++pub fn open_for_apps<D>(display: &DisplayHandle)
++where
++    D: GlobalDispatch<OrgKdeKwinAppmenuManager, ()>
++        + Dispatch<OrgKdeKwinAppmenuManager, ()>
++        + Dispatch<OrgKdeKwinAppmenu, MenuData>
++        + 'static,
++{
++    display.create_global::<D, OrgKdeKwinAppmenuManager, ()>(MANAGER_VERSION, ());
++}
++
++impl<D> GlobalDispatch<OrgKdeKwinAppmenuManager, (), D> for AppmenuState
++where
++    D: GlobalDispatch<OrgKdeKwinAppmenuManager, ()>
++        + Dispatch<OrgKdeKwinAppmenuManager, ()>
++        + 'static,
++{
++    fn bind(
++        _state: &mut D,
++        _display: &DisplayHandle,
++        _client: &Client,
++        resource: New<OrgKdeKwinAppmenuManager>,
++        _global_data: &(),
++        data_init: &mut DataInit<'_, D>,
++    ) {
++        data_init.init(resource, ());
++    }
++}
++
++impl<D> Dispatch<OrgKdeKwinAppmenuManager, (), D> for AppmenuState
++where
++    D: Dispatch<OrgKdeKwinAppmenuManager, ()> + Dispatch<OrgKdeKwinAppmenu, MenuData> + 'static,
++{
++    fn request(
++        _state: &mut D,
++        _client: &Client,
++        _resource: &OrgKdeKwinAppmenuManager,
++        request: org_kde_kwin_appmenu_manager::Request,
++        _data: &(),
++        _display: &DisplayHandle,
++        data_init: &mut DataInit<'_, D>,
++    ) {
++        if let org_kde_kwin_appmenu_manager::Request::Create { id, surface } = request {
++            data_init.init(
++                id,
++                MenuData {
++                    surface: surface.downgrade(),
++                },
++            );
++        }
++    }
++}
++
++impl<D> Dispatch<OrgKdeKwinAppmenu, MenuData, D> for AppmenuState
++where
++    D: Dispatch<OrgKdeKwinAppmenu, MenuData> + AppmenuHandler + 'static,
++{
++    fn request(
++        state: &mut D,
++        _client: &Client,
++        resource: &OrgKdeKwinAppmenu,
++        request: org_kde_kwin_appmenu::Request,
++        data: &MenuData,
++        _display: &DisplayHandle,
++        _data_init: &mut DataInit<'_, D>,
++    ) {
++        if let org_kde_kwin_appmenu::Request::SetAddress {
++            service_name,
++            object_path,
++        } = request
++            && let Ok(surface) = data.surface.upgrade()
++        {
++            with_states(&surface, |states| {
++                let menu = states
++                    .data_map
++                    .get_or_insert_threadsafe(SurfaceMenu::default);
++                *menu.0.lock().unwrap() = Some((
++                    resource.id(),
++                    MenuAddress {
++                        service: service_name,
++                        path: object_path,
++                    },
++                ));
++            });
++            state.menu_changed(&surface);
++        }
++    }
++
++    /// The app takes the menu back, or it ends
++    fn destroyed(state: &mut D, _client: ClientId, resource: &OrgKdeKwinAppmenu, data: &MenuData) {
++        let Ok(surface) = data.surface.upgrade() else {
++            return;
++        };
++        let removed = with_states(&surface, |states| {
++            states.data_map.get::<SurfaceMenu>().is_some_and(|menu| {
++                menu.0
++                    .lock()
++                    .unwrap()
++                    .take_if(|(object, _)| *object == resource.id())
++                    .is_some()
++            })
++        });
++        if removed {
++            state.menu_changed(&surface);
++        }
++    }
++}
++
++macro_rules! delegate_appmenu {
++    ($ty: ty) => {
++        smithay::reexports::wayland_server::delegate_global_dispatch!($ty: [
++            wayland_protocols_plasma::appmenu::server::org_kde_kwin_appmenu_manager::OrgKdeKwinAppmenuManager: ()
++        ] => $crate::appmenu::AppmenuState);
++        smithay::reexports::wayland_server::delegate_dispatch!($ty: [
++            wayland_protocols_plasma::appmenu::server::org_kde_kwin_appmenu_manager::OrgKdeKwinAppmenuManager: ()
++        ] => $crate::appmenu::AppmenuState);
++        smithay::reexports::wayland_server::delegate_dispatch!($ty: [
++            wayland_protocols_plasma::appmenu::server::org_kde_kwin_appmenu::OrgKdeKwinAppmenu: $crate::appmenu::MenuData
++        ] => $crate::appmenu::AppmenuState);
++    };
++}
++// For the state of the test server too
++#[cfg(test)]
++pub(crate) use delegate_appmenu;
++delegate_appmenu!(BuntState);
++
++impl AppmenuHandler for BuntState {
++    fn menu_changed(&mut self, surface: &WlSurface) {
++        if let Some(window) = self.window_for_surface(surface) {
++            self.refresh_window_info(&window);
++        }
++    }
++}
++
++/// Only the shell sees the menus of other apps, as with the list of windows (toplevels.rs)
++fn may_use(client: Option<&ClientState>) -> bool {
++    client.is_some_and(|data| data.privileged)
++}
++
++impl GlobalDispatch<BuntAppmenuV1, ()> for BuntState {
++    fn bind(
++        state: &mut Self,
++        _display: &DisplayHandle,
++        _client: &Client,
++        resource: New<BuntAppmenuV1>,
++        _global_data: &(),
++        data_init: &mut DataInit<'_, Self>,
++    ) {
++        let watcher = data_init.init(resource, ());
++        state.appmenu.watchers.push(watcher.clone());
++        // The windows that the client knows already
++        state.send_window_menus(&watcher.id());
++    }
++
++    fn can_view(client: Client, _global_data: &()) -> bool {
++        may_use(client.get_data::<ClientState>())
++    }
++}
++
++impl Dispatch<BuntAppmenuV1, ()> for BuntState {
++    fn request(
++        _state: &mut Self,
++        _client: &Client,
++        _resource: &BuntAppmenuV1,
++        request: bunt_appmenu_v1::Request,
++        _data: &(),
++        _display: &DisplayHandle,
++        _data_init: &mut DataInit<'_, Self>,
++    ) {
++        match request {
++            bunt_appmenu_v1::Request::Destroy => {}
++        }
++    }
++
++    fn destroyed(state: &mut Self, _client: ClientId, resource: &BuntAppmenuV1, _data: &()) {
++        state.appmenu.watchers.retain(|watcher| watcher != resource);
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use wayland_client::protocol::wl_compositor::WlCompositor;
++    use wayland_protocols_plasma::appmenu::client::org_kde_kwin_appmenu_manager::OrgKdeKwinAppmenuManager as ClientManager;
++
++    use super::*;
++    use crate::testing::{Server, ServerOptions};
++
++    fn address(service: &str, path: &str) -> MenuAddress {
++        MenuAddress {
++            service: service.into(),
++            path: path.into(),
++        }
++    }
++
++    #[test]
++    fn an_app_sets_changes_and_removes_the_menu_of_a_surface() {
++        let mut server = Server::new(
++            None,
++            ServerOptions {
++                dmabuf_formats: None,
++                blur: false,
++            },
++        );
++        let mut client = server.connect();
++        let compositor: WlCompositor = client.bind("wl_compositor", 5).unwrap();
++        let manager: ClientManager = client.bind("org_kde_kwin_appmenu_manager", 2).unwrap();
++        let surface = compositor.create_surface(&client.qh, ());
++        let menu = manager.create(&surface, &client.qh, ());
++        menu.set_address(":1.5".into(), "/menu/1".into());
++        surface.commit();
++        server.pump(&mut client);
++        let on_server = server.state.surfaces[0].clone();
++        assert_eq!(server.state.menu_changes.len(), 1);
++        assert_eq!(menu_of(&on_server), address(":1.5", "/menu/1"));
++
++        // The app makes a new object before it lets go of the old one
++        let newer = manager.create(&surface, &client.qh, ());
++        newer.set_address(":1.5".into(), "/menu/2".into());
++        menu.release();
++        server.pump(&mut client);
++        assert_eq!(menu_of(&on_server), address(":1.5", "/menu/2"));
++        assert_eq!(server.state.menu_changes.len(), 2);
++
++        newer.release();
++        server.pump(&mut client);
++        assert_eq!(menu_of(&on_server), MenuAddress::default());
++        assert_eq!(server.state.menu_changes.len(), 3);
++        assert_eq!(client.protocol_error(), None);
++    }
++
++    #[test]
++    fn a_menu_without_its_surface_is_ignored() {
++        let mut server = Server::new(
++            None,
++            ServerOptions {
++                dmabuf_formats: None,
++                blur: false,
++            },
++        );
++        let mut client = server.connect();
++        let compositor: WlCompositor = client.bind("wl_compositor", 5).unwrap();
++        let manager: ClientManager = client.bind("org_kde_kwin_appmenu_manager", 2).unwrap();
++        let surface = compositor.create_surface(&client.qh, ());
++        let menu = manager.create(&surface, &client.qh, ());
++        surface.destroy();
++        menu.set_address(":1.5".into(), "/menu/1".into());
++        menu.release();
++        server.pump(&mut client);
++        assert!(server.state.menu_changes.is_empty());
++        assert_eq!(client.protocol_error(), None);
++    }
++
++    #[test]
++    fn only_the_shell_sees_the_menus_of_other_apps() {
++        assert!(!may_use(None));
++        assert!(!may_use(Some(&ClientState::default())));
++        let shell = ClientState {
++            privileged: true,
++            ..ClientState::default()
++        };
++        assert!(may_use(Some(&shell)));
++    }
++}
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 3ec2304..9d8c365 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -10,6 +10,7 @@ mod agent_guard;
+ mod agent_target;
+ mod agent_terminal;
+ // The built-in screen turns with the device (iio-sensor-proxy)
++mod appmenu;
+ mod auto_rotate;
+ mod background_effect;
+ mod blur;
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index d937f7f..e7a33d8 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -269,6 +269,8 @@ pub struct BuntState {
+     pub input_devices: crate::input_mode::InputDevices,
+     /// 셸 전용 화면 키보드 프로토콜(bunt_osk_v1)과 셸에 알린 글 입력 상태 (osk.rs)
+     pub osk: crate::osk::OskState,
++    /// The menus that apps export for the menu bar (appmenu.rs)
++    pub appmenu: crate::appmenu::AppmenuState,
+     /// 입력기의 후보를 셸의 화면 키보드로 넘기는 상태 (candidates.rs)
+     pub candidates: crate::candidates::CandidateState,
+     /// 사람의 실제 입력 기록, 사람 우선 규칙, AI 멈춤과 활동 (agent_guard.rs)
+@@ -414,6 +416,7 @@ impl BuntState {
+         let input_devices = crate::input_mode::InputDevices::start(config.input.mode, &dbus);
+         // 셸의 화면 키보드(bunt_osk_v1): 컴포지터가 셸로 띄운 클라이언트만 본다 (osk.rs)
+         let osk = crate::osk::OskState::new(&dh);
++        let appmenu = crate::appmenu::AppmenuState::new(&dh);
+         let candidates = crate::candidates::CandidateState::new(&dh);
+         let agent_guard = crate::agent_guard::AgentGuard::new(config.agent.yield_ms);
+ 
+@@ -484,6 +487,7 @@ impl BuntState {
+             pen: crate::pen::Pen::default(),
+             input_devices,
+             osk,
++            appmenu,
+             candidates,
+             agent_guard,
+             agent_target: crate::agent_target::AgentTarget::default(),
+diff --git a/comp/src/testing.rs b/comp/src/testing.rs
+index 1b2e456..fe472a6 100644
+--- a/comp/src/testing.rs
++++ b/comp/src/testing.rs
+@@ -160,6 +160,8 @@ pub struct ServerState {
+     pub renderer: Option<GlesRenderer>,
+     /// 버퍼를 커밋한 표면 (처음 커밋한 차례)
+     pub surfaces: Vec<WlSurface>,
++    /// The surfaces whose menu changed (appmenu.rs), one entry for each change
++    pub menu_changes: Vec<WlSurface>,
+ }
+ 
+ #[derive(Default)]
+@@ -275,6 +277,13 @@ delegate_shm!(ServerState);
+ delegate_viewporter!(ServerState);
+ delegate_dmabuf!(ServerState);
+ background_effect::delegate_background_effect!(ServerState);
++crate::appmenu::delegate_appmenu!(ServerState);
++
++impl crate::appmenu::AppmenuHandler for ServerState {
++    fn menu_changed(&mut self, surface: &WlSurface) {
++        self.menu_changes.push(surface.clone());
++    }
++}
+ 
+ /// 시험 서버를 만들 때 고르는 것
+ pub struct ServerOptions {
+@@ -298,6 +307,7 @@ impl Server {
+             None => Dmabufs::new::<ServerState>(&dh, None),
+         };
+         ViewporterState::new::<ServerState>(&dh);
++        crate::appmenu::open_for_apps::<ServerState>(&dh);
+         let state = ServerState {
+             compositor: CompositorState::new::<ServerState>(&dh),
+             xdg_shell: XdgShellState::new::<ServerState>(&dh),
+@@ -307,6 +317,7 @@ impl Server {
+             effects: BackgroundEffectState::new::<ServerState>(&dh, options.blur),
+             renderer,
+             surfaces: Vec::new(),
++            menu_changes: Vec::new(),
+         };
+         Self { display, state }
+     }
+@@ -660,6 +671,8 @@ impl Dispatch<ext_background_effect_manager_v1::ExtBackgroundEffectManagerV1, ()
+     }
+ }
+ 
++delegate_noop!(ClientEvents: wayland_protocols_plasma::appmenu::client::org_kde_kwin_appmenu_manager::OrgKdeKwinAppmenuManager);
++delegate_noop!(ClientEvents: wayland_protocols_plasma::appmenu::client::org_kde_kwin_appmenu::OrgKdeKwinAppmenu);
+ delegate_noop!(ClientEvents: ignore wl_compositor::WlCompositor);
+ delegate_noop!(ClientEvents: ignore wl_surface::WlSurface);
+ delegate_noop!(ClientEvents: ignore wl_callback::WlCallback);
+diff --git a/comp/src/toplevels.rs b/comp/src/toplevels.rs
+index 2b88821..08666e5 100644
+--- a/comp/src/toplevels.rs
++++ b/comp/src/toplevels.rs
+@@ -17,7 +17,8 @@ use smithay::{
+         },
+         wayland_server::{
+             Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+-            backend::ClientId, protocol::wl_surface::WlSurface,
++            backend::{ClientId, ObjectId},
++            protocol::wl_surface::WlSurface,
+         },
+     },
+     utils::SERIAL_COUNTER,
+@@ -25,6 +26,7 @@ use smithay::{
+ };
+ 
+ use crate::{
++    appmenu::{self, MenuAddress},
+     state::{BuntState, ClientState},
+     windows,
+ };
+@@ -52,6 +54,8 @@ struct AnnouncedInner {
+     handles: Vec<ZwlrForeignToplevelHandleV1>,
+     title: String,
+     app_id: String,
++    /// The menu that the app exports for the window (appmenu.rs)
++    menu: MenuAddress,
+     states: Vec<u8>,
+ }
+ 
+@@ -80,6 +84,13 @@ pub fn title_and_app_id(window: &Window) -> (String, String) {
+     })
+ }
+ 
++fn exported_menu(window: &Window) -> MenuAddress {
++    window
++        .toplevel()
++        .map(|toplevel| appmenu::menu_of(toplevel.wl_surface()))
++        .unwrap_or_default()
++}
++
+ /// 프로토콜의 state 배열: 상태 값(u32)을 기계 바이트 순서로 이어 붙인다. 최소화하거나 가린 창은
+ /// 최소화로 알린다
+ fn encoded_states(window: &Window) -> Vec<u8> {
+@@ -119,6 +130,7 @@ impl BuntState {
+             Announced(RefCell::new(AnnouncedInner {
+                 title,
+                 app_id,
++                menu: exported_menu(window),
+                 states: encoded_states(window),
+                 ..Default::default()
+             }))
+@@ -153,11 +165,34 @@ impl BuntState {
+         handle.title(inner.title.clone());
+         handle.app_id(inner.app_id.clone());
+         handle.state(inner.states.clone());
++        let pid = self.surface_pid(toplevel.wl_surface());
++        self.appmenu.send(&handle, pid, &inner.menu);
+         handle.done();
+         inner.handles.push(handle);
+     }
+ 
+-    /// 창의 제목, 앱 ID, 상태(활성, 최대화, 전체 화면)가 바뀌었으면 셸에 알린다.
++    /// Tells a client that just asked for the menus (appmenu.rs) those of the windows that it knows
++    pub(crate) fn send_window_menus(&self, client: &ObjectId) {
++        for window in self.all_windows() {
++            let (Some(announced), Some(toplevel)) =
++                (window.user_data().get::<Announced>(), window.toplevel())
++            else {
++                continue;
++            };
++            let inner = announced.0.borrow();
++            let pid = self.surface_pid(toplevel.wl_surface());
++            for handle in inner
++                .handles
++                .iter()
++                .filter(|handle| handle.id().same_client_as(client))
++            {
++                self.appmenu.send(handle, pid, &inner.menu);
++                handle.done();
++            }
++        }
++    }
++
++    /// 창의 제목, 앱 ID, 메뉴의 주소, 상태(활성, 최대화, 전체 화면)가 바뀌었으면 셸에 알린다.
+     pub fn refresh_window_info(&self, window: &Window) {
+         let Some(announced) = window.user_data().get::<Announced>() else {
+             return;
+@@ -182,6 +217,17 @@ impl BuntState {
+             inner.app_id = app_id;
+             changed = true;
+         }
++        let menu = exported_menu(window);
++        if inner.menu != menu
++            && let Some(toplevel) = window.toplevel()
++        {
++            let pid = self.surface_pid(toplevel.wl_surface());
++            for handle in &inner.handles {
++                self.appmenu.send(handle, pid, &menu);
++            }
++            inner.menu = menu;
++            changed = true;
++        }
+         if inner.states != states {
+             inner
+                 .handles
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6d8bc7e..2d6aa98 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -274,6 +274,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+   - 잠들기 시작하면 컴포지터가 백라이트부터 끄고 깨어나면 원래 밝기로 돌린다. 앱이 잠금 화면으로 바뀌는 모습이 보이지 않아 macOS처럼 화면이 바로 꺼진 것으로 보인다.
+   - logind가 잠자기를 받지 않으면(CanSuspend가 yes나 challenge가 아니다) 잠자기를 흐리게 둔다. 지금 고를 수 없는 메뉴 항목은 흐리게 두는 HIG의 규칙이다. 가상 기기에서는 잠든 VM을 깨울 수 없어 이미지가 잠자기를 끈다([설계안 5.4절](ARCHITECTURE.md#54-세션-화면-잠금-로그아웃-강제-종료)).
+ - **앱 메뉴.** 앱이 D-Bus로 내보낸 동작(GAction)과 창 조작으로 만든다. 순서는 HIG를 따른다: 앱 이름, 파일, 편집, 보기, 창, 도움말.
++  - An app that exports its whole menu (com.canonical.dbusmenu: Chromium browsers, Electron and Qt apps) has that menu here. The menu with the name of the app stays ours. File, Window and Help of the app replace ours, and its Window menu gets our items for windows below its own. Our Window menu comes before Help if the app has none.
+ - **오른쪽.** 순서는 macOS를 따른다. 앱 항목이 왼쪽 끝이다.
+ 
+   ```
+@@ -1254,7 +1255,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ | Overview | Mission Control always shows the row of spaces, adds and removes them there, and gives each full screen window its own. Here the row comes from two workspaces on, their number is in System Settings, and a window cannot move to another screen in it | |
+ | Agent terminal | Not in macOS. The middle of the menu bar is the place where a MacBook Pro with a Dynamic Island opens Spotlight | |
+ | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
+-| 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
++| 앱 메뉴의 편집·보기 메뉴 | Only in apps that export their menu. GTK 4 apps and Firefox do not. The menus show no shortcuts of the app | |
+ | 디스플레이의 Night Shift, True Tone, 색상 프로파일, 여러 화면 배치 | 없음 | 디스플레이 페이지 |
+ | 인증 창의 Touch ID, 암호 보기 | 없음 | |
+ | 로그인 화면의 사용자 배경화면 | 시스템 기본 배경화면 | 사용자가 고른 배경화면을 로그인 화면이 읽을 수 있는 곳에 알린다 |
+diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
+index 5bff271..1009307 100644
+--- a/docs/dev/app-development.md
++++ b/docs/dev/app-development.md
+@@ -54,6 +54,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는
+ | `ext_data_control_manager_v1`, `zwlr_data_control_manager_v1` | 포커스 없이 클립보드를 읽고 쓴다. 샌드박스 앱에는 보이지 않는다(8장) |
+ | `wp_security_context_manager_v1` | Flatpak이 앱마다 따로 소켓을 만든다 |
+ | `ext_background_effect_manager_v1` | 창의 반투명한 곳 뒤를 흐린다(10장) |
++| `org_kde_kwin_appmenu_manager`(2판) | Gives the D-Bus address of the menu of a window (com.canonical.dbusmenu). The menu bar shows that menu. The shell also has the D-Bus name `com.canonical.AppMenu.Registrar` |
+ | `zwlr_layer_shell_v1` | 패널이나 오버레이를 띄운다. 셸의 메뉴 막대, Dock과 자리가 겹칠 수 있다 |
+ 
+ ### 2.2 없는 것
+diff --git a/shell/Cargo.toml b/shell/Cargo.toml
+index 6e84818..c7230b3 100644
+--- a/shell/Cargo.toml
++++ b/shell/Cargo.toml
+@@ -34,5 +34,7 @@ toml = "1"
+ # 않고 실행 중에 연다(dlopen). GTK가 이미 연 라이브러리를 같이 쓴다
+ wayland-client = { version = "0.31", features = ["dlopen"] }
+ wayland-protocols-wlr = { version = "0.3", features = ["client"] }
++# Makes the client code of comp/protocols/bunt-appmenu-v1.xml
++wayland-scanner = "0.31"
+ # 클립보드 기록의 ext_data_control_v1
+ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+diff --git a/shell/src/appmenu.rs b/shell/src/appmenu.rs
+index e749569..0bcd7f8 100644
+--- a/shell/src/appmenu.rs
++++ b/shell/src/appmenu.rs
+@@ -4,6 +4,9 @@
+ //! 메뉴바의 앱 메뉴: 앞에 있는 앱의 이름과 파일·창·도움말 메뉴.
+ //! GNOME 앱 같은 GApplication은 창 안의 메뉴를 밖으로 내보내지 않지만, 동작(정보, 설정, 새 창,
+ //! 종료, 도움말)은 D-Bus로 내보낸다. 그 동작으로 메뉴를 만들고, 창 조작은 창 목록 프로토콜로 한다.
++//!
++//! An app that exports its whole menu (Chromium, Helium, Electron apps: menu_registrar.rs) gets that menu here. The menu
++//! with the name of the app stays the one of the shell, and the items for windows are added to its Window menu.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -14,6 +17,8 @@ use bunt_i18n::{FluentArgs, Translations};
+ use gtk4::{self as gtk, gio, prelude::*};
+ 
+ use crate::{
++    dbus_menu::{DbusMenu, TopMenu},
++    menu_registrar::{MenuAddress, MenuRegistrar},
+     toplevels::{Toplevel, Toplevels},
+     workspaces::{self, Workspaces},
+ };
+@@ -21,6 +26,8 @@ use crate::{
+ /// 메뉴 모델이 앱의 원격 동작과 셸의 창 동작을 가리킬 때 쓰는 이름 앞부분
+ const APP_ACTIONS: &str = "focused";
+ const WINDOW_ACTIONS: &str = "toplevel";
++/// The items of the menu that the app exports
++const EXPORTED_ACTIONS: &str = "exported";
+ 
+ struct AppMenuState {
+     tr: Rc<Translations>,
+@@ -32,13 +39,27 @@ struct AppMenuState {
+     offered: Cell<u32>,
+     /// 지금 메뉴를 만든 창의 (앱 ID, 전체 화면). 창 제목처럼 메뉴에 없는 것만 바뀌면 다시 만들지
+     /// 않는다. 메뉴 막대를 다시 만드는 일은 느려서 자동 가리기 같은 다른 처리를 늦춘다
+-    built: RefCell<Option<(String, bool)>>,
++    /// The menu that the app exports for the window counts too
++    built: RefCell<Option<Shown>>,
++    menus: MenuRegistrar,
++    /// The exported menus of all windows that were in front. They stay while their window does, so that the menu is
++    /// there at once when the window comes back to the front
++    exported: RefCell<Vec<(MenuAddress, DbusMenu)>>,
++}
++
++/// 메뉴에 드러나는 창의 상태
++#[derive(PartialEq, Eq)]
++struct Shown {
++    app_id: String,
++    fullscreen: bool,
++    menu: Option<MenuAddress>,
+ }
+ 
+ pub fn build(
+     tr: &Rc<Translations>,
+     toplevels: &Toplevels,
+     workspaces: &Workspaces,
++    menus: &MenuRegistrar,
+ ) -> gtk::PopoverMenuBar {
+     let menubar = gtk::PopoverMenuBar::from_model(None::<&gio::MenuModel>);
+     menubar.add_css_class("app-menus");
+@@ -52,6 +73,8 @@ pub fn build(
+         remote: RefCell::new(None),
+         offered: Cell::new(0),
+         built: RefCell::new(None),
++        menus: menus.clone(),
++        exported: RefCell::default(),
+     });
+     let weak = Rc::downgrade(&state);
+     workspaces.subscribe(move |workspaces| {
+@@ -62,6 +85,12 @@ pub fn build(
+             rebuild(&state, state.toplevels.active());
+         }
+     });
++    let weak = Rc::downgrade(&state);
++    menus.subscribe(move |_| {
++        if let Some(state) = weak.upgrade() {
++            update(&state, state.toplevels.active());
++        }
++    });
+     toplevels.subscribe(move |toplevels| update(&state, toplevels.active()));
+     menubar
+ }
+@@ -136,14 +165,71 @@ fn update(state: &Rc<AppMenuState>, active: Option<Toplevel>) {
+         *state.app_id.borrow_mut() = app_id;
+         *state.remote.borrow_mut() = remote;
+     }
+-    if *state.built.borrow() != shown_in_menu(active.as_ref()) {
++    let shown = shown_in_menu(state, active.as_ref());
++    if *state.built.borrow() != shown {
++        follow_exported(state, shown.and_then(|shown| shown.menu));
+         rebuild(state, active);
+     }
+ }
+ 
+-/// 메뉴에 드러나는 창의 상태
+-fn shown_in_menu(active: Option<&Toplevel>) -> Option<(String, bool)> {
+-    active.map(|active| (active.app_id.clone(), active.fullscreen))
++fn shown_in_menu(state: &AppMenuState, active: Option<&Toplevel>) -> Option<Shown> {
++    active.map(|active| Shown {
++        app_id: active.app_id.clone(),
++        fullscreen: active.fullscreen,
++        menu: state.menus.menu_of(&state.toplevels, active),
++    })
++}
++
++/// Reads the menu at `address`, if it is not known yet, and lets go of the menus of closed windows
++fn follow_exported(state: &Rc<AppMenuState>, address: Option<MenuAddress>) {
++    let used: Vec<MenuAddress> = state
++        .toplevels
++        .list()
++        .iter()
++        .filter_map(|window| state.menus.menu_of(&state.toplevels, window))
++        .collect();
++    state
++        .exported
++        .borrow_mut()
++        .retain(|(address, _)| used.contains(address));
++    let Some(address) = address else {
++        state
++            .menubar
++            .insert_action_group(EXPORTED_ACTIONS, None::<&gio::ActionGroup>);
++        return;
++    };
++    let known = exported_menu(state, &address);
++    let menu = known.or_else(|| {
++        let connection = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).ok()?;
++        let menu = DbusMenu::new(
++            &connection,
++            &address.service,
++            &address.path,
++            EXPORTED_ACTIONS,
++        );
++        // The menu comes later. Until then the simple menu of the shell is there
++        let (weak, changed) = (Rc::downgrade(state), address.clone());
++        menu.on_change(move || {
++            if let Some(state) = weak.upgrade() {
++                let active = state.toplevels.active();
++                let shown = shown_in_menu(&state, active.as_ref());
++                if shown.and_then(|shown| shown.menu).as_ref() == Some(&changed) {
++                    rebuild(&state, active);
++                }
++            }
++        });
++        state.exported.borrow_mut().push((address, menu.clone()));
++        Some(menu)
++    });
++    state
++        .menubar
++        .insert_action_group(EXPORTED_ACTIONS, menu.as_ref().map(DbusMenu::actions));
++}
++
++fn exported_menu(state: &AppMenuState, address: &MenuAddress) -> Option<DbusMenu> {
++    let exported = state.exported.borrow();
++    let (_, menu) = exported.iter().find(|(known, _)| known == address)?;
++    Some(menu.clone())
+ }
+ 
+ /// GApplication은 앱 ID를 버스 이름으로 쓰고, 동작을 앱 ID에서 만든 경로에 내보낸다
+@@ -170,30 +256,67 @@ pub fn app_name(app_id: &str) -> String {
+ }
+ 
+ fn rebuild(state: &AppMenuState, active: Option<Toplevel>) {
+-    *state.built.borrow_mut() = shown_in_menu(active.as_ref());
++    let shown = shown_in_menu(state, active.as_ref());
++    let exported = shown
++        .as_ref()
++        .and_then(|shown| exported_menu(state, shown.menu.as_ref()?));
++    *state.built.borrow_mut() = shown;
++    let menus = exported
++        .as_ref()
++        .map(DbusMenu::top_menus)
++        .unwrap_or_default();
+     let model = active.map(|active| {
+         let remote = state.remote.borrow();
+         let has = |action: &str| remote.as_ref().is_some_and(|r| r.has_action(action));
+         menu_model(
+             &state.tr,
+-            &active,
++            active.fullscreen,
+             &app_name(&active.app_id),
+             state.offered.get(),
+             &has,
++            &menus,
+         )
+     });
+     state.menubar.set_menu_model(model.as_ref());
+     // 펼친 메뉴의 항목도 로고 메뉴처럼 이름 없이 나왔다(GTK 4.24의 GtkModelButton). 막대는 모델을 바꿀 때마다
+     // 메뉴를 새로 만든다
+     crate::menu_names::follow_bar(&state.menubar);
++    if let Some(exported) = exported {
++        tell_openings(&state.menubar, &exported, &menus);
++    }
++}
++
++/// The app hears when a menu opens: it brings the items up to date then (Electron)
++fn tell_openings(menubar: &gtk::PopoverMenuBar, exported: &DbusMenu, menus: &[TopMenu]) {
++    crate::menu_names::for_each_descendant(menubar.upcast_ref(), &mut |widget| {
++        let Some(popover) = widget.downcast_ref::<gtk::PopoverMenu>() else {
++            return;
++        };
++        let Some(shown) = popover.menu_model() else {
++            return;
++        };
++        // The Window menu has the one of the app as its first section
++        let inside = (shown.n_items() > 0)
++            .then(|| shown.item_link(0, gio::MENU_LINK_SECTION))
++            .flatten();
++        let top = menus.iter().find(|top| {
++            let model: &gio::MenuModel = top.model.upcast_ref();
++            *model == shown || inside.as_ref() == Some(model)
++        });
++        if let Some(top) = top {
++            let (exported, model) = (exported.clone(), top.model.clone());
++            popover.connect_map(move |_| exported.top_menu_about_to_show(&model));
++        }
++    });
+ }
+ 
+ fn menu_model(
+     tr: &Translations,
+-    active: &Toplevel,
++    is_fullscreen: bool,
+     name: &str,
+     workspaces: u32,
+     has: &dyn Fn(&str) -> bool,
++    exported: &[TopMenu],
+ ) -> gio::Menu {
+     let mut args = FluentArgs::new();
+     args.set("app", name);
+@@ -235,11 +358,17 @@ fn menu_model(
+         file.append_item(&item(tr.get("app-menu-new-window"), "focused.new-window"));
+     }
+     file.append_item(&item(tr.get("app-menu-close"), "toplevel.close"));
+-    menubar.append_submenu(Some(&tr.get("app-menu-file")), &file);
++    // The label is in the language of the app, which can be another one than that of the shell
++    let is = |top: &TopMenu, key: &str, english: &str| {
++        top.label == english || top.label == tr.get(key).as_str()
++    };
++    if !exported.iter().any(|top| is(top, "app-menu-file", "File")) {
++        menubar.append_submenu(Some(&tr.get("app-menu-file")), &file);
++    }
+ 
+     let window = gio::Menu::new();
+     window.append_item(&item(tr.get("app-menu-zoom"), "toplevel.zoom"));
+-    let fullscreen = if active.fullscreen {
++    let fullscreen = if is_fullscreen {
+         "app-menu-fullscreen-leave"
+     } else {
+         "app-menu-fullscreen-enter"
+@@ -258,9 +387,29 @@ fn menu_model(
+             .collect();
+         window.append_section(None, &section(&moves));
+     }
+-    menubar.append_submenu(Some(&tr.get("app-menu-window")), &window);
++    let is_help = |top: &TopMenu| is(top, "app-menu-help", "Help");
++    let mut window_is_in = false;
++    for top in exported {
++        if is(top, "app-menu-window", "Window") {
++            let both = gio::Menu::new();
++            both.append_section(None, &top.model);
++            both.append_section(None, &window);
++            menubar.append_submenu(Some(&top.label), &both);
++            window_is_in = true;
++            continue;
++        }
++        // Help is the last menu
++        if is_help(top) && !window_is_in {
++            menubar.append_submenu(Some(&tr.get("app-menu-window")), &window);
++            window_is_in = true;
++        }
++        menubar.append_submenu(Some(&top.label), &top.model);
++    }
++    if !window_is_in {
++        menubar.append_submenu(Some(&tr.get("app-menu-window")), &window);
++    }
+ 
+-    if has("help") {
++    if has("help") && !exported.iter().any(is_help) {
+         let help = gio::Menu::new();
+         help.append_item(&item(
+             tr.get_with("app-menu-help-app", &args),
+@@ -286,4 +435,65 @@ mod tests {
+         // foot처럼 GApplication이 아닌 앱의 app_id는 D-Bus 이름이 될 수 없다
+         assert!(remote_actions("foot").is_none());
+     }
++
++    fn top(label: &str) -> TopMenu {
++        let model = gio::Menu::new();
++        model.append(Some("One"), Some("exported.item-0-0"));
++        TopMenu {
++            label: label.into(),
++            model,
++        }
++    }
++
++    /// The labels of the menu bar of an app that exports `exported`
++    fn bar(exported: &[TopMenu], has: &dyn Fn(&str) -> bool) -> (gio::Menu, Vec<String>) {
++        let en = include_str!("../../i18n/en/bunt-shell.ftl");
++        let tr = Translations::from_source("en", en);
++        let model = menu_model(&tr, false, "App", 2, has, exported);
++        let labels = (0..model.n_items())
++            .map(|index| {
++                model
++                    .item_attribute_value(index, gio::MENU_ATTRIBUTE_LABEL, None)
++                    .and_then(|label| label.get::<String>())
++                    .unwrap()
++            })
++            .collect();
++        (model, labels)
++    }
++
++    #[test]
++    fn an_app_without_a_menu_gets_the_simple_one() {
++        assert_eq!(bar(&[], &|_| false).1, ["App", "File", "Window"]);
++        assert_eq!(bar(&[], &|_| true).1, ["App", "File", "Window", "Help"]);
++    }
++
++    #[test]
++    fn the_menus_of_the_app_take_the_place_of_the_simple_ones() {
++        let chromium = ["File", "Edit", "View", "History", "Help"].map(top);
++        let (model, labels) = bar(&chromium, &|_| true);
++        assert_eq!(
++            labels,
++            ["App", "File", "Edit", "View", "History", "Window", "Help"]
++        );
++        let file = model.item_link(1, gio::MENU_LINK_SUBMENU).unwrap();
++        assert_eq!(file, chromium[0].model);
++        // An app without File and Help
++        let (_, labels) = bar(&[top("Edit")], &|_| true);
++        assert_eq!(labels, ["App", "File", "Edit", "Window", "Help"]);
++    }
++
++    #[test]
++    fn the_window_menu_of_the_app_gets_the_items_for_windows() {
++        let electron = ["File", "Window", "Help"].map(top);
++        let (model, labels) = bar(&electron, &|_| false);
++        assert_eq!(labels, ["App", "File", "Window", "Help"]);
++        let window = model.item_link(2, gio::MENU_LINK_SUBMENU).unwrap();
++        let section = |index| window.item_link(index, gio::MENU_LINK_SECTION).unwrap();
++        assert_eq!(window.n_items(), 2);
++        assert_eq!(section(0), electron[1].model);
++        let zoom = section(1)
++            .item_attribute_value(0, gio::MENU_ATTRIBUTE_ACTION, None)
++            .and_then(|action| action.get::<String>());
++        assert_eq!(zoom.as_deref(), Some("toplevel.zoom"));
++    }
+ }
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index aec3b17..9a3008f 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -41,6 +41,8 @@ pub struct Services {
+     /// The built-in screen turns with the device. No state without an accelerometer
+     pub auto_rotate: CompositorSwitch,
+     pub workspaces: crate::workspaces::Workspaces,
++    /// The menus that apps export for their windows
++    pub menus: crate::menu_registrar::MenuRegistrar,
+ }
+ 
+ pub fn notification_settings() -> Option<gio::Settings> {
+diff --git a/shell/src/dbus_menu.rs b/shell/src/dbus_menu.rs
+new file mode 100644
+index 0000000..014ce48
+--- /dev/null
++++ b/shell/src/dbus_menu.rs
+@@ -0,0 +1,707 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! A menu that an app exports with `com.canonical.dbusmenu`, as a GMenu. The items of apps in the menu bar
++//! (status_items.rs) and the app menus (appmenu.rs) use it.
++//!
++//! Apps send a new layout often: Electron at each opening of a menu, Chromium at each page. An open menu must stay
++//! open then, so a level of the menu is only made anew if its labels changed. The actions have the place of the item as
++//! their name, because the new layout can have new numbers for the same items.
++
++use std::{
++    cell::{Cell, RefCell},
++    collections::{HashMap, HashSet},
++    rc::Rc,
++    time::Duration,
++};
++
++use gtk4::{gio, glib, prelude::*};
++
++const INTERFACE: &str = "com.canonical.dbusmenu";
++/// The properties that the menu shows. Without the list, apps send the icons too
++const PROPERTIES: &[&str] = &[
++    "type",
++    "label",
++    "enabled",
++    "visible",
++    "toggle-state",
++    "children-display",
++];
++/// The wait before the app gets a click. While a menu is open, the menu has the keyboard, and an app without the
++/// keyboard drops commands such as Copy or Minimize
++const FOCUS_BACK: Duration = Duration::from_millis(100);
++
++/// The menu of an app. A clone is the same menu
++#[derive(Clone)]
++pub struct DbusMenu(Rc<Inner>);
++
++struct Inner {
++    connection: gio::DBusConnection,
++    bus: String,
++    path: String,
++    /// The name of the action group in the menu
++    group: &'static str,
++    root: RefCell<Level>,
++    actions: gio::SimpleActionGroup,
++    /// Action name → number of the item in the app
++    ids: RefCell<HashMap<String, i32>>,
++    /// The empty submenus that the app was asked to fill (fill_empty)
++    asked: RefCell<HashSet<i32>>,
++    /// Called when the first level changed (its labels, or it came for the first time)
++    changed: RefCell<Option<Box<dyn Fn()>>>,
++    loading: Cell<bool>,
++    /// The app changed the menu during the loading
++    stale: Cell<bool>,
++    /// 메뉴가 바뀌었다는 신호 구독. 메뉴와 함께 사라진다
++    subscription: RefCell<Option<gio::SignalSubscription>>,
++}
++
++/// One level of the menu as it is shown
++#[derive(Default)]
++struct Level {
++    model: gio::Menu,
++    entries: Vec<Shown>,
++}
++
++struct Shown {
++    id: i32,
++    label: String,
++    separator: bool,
++    submenu: Option<Level>,
++}
++
++/// A visible item of the layout of the app
++#[derive(Debug, PartialEq, Eq)]
++struct Entry {
++    id: i32,
++    label: String,
++    enabled: bool,
++    kind: Kind,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++enum Kind {
++    Item,
++    Separator,
++    Submenu(Vec<Entry>),
++}
++
++/// A menu of the first level
++pub struct TopMenu {
++    pub label: String,
++    pub model: gio::Menu,
++}
++
++/// dbusmenu 레이아웃의 한 항목: (id, 속성, 자식들)
++type Layout = (i32, HashMap<String, glib::Variant>, Vec<glib::Variant>);
++
++/// GetLayout의 자식 항목들을 읽는다. 숨긴 항목은 뺀다
++fn parse(children: &[glib::Variant]) -> Vec<Entry> {
++    let mut entries = Vec::new();
++    for child in children {
++        // 자식(av)은 glib-rs가 Vec<Variant>로 읽을 때 상자(v)를 이미 벗겼다(FromVariant for Variant). 한 번 더
++        // 벗기면(as_variant) GLib이 항목마다 g_variant_get_variant 경고를 내고 None을 돌려줘, 메뉴가 대체
++        // 길로만 채워졌다. 그대로 읽는다
++        let Some((id, props, grandchildren)) = child.get::<Layout>() else {
++            continue;
++        };
++        let text = |name: &str| props.get(name).and_then(|value| value.get::<String>());
++        let flag = |name: &str| {
++            props
++                .get(name)
++                .and_then(|value| value.get::<bool>())
++                .unwrap_or(true)
++        };
++        if !flag("visible") {
++            continue;
++        }
++        let kind = if text("type").as_deref() == Some("separator") {
++            Kind::Separator
++        } else if text("children-display").as_deref() == Some("submenu") {
++            Kind::Submenu(parse(&grandchildren))
++        } else {
++            Kind::Item
++        };
++        let mut label = menu_label(&text("label").unwrap_or_default());
++        let toggled = props
++            .get("toggle-state")
++            .and_then(|value| value.get::<i32>())
++            == Some(1);
++        if toggled {
++            label = format!("✓ {label}");
++        }
++        entries.push(Entry {
++            id,
++            label,
++            enabled: flag("enabled"),
++            kind,
++        });
++    }
++    entries
++}
++
++/// 메뉴 글자의 니모닉 밑줄을 뺀다 ("_Open" → "Open"). "__" is one underscore of the text and stays, because GTK
++/// reads the label the same way
++fn menu_label(label: &str) -> String {
++    let mut out = String::new();
++    let mut chars = label.chars().peekable();
++    while let Some(c) = chars.next() {
++        if c != '_' {
++            out.push(c);
++        } else if chars.next_if_eq(&'_').is_some() {
++            out.push_str("__");
++        }
++    }
++    out
++}
++
++/// 항목의 동작 이름: the place of the item in the menu ("item-2-0": the first item of the third one)
++fn action_name(parent: &str, index: usize) -> String {
++    format!("{parent}-{index}")
++}
++
++const ROOT: &str = "item";
++
++/// The actions of all items: name, number in the app, and if the app takes a click
++fn actions_of(parent: &str, entries: &[Entry], actions: &mut Vec<(String, i32, bool)>) {
++    for (index, entry) in entries.iter().enumerate() {
++        let name = action_name(parent, index);
++        match &entry.kind {
++            Kind::Item => actions.push((name, entry.id, entry.enabled)),
++            Kind::Submenu(children) => actions_of(&name, children, actions),
++            Kind::Separator => {}
++        }
++    }
++}
++
++/// The numbers of the submenus without items
++fn empty_submenus(entries: &[Entry], ids: &mut HashSet<i32>) {
++    for entry in entries {
++        if let Kind::Submenu(children) = &entry.kind {
++            if children.is_empty() {
++                ids.insert(entry.id);
++            }
++            empty_submenus(children, ids);
++        }
++    }
++}
++
++impl Level {
++    /// Shows these items. Returns whether this level had to be made anew. The levels below it do not count
++    fn show(&mut self, entries: &[Entry], parent: &str, group: &str) -> bool {
++        let same = self.entries.len() == entries.len()
++            && self.entries.iter().zip(entries).all(|(shown, entry)| {
++                shown.label == entry.label
++                    && shown.separator == (entry.kind == Kind::Separator)
++                    && shown.submenu.is_some() == matches!(entry.kind, Kind::Submenu(_))
++            });
++        if !same {
++            self.entries = entries
++                .iter()
++                .map(|entry| Shown {
++                    id: entry.id,
++                    label: entry.label.clone(),
++                    separator: entry.kind == Kind::Separator,
++                    submenu: matches!(entry.kind, Kind::Submenu(_)).then(Level::default),
++                })
++                .collect();
++        }
++        for (index, (shown, entry)) in self.entries.iter_mut().zip(entries).enumerate() {
++            shown.id = entry.id;
++            if let (Some(level), Kind::Submenu(children)) = (&mut shown.submenu, &entry.kind) {
++                level.show(children, &action_name(parent, index), group);
++            }
++        }
++        if !same {
++            self.fill(parent, group);
++        }
++        !same
++    }
++
++    /// 항목들을 model에 넣는다. 구분선이 나오면 새 묶음(section)을 연다
++    fn fill(&self, parent: &str, group: &str) {
++        self.model.remove_all();
++        let mut section = gio::Menu::new();
++        for (index, shown) in self.entries.iter().enumerate() {
++            if shown.separator {
++                if section.n_items() > 0 {
++                    self.model.append_section(None, &section);
++                    section = gio::Menu::new();
++                }
++            } else if let Some(level) = &shown.submenu {
++                section.append_submenu(Some(&shown.label), &level.model);
++            } else {
++                let action = format!("{group}.{}", action_name(parent, index));
++                section.append(Some(&shown.label), Some(&action));
++            }
++        }
++        if section.n_items() > 0 {
++            self.model.append_section(None, &section);
++        }
++    }
++
++    /// The numbers of all submenus below this level
++    fn submenus(&self, ids: &mut Vec<i32>) {
++        for shown in &self.entries {
++            if let Some(level) = &shown.submenu {
++                ids.push(shown.id);
++                level.submenus(ids);
++            }
++        }
++    }
++}
++
++impl DbusMenu {
++    /// The menu that the program `bus` has at `path`. `group` is the name under which the caller puts `actions` into
++    /// the widget
++    pub fn new(
++        connection: &gio::DBusConnection,
++        bus: &str,
++        path: &str,
++        group: &'static str,
++    ) -> Self {
++        let menu = Self(Rc::new(Inner {
++            connection: connection.clone(),
++            bus: bus.to_owned(),
++            path: path.to_owned(),
++            group,
++            root: RefCell::default(),
++            actions: gio::SimpleActionGroup::new(),
++            ids: RefCell::default(),
++            asked: RefCell::default(),
++            changed: RefCell::default(),
++            loading: Cell::new(false),
++            stale: Cell::new(false),
++            subscription: RefCell::default(),
++        }));
++        menu.reload();
++        // 앱이 메뉴를 바꾸면 다시 읽는다
++        let weak = Rc::downgrade(&menu.0);
++        let subscription = connection.subscribe_to_signal(
++            Some(bus),
++            Some(INTERFACE),
++            None,
++            Some(path),
++            None,
++            gio::DBusSignalFlags::NONE,
++            move |signal| {
++                let changed = matches!(
++                    signal.signal_name,
++                    "LayoutUpdated" | "ItemsPropertiesUpdated"
++                );
++                if changed && let Some(inner) = weak.upgrade() {
++                    DbusMenu(inner).reload();
++                }
++            },
++        );
++        menu.0.subscription.replace(Some(subscription));
++        menu
++    }
++
++    /// The whole menu. It stays the same object when the app changes the menu
++    pub fn model(&self) -> gio::Menu {
++        self.0.root.borrow().model.clone()
++    }
++
++    pub fn actions(&self) -> &gio::SimpleActionGroup {
++        &self.0.actions
++    }
++
++    /// Calls `changed` when the menus of the first level are others
++    pub fn on_change(&self, changed: impl Fn() + 'static) {
++        self.0.changed.replace(Some(Box::new(changed)));
++    }
++
++    /// The menus of the first level, for a menu bar. Empty until the app has answered
++    pub fn top_menus(&self) -> Vec<TopMenu> {
++        self.0
++            .root
++            .borrow()
++            .entries
++            .iter()
++            .filter_map(|shown| {
++                Some(TopMenu {
++                    label: shown.label.clone(),
++                    model: shown.submenu.as_ref()?.model.clone(),
++                })
++            })
++            .collect()
++    }
++
++    /// 메뉴를 열기 직전에 앱에 알린다 (앱이 메뉴를 고칠 수 있다)
++    pub fn about_to_show(&self) {
++        self.tell_about_to_show(0);
++    }
++
++    /// The same for one menu of the first level (top_menus) and all menus in it
++    pub fn top_menu_about_to_show(&self, model: &gio::Menu) {
++        let mut ids = Vec::new();
++        for shown in &self.0.root.borrow().entries {
++            if let Some(level) = &shown.submenu
++                && level.model == *model
++            {
++                ids.push(shown.id);
++                level.submenus(&mut ids);
++            }
++        }
++        for id in ids {
++            self.tell_about_to_show(id);
++        }
++    }
++
++    fn tell_about_to_show(&self, id: i32) {
++        let menu = self.clone();
++        glib::spawn_future_local(async move {
++            let changed = menu
++                .call("AboutToShow", &(id,).to_variant())
++                .await
++                .and_then(|reply| reply.child_value(0).get::<bool>())
++                .unwrap_or(false);
++            if changed {
++                menu.reload();
++            }
++        });
++    }
++
++    /// Reads the menu of the app. Signals during the reading lead to one more reading, not to one each
++    fn reload(&self) {
++        if self.0.loading.replace(true) {
++            self.0.stale.set(true);
++            return;
++        }
++        let menu = self.clone();
++        glib::spawn_future_local(async move {
++            loop {
++                menu.0.stale.set(false);
++                let reply = menu
++                    .call("GetLayout", &(0i32, -1i32, PROPERTIES).to_variant())
++                    .await;
++                let layout = reply.and_then(|reply| reply.child_value(1).get::<Layout>());
++                if let Some((_, _, children)) = layout {
++                    let entries = parse(&children);
++                    menu.show(&entries);
++                    menu.fill_empty(&entries);
++                }
++                if !menu.0.stale.get() {
++                    break;
++                }
++            }
++            menu.0.loading.set(false);
++        });
++    }
++
++    /// Electron fills a submenu only when the app hears that it opens, and makes all of them empty when the app sets
++    /// another menu. Asking for the items here has them ready before the submenu opens, and fills one that is open
++    fn fill_empty(&self, entries: &[Entry]) {
++        let mut empty = HashSet::new();
++        empty_submenus(entries, &mut empty);
++        // Once for each: a submenu can have no items at all
++        let asked = self.0.asked.replace(empty.clone());
++        for id in empty.difference(&asked) {
++            self.tell_about_to_show(*id);
++        }
++    }
++
++    /// 항목들을 메뉴 모델에 넣고, 누를 수 있는 항목마다 동작을 단다
++    fn show(&self, entries: &[Entry]) {
++        let inner = &self.0;
++        let mut wanted = Vec::new();
++        actions_of(ROOT, entries, &mut wanted);
++        let old = inner.ids.replace(
++            wanted
++                .iter()
++                .map(|(name, id, _)| (name.clone(), *id))
++                .collect(),
++        );
++        for name in old.keys() {
++            if !inner.ids.borrow().contains_key(name) {
++                inner.actions.remove_action(name);
++            }
++        }
++        for (name, _, enabled) in wanted {
++            if let Some(action) = inner
++                .actions
++                .lookup_action(&name)
++                .and_downcast::<gio::SimpleAction>()
++            {
++                action.set_enabled(enabled);
++                continue;
++            }
++            let action = gio::SimpleAction::new(&name, None);
++            action.set_enabled(enabled);
++            let weak = Rc::downgrade(inner);
++            action.connect_activate(move |action, _| {
++                if let Some(inner) = weak.upgrade() {
++                    DbusMenu(inner).clicked(&action.name());
++                }
++            });
++            inner.actions.add_action(&action);
++        }
++        let changed = inner.root.borrow_mut().show(entries, ROOT, inner.group);
++        if changed && let Some(changed) = &*inner.changed.borrow() {
++            changed();
++        }
++    }
++
++    fn clicked(&self, action: &str) {
++        let Some(id) = self.0.ids.borrow().get(action).copied() else {
++            return;
++        };
++        let menu = self.clone();
++        glib::timeout_add_local_once(FOCUS_BACK, move || {
++            let timestamp = (glib::monotonic_time() / 1000) as u32;
++            let data = glib::Variant::from_variant(&0i32.to_variant());
++            let event = (id, "clicked", data, timestamp).to_variant();
++            glib::spawn_future_local(async move {
++                menu.call("Event", &event).await;
++            });
++        });
++    }
++
++    async fn call(&self, method: &str, args: &glib::Variant) -> Option<glib::Variant> {
++        let reply = self
++            .0
++            .connection
++            .call_future(
++                Some(&self.0.bus),
++                &self.0.path,
++                INTERFACE,
++                method,
++                Some(args),
++                None,
++                // The program that has the menu runs. Do not start another one
++                gio::DBusCallFlags::NO_AUTO_START,
++                -1,
++            )
++            .await;
++        reply
++            .inspect_err(|err| eprintln!("bunt-shell: {method} of the menu of an app: {err}"))
++            .ok()
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// dbusmenu 항목 하나 (ia{sv}av). 속성 값과 자식은 앱이 보내듯 상자(v)에 넣는다
++    fn entry(
++        id: i32,
++        props: &[(&str, glib::Variant)],
++        children: &[glib::Variant],
++    ) -> glib::Variant {
++        let props: HashMap<String, glib::Variant> = props
++            .iter()
++            .map(|(name, value)| ((*name).to_owned(), value.clone()))
++            .collect();
++        (id, props, children.to_vec()).to_variant()
++    }
++
++    /// 메뉴 모델의 묶음마다 항목 (레이블, 동작). 하위 메뉴는 동작 대신 "submenu: <항목 레이블들>"
++    fn sections(menu: &gio::Menu) -> Vec<Vec<(String, String)>> {
++        let label = |model: &gio::MenuModel, item| {
++            model
++                .item_attribute_value(item, gio::MENU_ATTRIBUTE_LABEL, None)
++                .and_then(|value| value.get::<String>())
++                .unwrap_or_default()
++        };
++        let action = |model: &gio::MenuModel, item| {
++            if let Some(submenu) = model.item_link(item, gio::MENU_LINK_SUBMENU) {
++                let labels: Vec<String> = (0..submenu.n_items())
++                    .filter_map(|section| submenu.item_link(section, gio::MENU_LINK_SECTION))
++                    .flat_map(|section| {
++                        (0..section.n_items())
++                            .map(|item| label(&section, item))
++                            .collect::<Vec<_>>()
++                    })
++                    .collect();
++                return format!("submenu: {}", labels.join(", "));
++            }
++            model
++                .item_attribute_value(item, gio::MENU_ATTRIBUTE_ACTION, None)
++                .and_then(|value| value.get::<String>())
++                .unwrap_or_default()
++        };
++        (0..menu.n_items())
++            .filter_map(|index| menu.item_link(index, gio::MENU_LINK_SECTION))
++            .map(|section| {
++                (0..section.n_items())
++                    .map(|item| (label(&section, item), action(&section, item)))
++                    .collect()
++            })
++            .collect()
++    }
++
++    #[test]
++    fn app_menus_are_read_without_unboxing_twice() {
++        use std::sync::{
++            Arc,
++            atomic::{AtomicUsize, Ordering},
++        };
++        // 이미 벗긴 값을 다시 벗기면 GLib이 g_variant_get_variant 경고(critical)를 낸다
++        let warnings = Arc::new(AtomicUsize::new(0));
++        let counter = warnings.clone();
++        let handler = glib::log_set_handler(
++            Some("GLib"),
++            glib::LogLevels::LEVEL_CRITICAL | glib::LogLevels::LEVEL_WARNING,
++            false,
++            false,
++            move |_, _, message| {
++                if message.contains("g_variant_get_variant") {
++                    counter.fetch_add(1, Ordering::SeqCst);
++                }
++            },
++        );
++        let text = |value: &str| value.to_variant();
++        let root = entry(
++            0,
++            &[("children-display", text("submenu"))],
++            &[
++                entry(1, &[("label", text("_Open"))], &[]),
++                entry(
++                    2,
++                    &[("label", text("Hidden")), ("visible", false.to_variant())],
++                    &[],
++                ),
++                entry(3, &[("type", text("separator"))], &[]),
++                entry(
++                    4,
++                    &[
++                        ("label", text("Sync")),
++                        ("toggle-type", text("checkmark")),
++                        ("toggle-state", 1i32.to_variant()),
++                        ("enabled", false.to_variant()),
++                    ],
++                    &[],
++                ),
++                entry(
++                    5,
++                    &[
++                        ("label", text("More")),
++                        ("children-display", text("submenu")),
++                    ],
++                    &[entry(6, &[("label", text("About"))], &[])],
++                ),
++                entry(7, &[("type", text("separator"))], &[]),
++            ],
++        );
++        // GetLayout의 답 (u(ia{sv}av))을 reload와 같은 길로 읽는다
++        let reply = glib::Variant::tuple_from_iter([7u32.to_variant(), root]);
++        let layout = reply.child_value(1).get::<Layout>().unwrap();
++        let entries = parse(&layout.2);
++        let mut level = Level::default();
++        assert!(level.show(&entries, ROOT, "sni"));
++        let mut items = Vec::new();
++        actions_of(ROOT, &entries, &mut items);
++        glib::log_remove_handler(Some("GLib"), handler);
++
++        assert_eq!(warnings.load(Ordering::SeqCst), 0);
++        let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
++            pairs
++                .iter()
++                .map(|(label, action)| ((*label).to_owned(), (*action).to_owned()))
++                .collect()
++        };
++        // 숨긴 항목은 빠지고, 구분선이 묶음을 나누고, 끝의 구분선은 빈 묶음을 만들지 않는다
++        assert_eq!(
++            sections(&level.model),
++            [
++                owned(&[("Open", "sni.item-0")]),
++                owned(&[("✓ Sync", "sni.item-2"), ("More", "submenu: About")]),
++            ]
++        );
++        // 누를 수 있는 항목마다 동작이 하나다. 꺼진 항목은 꺼진 동작이다
++        let named = |name: &str, id, enabled| (name.to_owned(), id, enabled);
++        assert_eq!(
++            items,
++            [
++                named("item-0", 1, true),
++                named("item-2", 4, false),
++                named("item-3-0", 6, true),
++            ]
++        );
++    }
++
++    fn item(id: i32, label: &str) -> Entry {
++        Entry {
++            id,
++            label: label.into(),
++            enabled: true,
++            kind: Kind::Item,
++        }
++    }
++
++    fn submenu(id: i32, label: &str, children: Vec<Entry>) -> Entry {
++        Entry {
++            kind: Kind::Submenu(children),
++            ..item(id, label)
++        }
++    }
++
++    #[test]
++    fn only_a_changed_level_is_made_anew() {
++        let mut level = Level::default();
++        level.show(
++            &[
++                submenu(1, "File", vec![item(2, "Open")]),
++                submenu(3, "History", vec![item(4, "One")]),
++            ],
++            ROOT,
++            "exported",
++        );
++        type Counts = (i32, i32, i32);
++        type Add = fn(Counts) -> Counts;
++        let changes: Rc<Cell<Counts>> = Rc::default();
++        let count = |model: &gio::Menu, add: Add| {
++            let changes = changes.clone();
++            model.connect_items_changed(move |_, _, _, _| changes.set(add(changes.get())));
++        };
++        let below = |index: usize| level.entries[index].submenu.as_ref().unwrap().model.clone();
++        count(&level.model, |(a, b, c)| (a + 1, b, c));
++        count(&below(0), |(a, b, c)| (a, b + 1, c));
++        count(&below(1), |(a, b, c)| (a, b, c + 1));
++
++        // The app sends the same menu with new numbers, and a new page in the history
++        let changed = level.show(
++            &[
++                submenu(11, "File", vec![item(12, "Open")]),
++                submenu(13, "History", vec![item(14, "One"), item(15, "Two")]),
++            ],
++            ROOT,
++            "exported",
++        );
++        assert!(!changed);
++        let (top, file, history) = changes.get();
++        assert_eq!((top, file), (0, 0));
++        assert!(history > 0);
++        let mut ids = Vec::new();
++        level.submenus(&mut ids);
++        assert_eq!(ids, [11, 13]);
++        assert!(level.show(&[item(1, "Quit")], ROOT, "exported"));
++    }
++
++    #[test]
++    fn empty_submenus_are_found_at_all_levels() {
++        let mut ids = HashSet::new();
++        empty_submenus(
++            &[
++                submenu(
++                    1,
++                    "File",
++                    vec![item(2, "Open"), submenu(3, "Recent", vec![])],
++                ),
++                submenu(4, "Edit", vec![]),
++            ],
++            &mut ids,
++        );
++        assert_eq!(ids, HashSet::from([3, 4]));
++    }
++
++    #[test]
++    fn mnemonics_are_removed() {
++        assert_eq!(menu_label("_Open"), "Open");
++        // GTK shows "__" as one underscore
++        assert_eq!(menu_label("Save__As"), "Save__As");
++        assert_eq!(menu_label("Quit"), "Quit");
++    }
++}
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 5f91330..39d58d4 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -30,6 +30,7 @@ mod control_layout;
+ mod control_tile;
+ mod controls;
+ mod dbus;
++mod dbus_menu;
+ // 데스크탑 폴더의 파일과 폴더(배경화면 위 층)
+ mod desktop;
+ mod dock;
+@@ -45,6 +46,7 @@ mod launcher;
+ mod menubar;
+ // GTK 메뉴 항목의 접근성 이름 (GTK 4.24까지 비어 있다)
+ mod menu_names;
++mod menu_registrar;
+ mod minimized;
+ mod network;
+ mod notification_center;
+@@ -153,6 +155,7 @@ fn main() -> glib::ExitCode {
+             stay_awake: CompositorSwitch::start("StayAwake"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
+             workspaces: workspaces::Workspaces::start(shell_settings()),
++            menus: menu_registrar::MenuRegistrar::start(),
+         };
+         // 배터리가 20, 10, 5 %로 내려가면 알린다
+         crate::power::watch_low_battery(&services.power, &tr);
+diff --git a/shell/src/menu_names.rs b/shell/src/menu_names.rs
+index 833cba2..c6ad943 100644
+--- a/shell/src/menu_names.rs
++++ b/shell/src/menu_names.rs
+@@ -95,7 +95,7 @@ fn item_text(item: &gtk::Widget) -> Option<String> {
+ }
+ 
+ /// 위젯 아래의 모든 위젯 (자기 자신은 빼고, 깊이 우선)
+-fn for_each_descendant(widget: &gtk::Widget, visit: &mut dyn FnMut(&gtk::Widget)) {
++pub fn for_each_descendant(widget: &gtk::Widget, visit: &mut dyn FnMut(&gtk::Widget)) {
+     let mut child = widget.first_child();
+     while let Some(current) = child {
+         visit(&current);
+diff --git a/shell/src/menu_registrar.rs b/shell/src/menu_registrar.rs
+new file mode 100644
+index 0000000..5553365
+--- /dev/null
++++ b/shell/src/menu_registrar.rs
+@@ -0,0 +1,433 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Which menu belongs to which window.
++//!
++//! The shell owns the D-Bus name `com.canonical.AppMenu.Registrar`. Chromium and Electron apps export their menu only
++//! while this name has an owner. There are two ways to say where the menu is:
++//! - Chromium and Helium tell the compositor for each window (org_kde_kwin_appmenu). The window list has it
++//!   (toplevels.rs)
++//! - Electron apps call `RegisterWindow` of the registrar, on Wayland too. The number of the window there comes from X11
++//!   and means nothing on Wayland, so the process of the caller leads to the window
++//!
++//! A program in a Flatpak talks to the bus through a proxy, which is another process. Both are in the same instance of
++//! the Flatpak.
++
++use std::{cell::RefCell, rc::Rc};
++
++use gtk4::{gio, glib, prelude::*};
++
++use crate::{
++    dbus::NameWatch,
++    extras::Listeners,
++    toplevels::{Toplevel, Toplevels},
++};
++
++const NAME: &str = "com.canonical.AppMenu.Registrar";
++const PATH: &str = "/com/canonical/AppMenu/Registrar";
++const XML: &str = r#"
++<node>
++  <interface name="com.canonical.AppMenu.Registrar">
++    <method name="RegisterWindow">
++      <arg name="windowId" type="u" direction="in"/>
++      <arg name="menuObjectPath" type="o" direction="in"/>
++    </method>
++    <method name="UnregisterWindow">
++      <arg name="windowId" type="u" direction="in"/>
++    </method>
++  </interface>
++</node>
++"#;
++
++/// Where on the session bus a menu is
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct MenuAddress {
++    pub service: String,
++    pub path: String,
++}
++
++impl MenuAddress {
++    /// None if one of them is no name or path of D-Bus: they come from the app, and GLib ends calls with wrong ones
++    pub fn new(service: &str, path: &str) -> Option<Self> {
++        let valid = gio::dbus_is_name(service) && glib::Variant::is_object_path(path);
++        valid.then(|| Self {
++            service: service.to_owned(),
++            path: path.to_owned(),
++        })
++    }
++}
++
++/// A call of RegisterWindow
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct Registration {
++    window: u32,
++    /// None until the bus has answered
++    pid: Option<u32>,
++    /// The Flatpak instance of that process
++    instance: Option<String>,
++    menu: MenuAddress,
++}
++
++/// The menus of all windows. A clone is the same list
++#[derive(Clone)]
++pub struct MenuRegistrar(Rc<Inner>);
++
++#[derive(Default)]
++struct Inner {
++    /// In the order of the calls
++    menus: RefCell<Vec<Registration>>,
++    /// The end of a program takes its menus away
++    programs: RefCell<Vec<(String, NameWatch)>>,
++    listeners: Listeners<MenuRegistrar>,
++}
++
++impl MenuRegistrar {
++    pub fn start() -> Self {
++        let this = Self(Rc::default());
++        let registrar = this.clone();
++        gio::bus_own_name(
++            gio::BusType::Session,
++            NAME,
++            gio::BusNameOwnerFlags::NONE,
++            // Apps look for the name first, so the object is there before it
++            move |connection, _| registrar.serve(&connection),
++            |_, _| {},
++            |_, name| eprintln!("bunt-shell: could not own {name}; apps keep their menus"),
++        );
++        this
++    }
++
++    pub fn subscribe(&self, listener: impl Fn(&MenuRegistrar) + 'static) {
++        self.0.listeners.borrow_mut().push(Box::new(listener));
++    }
++
++    /// The menu that the app exports for this window
++    pub fn menu_of(&self, toplevels: &Toplevels, window: &Toplevel) -> Option<MenuAddress> {
++        if window.menu.is_some() {
++            return window.menu.clone();
++        }
++        let siblings: Vec<Toplevel> = toplevels
++            .list()
++            .into_iter()
++            .filter(|other| other.pid == window.pid && other.menu.is_none())
++            .collect();
++        let index = siblings.iter().position(|other| other.is_same(window))?;
++        let menus = self.0.menus.borrow();
++        let own = of_process(&menus, window.pid, || flatpak_instance(window.pid));
++        pick(&own, index, siblings.len())
++    }
++
++    fn notify(&self) {
++        for listener in self.0.listeners.borrow().iter() {
++            listener(self);
++        }
++    }
++
++    fn serve(&self, connection: &gio::DBusConnection) {
++        let interface = gio::DBusNodeInfo::for_xml(XML)
++            .ok()
++            .and_then(|node| node.lookup_interface(NAME));
++        let Some(interface) = interface else {
++            return;
++        };
++        let weak = Rc::downgrade(&self.0);
++        let registered = connection
++            .register_object(PATH, &interface)
++            .method_call(
++                move |connection, sender, _, _, method, params, invocation| {
++                    let (Some(inner), Some(sender)) = (weak.upgrade(), sender) else {
++                        return;
++                    };
++                    let registrar = MenuRegistrar(inner);
++                    let window: u32 = params.child_value(0).get().unwrap_or_default();
++                    if method == "RegisterWindow" {
++                        let path = params.child_value(1);
++                        if let Some(menu) = MenuAddress::new(sender, path.str().unwrap_or_default())
++                        {
++                            registrar.register(&connection, window, menu);
++                        }
++                    } else {
++                        registrar
++                            .forget(|menu| menu.window == window && menu.menu.service == sender);
++                    }
++                    invocation.return_value(None);
++                },
++            )
++            .build();
++        if let Err(err) = registered {
++            eprintln!("bunt-shell: {NAME}: {err}");
++        }
++    }
++
++    fn register(&self, connection: &gio::DBusConnection, window: u32, menu: MenuAddress) {
++        let sender = menu.service.clone();
++        // An app can register a window again, with the same menu or another one
++        self.0
++            .menus
++            .borrow_mut()
++            .retain(|known| known.window != window || known.menu.service != sender);
++        self.0.menus.borrow_mut().push(Registration {
++            window,
++            pid: None,
++            instance: None,
++            menu,
++        });
++        self.watch(connection, &sender);
++        let (registrar, connection) = (self.clone(), connection.clone());
++        glib::spawn_future_local(async move {
++            let reply = connection
++                .call_future(
++                    Some("org.freedesktop.DBus"),
++                    "/org/freedesktop/DBus",
++                    "org.freedesktop.DBus",
++                    "GetConnectionUnixProcessID",
++                    Some(&(&sender,).to_variant()),
++                    None,
++                    gio::DBusCallFlags::NONE,
++                    -1,
++                )
++                .await;
++            // An error means that the program has ended: the watch takes its menus away
++            let Some(pid) = reply
++                .ok()
++                .and_then(|reply| reply.child_value(0).get::<u32>())
++            else {
++                return;
++            };
++            let instance = flatpak_instance(pid);
++            for menu in registrar.0.menus.borrow_mut().iter_mut() {
++                if menu.menu.service == sender {
++                    menu.pid = Some(pid);
++                    menu.instance = instance.clone();
++                }
++            }
++            registrar.notify();
++        });
++    }
++
++    fn forget(&self, gone: impl Fn(&Registration) -> bool) {
++        self.0.menus.borrow_mut().retain(|menu| !gone(menu));
++        self.notify();
++    }
++
++    fn watch(&self, connection: &gio::DBusConnection, sender: &str) {
++        let watched = self
++            .0
++            .programs
++            .borrow()
++            .iter()
++            .any(|(program, _)| program == sender);
++        if watched {
++            return;
++        }
++        let (weak, gone) = (Rc::downgrade(&self.0), sender.to_owned());
++        let watch = crate::dbus::watch_name(
++            connection,
++            sender,
++            |_| {},
++            move || {
++                let Some(inner) = weak.upgrade() else {
++                    return;
++                };
++                let program = {
++                    let mut programs = inner.programs.borrow_mut();
++                    let index = programs.iter().position(|(program, _)| *program == gone);
++                    index.map(|index| programs.remove(index))
++                };
++                if let Some((_, watch)) = program {
++                    watch.stop();
++                }
++                MenuRegistrar(inner).forget(|menu| menu.menu.service == gone);
++            },
++        );
++        self.0
++            .programs
++            .borrow_mut()
++            .push((sender.to_owned(), watch));
++    }
++}
++
++/// The menus of the process of a window, or of its Flatpak instance
++fn of_process(
++    menus: &[Registration],
++    pid: u32,
++    instance: impl FnOnce() -> Option<String>,
++) -> Vec<&Registration> {
++    // 0 is a window whose process the compositor does not know
++    if pid == 0 {
++        return Vec::new();
++    }
++    let own: Vec<_> = menus.iter().filter(|menu| menu.pid == Some(pid)).collect();
++    // Only a Flatpak needs the look into the files of the process
++    if !own.is_empty() || menus.iter().all(|menu| menu.instance.is_none()) {
++        return own;
++    }
++    let Some(instance) = instance() else {
++        return own;
++    };
++    menus
++        .iter()
++        .filter(|menu| menu.instance.as_ref() == Some(&instance))
++        .collect()
++}
++
++/// The menu for window `index` of the `count` windows of a process that has the menus `own`. With one menu for each
++/// window they belong together in order. If not (a hidden window has a menu too), the last menu: an Electron app has
++/// the same one for all its windows, unless it sets others
++fn pick(own: &[&Registration], index: usize, count: usize) -> Option<MenuAddress> {
++    let menu = if own.len() == count {
++        own.get(index)
++    } else {
++        own.last()
++    };
++    menu.map(|menu| menu.menu.clone())
++}
++
++/// The Flatpak instance that a process belongs to. Flatpak puts this file into the root folder of the app and of its
++/// bus proxy, and xdg-desktop-portal reads it in the same way
++fn flatpak_instance(pid: u32) -> Option<String> {
++    let info = std::fs::read_to_string(format!("/proc/{pid}/root/.flatpak-info")).ok()?;
++    instance_id(&info)
++}
++
++fn instance_id(info: &str) -> Option<String> {
++    let file = glib::KeyFile::new();
++    file.load_from_data(info, glib::KeyFileFlags::NONE).ok()?;
++    let id = file.string("Instance", "instance-id").ok()?;
++    Some(id.to_string())
++}
++
++#[cfg(test)]
++mod tests {
++    use std::time::Duration;
++
++    use super::*;
++
++    fn menu(window: u32, pid: Option<u32>) -> Registration {
++        Registration {
++            window,
++            pid,
++            instance: None,
++            menu: MenuAddress::new(":1.7", &format!("/com/canonical/menu/{window}")).unwrap(),
++        }
++    }
++
++    #[test]
++    fn the_process_leads_to_the_menu() {
++        let menus = [menu(1, Some(10)), menu(2, Some(20)), menu(3, None)];
++        assert_eq!(of_process(&menus, 20, || None), [&menus[1]]);
++        assert!(of_process(&menus, 30, || None).is_empty());
++        // The process of the window is not known
++        assert!(of_process(&[menu(1, Some(0))], 0, || None).is_empty());
++    }
++
++    #[test]
++    fn several_windows_of_a_process_have_their_menus_in_order() {
++        let (first, second) = (menu(1, Some(10)), menu(2, Some(10)));
++        let own = [&first, &second];
++        assert_eq!(pick(&own, 0, 2), Some(first.menu.clone()));
++        assert_eq!(pick(&own, 1, 2), Some(second.menu.clone()));
++        // One of the two windows is hidden
++        assert_eq!(pick(&own, 0, 1), Some(second.menu.clone()));
++        assert_eq!(pick(&[], 0, 1), None);
++    }
++
++    #[test]
++    fn a_flatpak_is_known_by_its_instance() {
++        let info = "[Application]\nname=org.example.App\n\n[Instance]\ninstance-id=1234\n";
++        assert_eq!(instance_id(info).as_deref(), Some("1234"));
++        assert_eq!(instance_id("[Application]\nname=org.example.App\n"), None);
++        let mut proxy = menu(1, Some(10));
++        proxy.instance = Some("1234".into());
++        let menus = [menu(2, Some(11)), proxy];
++        assert_eq!(of_process(&menus, 20, || Some("1234".into())), [&menus[1]]);
++        assert!(of_process(&menus, 20, || Some("99".into())).is_empty());
++        assert!(of_process(&menus, 20, || None).is_empty());
++    }
++
++    async fn connect(address: &str) -> gio::DBusConnection {
++        gio::DBusConnection::for_address_future(
++            address,
++            gio::DBusConnectionFlags::AUTHENTICATION_CLIENT
++                | gio::DBusConnectionFlags::MESSAGE_BUS_CONNECTION,
++            None,
++        )
++        .await
++        .unwrap()
++    }
++
++    async fn wait_until(done: impl Fn() -> bool) {
++        for _ in 0..200 {
++            if done() {
++                return;
++            }
++            glib::timeout_future(Duration::from_millis(10)).await;
++        }
++        panic!("it did not happen in time");
++    }
++
++    #[test]
++    fn an_app_registers_and_its_end_takes_the_menu_away() {
++        let Some((_serial, bus)) = crate::service_dialog::test_bus() else {
++            eprintln!("dbus-daemon is missing; skipping the D-Bus test");
++            return;
++        };
++        let address = bus.bus_address().unwrap().to_string();
++        let context = glib::MainContext::new();
++        context
++            .with_thread_default(|| {
++                context.block_on(async {
++                    let shell = connect(&address).await;
++                    let app = connect(&address).await;
++                    let registrar = MenuRegistrar(Rc::default());
++                    registrar.serve(&shell);
++                    let call = async |method: &str, args: glib::Variant| {
++                        app.call_future(
++                            shell.unique_name().as_deref(),
++                            PATH,
++                            NAME,
++                            method,
++                            Some(&args),
++                            None,
++                            gio::DBusCallFlags::NONE,
++                            -1,
++                        )
++                        .await
++                        .unwrap();
++                    };
++                    let path = |path: &str| glib::variant::ObjectPath::try_from(path).unwrap();
++                    let own = || {
++                        let menus = registrar.0.menus.borrow();
++                        let own = of_process(&menus, std::process::id(), || None);
++                        own.iter()
++                            .map(|menu| menu.menu.path.clone())
++                            .collect::<Vec<_>>()
++                    };
++                    call("RegisterWindow", (1u32, path("/menu/1")).to_variant()).await;
++                    call("RegisterWindow", (2u32, path("/menu/2")).to_variant()).await;
++                    wait_until(|| own() == ["/menu/1", "/menu/2"]).await;
++                    // The same window with another menu
++                    call("RegisterWindow", (1u32, path("/menu/3")).to_variant()).await;
++                    wait_until(|| own() == ["/menu/2", "/menu/3"]).await;
++                    call("UnregisterWindow", (2u32,).to_variant()).await;
++                    assert_eq!(own(), ["/menu/3"]);
++
++                    app.close_future().await.unwrap();
++                    wait_until(|| registrar.0.menus.borrow().is_empty()).await;
++                    assert!(registrar.0.programs.borrow().is_empty());
++                    shell.close_future().await.unwrap();
++                });
++            })
++            .unwrap();
++        bus.down();
++    }
++
++    #[test]
++    fn a_wrong_address_of_an_app_is_no_menu() {
++        assert!(MenuAddress::new(":1.7", "/com/canonical/menu/1").is_some());
++        assert!(MenuAddress::new("org.example.App", "/").is_some());
++        assert!(MenuAddress::new("", "").is_none());
++        assert!(MenuAddress::new("no name", "/menu").is_none());
++        assert!(MenuAddress::new(":1.7", "menu").is_none());
++    }
++}
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index 02a18ad..0e52a42 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -89,7 +89,12 @@ fn bar_window(
+     let start = gtk::Box::builder().spacing(2).build();
+     start.append(&logo_menu(tr));
+     if let Some(toplevels) = toplevels {
+-        start.append(&appmenu::build(tr, toplevels, &services.workspaces));
++        start.append(&appmenu::build(
++            tr,
++            toplevels,
++            &services.workspaces,
++            &services.menus,
++        ));
+     }
+     // 오른쪽 항목은 macOS와 같은 순서다: ... 배터리, Wi-Fi, 제어 센터, 시계
+     // 화면 기록 중에만 보이는 기록 중단 단추는 맨 왼쪽에 둔다 (macOS)
+diff --git a/shell/src/status_items.rs b/shell/src/status_items.rs
+index fd426c1..4492dc6 100644
+--- a/shell/src/status_items.rs
++++ b/shell/src/status_items.rs
+@@ -11,13 +11,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
+ 
+ use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+ 
+-use crate::extras::Visibility;
++use crate::{dbus_menu::DbusMenu, extras::Visibility};
+ 
+ const WATCHER_NAME: &str = "org.kde.StatusNotifierWatcher";
+ const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+ const ITEM_INTERFACE: &str = "org.kde.StatusNotifierItem";
+ const DEFAULT_ITEM_PATH: &str = "/StatusNotifierItem";
+-const MENU_INTERFACE: &str = "com.canonical.dbusmenu";
+ /// 셸이 따로 그리는 항목 (fcitx5 입력기는 입력 소스 항목이 맡는다)
+ const HIDDEN_IDS: &[&str] = &["Fcitx"];
+ const ICON_SIZE: i32 = 16;
+@@ -314,11 +313,11 @@ fn item_widget(
+                 .child(&image)
+                 .css_classes(["status-item"])
+                 .build();
+-            let menu = DbusMenu::new(connection, &address.bus, menu_path.as_str());
+-            let popover = gtk::PopoverMenu::from_model(Some(&menu.model));
++            let menu = DbusMenu::new(connection, &address.bus, menu_path.as_str(), "sni");
++            let popover = gtk::PopoverMenu::from_model(Some(&menu.model()));
+             // 동작 묶음은 단추가 아니라 메뉴에 단다. 단추에 달면 GTK가 메뉴 항목의 동작을 단추의 접근성
+             // 동작으로 내보내, 에이전트가 단추를 누를 때 메뉴를 여는 대신 그 가운데 첫 항목을 실행했다
+-            popover.insert_action_group("sni", Some(&menu.actions));
++            popover.insert_action_group("sni", Some(menu.actions()));
+             popover.set_has_arrow(false);
+             // 항목에 접근성 이름을 단다(GTK 4.24의 GtkModelButton은 이름이 비어 있다)
+             crate::menu_names::follow(&popover);
+@@ -415,228 +414,6 @@ fn update_status(widget: &gtk::Widget, proxy: &gio::DBusProxy) {
+     widget.set_visible(status != "Passive");
+ }
+ 
+-/// 앱이 com.canonical.dbusmenu로 내보낸 메뉴를 GMenu로 옮긴 것
+-#[derive(Clone)]
+-struct DbusMenu(Rc<MenuInner>);
+-
+-struct MenuInner {
+-    connection: gio::DBusConnection,
+-    bus: String,
+-    path: String,
+-    model: gio::Menu,
+-    actions: gio::SimpleActionGroup,
+-    /// 메뉴가 바뀌었다는 신호 구독. 메뉴와 함께 사라진다
+-    subscription: RefCell<Option<gio::SignalSubscription>>,
+-}
+-
+-impl std::ops::Deref for DbusMenu {
+-    type Target = MenuInner;
+-    fn deref(&self) -> &MenuInner {
+-        &self.0
+-    }
+-}
+-
+-/// dbusmenu 레이아웃의 한 항목: (id, 속성, 자식들)
+-type Layout = (i32, HashMap<String, glib::Variant>, Vec<glib::Variant>);
+-
+-/// dbusmenu 항목의 동작 이름 (동작 묶음 "sni" 안)
+-fn action_name(id: i32) -> String {
+-    format!("item-{}", id.unsigned_abs())
+-}
+-
+-/// GetLayout의 자식 항목들을 model에 넣고, 누를 수 있는 항목마다 (dbusmenu id, 켜짐)을 `items`에
+-/// 더한다. 구분선이 나오면 새 묶음(section)을 열고, 하위 메뉴는 그 안으로 들어간다
+-fn fill_model(model: &gio::Menu, children: &[glib::Variant], items: &mut Vec<(i32, bool)>) {
+-    let mut section = gio::Menu::new();
+-    for child in children {
+-        // 자식(av)은 glib-rs가 Vec<Variant>로 읽을 때 상자(v)를 이미 벗겼다(FromVariant for Variant). 한 번 더
+-        // 벗기면(as_variant) GLib이 항목마다 g_variant_get_variant 경고를 내고 None을 돌려줘, 메뉴가 대체
+-        // 길로만 채워졌다. 그대로 읽는다
+-        let Some((id, props, grandchildren)) = child.get::<Layout>() else {
+-            continue;
+-        };
+-        let text = |name: &str| props.get(name).and_then(|value| value.get::<String>());
+-        let flag = |name: &str, default: bool| {
+-            props
+-                .get(name)
+-                .and_then(|value| value.get::<bool>())
+-                .unwrap_or(default)
+-        };
+-        if !flag("visible", true) {
+-            continue;
+-        }
+-        if text("type").as_deref() == Some("separator") {
+-            if section.n_items() > 0 {
+-                model.append_section(None, &section);
+-                section = gio::Menu::new();
+-            }
+-            continue;
+-        }
+-        let mut label = plain_label(&text("label").unwrap_or_default());
+-        let toggled = props
+-            .get("toggle-state")
+-            .and_then(|value| value.get::<i32>())
+-            == Some(1);
+-        if toggled {
+-            label = format!("✓ {label}");
+-        }
+-        if text("children-display").as_deref() == Some("submenu") {
+-            let submenu = gio::Menu::new();
+-            fill_model(&submenu, &grandchildren, items);
+-            section.append_submenu(Some(&label), &submenu);
+-            continue;
+-        }
+-        items.push((id, flag("enabled", true)));
+-        section.append(Some(&label), Some(&format!("sni.{}", action_name(id))));
+-    }
+-    if section.n_items() > 0 {
+-        model.append_section(None, &section);
+-    }
+-}
+-
+-/// 메뉴 글자의 니모닉 밑줄을 뺀다 ("_Open" → "Open", "__" → "_")
+-fn plain_label(label: &str) -> String {
+-    let mut out = String::new();
+-    let mut chars = label.chars().peekable();
+-    while let Some(c) = chars.next() {
+-        if c == '_' {
+-            if chars.peek() == Some(&'_') {
+-                out.push('_');
+-                chars.next();
+-            }
+-            continue;
+-        }
+-        out.push(c);
+-    }
+-    out
+-}
+-
+-impl DbusMenu {
+-    fn new(connection: &gio::DBusConnection, bus: &str, path: &str) -> Self {
+-        let menu = Self(Rc::new(MenuInner {
+-            connection: connection.clone(),
+-            bus: bus.to_owned(),
+-            path: path.to_owned(),
+-            model: gio::Menu::new(),
+-            actions: gio::SimpleActionGroup::new(),
+-            subscription: RefCell::default(),
+-        }));
+-        menu.reload();
+-        // 앱이 메뉴를 바꾸면 다시 읽는다
+-        let weak = Rc::downgrade(&menu.0);
+-        let subscription = connection.subscribe_to_signal(
+-            Some(bus),
+-            Some(MENU_INTERFACE),
+-            None,
+-            Some(path),
+-            None,
+-            gio::DBusSignalFlags::NONE,
+-            move |signal| {
+-                let changed = matches!(
+-                    signal.signal_name,
+-                    "LayoutUpdated" | "ItemsPropertiesUpdated"
+-                );
+-                if changed && let Some(inner) = weak.upgrade() {
+-                    DbusMenu(inner).reload();
+-                }
+-            },
+-        );
+-        menu.subscription.replace(Some(subscription));
+-        menu
+-    }
+-
+-    fn about_to_show(&self) {
+-        let menu = self.clone();
+-        glib::spawn_future_local(async move {
+-            let reply = menu
+-                .connection
+-                .call_future(
+-                    Some(&menu.bus),
+-                    &menu.path,
+-                    MENU_INTERFACE,
+-                    "AboutToShow",
+-                    Some(&(0i32,).to_variant()),
+-                    None,
+-                    gio::DBusCallFlags::NONE,
+-                    -1,
+-                )
+-                .await;
+-            let changed = reply
+-                .ok()
+-                .and_then(|reply| reply.child_value(0).get::<bool>())
+-                .unwrap_or(false);
+-            if changed {
+-                menu.reload();
+-            }
+-        });
+-    }
+-
+-    fn reload(&self) {
+-        let menu = self.clone();
+-        glib::spawn_future_local(async move {
+-            let properties: Vec<String> = Vec::new();
+-            let Ok(reply) = menu
+-                .connection
+-                .call_future(
+-                    Some(&menu.bus),
+-                    &menu.path,
+-                    MENU_INTERFACE,
+-                    "GetLayout",
+-                    Some(&(0i32, -1i32, properties).to_variant()),
+-                    None,
+-                    gio::DBusCallFlags::NONE,
+-                    -1,
+-                )
+-                .await
+-            else {
+-                return;
+-            };
+-            let Some(root) = reply.child_value(1).get::<Layout>() else {
+-                return;
+-            };
+-            menu.model.remove_all();
+-            for action in menu.actions.list_actions() {
+-                menu.actions.remove_action(&action);
+-            }
+-            menu.fill(&root.2);
+-        });
+-    }
+-
+-    /// 자식 항목들을 메뉴 모델에 넣고, 누를 수 있는 항목마다 동작을 단다
+-    fn fill(&self, children: &[glib::Variant]) {
+-        let mut items = Vec::new();
+-        fill_model(&self.model, children, &mut items);
+-        for (id, enabled) in items {
+-            let action = gio::SimpleAction::new(&action_name(id), None);
+-            action.set_enabled(enabled);
+-            let menu = self.clone();
+-            action.connect_activate(move |_, _| menu.clicked(id));
+-            self.actions.add_action(&action);
+-        }
+-    }
+-
+-    fn clicked(&self, id: i32) {
+-        let timestamp = (glib::monotonic_time() / 1000) as u32;
+-        let data = glib::Variant::from_variant(&0i32.to_variant());
+-        self.connection.call(
+-            Some(&self.bus),
+-            &self.path,
+-            MENU_INTERFACE,
+-            "Event",
+-            Some(&(id, "clicked", data, timestamp).to_variant()),
+-            None,
+-            gio::DBusCallFlags::NONE,
+-            -1,
+-            gio::Cancellable::NONE,
+-            |result| {
+-                if let Err(err) = result {
+-                    eprintln!("bunt-shell: menu bar item: {err}");
+-                }
+-            },
+-        );
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -658,139 +435,4 @@ mod tests {
+             }
+         );
+     }
+-
+-    #[test]
+-    fn mnemonics_are_removed() {
+-        assert_eq!(plain_label("_Open"), "Open");
+-        assert_eq!(plain_label("Save__As"), "Save_As");
+-        assert_eq!(plain_label("Quit"), "Quit");
+-    }
+-
+-    /// dbusmenu 항목 하나 (ia{sv}av). 속성 값과 자식은 앱이 보내듯 상자(v)에 넣는다
+-    fn entry(
+-        id: i32,
+-        props: &[(&str, glib::Variant)],
+-        children: &[glib::Variant],
+-    ) -> glib::Variant {
+-        let props: HashMap<String, glib::Variant> = props
+-            .iter()
+-            .map(|(name, value)| ((*name).to_owned(), value.clone()))
+-            .collect();
+-        (id, props, children.to_vec()).to_variant()
+-    }
+-
+-    /// 메뉴 모델의 묶음마다 항목 (레이블, 동작). 하위 메뉴는 동작 대신 "submenu: <항목 레이블들>"
+-    fn sections(menu: &gio::Menu) -> Vec<Vec<(String, String)>> {
+-        let label = |model: &gio::MenuModel, item| {
+-            model
+-                .item_attribute_value(item, gio::MENU_ATTRIBUTE_LABEL, None)
+-                .and_then(|value| value.get::<String>())
+-                .unwrap_or_default()
+-        };
+-        let action = |model: &gio::MenuModel, item| {
+-            if let Some(submenu) = model.item_link(item, gio::MENU_LINK_SUBMENU) {
+-                let labels: Vec<String> = (0..submenu.n_items())
+-                    .filter_map(|section| submenu.item_link(section, gio::MENU_LINK_SECTION))
+-                    .flat_map(|section| {
+-                        (0..section.n_items())
+-                            .map(|item| label(&section, item))
+-                            .collect::<Vec<_>>()
+-                    })
+-                    .collect();
+-                return format!("submenu: {}", labels.join(", "));
+-            }
+-            model
+-                .item_attribute_value(item, gio::MENU_ATTRIBUTE_ACTION, None)
+-                .and_then(|value| value.get::<String>())
+-                .unwrap_or_default()
+-        };
+-        (0..menu.n_items())
+-            .filter_map(|index| menu.item_link(index, gio::MENU_LINK_SECTION))
+-            .map(|section| {
+-                (0..section.n_items())
+-                    .map(|item| (label(&section, item), action(&section, item)))
+-                    .collect()
+-            })
+-            .collect()
+-    }
+-
+-    #[test]
+-    fn app_menus_are_read_without_unboxing_twice() {
+-        use std::sync::{
+-            Arc,
+-            atomic::{AtomicUsize, Ordering},
+-        };
+-        // 이미 벗긴 값을 다시 벗기면 GLib이 g_variant_get_variant 경고(critical)를 낸다
+-        let warnings = Arc::new(AtomicUsize::new(0));
+-        let counter = warnings.clone();
+-        let handler = glib::log_set_handler(
+-            Some("GLib"),
+-            glib::LogLevels::LEVEL_CRITICAL | glib::LogLevels::LEVEL_WARNING,
+-            false,
+-            false,
+-            move |_, _, message| {
+-                if message.contains("g_variant_get_variant") {
+-                    counter.fetch_add(1, Ordering::SeqCst);
+-                }
+-            },
+-        );
+-        let text = |value: &str| value.to_variant();
+-        let root = entry(
+-            0,
+-            &[("children-display", text("submenu"))],
+-            &[
+-                entry(1, &[("label", text("_Open"))], &[]),
+-                entry(
+-                    2,
+-                    &[("label", text("Hidden")), ("visible", false.to_variant())],
+-                    &[],
+-                ),
+-                entry(3, &[("type", text("separator"))], &[]),
+-                entry(
+-                    4,
+-                    &[
+-                        ("label", text("Sync")),
+-                        ("toggle-type", text("checkmark")),
+-                        ("toggle-state", 1i32.to_variant()),
+-                        ("enabled", false.to_variant()),
+-                    ],
+-                    &[],
+-                ),
+-                entry(
+-                    5,
+-                    &[
+-                        ("label", text("More")),
+-                        ("children-display", text("submenu")),
+-                    ],
+-                    &[entry(6, &[("label", text("About"))], &[])],
+-                ),
+-                entry(7, &[("type", text("separator"))], &[]),
+-            ],
+-        );
+-        // GetLayout의 답 (u(ia{sv}av))을 reload와 같은 길로 읽는다
+-        let reply = glib::Variant::tuple_from_iter([7u32.to_variant(), root]);
+-        let layout = reply.child_value(1).get::<Layout>().unwrap();
+-        let model = gio::Menu::new();
+-        let mut items = Vec::new();
+-        fill_model(&model, &layout.2, &mut items);
+-        glib::log_remove_handler(Some("GLib"), handler);
+-
+-        assert_eq!(warnings.load(Ordering::SeqCst), 0);
+-        let owned = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+-            pairs
+-                .iter()
+-                .map(|(label, action)| ((*label).to_owned(), (*action).to_owned()))
+-                .collect()
+-        };
+-        // 숨긴 항목은 빠지고, 구분선이 묶음을 나누고, 끝의 구분선은 빈 묶음을 만들지 않는다
+-        assert_eq!(
+-            sections(&model),
+-            [
+-                owned(&[("Open", "sni.item-1")]),
+-                owned(&[("✓ Sync", "sni.item-4"), ("More", "submenu: About")]),
+-            ]
+-        );
+-        // 누를 수 있는 항목마다 동작이 하나다. 꺼진 항목은 꺼진 동작이다
+-        assert_eq!(items, [(1, true), (4, false), (6, true)]);
+-    }
+ }
+diff --git a/shell/src/toplevels.rs b/shell/src/toplevels.rs
+index fb3fcc2..576a869 100644
+--- a/shell/src/toplevels.rs
++++ b/shell/src/toplevels.rs
+@@ -16,6 +16,34 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
+     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+ };
+ 
++use crate::menu_registrar::MenuAddress;
++
++use protocol::bunt_appmenu_v1::{self, BuntAppmenuV1};
++
++/// The client side of bunt_appmenu_v1 (comp/src/appmenu.rs)
++mod protocol {
++    #![allow(dead_code, non_camel_case_types, unused_unsafe, unused_variables)]
++    #![allow(non_upper_case_globals, non_snake_case, unused_imports)]
++    #![allow(missing_docs, clippy::all)]
++
++    use wayland_client;
++    use wayland_client::protocol::*;
++    use wayland_protocols_wlr::foreign_toplevel::v1::client::*;
++
++    pub mod __interfaces {
++        use wayland_client::backend as wayland_backend;
++        use wayland_client::protocol::__interfaces::*;
++        use wayland_protocols_wlr::foreign_toplevel::v1::client::__interfaces::*;
++        wayland_scanner::generate_interfaces!("../comp/protocols/bunt-appmenu-v1.xml");
++    }
++    use self::__interfaces::*;
++
++    wayland_scanner::generate_client_code!("../comp/protocols/bunt-appmenu-v1.xml");
++
++    // Cargo does not know the files that a proc macro reads
++    const _: &str = include_str!("../../comp/protocols/bunt-appmenu-v1.xml");
++}
++
+ /// GTK가 소켓에서 읽어 둔 이 목록의 이벤트를 처리하는 간격
+ const DISPATCH_INTERVAL: Duration = Duration::from_millis(50);
+ 
+@@ -27,6 +55,10 @@ pub struct Toplevel {
+     pub activated: bool,
+     pub maximized: bool,
+     pub fullscreen: bool,
++    /// The process of the app. 0 if the compositor does not say it
++    pub pid: u32,
++    /// The menu that the app gave the compositor for this window. menu_registrar.rs has the other menus
++    pub menu: Option<MenuAddress>,
+     handle: ZwlrForeignToplevelHandleV1,
+ }
+ 
+@@ -38,9 +70,15 @@ impl Toplevel {
+             activated: false,
+             maximized: false,
+             fullscreen: false,
++            pid: 0,
++            menu: None,
+             handle,
+         }
+     }
++
++    pub fn is_same(&self, other: &Self) -> bool {
++        self.handle == other.handle
++    }
+ }
+ 
+ struct Entry {
+@@ -55,6 +93,7 @@ struct Entry {
+ struct WaylandState {
+     seat: Option<WlSeat>,
+     manager: Option<ZwlrForeignToplevelManagerV1>,
++    menus: Option<BuntAppmenuV1>,
+     entries: Vec<Entry>,
+     activations: u64,
+     changed: bool,
+@@ -232,6 +271,9 @@ impl Dispatch<wl_registry::WlRegistry, ()> for WaylandState {
+             "zwlr_foreign_toplevel_manager_v1" => {
+                 state.manager = Some(registry.bind(name, version.min(3), queue, ()));
+             }
++            "bunt_appmenu_v1" => {
++                state.menus = Some(registry.bind(name, 1, queue, ()));
++            }
+             "wl_seat" if state.seat.is_none() => {
+                 state.seat = Some(registry.bind(name, 1, queue, ()));
+             }
+@@ -275,6 +317,33 @@ impl Dispatch<ZwlrForeignToplevelManagerV1, ()> for WaylandState {
+     ]);
+ }
+ 
++impl Dispatch<BuntAppmenuV1, ()> for WaylandState {
++    fn event(
++        state: &mut Self,
++        _menus: &BuntAppmenuV1,
++        event: bunt_appmenu_v1::Event,
++        _data: &(),
++        _connection: &Connection,
++        _queue: &QueueHandle<Self>,
++    ) {
++        let bunt_appmenu_v1::Event::WindowMenu {
++            toplevel,
++            pid,
++            service,
++            path,
++        } = event;
++        // It counts from the next done of the window
++        if let Some(entry) = state
++            .entries
++            .iter_mut()
++            .find(|entry| entry.pending.handle == toplevel)
++        {
++            entry.pending.pid = pid;
++            entry.pending.menu = MenuAddress::new(&service, &path);
++        }
++    }
++}
++
+ impl Dispatch<ZwlrForeignToplevelHandleV1, ()> for WaylandState {
+     fn event(
+         state: &mut Self,
+diff --git a/tools/package/buntos-desktop/control b/tools/package/buntos-desktop/control
+index d713fea..9cb4a66 100644
+--- a/tools/package/buntos-desktop/control
++++ b/tools/package/buntos-desktop/control
+@@ -1,6 +1,7 @@
+ Section: x11
+ Priority: optional
+ Depends: buntos-agent (= @VERSION@), buntos-face (= @VERSION@), buntos-foot (= @VERSION@), fcitx5, fcitx5-hangul, fcitx5-pinyin
++Recommends: libdbusmenu-glib4
+ Provides: fcitx5-pinyin-gui
+ Description: buntOS desktop session
+  The buntOS compositor, shell, system settings, package manager, login and
+-- 
+2.43.0
+

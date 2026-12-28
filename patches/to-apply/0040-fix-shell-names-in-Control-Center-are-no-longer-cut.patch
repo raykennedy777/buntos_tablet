@@ -1,0 +1,456 @@
+From cfb6e9010e70aa76084792239f260e5d4cb4cc76 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 19:48:06 +0000
+Subject: [PATCH] fix(shell): names in Control Center are no longer cut
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+The two-cell tile of "Rotate Automatically" in Control Center showed
+"Rotate Automati…". The tile leaves 67px for the text, and the word
+"Automatically" takes 77px at 12px semibold.
+
+- The control is called "Auto Rotate" now, in System Settings > Displays too.
+  This alone makes it fit. The Korean and Chinese names were short already.
+- The tile has 76px for the text: a smaller margin on the right and a smaller
+  gap after the circle. The circle, the tile and the font size stay the same.
+- All names in Control Center have weight 500 instead of 600. "Lock Screen" now
+  fits on one line too.
+
+In portrait the editor was wider than the screen (852px of 818px), so the
+right column of tiles was cut off. The gallery now puts fewer items in a row
+when it is narrow: two instead of four on the tablet. In landscape it is the
+same as before.
+
+The notice at 5% battery also ended in "…" in all three languages, before
+"connect the charger". The text is shorter now and fits the two lines of a
+closed card.
+
+A new test shows the name of each control in the three languages with the
+real style and fails when one is cut or broken inside a word. It skips without
+a display or without Pretendard.
+
+Tested on a headless Wayland compositor at the size and scale of the tablet
+in English, Korean and Chinese: no name of a control is cut, and the editor
+fits the screen in portrait. Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MxitZVcsHExE5kKxpV8GHL
+Claude-Session: https://claude.ai/code/session_01MxitZYy6HYp2WRyowjELbF
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ comp/src/auto_rotate.rs     |   2 +-
+ docs/design/DESIGN-SPEC.md  |   4 +-
+ i18n/en/bunt-settings.ftl   |   2 +-
+ i18n/en/bunt-shell.ftl      |   4 +-
+ i18n/ko/bunt-shell.ftl      |   2 +-
+ i18n/zh-Hans/bunt-shell.ftl |   2 +-
+ shell/data/style.css        |   7 ++-
+ shell/src/control_editor.rs |  91 +++++++++++++++++++++++------
+ shell/src/control_tile.rs   | 111 ++++++++++++++++++++++++++++++++++++
+ 9 files changed, 197 insertions(+), 28 deletions(-)
+
+diff --git a/comp/src/auto_rotate.rs b/comp/src/auto_rotate.rs
+index a8794b1..b7e980d 100644
+--- a/comp/src/auto_rotate.rs
++++ b/comp/src/auto_rotate.rs
+@@ -4,7 +4,7 @@
+ //! The picture of the built-in screen turns with the device. iio-sensor-proxy (net.hadess.SensorProxy on the system
+ //! bus) reads the accelerometer and tells which edge is up.
+ //!
+-//! - The picture follows the device while "Rotate Automatically" is on in System Settings and the built-in screen
++//! - The picture follows the device while "Auto Rotate" is on in System Settings and the built-in screen
+ //!   shows its own picture: not off, not behind a closed lid, and not a mirror of another screen.
+ //! - With a keyboard cover in use the device stands on it, so the picture goes back to the standard orientation and
+ //!   stays there. A cover that is folded behind the screen (SW_TABLET_MODE) does not count.
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6d8bc7e..b3ce07d 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -415,7 +415,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ 
+ **모양.** 한 칸은 64px, 틈은 12px다. 항목은 `--control-glass` 바탕에 흰 글자이고 가장자리에 `--control-edge` 선을 두른다.
+ - 소형(1×1): 동그라미 하나에 기호 24px. 이름은 도움말과 접근성 이름으로만 있다. 켜면 동그라미 전체가 하얘진다.
+-- 중형(2×1): 동그라미(40px) 옆에 이름과 상태. 이름이 길면 두 줄까지 쓴다.
++- 중형(2×1): 동그라미(40px) 옆에 이름과 상태. 이름이 길면 두 줄까지 쓴다. 이름은 굵기 500이고, 글 자리는 76px라서 어느 언어에서도 이름이 잘리거나 낱말 가운데에서 끊기지 않는다.
+ - 대형(2×2): 왼쪽 위에 동그라미(48px), 아래에 이름과 상태.
+ - 막대(4×1): 이름 아래에 기호와 가는 막대(홈 6px, 손잡이 26×18px의 흰 알약).
+ - 켜고 끄는 항목: 켜면 동그라미가 하얘지고 기호에 색이 든다. 색만이 아니라 상태 글("켬", "끔")로도 알린다. 기호가 둘인 항목은 모양도 바뀐다: 깨어 있기는 켜면 김이 나는 잔, 끄면 빈 잔이다.
+@@ -426,7 +426,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ ### 6.1 제어 항목 편집
+ 
+ macOS 26의 제어 항목 편집을 따른다. 제어 센터 아래의 단추나 항목의 단축 메뉴로 연다. 화면을 덮는 투명한 overlay 창이고, 놓은 항목은 제어 센터와 같은 자리에 그대로 보인다.
+-- **갤러리.** 놓은 항목의 왼쪽에 뜨는 유리 판(`--glass-strong`, `--radius-2xl`, 716×620px, 화면이 작으면 줄인다). 왼쪽에 검색 칸과 분류(모든 제어 항목과 위 표의 분류), 오른쪽에 분류마다의 항목, 아래에 완료 단추가 있다. 검색은 모든 분류에서 한다. 스크롤 막대는 판의 모서리 반지름만큼 내려온 곳에서 시작하고, 목록 끝을 넘겨 끌 때의 빛은 둥근 모서리에서 잘린다.
++- **갤러리.** 놓은 항목의 왼쪽에 뜨는 유리 판(`--glass-strong`, `--radius-2xl`, 716×620px, 화면이 좁으면 너비와 한 줄에 놓는 항목 수(넷까지)를 줄인다). 왼쪽에 검색 칸과 분류(모든 제어 항목과 위 표의 분류), 오른쪽에 분류마다의 항목, 아래에 완료 단추가 있다. 검색은 모든 분류에서 한다. 스크롤 막대는 판의 모서리 반지름만큼 내려온 곳에서 시작하고, 목록 끝을 넘겨 끌 때의 빛은 둥근 모서리에서 잘린다.
+ - **더하기.** 갤러리에서 + 표시가 있는 항목을 누르면 맨 뒤에 가장 작은 크기로 놓인다. 이미 놓은 항목과 자리가 모자란 항목은 흐리다. 자리는 8줄까지다.
+ - **제거.** 놓은 항목 왼쪽 위의 − 단추.
+ - **옮기기.** 끌면 그림이 포인터를 따라오고 지나가는 자리의 항목이 비켜난다. 놓으면 그 자리다. 손가락도 같다. 빈 자리는 옅은 동그라미로 보인다.
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 2acc846..3f6fdc4 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -453,7 +453,7 @@ display-mirror-size = While mirroring, the display size follows { $name }.
+ display-mirror-description = Shows the screen of { $name } centered in its own proportions, with black bars in the space left over.
+ display-clamshell = Clamshell Mode
+ display-clamshell-description = Keep using the external display with the lid closed. Needs an external keyboard or mouse.
+-display-auto-rotate = Rotate Automatically
++display-auto-rotate = Auto Rotate
+ display-auto-rotate-description = The picture turns when you turn the device. Off keeps the orientation of this moment. With the keyboard cover in use, the picture has the standard orientation.
+ display-size = Display Size
+ 
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 1a8ad38..734e04b 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -123,7 +123,7 @@ power-duration = { $hours ->
+ # Low battery notifications (20, 10, 5 %)
+ power-low-title = Low Battery
+ power-low-body = { $percent }% battery left. Connect the charger.
+-power-low-critical-body = { $percent }% battery left. The tablet turns off at 2%. Save your work now and connect the charger.
++power-low-critical-body = { $percent }% left. The tablet turns off at 2%. Save your work and connect the charger.
+ power-mode = Power Mode
+ power-mode-low = Low Power Mode
+ power-mode-automatic = Automatic
+@@ -157,7 +157,7 @@ cc-unavailable = Unavailable
+ cc-focus = Do Not Disturb
+ cc-dark-mode = Dark Mode
+ cc-auto-brightness = Automatic Brightness
+-cc-auto-rotate = Rotate Automatically
++cc-auto-rotate = Auto Rotate
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
+ cc-display = Display
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index d3d81a8..5d7fbb7 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -123,7 +123,7 @@ power-duration = { $hours ->
+ # 배터리 부족 알림 (20, 10, 5 %)
+ power-low-title = 배터리 부족
+ power-low-body = 배터리가 { $percent }% 남았습니다. 충전기를 연결하세요.
+-power-low-critical-body = 배터리가 { $percent }% 남았습니다. 2%가 되면 전원이 꺼집니다. 지금 작업을 저장하고 충전기를 연결하세요.
++power-low-critical-body = { $percent }% 남았습니다. 2%가 되면 전원이 꺼집니다. 작업을 저장하고 충전기를 연결하세요.
+ power-mode = 전원 모드
+ power-mode-low = 저전력 모드
+ power-mode-automatic = 자동
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 5ef36ad..25ec11f 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -123,7 +123,7 @@ power-duration = { $hours ->
+ # 电池电量低通知（20%、10%、5%）
+ power-low-title = 电池电量低
+ power-low-body = 电池剩余电量 { $percent }%。请连接充电器。
+-power-low-critical-body = 电池剩余电量 { $percent }%。电量降到 2% 时平板电脑会关机。请立即保存你的工作并连接充电器。
++power-low-critical-body = 剩余 { $percent }%，降到 2% 时平板电脑会关机。请保存工作并连接充电器。
+ power-mode = 电源模式
+ power-mode-low = 低电量模式
+ power-mode-automatic = 自动
+diff --git a/shell/data/style.css b/shell/data/style.css
+index a8c9351..472812b 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -1087,9 +1087,10 @@ button.cc-control.small:checked,
+   min-width: 140px;
+ }
+ 
++/* 76px stay for the text, so that "Lock Screen" fits on one line. control_tile tests that no name is cut */
+ .cc-control.medium > box {
+-  padding: 0 var(--space-3);
+-  border-spacing: 9px;
++  padding: 0 var(--space-1) 0 var(--space-3);
++  border-spacing: var(--space-2);
+ }
+ 
+ .cc-control.large {
+@@ -1128,7 +1129,7 @@ button.cc-control.small:checked,
+ 
+ .cc-title {
+   font-size: var(--text-callout);
+-  font-weight: 600;
++  font-weight: 500;
+ }
+ 
+ .cc-status {
+diff --git a/shell/src/control_editor.rs b/shell/src/control_editor.rs
+index 211f638..c666a30 100644
+--- a/shell/src/control_editor.rs
++++ b/shell/src/control_editor.rs
+@@ -37,6 +37,10 @@ const EDGE: i32 = 16;
+ const GALLERY_SIZE: (i32, i32) = (716, 620);
+ /// 갤러리와 화면 가장자리(메뉴 막대), 놓은 항목 사이의 틈
+ const MARGIN: i32 = 44;
++/// Gallery width outside the item grid: the sidebar at its narrowest and the padding of the list (style.css)
++const GALLERY_SIDE: i32 = 241;
++/// Narrowest gallery item in which every word of a name fits
++const GALLERY_ITEM: i32 = 84;
+ /// 이만큼 움직여야 끌기다
+ const DRAG_THRESHOLD: f64 = 8.0;
+ 
+@@ -179,8 +183,13 @@ pub fn open(app: &gtk::Application, tr: &Rc<Translations>, services: &Services,
+     });
+ 
+     let search = editor.search();
+-    let gallery = editor.gallery(&search);
+     let (width, margin) = gallery_size(&place);
++    let columns = gallery_columns(width);
++    if columns < COLUMNS as u32 {
++        // The entry would widen the sidebar and take the room of the items
++        search.set_max_width_chars(1);
++    }
++    let gallery = editor.gallery(&search, columns);
+     gallery.set_size_request(width, -1);
+     gallery.set_margin_top(margin);
+     gallery.set_margin_bottom(margin);
+@@ -252,11 +261,29 @@ fn gallery_size(place: &Place) -> (i32, i32) {
+     let Some(screen) = place.monitor.as_ref().map(|monitor| monitor.geometry()) else {
+         return (width, MARGIN);
+     };
+-    let room = screen.width() - place.width - place.right - 2 * MARGIN;
++    // The board has its own EDGE on both sides. In portrait each pixel counts for the gallery
++    let room = screen.width() - place.width - place.right - 3 * EDGE;
+     let margin = ((screen.height() - height) / 2).max(MARGIN);
+     (width.min(room).max(0), margin)
+ }
+ 
++/// Items in one row of the gallery: fewer when the gallery is narrow (portrait)
++fn gallery_columns(width: i32) -> u32 {
++    ((width - GALLERY_SIDE) / GALLERY_ITEM).clamp(1, COLUMNS as i32) as u32
++}
++
++/// Name under a gallery item
++fn gallery_label(name: &str) -> gtk::Label {
++    gtk::Label::builder()
++        .label(name)
++        .justify(gtk::Justification::Center)
++        .wrap(true)
++        .lines(2)
++        .ellipsize(gtk::pango::EllipsizeMode::End)
++        .max_width_chars(12)
++        .build()
++}
++
+ impl Editor {
+     /// 창이 열려 있는 채로 처리기가 도는 중일 수 있어 다음 차례에 없앤다
+     fn close(&self) {
+@@ -773,7 +800,7 @@ impl Editor {
+     }
+ 
+     /// 왼쪽 판: 검색 칸과 분류, 분류마다의 항목, 완료
+-    fn gallery(self: &Rc<Self>, search: &gtk::SearchEntry) -> gtk::Widget {
++    fn gallery(self: &Rc<Self>, search: &gtk::SearchEntry, columns: u32) -> gtk::Widget {
+         let sidebar = gtk::Box::builder()
+             .orientation(gtk::Orientation::Vertical)
+             .css_classes(["cc-sidebar"])
+@@ -829,7 +856,7 @@ impl Editor {
+             .css_classes(["cc-gallery-list"])
+             .build();
+         for group in groups {
+-            let section = self.section(group, &present);
++            let section = self.section(group, &present, columns);
+             list.append(&section);
+             self.sections.borrow_mut().push((group, section));
+         }
+@@ -872,7 +899,12 @@ impl Editor {
+     }
+ 
+     /// 분류 하나: 제목과 그 분류의 항목
+-    fn section(self: &Rc<Self>, group: Group, present: &[&'static Control]) -> gtk::Box {
++    fn section(
++        self: &Rc<Self>,
++        group: Group,
++        present: &[&'static Control],
++        columns: u32,
++    ) -> gtk::Box {
+         let section = gtk::Box::builder()
+             .orientation(gtk::Orientation::Vertical)
+             .css_classes(["cc-gallery-section"])
+@@ -887,8 +919,8 @@ impl Editor {
+         let grid = gtk::FlowBox::builder()
+             .selection_mode(gtk::SelectionMode::None)
+             .homogeneous(true)
+-            .min_children_per_line(COLUMNS as u32)
+-            .max_children_per_line(COLUMNS as u32)
++            .min_children_per_line(columns)
++            .max_children_per_line(columns)
+             .build();
+         for control in present.iter().filter(|control| control.group == group) {
+             let entry = self.entry(control);
+@@ -919,16 +951,7 @@ impl Editor {
+             .orientation(gtk::Orientation::Vertical)
+             .build();
+         content.append(&circle);
+-        content.append(
+-            &gtk::Label::builder()
+-                .label(&name)
+-                .justify(gtk::Justification::Center)
+-                .wrap(true)
+-                .lines(2)
+-                .ellipsize(gtk::pango::EllipsizeMode::End)
+-                .max_width_chars(12)
+-                .build(),
+-        );
++        content.append(&gallery_label(&name));
+         let button = gtk::Button::builder()
+             .child(&content)
+             .css_classes(["cc-gallery-item"])
+@@ -1032,3 +1055,37 @@ fn index_at(placed: &[Placed], at: Slot) -> Option<usize> {
+     let slots: Vec<Slot> = placed.iter().map(|item| item.slot).collect();
+     control_layout::index_at(&sizes, &slots, at)
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_narrow_gallery_has_fewer_columns() {
++        assert_eq!(gallery_columns(GALLERY_SIZE.0), 4);
++        assert_eq!(gallery_columns(430), 2);
++        assert_eq!(gallery_columns(0), 1);
++    }
++
++    /// Skips without a display
++    #[test]
++    fn the_names_of_the_gallery_fit() {
++        const TEST: &str = "control_editor::tests::the_names_of_the_gallery_fit";
++        if !control_tile::tests::in_own_process(TEST) {
++            return;
++        }
++        let cut = control_tile::tests::cut_names(|_, name| {
++            let label = gallery_label(name);
++            let button = gtk::Button::builder()
++                .child(&label)
++                .css_classes(["cc-gallery-item"])
++                .width_request(GALLERY_ITEM)
++                .halign(gtk::Align::Start)
++                .build();
++            // The cell gives the item its width; without one the button takes the natural width
++            label.set_max_width_chars(1);
++            vec![(button.upcast(), label)]
++        });
++        assert!(cut.is_empty(), "{cut:#?}");
++    }
++}
+diff --git a/shell/src/control_tile.rs b/shell/src/control_tile.rs
+index e528f42..4b02e1b 100644
+--- a/shell/src/control_tile.rs
++++ b/shell/src/control_tile.rs
+@@ -422,3 +422,114 @@ pub fn add_menu(
+     long_press.connect_end(move |_, _| ended());
+     target.add_controller(long_press);
+ }
++
++#[cfg(test)]
++pub(crate) mod tests {
++    use super::*;
++    use crate::controls::CONTROLS;
++
++    /// GTK works only in the thread that started it, so each GTK test runs in its own process (as in popups).
++    /// Returns true inside that process
++    pub(crate) fn in_own_process(test: &str) -> bool {
++        const INSIDE: &str = "BUNT_SHELL_TEST_TILE_PROCESS";
++        if std::env::var_os(INSIDE).is_some() {
++            return true;
++        }
++        let name = test.rsplit("::").next().unwrap_or(test);
++        let log = std::env::temp_dir().join(format!(
++            "bunt-shell-tile-test-{}-{name}.log",
++            std::process::id()
++        ));
++        let file = std::fs::File::create(&log).unwrap();
++        let status = std::process::Command::new(std::env::current_exe().unwrap())
++            .args(["--exact", test, "--nocapture"])
++            .env(INSIDE, "1")
++            .env("GSK_RENDERER", "cairo")
++            .stdout(file.try_clone().unwrap())
++            .stderr(file)
++            .status()
++            .unwrap();
++        let output = std::fs::read_to_string(&log).unwrap_or_default();
++        let _ = std::fs::remove_file(&log);
++        assert!(status.success(), "{output}");
++        false
++    }
++
++    /// Shows the name of every control in every language with the style of the shell and returns the names that are cut
++    /// or broken inside a word. `build` gives the widget and the label with the name. Empty without a display or
++    /// without the interface font, because another font has other widths
++    pub(crate) fn cut_names(
++        build: impl Fn(&'static Control, &str) -> Vec<(gtk::Widget, gtk::Label)>,
++    ) -> Vec<String> {
++        if gtk::init().is_err() {
++            eprintln!("no display: skipping the test of the names");
++            return Vec::new();
++        }
++        crate::load_style();
++        let window = gtk::Window::new();
++        let families = window.pango_context().list_families();
++        if !families.iter().any(|family| family.name() == "Pretendard") {
++            eprintln!("no Pretendard: skipping the test of the names");
++            return Vec::new();
++        }
++        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
++        window.set_child(Some(&column));
++        let mut labels = Vec::new();
++        for (language, source) in crate::TRANSLATIONS {
++            let tr = Translations::from_source(language, source);
++            for control in &CONTROLS {
++                for (widget, label) in build(control, &tr.get(control.name)) {
++                    column.append(&widget);
++                    labels.push((language, label));
++                }
++            }
++        }
++        window.present();
++        let context = gtk::glib::MainContext::default();
++        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
++        while labels.iter().any(|(_, label)| label.width() == 0) {
++            assert!(std::time::Instant::now() < end, "the window did not open");
++            context.iteration(false);
++        }
++        let cut = labels
++            .iter()
++            .filter(|(_, label)| {
++                let (layout, text) = (label.layout(), label.text());
++                // A line may end only at a space, or between two Chinese characters
++                let broken = (1..layout.line_count()).any(|line| {
++                    let start = layout.line_readonly(line).unwrap().start_index() as usize;
++                    let before = text[..start].chars().next_back();
++                    before.is_some_and(|c| c != ' ' && !('\u{4e00}'..='\u{9fff}').contains(&c))
++                });
++                layout.is_ellipsized() || broken
++            })
++            .map(|(language, label)| format!("{language}: {} ({} px)", label.text(), label.width()))
++            .collect();
++        window.destroy();
++        cut
++    }
++
++    /// Skips without a display
++    #[test]
++    fn the_names_on_the_tiles_fit() {
++        if !in_own_process("control_tile::tests::the_names_on_the_tiles_fit") {
++            return;
++        }
++        let cut = cut_names(|control, name| {
++            [Size::Medium, Size::Large]
++                .into_iter()
++                .filter(|size| control.sizes.contains(size))
++                .filter_map(|size| {
++                    let button = gtk::Button::builder()
++                        .css_classes(["cc-control", size.name()])
++                        .halign(gtk::Align::Start)
++                        .build();
++                    let face = Face::fill(&button, size);
++                    face.show(&button, control.icon, name, Some("On"));
++                    Some((button.upcast(), face.title?))
++                })
++                .collect()
++        });
++        assert!(cut.is_empty(), "{cut:#?}");
++    }
++}
+-- 
+2.43.0
+

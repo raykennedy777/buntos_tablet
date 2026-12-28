@@ -1,0 +1,163 @@
+From 9c83598bdb068d7386460ad1f59c82cfd2e2bf0c Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:39 +0000
+Subject: [PATCH] feat(shell): Dock, Control Center and menu rows show a press
+ at once
+
+These controls had a color for the pointer above them, but none for a press.
+With a finger there is no pointer, so nothing showed that a tap had arrived
+until the action was done.
+
+They now change their color at once when pressed, and fade back. It is only a
+color and not a size: a new size makes GTK draw icons and shadows again. The
+light glass of Control Center has two new tokens.
+
+Tested: the unit tests of bunt-shell, and before and after in a headless
+session. Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ docs/design/DESIGN-SPEC.md |  4 ++--
+ shell/data/style.css       | 40 ++++++++++++++++++++++++++++++++++++++
+ theme/tokens.css           |  3 +++
+ 3 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6d8bc7e..4688c50 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -126,9 +126,9 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
+ | `--content-bg`, `--group-bg`, `--sidebar-bg` | 창 바탕, 묶음 상자(흰 바탕 위 #f7f7f7), 사이드바 |
+ | `--hover`, `--pressed`, `--control-bg` | 가리킬 때, 누를 때, 꺼진 스위치·막대 홈·칩 |
+ | `--on-wallpaper`, `--on-wallpaper-shadow`, `--on-wallpaper-shadow-strong` | 메뉴 막대와 배경화면 위의 흰 글씨와 그 그림자(밝게·어둡게 같다). strong은 판 없이 창 위에도 놓이는 글자(알림 센터의 머리 줄)에 얇고 진한 윤곽과 번진 그림자를 두른다 |
+-| `--control-glass`, `--control-glass-hover`, `--control-edge`, `--control-fg` | 제어 센터의 항목(6장): 유리 바탕(밝게 72, 74, 92 / 어둡게 44, 44, 52의 78%), 가리킬 때, 가장자리 선, 글자와 기호(흰색). 큰 판 없이 배경화면이나 창 위에 뜨므로 밝게에서도 어두운 유리다. 뒤에 흰 창이 비쳐도 흰 글자의 대비가 4.5:1을 넘는다 |
++| `--control-glass`, `--control-glass-hover`, `--control-glass-pressed`, `--control-edge`, `--control-fg` | 제어 센터의 항목(6장): 유리 바탕(밝게 72, 74, 92 / 어둡게 44, 44, 52의 78%), 가리킬 때, 누를 때, 가장자리 선, 글자와 기호(흰색). 큰 판 없이 배경화면이나 창 위에 뜨므로 밝게에서도 어두운 유리다. 뒤에 흰 창이 비쳐도 흰 글자의 대비가 4.5:1을 넘는다 |
+ | `--control-fill`, `--control-track` | 끈 항목의 동그라미와 편집 화면의 빈 자리, 막대의 홈: 흰색 18%, 28% |
+-| `--control-on`, `--control-on-blue`, `--control-on-indigo`, `--control-on-orange` | 켠 항목의 동그라미(흰색)와 그 위의 기호: 파랑, 방해 금지 남색, 깨어 있기 주황. 흰 바탕 위의 기호라 시스템 색보다 진하다 |
++| `--control-on`, `--control-on-pressed`, `--control-on-blue`, `--control-on-indigo`, `--control-on-orange` | 켠 항목의 동그라미(흰색), 누를 때, 그 위의 기호: 파랑, 방해 금지 남색, 깨어 있기 주황. 흰 바탕 위의 기호라 시스템 색보다 진하다 |
+ | `--control-chip`, `--control-remove-bg`, `--control-remove-fg`, `--control-add-bg` | 제어 항목 편집(6.1절): 갤러리의 항목, − 동그라미와 기호, + 동그라미 |
+ 
+ ### 2.2 재질 (유리)
+diff --git a/shell/data/style.css b/shell/data/style.css
+index a8c9351..900b618 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -66,6 +66,10 @@ window.bunt-agent-control.background {
+   background: var(--hover);
+ }
+ 
++.bar.background menubutton > button:active {
++  background: var(--pressed);
++}
++
+ .bar.background menubutton > button image {
+   -gtk-icon-shadow: none;
+ }
+@@ -356,6 +360,14 @@ menubutton.dock-item > button:checked {
+   background: var(--hover);
+ }
+ 
++/* A press shows at once, without the 200 ms fade of the base theme. Only the way back fades. A change of colour, not of
++ * size: a new size makes GTK draw the icon and its shadow again. The same for the rules with :active below */
++button.dock-item:active,
++menubutton.dock-item > button:active {
++  background: var(--pressed);
++  transition: none;
++}
++
+ /* 실행 중인 앱 아이콘 아래의 점 */
+ .running-dot {
+   min-width: 4px;
+@@ -622,6 +634,11 @@ button.launcher-chip:hover {
+   background: var(--hover);
+ }
+ 
++button.launcher-chip:active {
++  background: var(--pressed);
++  transition: none;
++}
++
+ button.launcher-chip:checked {
+   background: var(--accent);
+   color: var(--accent-fg);
+@@ -909,6 +926,12 @@ button.extra-row {
+   background: var(--hover);
+ }
+ 
++button.extra-row:active,
++.extra-menu.pointer-moved button.extra-row:active {
++  background: var(--pressed);
++  transition: none;
++}
++
+ .extra-row .row-icon {
+   min-width: 26px;
+   min-height: 26px;
+@@ -1072,6 +1095,12 @@ button.cc-control:focus-visible {
+   background: var(--control-glass-hover);
+ }
+ 
++button.cc-control:active,
++.extra-menu.pointer-moved button.cc-control:active {
++  background: var(--control-glass-pressed);
++  transition: none;
++}
++
+ .cc-control.small .cc-glyph {
+   -gtk-icon-size: 24px;
+ }
+@@ -1083,6 +1112,11 @@ button.cc-control.small:checked,
+   color: var(--control-tint);
+ }
+ 
++button.cc-control.small:checked:active,
++.extra-menu.pointer-moved button.cc-control.small:checked:active {
++  background: var(--control-on-pressed);
++}
++
+ .cc-control.medium {
+   min-width: 140px;
+ }
+@@ -1193,6 +1227,12 @@ button.cc-edit {
+   background: var(--control-glass-hover);
+ }
+ 
++button.cc-edit:active,
++.extra-menu.pointer-moved button.cc-edit:active {
++  background: var(--control-glass-pressed);
++  transition: none;
++}
++
+ button.cc-edit:focus-visible {
+   outline: 2px solid var(--accent);
+   outline-offset: 2px;
+diff --git a/theme/tokens.css b/theme/tokens.css
+index 66126a1..1c621c5 100644
+--- a/theme/tokens.css
++++ b/theme/tokens.css
+@@ -72,11 +72,13 @@
+    * 방해 금지 남색, 깨어 있기 주황. 흰 바탕 위의 기호라 시스템 색보다 진하다 */
+   --control-glass: rgba(72, 74, 92, 0.78);
+   --control-glass-hover: rgba(84, 86, 106, 0.82);
++  --control-glass-pressed: rgba(112, 114, 138, 0.88);
+   --control-edge: rgba(255, 255, 255, 0.3);
+   --control-fg: #ffffff;
+   --control-fill: rgba(255, 255, 255, 0.18);
+   --control-track: rgba(255, 255, 255, 0.28);
+   --control-on: #ffffff;
++  --control-on-pressed: rgb(208, 212, 224);
+   --control-on-blue: rgb(0, 112, 224);
+   --control-on-indigo: rgb(94, 92, 230);
+   --control-on-orange: rgb(201, 52, 0);
+@@ -190,6 +192,7 @@
+   --glass-fill: rgba(255, 255, 255, 0.1);
+   --control-glass: rgba(44, 44, 52, 0.78);
+   --control-glass-hover: rgba(62, 62, 72, 0.82);
++  --control-glass-pressed: rgba(92, 92, 106, 0.88);
+   --control-edge: rgba(255, 255, 255, 0.16);
+   --control-chip: rgb(91, 91, 102);
+ 
+-- 
+2.43.0
+

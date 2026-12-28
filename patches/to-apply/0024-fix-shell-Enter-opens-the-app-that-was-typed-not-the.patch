@@ -1,0 +1,104 @@
+From 27b303f7ec8f65606d3f52372124ba073d7e4511 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:38 +0000
+Subject: [PATCH] fix(shell): Enter opens the app that was typed, not the one
+ before
+
+The search entry of GTK reports a change 150 ms after the last letter. Enter
+within that time opened the first app of the old list: "vlc" and Enter
+started Calculator. The clipboard panel had the same fault and pasted the
+wrong entry.
+
+The entries now report each letter at once, and Enter reads the text again
+before it chooses.
+
+Tested: the unit tests of bunt-shell, and before and after in a headless
+session with a virtual keyboard. The clipboard panel has the same change and
+was not tried by hand. Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ shell/src/clipboard_panel.rs | 10 +++++++++-
+ shell/src/launcher.rs        | 15 +++++++++++++--
+ 2 files changed, 22 insertions(+), 3 deletions(-)
+
+diff --git a/shell/src/clipboard_panel.rs b/shell/src/clipboard_panel.rs
+index 2f3533a..b517450 100644
+--- a/shell/src/clipboard_panel.rs
++++ b/shell/src/clipboard_panel.rs
+@@ -496,7 +496,7 @@ impl ClipboardPanel {
+         let this = self.clone();
+         let typed = query.clone();
+         search.connect_search_changed(move |search| {
+-            typed.replace(search.text().trim().to_lowercase());
++            typed.replace(launcher::typed_query(search));
+             this.filter_changed();
+         });
+         // 검색 칸의 Enter는 고른 항목을 복사한다. 눌린 키는 key_pressed가 먼저 받지만 입력기를 거친 Enter는 여기로 온다
+@@ -632,6 +632,14 @@ impl ClipboardPanel {
+     }
+ 
+     fn pick_selected(&self) {
++        // The change of the last letter can still be on its way: the selection would be the one before it
++        let late = self.0.view.borrow().as_ref().is_some_and(|view| {
++            let query = launcher::typed_query(&view.search);
++            view.query.replace(query.clone()) != query
++        });
++        if late {
++            self.filter_changed();
++        }
+         let selected = {
+             let view = self.0.view.borrow();
+             view.as_ref()
+diff --git a/shell/src/launcher.rs b/shell/src/launcher.rs
+index a203290..e988baf 100644
+--- a/shell/src/launcher.rs
++++ b/shell/src/launcher.rs
+@@ -657,7 +657,7 @@ impl Launcher {
+         let changed = refresh.clone();
+         let typed = query.clone();
+         search.connect_search_changed(move |search| {
+-            *typed.borrow_mut() = search.text().trim().to_lowercase();
++            *typed.borrow_mut() = typed_query(search);
+             changed();
+         });
+         // 칩은 하나만 고른다. 고른 칩을 다시 누르면 고르지 않은 상태로 돌아간다
+@@ -711,7 +711,10 @@ impl Launcher {
+         // 검색 칸의 Enter는 보이는 첫 앱을 연다
+         let this = self.clone();
+         let listed = apps.clone();
+-        search.connect_activate(move |_| {
++        let typed = query.clone();
++        search.connect_activate(move |search| {
++            // The change of the last letter can still be on its way
++            *typed.borrow_mut() = typed_query(search);
+             if let Some(app) = (0..listed.len())
+                 .find(|&index| matches(index))
+                 .and_then(|index| listed.get(index))
+@@ -856,7 +859,10 @@ pub fn focus_search(window: &gtk::ApplicationWindow, search: &gtk::SearchEntry)
+ /// - 터치 모드: 칸을 눌러야 포커스를 받고, 패널에 키를 모으지 않는다. 칸에 포커스가 있거나 키를 모으면 GTK가 패널을 띄울 때부터 글 입력을
+ ///   켜 둔다. 그러면 칸과 같은 줄의 단추를 누른 손가락이 칸을 누른 것으로 쳐져(앱이 글 입력을 다시 켠 것과 글 커서 자리로 가린다,
+ ///   comp/src/osk.rs) 화면 키보드가 패널을 가린다. 터치 모드에는 물리 키보드가 없으므로 키를 모을 일도 없다
++///
++/// The list follows each letter: GTK waits 150 ms by itself, but to filter these short lists is cheap
+ pub fn prepare_search(window: &gtk::ApplicationWindow, search: &gtk::SearchEntry) {
++    search.set_search_delay(0);
+     if !window.has_css_class(TOUCH_CLASS) {
+         search.set_key_capture_widget(Some(window));
+         return;
+@@ -873,6 +879,11 @@ pub fn prepare_search(window: &gtk::ApplicationWindow, search: &gtk::SearchEntry
+     search.add_controller(press);
+ }
+ 
++/// What the search entry looks for now
++pub fn typed_query(search: &gtk::SearchEntry) -> String {
++    search.text().trim().to_lowercase()
++}
++
+ pub fn separator() -> gtk::Separator {
+     gtk::Separator::builder()
+         .orientation(gtk::Orientation::Horizontal)
+-- 
+2.43.0
+
