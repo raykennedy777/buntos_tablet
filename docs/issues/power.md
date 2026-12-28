@@ -73,10 +73,12 @@
 
 ## Only the first sleep after a start is deep
 
-- **State:** **open**, a fix is installed on 2026-12-28 (proposal 1), not tested in a sleep. It works from the next start on.
+- **State:** **works around it since 2026-12-28** (proposal 1), tested after a restart. Left: the current of a long sleep, and proposal 2 for the next kernel.
+- **Test passed (2026-12-28, start 10:56):** at the boot `waits for the first deep sleep of this start`. Sleep 1 (10:58, 64 s): stage 3, `released 0x1f`. Scaling on 5 s after it.
+  Sleep 2 (10:59, 64 s): `registers as before, 0 repairs, stage 3 allowed`, `released 0x1f`. Command 21 was now different directly after the sleep and normal again later, as in the long start.
 - **Seen:** 2026-12-28 09:31 to 10:48, no video, display off: 142 mAh in 4610 s, **110 mA**. The log says `before the sleep: voltage command 21 is not as before`, then
   `registers NOT as before, 0 repairs, stage 3 not allowed`, and `stage 2 … released 0x0`. The sleep before it in the same start (09:17) was deep.
-- **Cause (from the logs of two starts, not proven by a test):** the check of patch 0410 compares with the values from before the first use of memory scaling. The first deep sleep of a start
+- **Cause (from the logs of two starts; the test above agrees):** the check of patch 0410 compares with the values from before the first use of memory scaling. The first deep sleep of a start
   changes voltage command 21 for good. So the check fails if scaling was used before that first deep sleep, and then it refuses each later one.
 
   | Start | Deep sleeps before the first use | Command 21 directly after a deep sleep | Later deep sleeps |
