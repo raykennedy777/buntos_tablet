@@ -1,10 +1,10 @@
 #!/bin/bash
-# Detached live DSP RAM boot + RF/NMEA proof via libmnl.so against /dev/gpsdl0.
-# Runs completely offline, logs to /var/lib/gps-test/, and always unmounts and
-# unloads the GPS modules in its EXIT trap.
+# Live test of the GPS receiver with the stock libmnl.so. Root. It loads the two test modules, and its EXIT trap always unmounts and unloads
+# them. Logs: /var/lib/gps-test/. They hold positions: root and group ray only, never in git or chat. gps/nmea-summary.py shows them without.
 #
-# Usage:
-#   sudo gps/test-mnl.sh -d run [seconds]     (default: 20)
+#   sudo gps/test-mnl.sh [-d] run [seconds]	one run (default 20). -d: detached, survives a closed terminal
+#   sudo gps/test-mnl.sh [-d] cycles [n]	n times open, 4 s of work, close, then one kill in the middle of a run (default 20)
+#   sudo gps/test-mnl.sh cold			forget the satellites and the position: the next run is a cold start
 #   sudo gps/test-mnl.sh undo
 set -euo pipefail
 
@@ -20,6 +20,8 @@ fi
 
 CMD="${1:-run}"
 SECS="${2:-20}"
+case "$CMD" in run | cycles | cold | undo) ;; *) sed -n 2,9p "$0"; exit 2 ;; esac
+[[ "$SECS" =~ ^[0-9]+$ ]] || { echo "not a number: $SECS" >&2; exit 2; }
 
 radio_check() {
 	local tag="$1"
@@ -56,12 +58,21 @@ if [ "$EUID" -ne 0 ]; then
 	exit 1
 fi
 
+if [ "$CMD" = "cold" ]; then
+	rm -f "$MNL_ROOT/data/vendor/gps/mtkgps.dat" "$MNL_ROOT/data/vendor/gps/mtkgps_ofl.dat" "$MNL_ROOT/data/vendor/gps/cache.dat"
+	echo "the next run is a cold start"
+	exit 0
+fi
+
 mkdir -p "$LOG_DIR"
+umask 027
 LOG_FILE="$LOG_DIR/gps-mnl-$(date +%Y%m%d-%H%M%S).log"
 
 if [ "$DETACH" -eq 1 ]; then
 	ln -sf "$LOG_FILE" "$LOG_DIR/last-mnl.log"
-	setsid "$0" run "$SECS" </dev/null >"$LOG_FILE" 2>&1 &
+	: >"$LOG_FILE"
+	chgrp ray "$LOG_FILE"
+	setsid "$0" "$CMD" "$SECS" </dev/null >"$LOG_FILE" 2>&1 &
 	echo "Detached PID $!, log: $LOG_FILE"
 	exit 0
 fi
@@ -69,7 +80,7 @@ fi
 trap cleanup EXIT
 
 echo "=== MT6897 GPS DSP RAM + libmnl.so test: $(date --iso-8601=seconds) ==="
-echo "Kernel: $(uname -r), duration: ${SECS}s"
+echo "Kernel: $(uname -r), $CMD $SECS"
 radio_check "before"
 
 for f in "$MOD_DIR/tb375fc_gps_hw.ko" "$MOD_DIR/mtk_gps_dl.ko" "$MNL_ROOT/system/bin/mnltest"; do
@@ -79,7 +90,9 @@ for f in "$MOD_DIR/tb375fc_gps_hw.ko" "$MOD_DIR/mtk_gps_dl.ko" "$MNL_ROOT/system
 	fi
 done
 
-DMESG_BEFORE="$(dmesg | awk '{ s=$0; if (sub(/^\[[[:space:]]*/, "", s)) { split(s, a, /\]/); last=a[1] } } END { printf "%.6f", last+0 }')"
+MARK="gps-test $$ $(date +%s)"
+echo "$MARK" >/dev/kmsg
+kernel_lines() { dmesg | sed -n "/$MARK/,\$p" | grep -v 'PWR \(SINFO\|RATIO\)' || true; }
 
 echo "=== Step 1: Load DT overlay + mtk_gps_dl.ko ==="
 insmod "$MOD_DIR/tb375fc_gps_hw.ko"
@@ -93,11 +106,56 @@ mount --bind /dev/gpsdl0 "$MNL_ROOT/dev/gpsdl0"
 mount --bind /dev/null "$MNL_ROOT/dev/null"
 mount --bind /dev/urandom "$MNL_ROOT/dev/urandom"
 
-echo "=== Step 3: Run mnltest (${SECS}s) ==="
-timeout $((SECS + 10)) env -i LD_LIBRARY_PATH=/system/lib64:/vendor/lib64:/vendor/lib64/mt6897 /usr/sbin/chroot "$MNL_ROOT" /system/bin/mnltest "$SECS" || true
+mnl() {
+	timeout $(($1 + 10)) env -i LD_LIBRARY_PATH=/system/lib64:/vendor/lib64:/vendor/lib64/mt6897 \
+		/usr/sbin/chroot "$MNL_ROOT" /system/bin/mnltest "$1"
+}
+
+# Everything off again, and the Wi-Fi and Bluetooth bits as before
+is_off() {
+	local st last
+	st=$(cat /sys/kernel/debug/mtk_gps_dl/status)
+	last=$(dmesg | grep -oE 'radio 2 power off, radios 0x[0-9a-f]+' | tail -n 1)
+	grep -q '^active_links: 0x0$' <<<"$st" && grep -qE '^common_on: +0$' <<<"$st" &&
+		grep -qE '^connsys_on: +0$' <<<"$st" && grep -q 'mask=0x0)' <<<"$st" &&
+		[ "$last" = "radio 2 power off, radios $RADIOS" ] && return 0
+	echo "NOT OFF: ${last:-no power-off line}"
+	echo "$st"
+	return 1
+}
+
+# The bits of Wi-Fi (0) and Bluetooth (3) that must be left after the power-off
+RADIOS=0x9
+if [ "$CMD" = "cycles" ]; then
+	bad=0
+	for ((n = 1; n <= SECS; n++)); do
+		# Only the lines without a position
+		r=0; out=$(mnl 4 2>&1) || r=$?
+		ram=$(grep -c '^l1: .*reset=1 ram=1' /sys/kernel/debug/mtk_gps_dl/status || true)
+		off=ok; is_off || off=BAD
+		wifi=$(cat /sys/class/net/wlan0/operstate)
+		echo "cycle $n: exit $r, firmware $ram, off $off, wlan0 $wifi, $(grep -c '^\[NMEA' <<<"$out" || true) sentences"
+		[ "$r$ram$off$wifi" = "01okup" ] || bad=$((bad + 1))
+	done
+	echo "cycles: $SECS, bad: $bad"
+	echo "=== Kill in the middle of a run ==="
+	mnl 20 >/dev/null 2>&1 &
+	sleep 6
+	grep '^active_links' /sys/kernel/debug/mtk_gps_dl/status
+	pkill -KILL -x mnltest || echo "no client to kill"
+	wait || true
+	sleep 1
+	if is_off; then echo "kill: off ok"; else echo "kill: BAD"; fi
+	mnl 4 >/dev/null 2>&1 && is_off && echo "after the kill: opens again, off ok" || echo "after the kill: BAD"
+else
+	echo "=== Step 3: Run mnltest (${SECS}s) ==="
+	mnl "$SECS" || true
+	is_off && echo "off ok" || true
+fi
 
 echo "=== Step 4: Post-run driver status ==="
 cat /sys/kernel/debug/mtk_gps_dl/status
 
 echo "=== Step 5: Kernel log lines added during test ==="
-dmesg | awk -v t="$DMESG_BEFORE" '{ s=$0; if (sub(/^\[[[:space:]]*/, "", s)) { split(s, a, /\]/); if (a[1]+0 > t+0) print $0 } }'
+kernel_lines
+echo "warnings: $(kernel_lines | grep -ciE 'WARNING|BUG:|Oops|SError|timed? ?out|failed|error' || true)"

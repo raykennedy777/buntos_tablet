@@ -1,4 +1,4 @@
-From bb5f37262c50ca6cf44ab2c567c8f1551a1234ce Mon Sep 17 00:00:00 2001
+From 1f58a70c495aceaf665cefb59597e833cbdb4fba Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 20:31:56 +1100
 Subject: [PATCH] kernel: add MT6897 GNSS data-link driver and connsys A-die
@@ -8,16 +8,18 @@ Add the MT6897 GNSS block (gps@18c00000) to mt6897.dtsi and test-stage.dtsi, dis
 
 GPS stays powered off until /dev/gpsdl0 or /dev/gpsdl1 is opened. Verified on Lenovo TB375FC (kernel 7.2.12-tb375fc-21): 52 MHz DCXO detection, L1/L5 DSP ROM RESET_DONE, bidirectional USRT DMA over LK-carved GPS EMI 0x8d800000, full DSP RAM firmware boot (DSP_RAMCODE_READY) with stock libmnl.so streaming 1 Hz NMEA, and clean power-off with Wi-Fi and Bluetooth unaffected.
 
+A system sleep powers GPS off first, also with a client open (not tested on hardware yet).
+
 Signed-off-by: buntOS contributors <buntos@local>
 ---
  kernel/tb375fc/config/tb375fc.config          |    3 +
  kernel/tb375fc/dts/mediatek/mt6897.dtsi       |   31 +
  ...nnsys-export-A-die-RFSPI-SMC-helpers.patch |  181 ++
- ...tek-add-MT6897-GNSS-data-link-driver.patch | 2083 +++++++++++++++++
+ ...tek-add-MT6897-GNSS-data-link-driver.patch | 2146 +++++++++++++++++
  kernel/tb375fc/patches/series                 |    4 +
  kernel/tb375fc/test-kernel/builtin-dtb.py     |    2 +
  kernel/tb375fc/test-kernel/test-stage.dtsi    |    4 +
- 7 files changed, 2308 insertions(+)
+ 7 files changed, 2371 insertions(+)
  create mode 100644 kernel/tb375fc/patches/0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
  create mode 100644 kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 
@@ -263,10 +265,10 @@ index 0000000..6823388
 + #endif /* __SOC_MEDIATEK_MTK_CONNSYS_H */
 diff --git a/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 new file mode 100644
-index 0000000..26b0065
+index 0000000..4594c1d
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
-@@ -0,0 +1,2083 @@
+@@ -0,0 +1,2146 @@
 +From: buntOS contributors
 +Subject: [PATCH] soc: mediatek: add MT6897 GNSS data-link driver
 +
@@ -286,6 +288,10 @@ index 0000000..26b0065
 +and co-clock queries), and releases EMI usage, MT6637 TOP 0xB18 bit 1
 +via mtk_connsys_spi_update_bits(), TF-A sleep protection, and
 +MTK_CONNSYS_RADIO_GPS on close.
++
++A PM notifier powers GPS off before a system sleep, also while a client has
++it open, and refuses a new open until the wake-up. The client then has to
++close and open the device again. This part is not tested on hardware yet.
 +
 +Compiled with W=1; out-of-tree equivalent verified on Lenovo TB375FC
 +(kernel 7.2.12-tb375fc-21): conn_infra_ver 0x02050400, bgf_ip_version
@@ -336,7 +342,7 @@ index 0000000..26b0065
 +index 0000000..e6f80d9
 +--- /dev/null
 ++++ b/drivers/soc/mediatek/mtk-gps-dl.c
-+@@ -0,0 +1,2013 @@
++@@ -0,0 +1,2072 @@
 ++// SPDX-License-Identifier: GPL-2.0-only
 ++/*
 ++ * MediaTek MT6897 GNSS data-link driver (v051 / CONNSYS ATF path)
@@ -367,6 +373,7 @@ index 0000000..26b0065
 ++#include <linux/miscdevice.h>
 ++#include <linux/module.h>
 ++#include <linux/mutex.h>
+++#include <linux/notifier.h>
 ++#include <linux/of.h>
 ++#include <linux/platform_device.h>
 ++#include <linux/poll.h>
@@ -376,6 +383,7 @@ index 0000000..26b0065
 ++#include <linux/soc/mediatek/mtk_sip_svc.h>
 ++#include <linux/spinlock.h>
 ++#include <linux/spmi.h>
+++#include <linux/suspend.h>
 ++#include <linux/uaccess.h>
 ++#include <linux/wait.h>
 ++#include <linux/workqueue.h>
@@ -665,6 +673,10 @@ index 0000000..26b0065
 ++	bool common_on;
 ++	bool connsys_on;
 ++	unsigned int active_links;
+++
+++	/* Set from before the freeze until after a system sleep, under lock */
+++	bool sleeping;
+++	struct notifier_block pm_nb;
 ++
 ++	struct mtk_gps_link links[GPS_LINK_NUM];
 ++	struct dentry *dbgfs_dir;
@@ -1702,7 +1714,7 @@ index 0000000..26b0065
 ++	int ret;
 ++
 ++	guard(mutex)(&gps->lock);
-++	if (link->open)
+++	if (link->open || gps->sleeping)
 ++		return -EBUSY;
 ++
 ++	ret = mtk_gps_link_power_on_locked(link);
@@ -1713,10 +1725,9 @@ index 0000000..26b0065
 ++	return 0;
 ++}
 ++
-++static int mtk_gps_cdev_release(struct inode *inode, struct file *filp)
+++/* Power a link off. With @release its device can be opened again */
+++static void mtk_gps_link_stop(struct mtk_gps_link *link, bool release)
 ++{
-++	struct miscdevice *misc = filp->private_data;
-++	struct mtk_gps_link *link = container_of(misc, struct mtk_gps_link, misc);
 ++	struct mtk_gps_dl *gps = link->gps;
 ++
 ++	/* Signal any concurrent writer to exit before taking tx_lock */
@@ -1729,11 +1740,57 @@ index 0000000..26b0065
 ++	mutex_lock(&gps->lock);
 ++	if (link->open) {
 ++		mtk_gps_link_power_off_locked(link);
-++		link->open = false;
+++		if (release)
+++			link->open = false;
 ++	}
 ++	mutex_unlock(&gps->lock);
 ++	mutex_unlock(&link->tx_lock);
+++}
+++
+++static int mtk_gps_cdev_release(struct inode *inode, struct file *filp)
+++{
+++	struct miscdevice *misc = filp->private_data;
+++
+++	mtk_gps_link_stop(container_of(misc, struct mtk_gps_link, misc), true);
 ++	return 0;
+++}
+++
+++/*
+++ * A deep sleep switches the INFRA, 26 MHz and VCORE supplies off, so GPS must
+++ * not have power then. This runs before user space freezes: the runtime PM of
+++ * mtk-connsys still works, and a blocked reader or writer can leave.
+++ *
+++ * GPS stays off after the sleep. A client that had it open sees the end of the
+++ * file, EPOLLHUP and -EPIPE, and has to close and open the device again.
+++ */
+++static int mtk_gps_pm_notify(struct notifier_block *nb, unsigned long event,
+++			     void *unused)
+++{
+++	struct mtk_gps_dl *gps = container_of(nb, struct mtk_gps_dl, pm_nb);
+++	int i;
+++
+++	switch (event) {
+++	case PM_SUSPEND_PREPARE:
+++	case PM_HIBERNATION_PREPARE:
+++		mutex_lock(&gps->lock);
+++		gps->sleeping = true;
+++		mutex_unlock(&gps->lock);
+++		for (i = 0; i < GPS_LINK_NUM; i++) {
+++			if (!READ_ONCE(gps->links[i].open))
+++				continue;
+++			dev_info(gps->dev, "L%d is open, off for the sleep\n",
+++				 i == GPS_LINK_L1 ? 1 : 5);
+++			mtk_gps_link_stop(&gps->links[i], false);
+++		}
+++		break;
+++	case PM_POST_SUSPEND:
+++	case PM_POST_HIBERNATION:
+++		mutex_lock(&gps->lock);
+++		gps->sleeping = false;
+++		mutex_unlock(&gps->lock);
+++		break;
+++	}
+++	return NOTIFY_DONE;
 ++}
 ++
 ++static ssize_t mtk_gps_cdev_read(struct file *filp, char __user *ubuf,
@@ -1953,8 +2010,8 @@ index 0000000..26b0065
 ++
 ++	guard(mutex)(&gps->lock);
 ++
-++	if (gps->active_links) {
-++		seq_puts(s, "error: GPS link already open\n");
+++	if (gps->active_links || gps->sleeping) {
+++		seq_puts(s, "error: GPS link already open, or a sleep starts\n");
 ++		return 0;
 ++	}
 ++
@@ -2275,14 +2332,19 @@ index 0000000..26b0065
 ++	gps->links[GPS_LINK_L5].misc.fops = &mtk_gps_cdev_fops;
 ++	gps->links[GPS_LINK_L5].misc.parent = dev;
 ++
-++	ret = misc_register(&gps->links[GPS_LINK_L1].misc);
+++	gps->pm_nb.notifier_call = mtk_gps_pm_notify;
+++	ret = register_pm_notifier(&gps->pm_nb);
 ++	if (ret)
 ++		goto err_fifos;
+++
+++	ret = misc_register(&gps->links[GPS_LINK_L1].misc);
+++	if (ret)
+++		goto err_pm;
 ++
 ++	ret = misc_register(&gps->links[GPS_LINK_L5].misc);
 ++	if (ret) {
 ++		misc_deregister(&gps->links[GPS_LINK_L1].misc);
-++		goto err_fifos;
+++		goto err_pm;
 ++	}
 ++
 ++	gps->dbgfs_dir = debugfs_create_dir("mtk_gps_dl", NULL);
@@ -2299,6 +2361,8 @@ index 0000000..26b0065
 ++		 gps->irqs[GPS_IRQ_L1_MCUB], gps->irqs[GPS_IRQ_DMA]);
 ++	return 0;
 ++
+++err_pm:
+++	unregister_pm_notifier(&gps->pm_nb);
 ++err_fifos:
 ++	for (i = 0; i < GPS_LINK_NUM; i++)
 ++		kfifo_free(&gps->links[i].rx_fifo);
@@ -2312,6 +2376,7 @@ index 0000000..26b0065
 ++	struct mtk_gps_dl *gps = platform_get_drvdata(pdev);
 ++	int i;
 ++
+++	unregister_pm_notifier(&gps->pm_nb);
 ++	debugfs_remove_recursive(gps->dbgfs_dir);
 ++
 ++	for (i = 0; i < GPS_LINK_NUM; i++)
@@ -2351,7 +2416,7 @@ index 0000000..26b0065
 ++MODULE_DESCRIPTION("MediaTek MT6897 GNSS data-link driver");
 ++MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 833cb9b..43c7742 100644
+index 833cb9b..83a308f 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -483,3 +483,7 @@
@@ -2360,7 +2425,7 @@ index 833cb9b..43c7742 100644
  0420-Input-novatek-nvt-spi-choose-the-stylus-mode-and-log-its-radio-words.patch
 +# 0430: export A-die RFSPI read/write/update_bits SMCs from mtk-connsys for GNSS (MT6637 TOP 0xB18 clock buffer cleanup on power-off)
 +0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
-+# 0431: MT6897 GNSS data-link driver (v051 / MT6637) using mtk-connsys and TF-A SMCs; stays powered off until /dev/gpsdl* is opened
++# 0431: MT6897 GNSS data-link driver (v051 / MT6637) using mtk-connsys and TF-A SMCs; stays powered off until /dev/gpsdl* is opened, and goes off before a system sleep
 +0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 diff --git a/kernel/tb375fc/test-kernel/builtin-dtb.py b/kernel/tb375fc/test-kernel/builtin-dtb.py
 index beb60ab..d61cc5e 100755

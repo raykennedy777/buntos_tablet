@@ -39,6 +39,7 @@ static fn_mnl_stop_t p_mnl_stop;
 static uint8_t g_init_cfg[MNL_INIT_CFG_SIZE];
 static uint8_t g_driver_cfg[MNL_DRIVER_CFG_SIZE];
 
+static volatile int g_secs;
 static volatile int g_nmea_count;
 static volatile int g_sentence_count;
 static volatile int g_gsv_count;
@@ -138,7 +139,7 @@ static int cb_nmea_to_app(const char *buf, uint32_t len)
 		g_sentence_count++;
 		if (str_has(tmp, "GSV"))
 			g_gsv_count++;
-		outf("[NMEA] %s\n", tmp);
+		outf("[NMEA t=%d] %s\n", g_secs, tmp);
 		return 0;
 	}
 
@@ -345,6 +346,12 @@ int main(int argc, char **argv)
 	if (ret == 18) {
 		for (i = 1; i <= secs; i++) {
 			sleep(1);
+			g_secs = i;
+			/* The driver powers GPS off before a system sleep */
+			if (ioctl(fd_l1, 13, 0) < 0) {
+				outf("[MNLTEST] t=%ds the driver ended the link\n", i);
+				break;
+			}
 			if (i % 5 == 0)
 				outf("[MNLTEST] t=%ds sentences=%d gsv=%d mnl_logs=%d dbg=%d\n",
 				     i, g_sentence_count, g_gsv_count, g_log_lines, g_dbg_count);

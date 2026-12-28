@@ -2,6 +2,49 @@
 
 State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver and standalone `libmnl.so` DSP RAM boot + live NMEA proof passed on kernel `7.2.12-tb375fc-21`; test modules unloaded, kernel patch ready in `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`; outdoor RF/antenna reception and post-GPS battery deep sleep remain open).
 
+## All clear: state of each test
+
+"All clear" means that each row is good, or has a cause and a decision by the user. Started on 2026-12-28.
+
+| # | Test | State |
+|---|---|---|
+| 1 | Baseline: two sleeps of 6 h or more without GPS or NPU | Open. No sleep since the start of 2026-12-28 14:38. [Method](#baseline-sleep) is fixed, the recorder runs |
+| 2 | Reception: satellites with C/N0 above 0, then a fix | Open. `run 900` outdoors after `cold`, before the antenna counts as absent |
+| 3 | Fix quality: first fix cold and warm, satellites, spread | Open. L1 only: the stock setup has `L1Only = 1` |
+| 4 | Wi-Fi and Bluetooth during and after a run | Open |
+| 5 | 20 cycles and one kill in the middle of a run | Open. Script ready: `test-mnl.sh cycles 20` |
+| 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open), builds, not loaded yet |
+| 7 | Power with GPS on, and after the close | Open |
+| 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
+
+### Baseline sleep
+
+- **The gauge alone cannot answer it.** The recorder reads the shown % and the raw charge. In a sleep the shown % stands still, so "loss" and "change of the difference" in the table
+  of [power.md](power.md#sleep-uses-too-much-power) are the same number by definition. That table proves neither a leak nor a jump.
+- **Independent measure: full, two sleeps, full again.** The gauge counts large currents well. From one full battery to the next, all current that is measured while awake (out and
+  in) adds up to what the two sleeps took. A jump of the gauge in a sleep has no part in it.
+  `gps/gauge-log.py` records the current, the voltage and each sleep, as `ray`, in `~/buntos-build/gps/baseline/gauge.tsv`. "Full" is the same charge current near the end, both times.
+- **Expected error:** about 1 % of the charge that goes in, and some 20 mAh for "full". That is 2 to 3 mA over 13 h. 12 and 30 mA differ by 230 mAh.
+- **Rule, fixed before the first sleep** (mean of both sleeps by this measure):
+
+  | Result | Meaning |
+  |---|---|
+  | 18 mA or less | No constant leak in this start. The 30 mA were the gauge, or a part that GPS, the NPU or the older start left on: row 6 decides |
+  | 25 mA or more | A part stays on without GPS and NPU, so they are not the cause of the 30 mA |
+  | Between | One more round |
+
+  A sleep counts only with `released 0x1f` and VCORE off for more than 99 % of its time (`dmesg`, newest `state-*`).
+- **For row 6** the same round follows a GPS cycle. More than 8 mA above the baseline: GPS leaves a part on.
+
+### Sleep with a client open
+
+- **Found on 2026-12-28 by reading the driver:** it had no sleep handling. The hook of `tb375fc-deep-sleep` takes only Wi-Fi and Bluetooth out, so a sleep with `/dev/gpsdl0` open would
+  switch INFRA, 26 MHz and VCORE off below a GPS that has power. That can reset the tablet. Never tried.
+- **Fix:** a PM notifier powers GPS off before the kernel freezes the programs, and refuses a new open until the wake-up. There the runtime PM of `mtk_connsys` still works. The client gets the
+  end of the file, `EPOLLHUP` and `-EPIPE`, and must close and open again. `mnltest` ends by itself then.
+- **New case in it:** GPS is then the last radio, because the hook unloads Wi-Fi and Bluetooth first. All earlier runs had both on, so the full power-off of `mtk_connsys` by GPS never ran.
+  Test it awake first (both radio drivers out, GPS open and closed), then one sleep of 60 s, then the long one.
+
 ## Scope
 
 This entry covers:
@@ -35,6 +78,7 @@ Instead of porting MediaTek's out-of-tree `gps_drv_dl_v051` (~27,000 lines of `d
   - `gps/driver/mtk_gps_dl.c`, `gps/driver/Makefile` — MT6897 GNSS data-link driver (full USRT DMA, L1/L5, 7 IRQs, 52 MHz DCXO, MVCD)
   - `gps/build.sh` — builds both modules in `~/buntos-build/gps/` against kernel `-21`, checks `W=1`, `vermagic`, `struct module` size (`000480`), and every unresolved symbol against `/proc/kallsyms`
   - `gps/test-gps.sh` — detached self-cleaning hardware proof script (`probe_test` + `/dev/gpsdl0` & `/dev/gpsdl1` checks) with persistent disk log in `/var/lib/gps-test/`
+  - `gps/gauge-log.py` — battery recorder for the baseline sleep; `gps/nmea-summary.py` — reception, time to the first fix and spread from a log, without a position
   - `gps/user/bionic.h`, `gps/user/mnltest.c`, `gps/user/Makefile`, `gps/build-mnltest.sh`, `gps/test-mnl.sh` — standalone bionic `libmnl.so` harness and detached 20–30 s live DSP RAM + NMEA test script
 - **Kernel integration patch (for `source` branch `tablet` on the Mac):**
   - `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`

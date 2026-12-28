@@ -28,6 +28,7 @@
 #include <linux/miscdevice.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/notifier.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/poll.h>
@@ -37,6 +38,7 @@
 #include <linux/soc/mediatek/mtk_sip_svc.h>
 #include <linux/spinlock.h>
 #include <linux/spmi.h>
+#include <linux/suspend.h>
 #include <linux/uaccess.h>
 #include <linux/wait.h>
 #include <linux/workqueue.h>
@@ -326,6 +328,10 @@ struct mtk_gps_dl {
 	bool common_on;
 	bool connsys_on;
 	unsigned int active_links;
+
+	/* Set from before the freeze until after a system sleep, under lock */
+	bool sleeping;
+	struct notifier_block pm_nb;
 
 	struct mtk_gps_link links[GPS_LINK_NUM];
 	struct dentry *dbgfs_dir;
@@ -1363,7 +1369,7 @@ static int mtk_gps_cdev_open(struct inode *inode, struct file *filp)
 	int ret;
 
 	guard(mutex)(&gps->lock);
-	if (link->open)
+	if (link->open || gps->sleeping)
 		return -EBUSY;
 
 	ret = mtk_gps_link_power_on_locked(link);
@@ -1374,10 +1380,9 @@ static int mtk_gps_cdev_open(struct inode *inode, struct file *filp)
 	return 0;
 }
 
-static int mtk_gps_cdev_release(struct inode *inode, struct file *filp)
+/* Power a link off. With @release its device can be opened again */
+static void mtk_gps_link_stop(struct mtk_gps_link *link, bool release)
 {
-	struct miscdevice *misc = filp->private_data;
-	struct mtk_gps_link *link = container_of(misc, struct mtk_gps_link, misc);
 	struct mtk_gps_dl *gps = link->gps;
 
 	/* Signal any concurrent writer to exit before taking tx_lock */
@@ -1390,11 +1395,57 @@ static int mtk_gps_cdev_release(struct inode *inode, struct file *filp)
 	mutex_lock(&gps->lock);
 	if (link->open) {
 		mtk_gps_link_power_off_locked(link);
-		link->open = false;
+		if (release)
+			link->open = false;
 	}
 	mutex_unlock(&gps->lock);
 	mutex_unlock(&link->tx_lock);
+}
+
+static int mtk_gps_cdev_release(struct inode *inode, struct file *filp)
+{
+	struct miscdevice *misc = filp->private_data;
+
+	mtk_gps_link_stop(container_of(misc, struct mtk_gps_link, misc), true);
 	return 0;
+}
+
+/*
+ * A deep sleep switches the INFRA, 26 MHz and VCORE supplies off, so GPS must
+ * not have power then. This runs before user space freezes: the runtime PM of
+ * mtk-connsys still works, and a blocked reader or writer can leave.
+ *
+ * GPS stays off after the sleep. A client that had it open sees the end of the
+ * file, EPOLLHUP and -EPIPE, and has to close and open the device again.
+ */
+static int mtk_gps_pm_notify(struct notifier_block *nb, unsigned long event,
+			     void *unused)
+{
+	struct mtk_gps_dl *gps = container_of(nb, struct mtk_gps_dl, pm_nb);
+	int i;
+
+	switch (event) {
+	case PM_SUSPEND_PREPARE:
+	case PM_HIBERNATION_PREPARE:
+		mutex_lock(&gps->lock);
+		gps->sleeping = true;
+		mutex_unlock(&gps->lock);
+		for (i = 0; i < GPS_LINK_NUM; i++) {
+			if (!READ_ONCE(gps->links[i].open))
+				continue;
+			dev_info(gps->dev, "L%d is open, off for the sleep\n",
+				 i == GPS_LINK_L1 ? 1 : 5);
+			mtk_gps_link_stop(&gps->links[i], false);
+		}
+		break;
+	case PM_POST_SUSPEND:
+	case PM_POST_HIBERNATION:
+		mutex_lock(&gps->lock);
+		gps->sleeping = false;
+		mutex_unlock(&gps->lock);
+		break;
+	}
+	return NOTIFY_DONE;
 }
 
 static ssize_t mtk_gps_cdev_read(struct file *filp, char __user *ubuf,
@@ -1614,8 +1665,8 @@ static int mtk_gps_probe_test_show(struct seq_file *s, void *unused)
 
 	guard(mutex)(&gps->lock);
 
-	if (gps->active_links) {
-		seq_puts(s, "error: GPS link already open\n");
+	if (gps->active_links || gps->sleeping) {
+		seq_puts(s, "error: GPS link already open, or a sleep starts\n");
 		return 0;
 	}
 
@@ -1936,14 +1987,19 @@ static int mtk_gps_dl_probe(struct platform_device *pdev)
 	gps->links[GPS_LINK_L5].misc.fops = &mtk_gps_cdev_fops;
 	gps->links[GPS_LINK_L5].misc.parent = dev;
 
-	ret = misc_register(&gps->links[GPS_LINK_L1].misc);
+	gps->pm_nb.notifier_call = mtk_gps_pm_notify;
+	ret = register_pm_notifier(&gps->pm_nb);
 	if (ret)
 		goto err_fifos;
+
+	ret = misc_register(&gps->links[GPS_LINK_L1].misc);
+	if (ret)
+		goto err_pm;
 
 	ret = misc_register(&gps->links[GPS_LINK_L5].misc);
 	if (ret) {
 		misc_deregister(&gps->links[GPS_LINK_L1].misc);
-		goto err_fifos;
+		goto err_pm;
 	}
 
 	gps->dbgfs_dir = debugfs_create_dir("mtk_gps_dl", NULL);
@@ -1960,6 +2016,8 @@ static int mtk_gps_dl_probe(struct platform_device *pdev)
 		 gps->irqs[GPS_IRQ_L1_MCUB], gps->irqs[GPS_IRQ_DMA]);
 	return 0;
 
+err_pm:
+	unregister_pm_notifier(&gps->pm_nb);
 err_fifos:
 	for (i = 0; i < GPS_LINK_NUM; i++)
 		kfifo_free(&gps->links[i].rx_fifo);
@@ -1973,6 +2031,7 @@ static void mtk_gps_dl_remove(struct platform_device *pdev)
 	struct mtk_gps_dl *gps = platform_get_drvdata(pdev);
 	int i;
 
+	unregister_pm_notifier(&gps->pm_nb);
 	debugfs_remove_recursive(gps->dbgfs_dir);
 
 	for (i = 0; i < GPS_LINK_NUM; i++)

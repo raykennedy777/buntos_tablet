@@ -30,6 +30,8 @@
     `released 0x1f`, 0 repairs. It is also the shortest of the four, so a constant leak does not explain the table.
     The sleep of 2026-12-27 09:20 (8399 s, VCORE off all the time, no charger at the start or end) **gained 186 mAh**: a jump of the gauge in a deep sleep, in the other direction.
     So 12 to 13 mA is not exact either. The shown % stands still in every sleep, so "60 % before and after" proves nothing.
+    **Correction (2026-12-28): this table proves neither suspect.** The shown % stands still in a sleep, so the change of the difference is the loss itself, as % of `charge_full`.
+    The same numbers come out for a leak and for a jump. The baseline of [gps.md](gps.md#baseline-sleep) uses a measure that does not depend on the gauge in the sleep.
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
   - **Test:** no restart, no GPS or NPU test. 15 minutes of light use, then two sleeps of 6 h or more, one after the other. The second one counts, because the first can hold
