@@ -115,7 +115,7 @@ directions with the cover off, the switch, the power use.
    busctl --user call org.buntos.Compositor /org/buntos/Compositor org.buntos.Compositor1 GetAutoRotate
    ```
 
-   Expect `bb true true`. Then check, one after the other: the picture follows; Settings › Displays has "Rotate Automatically"; off keeps
+   Expect `bb true true`. Then check, one after the other: the picture follows; Settings › Displays has "Auto Rotate" ("Rotate Automatically" before patch 0040); off keeps
    the orientation; the cover brings back the standard orientation; the cover folded back lets it follow again; an external screen does
    not turn; a pen line follows the tip in each orientation.
 
