@@ -13,7 +13,7 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 | 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. Open: the user compares the position with a map. L1 only: the stock setup has `L1Only = 1` |
 | 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): 178 of 178 connections to the router during the cycles. 19 of 19 new logins with GPS on and 19 of 19 with it off; slow ones (over 4 s, the router refuses for a moment) came 3 times with GPS and 4 times without. Open: a connected Bluetooth device |
 | 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
-| 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open). The new driver runs (rows 4 and 5), its sleep part has not run yet |
+| 6 | Sleep after GPS, and a sleep with a client open | Two short sleeps good (2026-12-28 16:55, kernel `-21`, new driver): GPS closed, then [GPS open](#sleep-with-a-client-open). Both `released 0x1f`, VCORE off for 99.9 % or more, no restart. **Open: the current in a long sleep.** 20 s say nothing about it. One night from full to full, after GPS and with no NPU test in this start |
 | 7 | Power with GPS on, and after the close | Good (2026-12-28), indoors while it searches: about 6 mA, 8 pairs of 12 s, each between -5 and 14 mA. After the close the current is the idle value again, within 15 mA. Tracking outdoors is not measured |
 | 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
 
@@ -68,8 +68,9 @@ missing for the same reason. Now it takes each line. Indoors there are still no 
   switch INFRA, 26 MHz and VCORE off below a GPS that has power. That can reset the tablet. Never tried.
 - **Fix:** a PM notifier powers GPS off before the kernel freezes the programs, and refuses a new open until the wake-up. There the runtime PM of `mtk_connsys` still works. The client gets the
   end of the file, `EPOLLHUP` and `-EPIPE`, and must close and open again. `mnltest` ends by itself then.
-- **New case in it:** GPS is then the last radio, because the hook unloads Wi-Fi and Bluetooth first. All earlier runs had both on, so the full power-off of `mtk_connsys` by GPS never ran.
-  Test it awake first (both radio drivers out, GPS open and closed), then one sleep of 60 s, then the long one.
+- **Tested on 2026-12-28 16:55 (`test-mnl.sh sleep`, 20 s, watchdog armed):** the hook unloaded Bluetooth and Wi-Fi, the notifier logged `L1 is open, off for the sleep`, then `radios 0x0`.
+  The sleep was as deep as the one before it with GPS closed (`released 0x1f`, VCORE off for 17.53 s of 17.53 s). `mnltest` ended by itself. GPS opened again after the wake-up and
+  switched off cleanly. One sleep of each kind, not a series.
 
 ### GPS without Wi-Fi and Bluetooth
 
@@ -162,12 +163,12 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 
 ## What is not tested
 
-- **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but the first night after the GPS tests (2026-12-26) used 30 mA, not 12 mA. The NPU was tested on the same evening, so the cause is not known: [power.md](power.md).
-- **GeoClue / Linux location daemon integration:** wrapping `mnltest` / `libmnl.so` into an on-demand NMEA/GeoClue service (starting GPS only when an app requests location, keeping zero idle draw otherwise).
+- **The current of a long sleep after GPS:** the night of 2026-12-26 used 30 mA, not 12 mA, after GPS and the NPU were tested on the same evening ([power.md](power.md)).
+- **A connected Bluetooth device while GPS is on.**
+- **A service for apps** (`gpsd` or GeoClue). Not part of the all clear.
 
 ## Next steps
 
-1. Done on 2026-12-28: reception outdoors.
-2. Run a battery `s2idle` deep-sleep check after a GPS open/run/close cycle (coordinating with the NPU thread via `scripts/tablet-lock.sh`) to measure zero sleep regression.
-3. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, re-export `patches/`, and include `CONFIG_MTK_GPS_DL=m` in the next kernel build.
-4. If outdoor RF reception succeeds, build a minimal on-demand GPS daemon (`gpsd` / GeoClue NMEA bridge) that opens `/dev/gpsdl0` only while location is requested so idle power/sleep stay at zero.
+1. One night from full to full (row 6, [method](#baseline-sleep)). No restart and no NPU test before it. A baseline only if the result is above 18 mA.
+2. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, export `patches/` again, and put `CONFIG_MTK_GPS_DL=m` in the next kernel.
+3. If the user wants location in apps: a small service that opens `/dev/gpsdl0` only while an app asks. After a sleep it must close and open the device again.
