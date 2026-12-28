@@ -839,6 +839,15 @@ hardware bring-up and sleep are done:
     frequency was found. The touch driver of this tablet has no `TOUCH_INFORMATION`.
 - **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
 
+## Text in menus and notifications is larger than elsewhere
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0038`, on top of `0020`.
+- **Seen:** text in menus, in the lists of System Settings, in notifications, in the calendar and in the screenshot toolbar is 14.7 px, next to 13 px everywhere else. Titles of the same kind are 600 in one program and 700 in another.
+- **Cause:** the GTK theme resets the font of every popover (`font: initial`), so they fall back to the default of GTK, 11pt. Some windows of the shell set no size at all.
+- **Fix:** the font and the base size are set in one place, `theme/tokens.css`, for all windows and popovers. Titles of the package manager and of the clipboard message are 700, names in the list of the package manager 400. The clock and the battery percentage have digits of one width, so the items beside them do not move. The line about weights in the design spec is now a table.
+- **Tested:** 398 tests of the shell, System Settings, the package manager and the greeter. The font that GTK resolves for each label was read out before and after, in English, Korean and Chinese: no visible label is at 14.7 px any more, and no text is cut that was not cut before. Dark mode was not looked at (no color changes).
+- **To check on the tablet:** whether 13 px is comfortable to read in menus and notifications, the window names in the overview, and the Restart dialog.
+
 ## Overview of all windows
 
 - **State:** done. Installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
