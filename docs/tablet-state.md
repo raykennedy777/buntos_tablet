@@ -143,6 +143,7 @@ started since the install. Overview of the whole state: [status.md](status.md).
 | `bunt-comp` (sha256 `1bb6df24…`), `bunt-shell` (`ecf3feaf…`) and `bunt-settings` (`fd821127…`) with the PRs 7, 16 and 18 on top of the rows below (2026-12-28 15:38, active) | `sudo bash ~/buntos-build/pr-batches/install-step2.sh before2`, then log out |
 | VA-API driver that takes the height of a new surface from its own codec (sha256 `eac4d5b2`, PR 15, patch 0032), over `mt6897_vdec_drv_video.so` (2026-12-28 15:15) | `sudo ~/buntos-build/pr-batches/va/install.sh undo` (the old file is `/var/lib/vaapi-old/before-lines.so`), restart the browsers |
 | Package `buntos-upower` 1.91.5-1+buntos2 (2026-12-28 15:06): the battery time from an average | `sudo apt install --allow-downgrades ~/buntos-build/pr-batches/upower/buntos-upower_1.91.5-1+buntos1_arm64.deb`, then `sudo systemctl restart upower` |
+| `~/buntos-build/osk-research` (2026-12-28): on-screen keyboards for the research, unpacked, not installed | Delete the folder |
 | 43 packages in the build chroot `~/buntos-build/root` for UPower (`libpolkit-gobject-1-dev`, `gobject-introspection`, `umockdev` and what they need) (2026-12-28) | None needed |
 | `~/buntos-build/pr-batches` (2026-12-28): source, new programs in `ready/`, the programs of before in `before/` | Delete the folder when the pull requests are done |
 
