@@ -1,4 +1,4 @@
-From 790b58d61332af5c0689e0898c6766aed7f86f30 Mon Sep 17 00:00:00 2001
+From e7381da01c6f63b90b6b4bd7fd17bda1aa09d1bd Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:39 +0000
 Subject: [PATCH] perf(shell): the window list and typing news arrive without a
@@ -287,7 +287,7 @@ index e8a1ff6..ff924cc 100644
          set_inset(0);
      }
 diff --git a/shell/src/toplevels.rs b/shell/src/toplevels.rs
-index fb3fcc2..35a56bc 100644
+index 576a869..cf0e71e 100644
 --- a/shell/src/toplevels.rs
 +++ b/shell/src/toplevels.rs
 @@ -4,9 +4,9 @@
@@ -302,9 +302,9 @@ index fb3fcc2..35a56bc 100644
  use wayland_client::{
      Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child,
      protocol::{wl_registry, wl_seat::WlSeat},
-@@ -16,9 +16,6 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
-     zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
- };
+@@ -44,9 +44,6 @@ mod protocol {
+     const _: &str = include_str!("../../comp/protocols/bunt-appmenu-v1.xml");
+ }
  
 -/// GTK가 소켓에서 읽어 둔 이 목록의 이벤트를 처리하는 간격
 -const DISPATCH_INTERVAL: Duration = Duration::from_millis(50);
@@ -312,7 +312,7 @@ index fb3fcc2..35a56bc 100644
  /// 창 하나
  #[derive(Clone, Debug)]
  pub struct Toplevel {
-@@ -95,12 +92,12 @@ impl Toplevels {
+@@ -134,12 +131,12 @@ impl Toplevels {
              listeners: RefCell::default(),
          }));
          let weak = Rc::downgrade(&toplevels.0);
@@ -329,5 +329,5 @@ index fb3fcc2..35a56bc 100644
          Some(toplevels)
      }
 -- 
-2.43.0
+2.53.0
 

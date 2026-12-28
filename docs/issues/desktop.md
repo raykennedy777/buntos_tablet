@@ -274,7 +274,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The shell wakes up 20 times a second for nothing
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0027`, on top of `0020`.
+- **State:** fixed, not installed. Patch `patches/to-apply/0046`, on top of `0045`: it needs the menus of `0041`.
 - **Seen:** the shell looks at its window list every 50 ms, and at the text input state every 20 to 50 ms in touch mode. That is up to 50 ms late, and it wakes the processor while nothing happens.
 - **Cause:** GTK reads the Wayland socket, but does not say when events wait for another client of its connection.
 - **Fix:** a GLib source (`keyboard/src/events.rs`) looks at the shared event queue each time the main loop wakes anyway. A look every 5 s stays as a safety net.
