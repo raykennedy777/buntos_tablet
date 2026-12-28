@@ -16,7 +16,7 @@
 # drops out of the list; "status" counts these, and a new install makes a new list.
 # ROOT=<folder> with HOME=<folder> works in a copy, for a test; list then reads ROOT/proc.
 set -e
-H=$(dirname "$(readlink -f "$0")"); R=${ROOT:-}; N=buntos-library-lock; TAB=$(printf '\t')
+H=$(dirname "$(readlink -f "$0")"); R=${ROOT:-}; N=buntos-library-lock
 UL=$HOME/.config/buntos-library-read.list; UD=$HOME/.config/systemd/user
 LL=$R/var/lib/$N/list; LD=$R/etc/systemd/system
 usage() { sed -n 2,17p "$0"; exit 1; }
@@ -37,31 +37,81 @@ who() {
 	if [ -n "$lock" ]; then [ -n "$R" ] || [ "$(id -u)" = 0 ] || { echo "--lock needs root" >&2; exit 1; }
 	else [ -n "$R" ] || [ "$(id -u)" != 0 ] || { echo "run this without sudo, as the user of the desktop" >&2; exit 1; }; fi
 }
-# program, inode and path of each mapped system file. A file that is mapped for shared writing is data, not a library.
-maps() {
-	echo "$pids" | while read -r p; do
-		[ "$p" != "/proc/$$" ] || continue
-		x=$(readlink "$p/exe" 2>/dev/null) || continue
-		sed -nE 's#^[^ ]+ r(..p|-.s) [^ ]+ [^ ]+ ([0-9]+) +(/(usr|opt|var/cache)/.*)#\2\t\3#p' "$p/maps" 2>/dev/null |
-			sort -u | awk -v x="$x" '{print x "\t" $0}'
-	done
-}
-# programs, processes, bytes in RAM pages, path; the most shared first, then the smaller one. The inode must be the same:
+# programs, processes, bytes in RAM pages, path; the most shared first, then the smaller one.
+# A file that is mapped for shared writing is data, not a library. The inode must be the same:
 # it differs after an update, and for a file from inside a Flatpak.
-rank() {
-	maps | awk -F '\t' '{k = $2 "\t" $3; n[k]++; if (!s[$1, k]++) g[k]++} END {for (k in n) print g[k] "\t" n[k] "\t" k}' |
-	while IFS=$TAB read -r g n i f; do
-		s=$(stat -c '%i %s' "$R$f" 2>/dev/null) || continue
-		[ "${s% *}" = "$i" ] || continue
-		s=${s#* }; printf '%s\t%s\t%s\t%s\n' "$g" "$n" $(((s + PG - 1) / PG * PG)) "$f"
-	done | sort -t "$TAB" -k1,1nr -k2,2nr -k3,3n -k4,4
-}
-PG=$(getconf PAGESIZE)
 pick() {
-	# The processes first, so that the programs of this script are not among them.
-	if [ -n "$R" ]; then set --; else set -- -uid +999 -uid -60000; fi
-	pids=$(find "$R/proc" -maxdepth 1 -name '[0-9]*' "$@")
-	rank | awk -F '\t' -v OFS='\t' -v m="$max" '$3 > 0 {if (t + $3 <= m * 1048576) {t += $3; print "+", $0} else print "-", $0}'
+	python3 - "$R" "$max" "$$" <<'PY'
+import os, re, sys
+
+root, max_mb, sh_pid = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+skip = {os.getpid(), os.getppid(), sh_pid}
+pg = os.sysconf("SC_PAGESIZE")
+pat = re.compile(r"^[^ ]+ r(?:..p|-.s) [^ ]+ [^ ]+ ([0-9]+) +(/(?:usr|opt|var/cache)/.*)$")
+proc_dir = os.path.join(root or "/", "proc")
+procs = {}
+progs = {}
+
+try:
+    entries = list(os.scandir(proc_dir))
+except OSError:
+    entries = []
+
+for ent in entries:
+    if not ent.name.isdigit():
+        continue
+    pid = int(ent.name)
+    if not root:
+        if pid in skip:
+            continue
+        try:
+            uid = ent.stat().st_uid
+        except OSError:
+            continue
+        if not (999 < uid < 60000):
+            continue
+    p = ent.path
+    try:
+        exe = os.readlink(os.path.join(p, "exe"))
+        with open(os.path.join(p, "maps"), errors="surrogateescape") as mf:
+            seen = set()
+            for line in mf:
+                m = pat.match(line.rstrip("\n"))
+                if m:
+                    seen.add((m.group(1), m.group(2)))
+    except OSError:
+        continue
+    for key in seen:
+        procs[key] = procs.get(key, 0) + 1
+        s = progs.get(key)
+        if s is None:
+            progs[key] = {exe}
+        else:
+            s.add(exe)
+
+ranked = []
+for (ino, path), nproc in procs.items():
+    try:
+        st = os.stat(root + path)
+    except OSError:
+        continue
+    if str(st.st_ino) != ino:
+        continue
+    size = ((st.st_size + pg - 1) // pg) * pg
+    if size > 0:
+        ranked.append((len(progs[(ino, path)]), nproc, size, path))
+
+ranked.sort(key=lambda r: (-r[0], -r[1], r[2], r[3]))
+limit = max_mb * 1048576
+total = 0
+for g, n, sz, path in ranked:
+    if total + sz <= limit:
+        total += sz
+        mark = "+"
+    else:
+        mark = "-"
+    sys.stdout.write(f"{mark}\t{g}\t{n}\t{sz}\t{path}\n")
+PY
 }
 total() { awk -F '\t' '$1 == "+" {n++; t += $4} END {printf "%d files, %.0f MB\n", n, t / 1048576}' "$1"; }
 save() { mkdir -p "$(dirname "$1")"; awk -F '\t' '$1 == "+" {print $5}' "$2" > "$1.new"; chmod 644 "$1.new"; mv "$1.new" "$1"; }

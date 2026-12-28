@@ -138,7 +138,8 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
    `-21` corrects them too: **40 of 40 rounds good** (19:54). **24 of 24 deep sleeps with it on were good** (2026-12-25 21:09 to 21:29, 3 of them after a repair of the bank).
    The order of the restart with the dock is good too (21:57, step 5 there).
    Ten more sleeps at 22:00, 8 of them after a repair: all good, so 35 of 35. A night of 8 hours in one piece is good too (2026-12-26).
-   **On at each start since 2026-12-26 06:17** (`scripts/memory-scale/`, the user's decision). **Next:** the result of some days of use.
+   **On at each start since 2026-12-26 06:17** (`scripts/memory-scale/`, the user's decision), since 2026-12-28 only after the first deep sleep of the start
+   ([power.md](power.md#only-the-first-sleep-after-a-start-is-deep)). **Next:** the result of some days of use.
    On `-19` and `-20`, no sleep with `scale`.
    Tool: `speed/measure/memory/memspeed.c`. Set `scale` to 0 before a change of `scale_dram`. Not tested yet: a video, the camera, the dock and a sleep with it on.
 2. `screen-power-test.sh still`: about 00:11:00. A person looks at the screen: flicker, a change of brightness, faults on one half.
@@ -161,6 +162,38 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
   Chromium: the decoder is `suspended` during the pause, and the video goes on in hardware.
 - **It counts from the next start of each browser.** A browser that was open before still uses the old driver.
 - **Before:** a paused video cost 25 to 40 mA, and would have held the memory of patch 0375 at the top level.
+
+## A video holds the memory at its top level
+
+- **State:** **installed** on 2026-12-28 as two modules of kernel `-21`, by `scripts/video-power/install.sh install` (`undo` goes back). For the next kernel: patch 0441
+  (`patches/to-apply/0022`). Left: some days of use.
+- **Seen:** with `mtk_dvfsrc.scale` on, the level stays at core 5, memory 8 during each video.
+- **Cause:** `mt6897_vcp_start()` takes `mtk_dvfsrc_hold()` for the decoder and the camera (0375). The decoder also asks for a CPU wake-up time of
+  100 us at most, so all CPUs stay in the lightest idle state (82 % of the time in WFI).
+- **Fix:** the decoder starts the coprocessor without the hold, and asks for no wake-up time. The camera keeps its hold, also during a video. A picture above
+  2560x1600 pixels keeps the old settings, because 4K AV1 drops frames without them
+  ([kernel.md](kernel.md#4k-av1-at-60-fps-drops-frames-when-the-decoder-saves-power)).
+- **Measured:** Helium in fullscreen, on battery, order old, new, new, old (light 139 of 400, stages of 15 to 20 s):
+
+  | Video | Old | New | Less |
+  |---|---|---|---|
+  | AV1 1080p, 30 fps | 763 mA | 671 mA | 92 mA |
+  | AV1 1080p, 60 fps | 905 mA | 849 mA | 56 mA, with one high reading |
+  | AV1 1440p, 60 fps | 966 mA | 888 mA | 78 mA |
+  | YouTube 1080p AV1, 60 fps (3 stages of 20 s each) | 1135 mA | 1029 mA | 106 mA |
+  | YouTube 1080p AV1, 24 fps (light 147, 4 of 6 stages: before that the light changed) | 918 mA | 800 mA | 118 mA |
+
+  YouTube ran in an empty Helium profile, without sound, with the same part of the video in each stage. At most 0.7 % dropped frames, as with the old settings.
+  A second run at 30 fps gave 55 mA, also with one high reading. The memory alone gives 47 mA at 30 fps and 88 mA at 60 fps. The wake-up time alone gives nothing.
+- **No gain:** a lower clock of the decoder (`op_rate` 60 and not 480). It stays at 480.
+- **Checked:** 870 frames in H.264, HEVC, AV1 and VP9 are the same as with software decoding, 1080p and 4K, also with memory load. At most 0.5 % dropped frames up to 1440p.
+  Front and rear camera during a video: memory at the top level, 120 of 120 frames each. The modules load and unload without a restart.
+- **Deep sleep after a video:** good, one sleep of 50 s on battery (2026-12-28 09:17): `released 0x1f`, 0 repairs of the memory bank. After it 420 of 420 frames are right, both cameras
+  give 30 of 30 frames, Wi-Fi is back. One sleep does not exclude a rare fault.
+- **Not checked:** Firefox, a sleep while a video still plays, a monitor.
+- **Files:** `~/buntos-build/video-power` on the tablet: `change.diff`, `load2.sh` (load and way back), `heavy.sh` (frames), `ab.py` (power), `yt.py` (YouTube), `cam.sh`, `results/`.
+- **Trap for tests:** a screenshot over the debug port of the browser ends its wake lock, and the screen goes dark 120 s later. `dpms` stays `On` in the dark while the
+  decoder runs: read the backlight.
 
 ## The Wi-Fi chip never goes to its low-power state
 

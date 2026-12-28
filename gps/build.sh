@@ -67,12 +67,17 @@ echo "=== Checking every unresolved symbol against /proc/kallsyms ==="
 MISSING=0
 for m in "$G/out/tb375fc_gps_hw.ko" "$G/out/mtk_gps_dl.ko"; do
 	echo "-- $(basename "$m") --"
-	while read -r _ sym; do
-		if ! grep -Eq " [TtRrDdBbWw] ${sym}([[:space:]]|$)" /proc/kallsyms; then
-			echo "  MISSING SYMBOL: $sym"
-			MISSING=1
-		fi
-	done < <("$W/k5/userchroot.sh" "nm -u \$HOME/gps/out/$(basename "$m")")
+	if ! awk '
+		NR == FNR { if ($2 != "") need[$2] = 1; next }
+		$2 ~ /^[TtRrDdBbWw]$/ && ($3 in need) { delete need[$3] }
+		END {
+			bad = 0
+			for (s in need) { print "  MISSING SYMBOL: " s; bad = 1 }
+			exit bad
+		}
+	' <("$W/k5/userchroot.sh" "nm -u \$HOME/gps/out/$(basename "$m")") /proc/kallsyms; then
+		MISSING=1
+	fi
 done
 
 if [ "$MISSING" -ne 0 ]; then

@@ -2,20 +2,38 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # tb375fc-memory-scale start|stop: the memory of the MT6897 runs slower while little happens (mtk_dvfsrc.scale, patches 0375 and 0410).
 # If the tablet went down without a shutdown while it was on, it stays off until "rm /var/lib/tb375fc-memory-scale/on".
-P=${P:-/sys/module/mtk_dvfsrc/parameters} D=${D:-/var/lib/tb375fc-memory-scale} FLOOR=${FLOOR:-6}
+# tb375fc-memory-scale pre|post: the sleep hook. The first deep sleep of a start changes a voltage command that 0410 compares with the values from before
+# the first use. So "start" does nothing before that sleep, or each later sleep is refused and takes 110 mA (docs/issues/power.md).
+P=${P:-/sys/module/mtk_dvfsrc/parameters} D=${D:-/var/lib/tb375fc-memory-scale} FLOOR=${FLOOR:-6} SLEPT=${SLEPT:-/run/tb375fc-memory-scale-slept}
+DMESG=${DMESG:-dmesg} SYSTEMCTL=${SYSTEMCTL:-systemctl} SYSTEMD_RUN=${SYSTEMD_RUN:-systemd-run} U=tb375fc-memory-scale-later
 case $1 in
 start)
 	# Without scale_deep (before kernel -19) a deep sleep can restart the tablet
 	[ -w "$P/scale" ] && [ -w "$P/scale_deep" ] || { echo "this kernel cannot do it"; exit 0; }
 	[ ! -e "$D/on" ] || { echo "the last run did not end with a shutdown: stays off. To try again: rm $D/on, then start"; exit 0; }
+	[ -e "$SLEPT" ] || { echo "waits for the first deep sleep of this start"; exit 0; }
 	mkdir -p "$D" && : >"$D/on" && sync || exit 1
 	echo 0 >"$P/scale" && echo "$FLOOR" >"$P/scale_dram" && echo 1 >"$P/scale_deep" && echo 2 >"$P/scale" || { echo 0 >"$P/scale"; rm -f "$D/on"; exit 1; }
 	echo "on, lowest level $FLOOR" ;;
 stop)
+	"$SYSTEMCTL" stop $U.timer 2>/dev/null
 	# If it stayed off after a hang, the mark stays too
 	[ "$(cat "$P/scale" 2>/dev/null)" != 0 ] || exit 0
 	[ ! -w "$P/scale" ] || echo 0 >"$P/scale"
 	# scale_deep stays: used once in this start, the sleep still asks for it
 	rm -f "$D/on" ;;
-*) sed -n 3,4p "$0"; exit 2 ;;
+pre)
+	# A start that waits must not come in the first moment after the next wake-up
+	"$SYSTEMCTL" stop $U.timer 2>/dev/null
+	exit 0 ;;
+post)
+	[ "$(cat "$P/scale" 2>/dev/null)" = 0 ] && "$SYSTEMCTL" -q is-active tb375fc-memory-scale.service || exit 0
+	# Only the last sleep counts. "released 0x1c" and more: the memory went off
+	[ -e "$SLEPT" ] || "$DMESG" | grep 'mt6897-sleep: stage' | tail -n 1 | grep -q 'stage 3 .*released 0x1[c-f]' || exit 0
+	: >"$SLEPT"
+	# 0.5 s after a wake-up the voltage commands are as they stay
+	"$SYSTEMCTL" stop $U.timer 2>/dev/null
+	"$SYSTEMD_RUN" --quiet --collect --unit=$U --on-active=5 --timer-property=AccuracySec=100ms "$(readlink -f "$0")" start
+	exit 0 ;;
+*) sed -n 3,6p "$0"; exit 2 ;;
 esac

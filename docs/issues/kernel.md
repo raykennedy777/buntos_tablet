@@ -379,6 +379,28 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).
 
+## 4K AV1 at 60 fps drops frames when the decoder saves power
+
+- **State:** **open** (2026-12-28). It does not happen with the installed modules. The decoder modules that save power
+  ([screen-on-power.md](screen-on-power.md#a-video-holds-the-memory-at-its-top-level)) avoid it with a rule: a picture above 2560x1600 pixels keeps the
+  old settings, so 4K saves nothing.
+- **Seen:** Helium in fullscreen, 3840x2160, 60 fps, 50 Mbit/s, a synthetic video of 2 s in a loop, stages of 15 s:
+
+  | Modules and settings | Dropped frames |
+  |---|---|
+  | Installed modules | 1 of about 5090 (6 stages) |
+  | Memory below its top level, CPUs in deep idle states | 15 of 826, later 13 of 836 |
+  | The same modules with the rule | 11 of about 5100 (6 stages, at most 0.8 %) |
+
+- **Only AV1:** H.264 and HEVC at the same size and rate dropped at most 1 of about 900 with the power settings.
+- **The frames are right:** each one is the same as with software decoding, also with three CPUs that copy memory. Only the time is late.
+- **Cause:** not known. The mean speed is enough: 112 to 115 frames/s with the power settings, 121 to 125 without. Two suspects, not separated yet:
+  the slower memory (`hold_memory`), and the late answers of CPUs in deep idle (`cpu_latency_us`). The restart of the 2 s loop can matter too.
+- **Next:** load the test modules (`~/buntos-build/video-power/load2.sh new`, needs the user's yes) and set `big_picture` to 99999999. Then:
+  1. `hold_memory` 1 alone, then `cpu_latency_us` 100 alone. The one that ends the drops is the cause.
+  2. The same with a video of 30 s or more, and with a real 4K AV1 video.
+  3. Keep only that setting for large AV1 pictures, so 4K saves power again.
+
 ## AV1 pictures are cut into shifted bands at some widths
 
 - **State (2026-12-27):** works again, in software. The VA-API driver is installed (2026-12-27 08:12), and the user confirms that Shorts look right in Helium. The kernel fix is not installed.

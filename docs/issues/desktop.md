@@ -52,6 +52,25 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   back. A plain GTK app showed no difference.
 - **Next:** ask the user.
 
+## Restart and Shut Down ask in a window that looks foreign
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0042`, on top of `0020`. A real restart from it works. **Not tried:** a shutdown.
+- **Seen:** in the logo menu, Restart… and Shut Down… open a small box with square buttons, next to the glass panel of Log Out…. While it is open, the menu bar shows "bunt-shell", File and Window. The logo menu has an arrow and touches the edge of the screen. "seconds." stands alone on a line of the log-out question. File › Close has an empty strip below it.
+- **Cause:** the two questions were `gtk::AlertDialog`, the last one in the shell, which is an ordinary window. The logo menu never turned GTK's arrow off, as all other menus do. GTK puts each menu in a scroller, and the slider of its hidden scroll bar is 40 px high at least.
+- **Fix:** both questions use the panel of the log-out question (`ask` in `shell/src/session.rs`), with a blue button for Shut Down too and no countdown. The logo menu has no arrow and starts at the left edge of its button. The log-out text is shorter in English, and its digits have one width. These panels, the power menu and Force Quit fade in within 0.2 s.
+- **Tested:** 175 tests of `bunt-shell`, 185 together with the open shell patches `0021` to `0040`. The real shell in a headless `sway` with a stand-in for `logind`: Enter, Esc and both buttons of each question, a second question over the first, light and dark, touch mode, English, Korean and Chinese.
+- **Trap:** a key that `wtype` sends at once after its start gets lost now and then in headless `sway`, also with the old shell. Use `wtype -s 300 -k <key> -s 300`.
+- **To check on the tablet:** the blur behind the panel while it fades in, whether that is smooth, and a real finger on the buttons. A restart from the menu.
+
+## Control Center cuts "Rotate Automatically"
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0040`, on top of `0020`.
+- **Seen:** the tile shows "Rotate Automati…". In portrait the editor of Control Center is wider than the screen, so its right column of tiles is cut off. The notice at 5 % battery ends in "…" before "connect the charger".
+- **Cause:** the tile leaves 67 px for its text and the word "Automatically" needs 77 px. The editor always puts four controls in a row. The text of the battery notice is longer than the two lines of its card.
+- **Fix:** the control is called "Auto Rotate" now, also in System Settings › Displays; this alone makes it fit. The text of a tile gets 76 px, from smaller empty edges; tile, circle and letters keep their size. Names in Control Center have weight 500 instead of 600. So "Lock Screen" fits on one line too. The editor puts two controls in a row in portrait. The battery notice is shorter in all three languages.
+- **Tested:** 178 tests of `bunt-shell` and 115 of `bunt-settings`. A new one shows the name of every control in three languages with the real style and fails when one is cut. It needs a display and the Pretendard font and skips without them. A search through the running shell, System Settings and the lock, login and first-start screens, in English, Korean and Chinese, found no other text of the system that is cut.
+- **To check on the tablet:** Control Center in English and its editor in portrait. "Auto Rotate" in System Settings › Displays.
+
 ## Mouse input is late
 
 - **State:** the largest cost is fixed and installed. The late reports are open.
@@ -116,6 +135,15 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
   `⌘+Space` to Fuzzel (following Light/Dark theme) while keeping the Dock button on this drawer.
 - **Installed on 2026-12-23:** `0007`, `0008` and `spotlight/`. The user: Fuzzel is "very fast". The new
   drawer was not timed.
+
+## Enter in the app drawer opens the wrong app
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0024`, on top of `0020`.
+- **Seen:** type "vlc" quickly and press Enter: Calculator starts, the first app of the list. The clipboard panel has the same fault and pastes the wrong entry.
+- **Cause:** the search entry of GTK reports a change 150 ms after the last letter. Enter within that time used the old list.
+- **Fix:** both entries report each letter at once, and Enter reads the text again before it chooses.
+- **Tested:** 175 tests of `bunt-shell`, and before and after in a headless session with a virtual keyboard. The clipboard panel has the same change, but was not tried by hand.
+- **To check on the tablet:** the app drawer and the clipboard panel with the keyboard of the cover. Fuzzel (`⌘Space`) is another program and is not affected.
 
 ## The first start of Files is slow
 
@@ -415,6 +443,15 @@ Move the slider one time, or let the automatic do it.
 - **On the tablet:** the real keys send the normal codes. `~/.config/buntos/auto-brightness-curve` did not exist before and was written at 22:27, so the service learned a level.
 - **Not proven:** the check after 60 ms on a real fade.
 
+## The volume and brightness bars do not line up
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0043`, on top of `0020`.
+- **Seen:** the brightness bar in the panel of the keys starts 20 px further left than the volume bar (10 px in pointer mode) and is longer. It jumps when one follows the other.
+- **Cause:** the volume icon is a button of 36 px (26 px in pointer mode), the brightness icon a plain image of 16 px.
+- **Fix:** the image takes the same room as the button. The two bars in Control Center also stay in place when the input mode changes, and the volume bar in the sound menu keeps the distance to the edge that its title has.
+- **Tested:** 175 tests of `bunt-shell`, and before and after in touch mode in a headless session.
+- **To check on the tablet:** the panel of both keys, in touch and pointer mode; both bars in Control Center.
+
 ## The on-screen keyboard does not come up in Chromium and Electron apps
 
 - **State:** installed on 2026-12-26 at 22:34 and confirmed by the user in T3 Code and Helium. The patch waits in `patches/to-apply/` (0005) for the branches `tablet` and `up105b`.
@@ -438,6 +475,15 @@ Move the slider one time, or let the automatic do it.
   window. It loads the icons before that wait and makes a new window after it, so both add to the wait.
 - **If it comes back:** measure the time from the key to the first frame. Then try a shorter wait (50 ms) and keep the
   icons in memory.
+
+## Buttons show nothing when a finger presses them
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0028`, on top of `0020`.
+- **Seen:** Dock icons, Control Center tiles, menu rows and the chips in the app drawer do not change when a finger presses them.
+- **Cause:** they had a color for the pointer above them, but none for a press.
+- **Fix:** they change their color at once when pressed and fade back. Only the color changes, not the size: a new size makes GTK draw icons and shadows again (see "The app drawer opens slowly").
+- **Tested:** 175 tests of `bunt-shell`, and before and after in a headless session.
+- **To check on the tablet:** whether the color is strong enough with a real finger, on the Dock and in Control Center, light and dark.
 
 ## Apps scroll at half the frame rate on a full desktop
 
@@ -575,12 +621,21 @@ hardware bring-up and sleep are done:
 
 ## A deleted user stays in Settings › Users & Groups
 
-- **State:** fixed in the source, not installed. The patch waits in `patches/to-apply/` for the branches `tablet` and `up105b`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0041`, on top of `0021`.
 - **Cause:** the page read `/etc/passwd` only when it was made. After `userdel`, the user stayed in the list until Settings started again.
 - **Fix:** the page watches the file and fills the list again 1 s after a change (`settings/src/pages/users.rs`).
 - **Tested** on 2026-12-26: the 98 tests of `bunt-settings` pass. One is new and replaces a file two times by a rename, as `userdel` does it.
 - **Not tested:** the page itself on the tablet.
 - **Without the fix:** quit Settings and open it again.
+
+## The chosen tab is a white box in dark mode
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0045`, on top of `0020`.
+- **Seen:** in dark mode the name of the chosen tab (Settings › Trackpad, and the same control in Sound) cannot be read: white text on white.
+- **Cause:** the chosen part had the color of the switch knob, which is white in both themes.
+- **Fix:** a color of its own, `--segment-on`: white in light mode, gray in dark mode.
+- **Tested:** 115 tests of `bunt-settings`, and before and after in dark mode in a headless session.
+- **To check on the tablet:** Settings › Trackpad and Sound, dark and light.
 
 ## Gestures on the trackpad and the touch screen
 
@@ -609,6 +664,15 @@ hardware bring-up and sleep are done:
 - **Not checked one by one:** dialogs on another workspace and a second screen. The click on "Move to Workspace n" cannot be tested in `sway`: it takes the focus from the app at the press, and the old menu items fail there too.
 - **If it goes wrong:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step2`, then log out.
 
+## Workspaces jump when the fingers lift
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0029`, on top of `0021`.
+- **Seen:** after a slow swipe the windows jump when the fingers lift.
+- **Cause:** a fixed movement of 280 ms (300 ms for the overview) took over, and it always starts at its top speed. The speed of the fingers only decided which way to go.
+- **Fix:** a spring (`comp/src/spring.rs`) starts at the speed that the fingers had and gets slower without a swing.
+- **Tested:** 461 tests of `bunt-comp` on top of `0023`, with 4 new ones.
+- **To check on the tablet:** slow and fast swipes on the trackpad and on the screen, the overview, and `⌘1` to `⌘3`. **To decide:** a change by a key now starts softly and takes 240 ms for 95% of the way (177 ms before). `STRENGTH` in `spring.rs` sets it; a higher value is faster.
+
 ## Trackpad scrolls too fast
 
 - **State:** done. Installed on 2026-12-27 13:58 together with the workspaces, in use at 0.5; the user says that it works as expected. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
@@ -617,6 +681,15 @@ hardware bring-up and sleep are done:
 - **Setting:** Settings › Trackpad › Scroll & Zoom › Scrolling speed. The value is `scroll_speed` in `[touchpad]` of `comp-state.toml`, over D-Bus `GetTouchpadScrollSpeed` and `SetTouchpadScrollSpeed`.
 - **Tested:** all 425 tests of `bunt-comp` and 113 of `bunt-settings`. The Settings page with the slider opened on a screenless Weston. Real fingers: by the user.
 - `~/buntos-build/scroll-speed/ready` has no workspaces: do not install it.
+
+## Switches have pointed ends in touch mode
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0044`, on top of `0020`.
+- **Seen:** in touch mode the ends of switches, of the category chips in the app drawer, of slider grooves and of Clear in the notification center are pointed.
+- **Cause:** touch mode gives them a transparent border so that a finger finds them. Where it is wider at the top than at the side, GTK mixes up the two axes when it works out the round corner (`gtk_css_boxes_shrink_corners`, seen in GTK 4.22).
+- **Fix:** switches have the same border on all sides, which avoids the fault. The others have a radius written for it. The areas that take a touch keep their size.
+- **Tested:** 175 tests of `bunt-shell` and 115 of `bunt-settings`, and before and after in a headless session with GTK 4.22.
+- **To check on the tablet:** **the ends themselves, because the tablet has another GTK version (4.24).** If GTK has repaired the fault there, the chips and slider grooves need the two values of their radius swapped (comment in `shell/data/style.css`). The switches are right in both cases.
 
 ## Agent terminal
 
@@ -651,6 +724,15 @@ hardware bring-up and sleep are done:
 - **By hand:** the user had a list with Settings, a menu, the lock screen and the brightness keys, and reports no fault. The value is saved; a login after that is not seen yet.
 - **Install and undo:** `scripts/install-keys.sh`. The programs are `up105b` with patches 0003 and 0004. This `bunt-comp` also has the fix for a monitor at a
   closed cover ([power.md](power.md)). The patch for deleted users (above) is not in this `bunt-settings`.
+
+## No touch mode with the cover folded behind the screen
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0030`, on top of `0020`. The log shows touch mode for the folded cover and no change for a closed lid.
+- **Seen:** with the cover folded back its keys are off, but the shell stays in pointer mode: small targets and no on-screen keyboard.
+- **Cause:** only the automatic rotation read the switch of the cover. The input mode counted the keyboard and the trackpad, because they stay attached.
+- **Fix:** the keyboard and trackpad of the cover do not count while it is behind the screen. A Bluetooth keyboard or a mouse still does. Touch mode comes after 0.7 s, because the switch also goes on about 0.5 s before the lid closes. Back in front, pointer mode comes at once.
+- **Tested:** 455 tests of `bunt-comp`, with 4 new ones for the fold, the lid, and a keyboard and a mouse of their own.
+- **To check on the tablet:** fold the cover back and forth. Close and open the lid, also with a sleep in between: `journalctl` must show no `input mode:` line for it. Fold right after a wake-up. The same with a Bluetooth mouse. A lid that takes longer than 0.7 s to close gives touch mode for a moment.
 
 ## Fast pen lines have gaps
 
@@ -766,6 +848,15 @@ hardware bring-up and sleep are done:
     frequency was found. The touch driver of this tablet has no `TOUCH_INFORMATION`.
 - **Data:** `~/buntos-pen-0/` on the Mac (`test-2015/` is the four rounds), not in git.
 
+## Text in menus and notifications is larger than elsewhere
+
+- **State:** fixed, installed on 2026-12-28 in the shell, System Settings and the package manager, the user is content. The login screen (`bunt-greeter`, `bunt-lock`, `buntd-setup`) follows with the next desktop packages. Patch `patches/to-apply/0038`, on top of `0020`.
+- **Seen:** text in menus, in the lists of System Settings, in notifications, in the calendar and in the screenshot toolbar is 14.7 px, next to 13 px everywhere else. Titles of the same kind are 600 in one program and 700 in another.
+- **Cause:** the GTK theme resets the font of every popover (`font: initial`), so they fall back to the default of GTK, 11pt. Some windows of the shell set no size at all.
+- **Fix:** the font and the base size are set in one place, `theme/tokens.css`, for all windows and popovers. Titles of the package manager and of the clipboard message are 700, names in the list of the package manager 400. The clock and the battery percentage have digits of one width, so the items beside them do not move. The line about weights in the design spec is now a table.
+- **Tested:** 398 tests of the shell, System Settings, the package manager and the greeter. The font that GTK resolves for each label was read out before and after, in English, Korean and Chinese: no visible label is at 14.7 px any more, and no text is cut that was not cut before. Dark mode was not looked at (no color changes).
+- **To check on the tablet:** whether 13 px is comfortable to read in menus and notifications, the window names in the overview, and the Restart dialog.
+
 ## Overview of all windows
 
 - **State:** done. Installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
@@ -778,6 +869,15 @@ hardware bring-up and sleep are done:
 - **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use. The user: "all working perfect". Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
 
+## Control Center pops up instead of coming down with the finger
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0039`, on top of `0020`. Speed not measured.
+- **Seen:** a swipe down from the right of the menu bar makes Control Center pop up at its place once the finger is 44 px down. A short pull cannot take it back, and a push up does nothing.
+- **Cause:** the swipe only opened the panel, as a tap does. Nothing moved it.
+- **Fix:** the panel follows the finger from 16 px on. When the finger lifts, it goes on at the speed of the finger: open after 88 px (about 2 cm) or a quick flick, back up otherwise. A finger that pushes up on the open panel, or from just below it, closes it the same way, and a finger that lands on it while it moves catches it. Sliders and lists that scroll keep their finger. Notification Center does the same if the settings give it a part of the menu bar. With animations off the panel jumps to its end.
+- **Tested:** 182 tests of `bunt-shell`, 7 of them new, and the real shell in a headless session with a test touch screen: slow, short and quick pulls, pushes from a control, from the lower end and from below, a catch, a slider, a list, portrait, a low screen and animations off.
+- **To check on the tablet:** (1) pull down slowly, stop, go back up: does the blur stay with each control? (2) a quick flick, also the first one after a login; (3) push up from the lower end, from a button and from just below; (4) touch the panel while it moves; (5) the two sliders; (6) over a maximized app, in full screen and in portrait; (7) whether 88 px and 300 px/s feel right (`FAR` and `FLICK` in `shell/src/pull.rs`).
+
 ## Quick swipes on the trackpad fail
 
 - **State:** fixed, tested with recorded swipes, and installed on 2026-12-27 14:42 after a yes from the user; in use. The user: "generally very good (still not getting 100% of swipes but it's pretty close)". Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changed; it is in `~/buntos-build/gestures/ready-step5`.
@@ -787,6 +887,28 @@ hardware bring-up and sleep are done:
 - **Fix:** the speed counts from the start of the swipe, also for the workspaces; the swipe counts after 30 units, not 60; 200 units open the overview, not 300. With it 10 of the 12 open. The recorded swipes are a test in `comp/src/overview.rs`.
 - **The trackpad does not tell its size** (105 × 63 mm, measured by the user). libinput assumes 69 × 50 mm, so the pointer moves 1.2 times as far for the same way up as sideways, and all is slower than the units say. `AttrSizeHint=105x63` in `/etc/libinput/local-overrides.quirks` would correct that, but the pointer and the scrolling get 1.3 to 1.5 times as fast. It does not save more swipes. Not done; the user can choose it.
 - **Scripts:** `scripts/trackpad/record.sh`, `replay.sh` and `sim.py` record the trackpad, play it on a virtual one that the desktop does not see, and calculate which swipes count.
+
+## Helium and T3 Code show only File and Window in the menu bar
+
+- **State:** fixed in the source, not installed. The patch waits in `patches/to-apply/` (0041) for the branches `tablet` and `up105b`. It needs a yes from the user: it replaces `bunt-comp` and `bunt-shell`.
+- **Cause:** these apps export their whole menu over D-Bus, but only if the desktop asks for it. Chromium, Helium and Electron look for the Wayland protocol `org_kde_kwin_appmenu_manager` and for an owner of the D-Bus name `com.canonical.AppMenu.Registrar`. buntOS had neither, so the shell showed its simple menu: File › Close and Window.
+- **Fix:** `bunt-comp` offers the protocol and tells the shell the menu and the process of each window (`comp/src/appmenu.rs`, private protocol `bunt_appmenu_v1`, only for the shell). `bunt-shell` owns the D-Bus name (`shell/src/menu_registrar.rs`) and shows the menu (`shell/src/dbus_menu.rs`, `shell/src/appmenu.rs`). Helium gives an address for each window. T3 Code gives it with its process only, so the process leads to the window.
+- **The menu bar then:** the menu with the name of the app stays ours (Quit). File, Edit, View and the others come from the app. Zoom, Full Screen and the workspaces are below the items of the app in its Window menu, or in our own Window menu before Help. All other apps keep the menu that they have now.
+- **Tested,** on a PC without a screen: the real `bunt-comp` (with a virtual screen in place of the display driver) and the real `bunt-shell`, with Chromium 159, the engine of Helium, and Electron 44.13.3, the version of T3 Code, with a small app that has the same kind of menu. Menus open, New tab, New window, an Electron item, a check item and Zoom work, the app has the keyboard back when it gets the click, a menu that changes while it is open stays open, and the menus come back after a restart of the shell. 459 tests of `bunt-comp`, 185 of `bunt-shell`.
+- **Not tested:** the tablet, Helium and T3 Code themselves, a Flatpak app, a Qt app, a second screen, touch.
+- **Before the installation:** T3 Code needs the package `libdbusmenu-glib4`; look with `dpkg -s libdbusmenu-glib4`, and simulate its installation first. Without it T3 Code keeps the simple menu. Helium does not need it.
+- **Install and undo:** build on top of `0021`, then `sudo scripts/install-gestures.sh install <folder>`, with `bunt-settings` and the schema of the same build. `undo` of that script goes back to the desktop before the gestures, so keep a copy of the present `bunt-comp`, `bunt-shell` and `bunt-settings` first. Counts from the next login.
+- **To check on the tablet:** Helium › File › New tab, History after some pages, Edit › Copy with text selected; T3 Code › File › Settings and View; an app from GNOME looks as before.
+- **Limits:** the menus show no shortcuts. A check item of an Electron app can show an old check mark: Electron does not send the new state. Firefox, Foot and GTK 4 apps do not export a menu, so nothing changes there.
+
+## Restart does not ask about unsaved work
+
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0031`, on top of `0020`. A restart asked all windows and went on after the last one closed. **Not seen yet:** the notice after 10 s for an app that stays open, and the restart in Software Update.
+- **Seen:** Restart and Shut Down in the logo menu and the power menu, and the restart in Software Update, end everything at once. Log Out asks the apps first.
+- **Cause:** they called `logind` directly.
+- **Fix:** the compositor has a D-Bus method `EndSession`, which goes the way of Log Out: ask every window to close, wait up to 10 s, and stop with a notice that names the window which stays open. If the method fails (older compositor, locked screen), the callers ask `logind` as before.
+- **Tested:** 453 tests of `bunt-comp`, 115 of `bunt-settings`, 175 of `bunt-shell`. In a headless session with a mocked `logind`: an editor with unsaved text stops the restart, a restart without open documents goes through, and an older compositor falls back.
+- **To check on the tablet:** Restart and Shut Down from both menus, with and without an unsaved document. The restart in Software Update.
 
 ## Some apps have grey window buttons
 
