@@ -31,14 +31,15 @@
     The sleep of 2026-12-27 09:20 (8399 s, VCORE off all the time, no charger at the start or end) **gained 186 mAh**: a jump of the gauge in a deep sleep, in the other direction.
     So 12 to 13 mA is not exact either. The shown % stands still in every sleep, so "60 % before and after" proves nothing.
     **Correction (2026-12-28): this table proves neither suspect.** The shown % stands still in a sleep, so the change of the difference is the loss itself, as % of `charge_full`.
-    The same numbers come out for a leak and for a jump. The baseline of [gps.md](gps.md#baseline-sleep) uses a measure that does not depend on the gauge in the sleep.
+    The same numbers come out for a leak and for a jump. The voltage of the rested battery does not depend on it: [gps.md](gps.md#current-of-the-night).
   - **Two sleeps of 20 s after GPS (2026-12-28 16:55), one with GPS open at the start:** both `released 0x1f`, VCORE off for 99.9 % or more. This shows no part that the SPM counters see. The
-    current is open: a night from full to full ([gps.md](gps.md#baseline-sleep)).
+    current of a night is in the next point.
+  - **GPS is not the cause (2026-12-29).** The night of 2026-12-28 22:30 to 06:43 (29577 s in one piece, after 11 GPS runs, no NPU in that start) took about 6 mA by the voltage of the rested
+    battery, below 18 mA in any case ([gps.md](gps.md#current-of-the-night)). The gauge went **up** by 56 mAh in it, so a gauge jump explains the 30 mA too. Not excluded: the NPU.
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
-  - **Test:** no restart, no GPS or NPU test. 15 minutes of light use, then two sleeps of 6 h or more, one after the other. The second one counts, because the first can hold
-    the correction. About 12 mA: no constant leak. About 30 mA: a part stays on; restart, compare with `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet, sleep
-    again, then test the NPU and GPS on separate days.
+  - **Next test:** the same night after an NPU run, in a start without GPS, with `gps/gauge-log.py` for the voltage. More than about 18 mA: the NPU leaves a part on; compare with
+    `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet.
   - **`sleep/gauge-series.sh` does not fit this kernel and service:** it looks for `take back ok` in `dmesg`, which is gone after some hours, and the hook of
     `tb375fc-deep-sleep` loads the radios again after each sleep. 5 sleeps of 600 s are also too short: 12 and 30 mA differ by only 15 mAh.
 - The rest of this section is the way to that result.

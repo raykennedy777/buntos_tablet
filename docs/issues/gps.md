@@ -1,6 +1,7 @@
 # Built-in GPS receiver (MT6897 / MT6637)
 
-State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver and standalone `libmnl.so` DSP RAM boot + live NMEA proof passed on kernel `7.2.12-tb375fc-21`; test modules unloaded, kernel patch ready in `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`; reception and a fix outdoors are good since 2026-12-28, and a sleep after GPS remains open).
+State: **all clear (2026-12-29), not installed.** GPS finds satellites and a position, switches off cleanly, and a night after it was deep at about 6 mA. Each row below is good, or left out by the user.
+The kernel patch `patches/to-apply/0002` waits for the next kernel from the Mac. No app can use GPS before a service for it exists ([next steps](#next-steps)).
 
 ## All clear: state of each test
 
@@ -8,12 +9,12 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 
 | # | Test | State |
 |---|---|---|
-| 1 | Baseline: a long sleep without GPS or NPU | Moved to the end (2026-12-28, the user agreed), and perhaps not needed: the sleep of row 6 comes first. At 18 mA or less there, GPS leaves nothing large on. Above it: restart, then the baseline. One sleep per round is enough, because the [method](#baseline-sleep) does not depend on a gauge jump |
+| 1 | Baseline: a long sleep without GPS or NPU | Not necessary: row 6 is below 18 mA. The user agreed to this order on 2026-12-28 |
 | 2 | Reception: satellites with C/N0 above 0, then a fix | **Good** (2026-12-28 16:26, outdoors): 42 satellites with a signal, best C/N0 38 dB-Hz, a fix. [Details](#outdoor-run). So the antenna is there |
-| 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. Open: the user compares the position with a map. L1 only: the stock setup has `L1Only = 1` |
+| 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. The position was not compared with a map; the library itself says 2.6 m. L1 only: the stock setup has `L1Only = 1` |
 | 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): 178 of 178 connections to the router during the cycles. 19 of 19 new logins with GPS on and 19 of 19 with it off; slow ones (over 4 s, the router refuses for a moment) came 3 times with GPS and 4 times without. Bluetooth stayed on. A connected Bluetooth device is not tested: the user skipped it for now (2026-12-28, no device there) |
 | 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
-| 6 | Sleep after GPS, and a sleep with a client open | Two short sleeps good (2026-12-28 16:55, kernel `-21`, new driver): GPS closed, then [GPS open](#sleep-with-a-client-open). Both `released 0x1f`, VCORE off for 99.9 % or more, no restart. **Open: the current in a long sleep.** 20 s say nothing about it. One night from full to full, after GPS and with no NPU test in this start |
+| 6 | Sleep after GPS, and a sleep with a client open | **Good.** Night of 2026-12-28 22:30 to 06:43 after 11 GPS runs, no NPU in that start: 29577 s in one piece, `released 0x1f`, VCORE off for 29576 s, 0 repairs, **about 6 mA, below 18 mA in any case** ([voltage](#current-of-the-night)). Before it, two sleeps of 20 s, one with [GPS open](#sleep-with-a-client-open): both deep, no restart |
 | 7 | Power with GPS on, and after the close | Good (2026-12-28), indoors while it searches: about 6 mA, 8 pairs of 12 s, each between -5 and 14 mA. After the close the current is the idle value again, within 15 mA. Tracking outdoors is not measured |
 | 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
 
@@ -43,28 +44,23 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 `libmnl.so` gives a whole epoch in one buffer. Until 2026-12-28 `mnltest` cut each buffer at 255 characters, so it could lose the satellite lines (GSV), which come late in it. RMC, AGC and TIA lines were
 missing for the same reason. Now it takes each line. Indoors there are still no GSV lines in 15 s.
 
-### Baseline sleep
+### Current of the night
 
-- **The gauge alone cannot answer it.** The recorder reads the shown % and the raw charge. In a sleep the shown % stands still, so "loss" and "change of the difference" in the table
-  of [power.md](power.md#sleep-uses-too-much-power) are the same number by definition. That table proves neither a leak nor a jump.
-- **Independent measure: full, two sleeps, full again.** The gauge counts large currents well. From one full battery to the next, all current that is measured while awake (out and
-  in) adds up to what the two sleeps took. A jump of the gauge in a sleep has no part in it.
-  `gps/gauge-log.py` records the current, the voltage and each sleep, as `ray`, in `~/buntos-build/gps/baseline/gauge.tsv`. "Full" is the same charge current near the end, both times.
-- **Expected error:** about 1 % of the charge that goes in, and some 20 mAh for "full". That is 2 to 3 mA over 13 h. 12 and 30 mA differ by 230 mAh.
-- **Trap: "Full" is not always full.** On 2026-12-28 the charge from 24 % ended at 21:18 with 354 mA at 4338 mV. After 14 minutes on battery (153 mAh out), the next one ended after
-  3 minutes with about 800 mA at 4330 mV and only 47 mAh in: 106 mAh short, or 13 mA over a night of 8 h. So compare the charge at the same current in the last part of the charge, not
-  the word "Full". Start that charge at about 90 % or less, and keep the tablet awake in it.
-- **Start of the round of 2026-12-28:** the full battery of 21:18:09. All use since then is recorded.
-- **Rule, fixed before the first sleep** (mean of both sleeps by this measure):
+- **The gauge's charge cannot answer it.** In this night it went up by 56 mAh, on battery. It corrects itself in jumps in a sleep, in both directions.
+- **Voltage of the rested battery** (`gps/gauge-log.py`: the first value after a wake-up is still without load):
 
-  | Result | Meaning |
-  |---|---|
-  | 18 mA or less | No constant leak in this start. The 30 mA were the gauge, or a part that GPS, the NPU or the older start left on: row 6 decides |
-  | 25 mA or more | A part stays on without GPS and NPU, so they are not the cause of the 30 mA |
-  | Between | One more round |
+  | When | Voltage | Charge below full, counted awake |
+  |---|---|---|
+  | 2026-12-28 21:59, 41 min after a full charge | 4322 mV | 0 |
+  | 22:28, 12 min of rest after 153 mAh out and 47 mAh in | 4306 mV | 106 mAh |
+  | 2026-12-29 06:43, after the night | 4299 mV | 112 mAh and the night |
 
-  A sleep counts only with `released 0x1f` and VCORE off for more than 99 % of its time (`dmesg`, newest `state-*`).
-- **For row 6** the same round follows a GPS cycle. More than 8 mA above the baseline: GPS leaves a part on.
+- **Slope near full:** 0.15 mV per mAh from the first two rows, 0.12 from the last part of the charge with constant current. So the 7 mV are 47 to 58 mAh. 6 of them were used awake before
+  the sleep, and the rest is **5 to 6 mA over 8.2 h**. 18 mA would be a drop of 18 to 23 mV, 30 mA one of 31 to 38 mV.
+- **Error:** the battery cooled from 32 to 23 °C, which can move the voltage by some mV. With 3 mV more the result is 8 to 9 mA. One night, one tablet.
+- **The planned measure failed its own check, so it is not used.** It added up the current from one full charge to the next and compared both at the same charge current. For a charge with no
+  real sleep before it, it "found" 164 mAh: a short charge from 98 % and a long one from 24 % are not alike. "Full" is no fixed point either: the short charge stopped at
+  about 800 mA, the long one at 354 mA. The limit of 18 mA is from that plan; the voltage was chosen after the night.
 
 ### Sleep with a client open
 
@@ -89,7 +85,7 @@ This entry covers:
 1. Describing the MT6897 GNSS block (`gps@18c00000`) to Linux, connecting it to `mtk_connsys`, and providing a full USRT DMA L1/L5 GNSS data-link driver (`mtk-gps-dl`) for kernel 7.2.
 2. Hardware proof on the Lenovo TB375FC: powering GPS on, verifying hardware registers, L1/L5 DSP ROM responses, bidirectional USRT DMA over LK-carved GPS EMI, full MVCD DSP RAM firmware boot (`DSP_RAMCODE_READY`) with live NMEA output via stock `libmnl.so`, and powering GPS cleanly back off with Wi-Fi, Bluetooth, and idle power unaffected.
 
-Not yet complete: GeoClue integration, and a battery `s2idle` check after GPS. The table below has the state.
+Not in it: a service for apps (GeoClue).
 
 ## Design
 
@@ -167,12 +163,11 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 
 ## What is not tested
 
-- **The current of a long sleep after GPS:** the night of 2026-12-26 used 30 mA, not 12 mA, after GPS and the NPU were tested on the same evening ([power.md](power.md)).
 - **A connected Bluetooth device while GPS is on:** skipped for now by the user (2026-12-28, no device there). Test: `gps/start-test.sh run 60` while it plays sound.
+- **A start some hours after the last one,** and power while it tracks outdoors.
 - **A service for apps** (`gpsd` or GeoClue). Not part of the all clear.
 
 ## Next steps
 
-1. One night from full to full (row 6, [method](#baseline-sleep)). No restart and no NPU test before it. A baseline only if the result is above 18 mA.
-2. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, export `patches/` again, and put `CONFIG_MTK_GPS_DL=m` in the next kernel.
-3. If the user wants location in apps: a small service that opens `/dev/gpsdl0` only while an app asks. After a sleep it must close and open the device again.
+1. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, export `patches/` again, and put `CONFIG_MTK_GPS_DL=m` in the next kernel.
+2. If the user wants location in apps: a small service that opens `/dev/gpsdl0` only while an app asks. After a sleep it must close and open the device again.

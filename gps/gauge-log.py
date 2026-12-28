@@ -3,7 +3,7 @@
 
 One line each 2 s, and each 0.2 s in the first 10 s after a sleep: there the voltage is still that of a rested battery.
 "slept" is the time in system sleep since the last line. The current is integrated later, because charge_now stops at
-charge_full and jumps in a sleep.
+charge_full and jumps in a sleep. The voltage in the first line after a long sleep is the measure that worked.
 """
 import sys
 import time

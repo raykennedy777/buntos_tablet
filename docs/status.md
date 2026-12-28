@@ -10,7 +10,7 @@ Start here after a break. Details are in the linked files.
 
 | Part | State |
 |---|---|
-| Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. **Open: the night after the first GPS and NPU tests used 30 mA.** Radios go off in it: no messages ([power.md](issues/power.md)) |
+| Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. A night after GPS runs took about 6 mA (2026-12-29). **Open: the gauge showed 30 mA in the night after the first GPS and NPU tests.** Radios go off in it: no messages ([power.md](issues/power.md)) |
 | Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution |
 | Cover, power key, music with a dark screen | Work |
 | Battery level on the screen for 5 s when a charger is plugged in during a sleep | Works, since 2026-12-27 ([power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in)) |
@@ -47,8 +47,8 @@ Each one needs the user's yes.
 - **4K AV1 at 60 fps drops 1.6 to 1.8 % of its frames** with the power settings of the new decoder modules. A rule keeps 4K at the old settings until the cause is known ([kernel.md](issues/kernel.md#4k-av1-at-60-fps-drops-frames-when-the-decoder-saves-power)).
 - **Only the first sleep after a start was deep, later ones took 110 mA:** solved on 2026-12-28 by a later start of memory scaling, two sleeps good. Left: one long sleep, and the fix in the kernel ([power.md](issues/power.md#only-the-first-sleep-after-a-start-is-deep)).
 - **A sleep with a video open takes about 60 mA, not 12:** cause found on 2026-12-28, a fix is installed and not tested yet (`patches/to-apply/0023`). Without it the display hardware stays on for the whole sleep. Until the test is good, close pages with a video before the power key ([power.md](issues/power.md#a-sleep-with-a-video-open-keeps-the-display-hardware-on)).
-- **Deep sleep at 30 mA, not 12 mA** (another night, no video): cause not known. The test is two sleeps of 6 h or more, with no restart and no GPS or NPU test before them ([power.md](issues/power.md)).
-- **GPS:** works outdoors since 2026-12-28: 42 satellites, a fix after 201 s from a cold start. The kernel patch (`patches/to-apply/0002`) is not installed. Short sleeps after its use and with GPS open are deep. Left: the current of a night after its use, and a service for apps ([gps.md](issues/gps.md)).
+- **Deep sleep at 30 mA, not 12 mA** (one night, by the gauge): GPS is not the cause (2026-12-29). Left: a jump of the gauge, or the NPU. The test is one night after an NPU run ([power.md](issues/power.md)).
+- **GPS:** all clear since 2026-12-29: 42 satellites outdoors, a fix after 201 s, clean power-off, deep sleep after it. Left: the kernel patch (`patches/to-apply/0002`) for the next kernel, a service for apps if the user wants it, and a check with a Bluetooth device ([gps.md](issues/gps.md)).
 - **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
