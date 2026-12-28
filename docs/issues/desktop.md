@@ -117,6 +117,15 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **Installed on 2026-12-23:** `0007`, `0008` and `spotlight/`. The user: Fuzzel is "very fast". The new
   drawer was not timed.
 
+## Enter in the app drawer opens the wrong app
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0024`, on top of `0020`.
+- **Seen:** type "vlc" quickly and press Enter: Calculator starts, the first app of the list. The clipboard panel has the same fault and pastes the wrong entry.
+- **Cause:** the search entry of GTK reports a change 150 ms after the last letter. Enter within that time used the old list.
+- **Fix:** both entries report each letter at once, and Enter reads the text again before it chooses.
+- **Tested:** 175 tests of `bunt-shell`, and before and after in a headless session with a virtual keyboard. The clipboard panel has the same change, but was not tried by hand.
+- **To check on the tablet:** the app drawer and the clipboard panel with the keyboard of the cover. Fuzzel (`⌘Space`) is another program and is not affected.
+
 ## The first start of Files is slow
 
 - **State:** `speed/files-ready.timer` installed on 2026-12-23 by
