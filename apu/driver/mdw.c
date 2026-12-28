@@ -44,6 +44,17 @@
 static unsigned int cmd_timeout = 30;
 module_param(cmd_timeout, uint, 0644);
 MODULE_PARM_DESC(cmd_timeout, "seconds until a command without an answer is a failure");
+static unsigned int mem_limit = 1536;
+module_param(mem_limit, uint, 0644);
+MODULE_PARM_DESC(mem_limit, "MB of memory for all programs together");
+static atomic_long_t mem_used;		/* pages */
+static int mem_used_get(char *b, const struct kernel_param *kp)
+{
+	return sysfs_emit(b, "%ld\n", atomic_long_read(&mem_used) >> (20 - PAGE_SHIFT));
+}
+static const struct kernel_param_ops mem_used_ops = { .get = mem_used_get };
+module_param_cb(mem_used, &mem_used_ops, NULL, 0444);
+MODULE_PARM_DESC(mem_used, "MB in use now");
 
 /* ---- messages to the firmware ---- */
 enum { IPI_CMD = 1, IPI_HANDSHAKE = 2 };
@@ -179,14 +190,15 @@ struct cmd {
 	u8 *adj;
 	struct piece cbs, rv;		/* copies of the command buffers, and the command itself */
 	struct cb exec;
-	u32 exec_size;
+	u32 exec_size, exec_ofs;	/* the copy in rv is not to be trusted: the APU can write there */
+	u64 inference;
 	/* one run */
 	bool running;
 	struct completion done;
 	struct dma_fence *fence, *wait;
 	struct work_struct trigger, finish;
 	struct delayed_work timeout;
-	struct list_head node;
+	struct list_head node, kept;
 	u64 sync, start;
 	int ret;
 };
@@ -207,6 +219,12 @@ static struct chunk *vlm_dram;
 static u32 vlm_dram_size;
 static u32 ammu_sn;
 
+/* What the APU could still write to after a failure. mdw_recovered() frees it when the APU has gone off */
+static DEFINE_MUTEX(kept_lock);
+static LIST_HEAD(kept_maps);
+static LIST_HEAD(kept_chunks);
+static LIST_HEAD(kept_cmds);
+
 /* ---- memory ---- */
 static void buf_free(struct buf *b)
 {
@@ -221,6 +239,7 @@ static void buf_free(struct buf *b)
 			if (b->pages[i])
 				__free_page(b->pages[i]);
 		kvfree(b->pages);
+		atomic_long_sub(b->size >> PAGE_SHIFT, &mem_used);
 	}
 	kfree(b);
 }
@@ -236,11 +255,13 @@ static struct buf *buf_alloc(size_t size, bool cached)
 	b->size = PAGE_ALIGN(size);
 	b->cached = cached;
 	n = b->size >> PAGE_SHIFT;
-	if (n > totalram_pages() / 2)
-		goto err;
+	if (atomic_long_add_return(n, &mem_used) > (long)mem_limit << (20 - PAGE_SHIFT)) {
+		pr_err_ratelimited("mtk_apu: the limit of %u MB is reached\n", mem_limit);
+		goto err_used;
+	}
 	b->pages = kvcalloc(n, sizeof(*b->pages), GFP_KERNEL);
 	if (!b->pages)
-		goto err;
+		goto err_used;
 	for (i = 0; i < n; ) {
 		struct page *p = NULL;
 		unsigned int order = 4;
@@ -276,6 +297,10 @@ static struct buf *buf_alloc(size_t size, bool cached)
 err:
 	buf_free(b);
 	return ERR_PTR(ret);
+err_used:
+	atomic_long_sub(n, &mem_used);
+	kfree(b);
+	return ERR_PTR(ret);
 }
 
 static pgprot_t buf_prot(struct buf *b, pgprot_t p)
@@ -295,9 +320,15 @@ static u64 iova_of(struct iova *i)
 
 static void chunk_free(struct chunk *c)
 {
-	vunmap(c->cpu);
-	if (apu_unmap(&c->b->sgt, iova_of(c->iova)))
-		return;		/* the APU can still use it: keep the memory and the address */
+	if (c->cpu)
+		vunmap(c->cpu);
+	c->cpu = NULL;
+	if (apu_unmap(&c->b->sgt, iova_of(c->iova))) {	/* the APU can still use it: keep the memory and the address */
+		mutex_lock(&kept_lock);
+		list_add(&c->node, &kept_chunks);
+		mutex_unlock(&kept_lock);
+		return;
+	}
 	__free_iova(&dom[R_CMD], c->iova);
 	buf_free(c->b);
 	kfree(c);
@@ -322,7 +353,7 @@ static struct chunk *chunk_alloc(size_t size)
 	c->iova = iova_get(R_CMD, c->b->size);
 	if (!c->iova)
 		goto unmap;
-	ret = apu_map(&c->b->sgt, iova_of(c->iova));
+	ret = apu_map(&c->b->sgt, iova_of(c->iova), c->b->size);
 	if (!ret)
 		return c;
 	__free_iova(&dom[R_CMD], c->iova);
@@ -503,8 +534,12 @@ static void table_add(struct sess *s, u64 iova, size_t size)
 static void map_free(struct map *m)
 {
 	if (m->iova) {
-		if (apu_unmap(m->sgt, iova_of(m->iova)))
-			return;	/* the APU can still use it: keep all */
+		if (apu_unmap(m->sgt, iova_of(m->iova))) {	/* the APU can still use it: keep all */
+			mutex_lock(&kept_lock);
+			list_add(&m->node, &kept_maps);
+			mutex_unlock(&kept_lock);
+			return;
+		}
 		__free_iova(&dom[m->range], m->iova);
 		dma_buf_unmap_attachment_unlocked(m->att, m->sgt, DMA_BIDIRECTIONAL);
 		dma_buf_detach(m->dbuf, m->att);
@@ -553,7 +588,7 @@ static struct map *map_new(struct dma_buf *d, bool high)
 	m->iova = iova_get(m->range, d->size);
 	if (!m->iova)
 		goto unmap;
-	ret = apu_map(m->sgt, iova_of(m->iova));
+	ret = apu_map(m->sgt, iova_of(m->iova), PAGE_ALIGN(d->size));
 	if (ret)
 		goto free_iova;
 	m->va = iova_of(m->iova) - EVA_OFFSET;
@@ -582,7 +617,7 @@ static struct map *map_find(struct sess *s, struct dma_buf *d)
 	return NULL;
 }
 
-static int mem_map(struct sess *s, union mdw_mem_args *args)
+static int buf_map(struct sess *s, union mdw_mem_args *args)
 {
 	bool high = args->in.map.flags & F_MDW_MEM_HIGHADDR;
 	u32 size = args->in.map.size;
@@ -620,7 +655,7 @@ out:
 	return ret;
 }
 
-static int mem_unmap(struct sess *s, u64 handle)
+static int buf_unmap(struct sess *s, u64 handle)
 {
 	struct dma_buf *d = dma_buf_get(handle);
 	struct map *m;
@@ -722,6 +757,10 @@ static int cb_open(struct cb *b, u64 handle, u32 size)
 		return ret;
 	}
 	ret = size && size <= b->dbuf->size ? dma_buf_vmap_unlocked(b->dbuf, &b->cpu) : -EINVAL;
+	if (!ret && b->cpu.is_iomem) {	/* memory of a device: memcpy() is not right for it */
+		dma_buf_vunmap_unlocked(b->dbuf, &b->cpu);
+		ret = -EINVAL;
+	}
 	if (ret) {
 		dma_buf_put(b->dbuf);
 		b->dbuf = NULL;
@@ -775,7 +814,7 @@ static void finish_fn(struct work_struct *w)
 	cancel_delayed_work_sync(&c->timeout);
 	mutex_lock(&s->lock);
 	ret = c->ret;
-	memcpy(e, c->rv.cpu + ((struct rv_cmd *)c->rv.cpu)->exec_infos_offset, c->exec_size);
+	memcpy(e, c->rv.cpu + c->exec_ofs, c->exec_size);
 	for (i = 0; i < c->num_cb; i++)
 		if (c->cb[i].dir != MDW_CB_IN)
 			memcpy(c->cb[i].cpu.vaddr, c->cbs.cpu + c->cb[i].ofs, c->cb[i].size);
@@ -785,7 +824,7 @@ static void finish_fn(struct work_struct *w)
 		pr_err("mtk_apu: command %llu: %d, failed parts %#llx\n", c->kid, ret, e->sc_rets);
 	e->ret = ret;
 	e->total_us = (sched_clock() - c->start) / 1000;
-	e->inference_id = ((struct rv_cmd *)c->rv.cpu)->inference_id;
+	e->inference_id = c->inference;
 	if (ret)
 		dma_fence_set_error(c->fence, ret);
 	dma_fence_signal(c->fence);
@@ -814,20 +853,55 @@ static void timeout_fn(struct work_struct *w)
 	apu_fail("a command hangs");
 }
 
-/* The APU can still write to the memory of these commands: one more reference that nobody gives back */
+/* The APU can still write to the memory of these commands: one more reference until the APU has gone off */
 static void abort_fn(struct work_struct *w)
 {
 	struct cmd *c, *n;
 
+	mutex_lock(&kept_lock);
 	spin_lock(&run_lock);
 	list_for_each_entry_safe(c, n, &running, node) {
 		list_del_init(&c->node);
 		kref_get(&c->ref);
 		__module_get(THIS_MODULE);
+		list_add(&c->kept, &kept_cmds);
 		c->ret = -EIO;
 		queue_work(wq, &c->finish);
 	}
 	spin_unlock(&run_lock);
+	mutex_unlock(&kept_lock);
+}
+
+void mdw_recovered(void)
+{
+	struct chunk *k, *kn;
+	struct map *m, *mn;
+	struct cmd *c, *n;
+	LIST_HEAD(cmds);
+	LIST_HEAD(maps);
+	LIST_HEAD(chunks);
+
+	if (!wq)
+		return;
+	flush_workqueue(wq);
+	mutex_lock(&kept_lock);
+	list_splice_init(&kept_cmds, &cmds);
+	list_splice_init(&kept_maps, &maps);
+	list_splice_init(&kept_chunks, &chunks);
+	mutex_unlock(&kept_lock);
+	list_for_each_entry_safe(c, n, &cmds, kept) {
+		list_del_init(&c->kept);
+		cmd_put(c);
+		module_put(THIS_MODULE);	/* the caller has one more */
+	}
+	list_for_each_entry_safe(m, mn, &maps, node) {
+		list_del(&m->node);
+		map_free(m);
+	}
+	list_for_each_entry_safe(k, kn, &chunks, node) {
+		list_del(&k->node);
+		chunk_free(k);
+	}
 }
 
 void mdw_abort(void)
@@ -869,9 +943,10 @@ static int cmd_start(struct cmd *c)
 	struct mdw_msg m = { .id = IPI_CMD };
 	int ret;
 
-	memset(c->rv.cpu + rv->exec_infos_offset, 0, c->exec_size);
+	memset(c->rv.cpu + c->exec_ofs, 0, c->exec_size);
 	rv->cmd_done = 0;
-	rv->inference_id = BIT_ULL(60) | (u64)(c->s->id & 0xfffffff) << 32 | c->s->count++;
+	c->inference = BIT_ULL(60) | (u64)(c->s->id & 0xfffffff) << 32 | c->s->count++;
+	rv->inference_id = c->inference;
 	c->start = sched_clock();
 	c->sync = atomic64_inc_return(&ids);
 	m.sync_id = c->sync;
@@ -914,13 +989,15 @@ static void trigger_fn(struct work_struct *w)
 	struct cmd *c = container_of(w, struct cmd, trigger);
 	struct sess *s = c->s;
 	LIST_HEAD(dead);
+	long left;
 	int ret;
 
-	dma_fence_wait(c->wait, false);
+	/* A fence of a program that never comes must not hold the session, its memory and this module for ever */
+	left = dma_fence_wait_timeout(c->wait, false, max(cmd_timeout, 1U) * HZ);
 	dma_fence_put(c->wait);
 	c->wait = NULL;
 	mutex_lock(&s->lock);
-	ret = cmd_start(c);
+	ret = left > 0 ? cmd_start(c) : -ETIME;
 	if (ret) {
 		run_end(c, ret);
 		if (!--s->running)
@@ -1053,6 +1130,7 @@ static int cmd_build(struct cmd *c)
 	h.cmdbuf_infos_offset = ALIGN(h.subcmds_offset + n * sizeof(*sc), ALIGN_DEF);
 	h.ammu_offset = ALIGN(h.cmdbuf_infos_offset + c->num_cb * sizeof(*cb), ALIGN_DEF);
 	h.exec_infos_offset = h.ammu_offset + sizeof(*ammu);
+	c->exec_ofs = h.exec_infos_offset;
 	size = h.exec_infos_offset + c->exec_size;
 	if (links) {
 		h.link_offset = size;
@@ -1163,6 +1241,7 @@ static struct cmd *cmd_new(struct sess *s, const struct mdw_cmd_in *in)
 	INIT_WORK(&c->finish, finish_fn);
 	INIT_DELAYED_WORK(&c->timeout, timeout_fn);
 	INIT_LIST_HEAD(&c->node);
+	INIT_LIST_HEAD(&c->kept);
 	ret = cmd_read(c) ?: cmd_build(c);
 	if (!ret) {
 		c->id = idr_alloc(&s->cmds, c, 1, 64, GFP_KERNEL);
@@ -1361,10 +1440,10 @@ static long mdw_ioctl(struct file *f, unsigned int nr, unsigned long arg)
 			ret = mem_alloc(&a.mem);
 			break;
 		case MDW_MEM_IOCTL_MAP:
-			ret = mem_map(s, &a.mem);
+			ret = buf_map(s, &a.mem);
 			break;
 		case MDW_MEM_IOCTL_UNMAP:
-			ret = mem_unmap(s, a.mem.in.unmap.handle);
+			ret = buf_unmap(s, a.mem.in.unmap.handle);
 			break;
 		}
 		break;
@@ -1520,7 +1599,7 @@ static int mdla_memory(void)
 		b = buf_alloc(MDLA_SIZE, false);
 		if (IS_ERR(b))
 			return PTR_ERR(b);
-		ret = apu_map(&b->sgt, IOVA_MDLA);
+		ret = apu_map(&b->sgt, IOVA_MDLA, b->size);
 		if (ret) {
 			buf_free(b);
 			return ret;

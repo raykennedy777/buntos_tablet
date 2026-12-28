@@ -206,6 +206,9 @@ static void mmu_check(void)
 		n_fault++;
 		pr_err_ratelimited("mtk_apu: IOMMU %d fault %08x %08x, address %08x %08x, id %08x %08x\n", i, a, b,
 			readl(mmu[i] + 0x13c), readl(mmu[i] + 0x144), readl(mmu[i] + 0x150), readl(mmu[i] + 0x154));
+		/* Forget it, as the kernel driver does, or each check counts it again */
+		writel(readl(mmu[i] + 0x120) | BIT(12), mmu[i] + 0x120);
+		mmu_flush();
 	}
 }
 
@@ -217,6 +220,7 @@ static int power_on(void)
 	int ret;
 
 	if (readl(rpc + RPC_PWR_RDY) & 1) {
+		WRITE_ONCE(on, true);	/* no sleep with it */
 		apu_fail("the APU has power before the start");
 		return -EIO;
 	}
@@ -258,7 +262,7 @@ int apu_send(u32 id, const void *data, u32 len)
 
 	for (;;) {
 		ret = wait_event_state(wq, READ_ONCE(failed) || (!READ_ONCE(locked) && !READ_ONCE(sleeping)),
-				       TASK_KILLABLE | TASK_FREEZABLE);
+				       (TASK_KILLABLE | TASK_FREEZABLE));
 		if (ret)
 			return -EINTR;
 		mutex_lock(&gate);
@@ -544,6 +548,7 @@ static int changed(u64 iova, size_t size)
 {
 	u64 end = iova + size - 1;
 	struct arm_smccc_res r;
+	int ret = 0;
 
 	arm_smccc_smc(HYP_TABLE_CHANGED, (lower_32_bits(iova) & GENMASK(31, 12)) | upper_32_bits(iova),
 		      (lower_32_bits(end) & GENMASK(31, 12)) | upper_32_bits(end), HYP_TABLE_APU, 0, 0, 0, 0, &r);
@@ -553,12 +558,12 @@ static int changed(u64 iova, size_t size)
 	if (on && locked)
 		stale = true;
 	else if (on && !failed)
-		mmu_flush();
+		ret = mmu_flush();
 	mutex_unlock(&gate);
-	return r.a0 ? -EIO : 0;
+	return r.a0 ? -EIO : ret;
 }
 
-int apu_map(struct sg_table *sgt, u64 iova)
+int apu_map(struct sg_table *sgt, u64 iova, size_t range)
 {
 	struct scatterlist *sg;
 	size_t size = 0, done;
@@ -569,7 +574,7 @@ int apu_map(struct sg_table *sgt, u64 iova)
 			return -EINVAL;
 		size += sg_dma_len(sg);
 	}
-	if (!size)
+	if (!size || size > range)	/* another driver has exported it: do not trust its size */
 		return -EINVAL;
 	mutex_lock(&pgt_lock);
 	done = walk(sgt, iova, size, true);
@@ -577,9 +582,10 @@ int apu_map(struct sg_table *sgt, u64 iova)
 		ret = changed(iova, size);
 	if (done != size || ret) {
 		pr_err("mtk_apu: map %#llx, size %#zx: %#zx done, %d\n", iova, size, done, ret);
-		walk(sgt, iova, done, false);
-		if (done)
+		if (done) {
+			walk(sgt, iova, done, false);
 			changed(iova, done);
+		}
 		ret = -ENOMEM;
 	}
 	mutex_unlock(&pgt_lock);
@@ -655,6 +661,7 @@ static int recover_set(const char *val, const struct kernel_param *kp)
 	}
 	atomic_set(&pending, 0);
 	WRITE_ONCE(failed, false);
+	mdw_recovered();
 	module_put(THIS_MODULE);
 	pr_info("mtk_apu: recover: the APU is off (it had power: %d)\n", was_on);
 	return 0;

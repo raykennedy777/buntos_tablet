@@ -14,7 +14,7 @@ enum {
 
 #define IOVA_STAT		0x41010800	/* free part of the message page of apuboot: the firmware can keep it */
 #define IOVA_MDLA		0x42000000	/* work memory of the MDLA firmware: it stays after an unload */
-#define IOVA_LOW		0x43000000ULL	/* data below 4 GB */
+#define IOVA_LOW		0x48000000ULL	/* data below 4 GB: not in the block of 128 MB that holds the memory of the firmware */
 #define IOVA_CMD		0xe0000000ULL	/* command buffers: no data address that the APU sees reaches this range */
 #define IOVA_CMD_END		0xfff00000ULL
 #define IOVA_HIGH		0x120000000ULL	/* data above 4 GB, after the block of the bootloader */
@@ -30,7 +30,7 @@ int apu_call(u32 id, const void *req, void *reply, u32 len);
 void apu_fail(const char *why);
 bool apu_failed(void);
 
-int apu_map(struct sg_table *sgt, u64 iova);
+int apu_map(struct sg_table *sgt, u64 iova, size_t size);	/* size: the range of addresses that the caller owns */
 int apu_unmap(struct sg_table *sgt, u64 iova);	/* an error: keep the memory */
 phys_addr_t apu_phys(u64 iova);
 
@@ -38,4 +38,5 @@ int mdw_init(void);
 void mdw_exit(void);
 void mdw_message(const void *data, u32 len);	/* from the thread of the interrupt */
 void mdw_abort(void);
+void mdw_recovered(void);	/* the APU has gone off after a failure: it can write to nothing any more */
 #endif
