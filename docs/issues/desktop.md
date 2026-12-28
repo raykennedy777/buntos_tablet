@@ -611,7 +611,7 @@ hardware bring-up and sleep are done:
 
 ## Switches have pointed ends in touch mode
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0022`, on top of `0020`.
+- **State:** fixed, not installed. Patch `patches/to-apply/0044`, on top of `0020`.
 - **Seen:** in touch mode the ends of switches, of the category chips in the app drawer, of slider grooves and of Clear in the notification center are pointed.
 - **Cause:** touch mode gives them a transparent border so that a finger finds them. Where it is wider at the top than at the side, GTK mixes up the two axes when it works out the round corner (`gtk_css_boxes_shrink_corners`, seen in GTK 4.22).
 - **Fix:** switches have the same border on all sides, which avoids the fault. The others have a radius written for it. The areas that take a touch keep their size.
