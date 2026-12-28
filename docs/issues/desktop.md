@@ -575,7 +575,7 @@ hardware bring-up and sleep are done:
 
 ## The chosen tab is a white box in dark mode
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0023`, on top of `0020`.
+- **State:** fixed, not installed. Patch `patches/to-apply/0045`, on top of `0020`.
 - **Seen:** in dark mode the name of the chosen tab (Settings › Trackpad, and the same control in Sound) cannot be read: white text on white.
 - **Cause:** the chosen part had the color of the switch knob, which is white in both themes.
 - **Fix:** a color of its own, `--segment-on`: white in light mode, gray in dark mode.
