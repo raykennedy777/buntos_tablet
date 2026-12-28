@@ -1,6 +1,6 @@
 # Built-in GPS receiver (MT6897 / MT6637)
 
-State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver and standalone `libmnl.so` DSP RAM boot + live NMEA proof passed on kernel `7.2.12-tb375fc-21`; test modules unloaded, kernel patch ready in `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`; outdoor RF/antenna reception and post-GPS battery deep sleep remain open).
+State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver and standalone `libmnl.so` DSP RAM boot + live NMEA proof passed on kernel `7.2.12-tb375fc-21`; test modules unloaded, kernel patch ready in `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`; reception and a fix outdoors are good since 2026-12-28, and a sleep after GPS remains open).
 
 ## All clear: state of each test
 
@@ -9,13 +9,34 @@ State: **fixed, not installed** (full bidirectional USRT DMA L1/L5 kernel driver
 | # | Test | State |
 |---|---|---|
 | 1 | Baseline: a long sleep without GPS or NPU | Moved to the end (2026-12-28, the user agreed), and perhaps not needed: the sleep of row 6 comes first. At 18 mA or less there, GPS leaves nothing large on. Above it: restart, then the baseline. One sleep per round is enough, because the [method](#baseline-sleep) does not depend on a gauge jump |
-| 2 | Reception: satellites with C/N0 above 0, then a fix | Open. `sudo gps/start-test.sh outdoor`: 2 min to walk out, 12 min from a cold start, 90 s from a warm one |
-| 3 | Fix quality: first fix cold and warm, satellites, spread | Open. L1 only: the stock setup has `L1Only = 1` |
-| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good (2026-12-28): during the cycles 178 of 178 connections to the router, median 2.0 ms, against 1.8 ms after them. Bluetooth stayed up; a connected device is not tested |
+| 2 | Reception: satellites with C/N0 above 0, then a fix | **Good** (2026-12-28 16:26, outdoors): 42 satellites with a signal, best C/N0 38 dB-Hz, a fix. [Details](#outdoor-run). So the antenna is there |
+| 3 | Fix quality: first fix cold and warm, satellites, spread | Good, one run: 201 s cold, 2 s after a pause of 5 s, 95 % of the positions within 4 m. Open: the user compares the position with a map. L1 only: the stock setup has `L1Only = 1` |
+| 4 | Wi-Fi and Bluetooth during and after a run | Wi-Fi good indoors (2026-12-28): during the cycles 178 of 178 connections to the router, median 2.0 ms, against 1.8 ms after them. Outdoors its logins often timed out. That began 10 s before GPS got power, at a weak signal. Open: new logins indoors with GPS on, and a connected Bluetooth device |
 | 5 | 20 cycles and one kill in the middle of a run | Good (2026-12-28 16:20): 20 of 20 with the firmware started, `radios 0x9`, `mask=0x0`, no kernel warning. The kill switched GPS off too, and it opened again after it |
 | 6 | Sleep after GPS, and a sleep with a client open | Open. The driver had no sleep handling: [fixed](#sleep-with-a-client-open). The new driver runs (rows 4 and 5), its sleep part has not run yet |
 | 7 | Power with GPS on, and after the close | Open |
 | 8 | Kernel patch `0002` in its place | Good (2026-12-28). `0001`, `0002`, `0008`, `0009`, `0022` apply in this order on `tablet` (`b8074bf`). `0430` and `0431` compile with `W=1` and no warning as modules against the patched tree. A full kernel build comes on the Mac |
+
+### Outdoor run
+
+2026-12-28 16:26 to 16:40, open sky, tablet flat and still, no assistance data, `test-mnl.sh outdoor`:
+
+| | Cold start, 720 s | After a pause of 5 s, 90 s |
+|---|---|---|
+| First satellite with a signal | 28 s | 1 s |
+| First fix | 201 s | 2 s |
+| Satellites with a signal | 42 (14 BeiDou, 12 GPS, 7 GLONASS, 5 Galileo, 4 QZSS) | 37 |
+| Best C/N0 | 38, 37, 36, 35 dB-Hz | 38, 37, 35, 34 dB-Hz |
+| Satellites in use, median | 17 (5 at the first fix, 21 after 10 min) | 23 |
+| HDOP, median | 0.93 | 0.71 |
+| Distance from the median position | 95 % within 1.5 m, most 12.4 m | 95 % within 4.0 m, most 4.2 m |
+
+- The two median positions are 5 m apart, the heights 4 m. In the first run the height moved by 23 m in all.
+- After about 9 min the fix changed to quality 2 (with corrections from satellites).
+- **The spread flatters:** half of the positions are exactly the same, so the library holds the position while the tablet is still. It is not the accuracy. The library itself says 2.6 m (median).
+- **The second start is a hot one,** 5 s after the first. A start some hours later is not measured.
+- Power-off clean after both parts, no kernel warning of GPS.
+- The user can compare the position with a map: `gps/nmea-summary.py --position /var/lib/gps-test/last-mnl.log` in their own terminal.
 
 ### The earlier "0 satellites" proves nothing
 
@@ -56,7 +77,7 @@ This entry covers:
 1. Describing the MT6897 GNSS block (`gps@18c00000`) to Linux, connecting it to `mtk_connsys`, and providing a full USRT DMA L1/L5 GNSS data-link driver (`mtk-gps-dl`) for kernel 7.2.
 2. Hardware proof on the Lenovo TB375FC: powering GPS on, verifying hardware registers, L1/L5 DSP ROM responses, bidirectional USRT DMA over LK-carved GPS EMI, full MVCD DSP RAM firmware boot (`DSP_RAMCODE_READY`) with live NMEA output via stock `libmnl.so`, and powering GPS cleanly back off with Wi-Fi, Bluetooth, and idle power unaffected.
 
-Not yet complete: outdoor/window RF reception (`C/N0 > 0`) to confirm physical antenna wiring, GeoClue integration, and a post-GPS battery `s2idle` check.
+Not yet complete: GeoClue integration, and a battery `s2idle` check after GPS. The table below has the state.
 
 ## Design
 
@@ -130,17 +151,16 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 - The full MT6897 GNSS hardware + kernel + EL3 TF-A + `libmnl.so` pipeline works end-to-end on Linux 7.2: LK loads both L1 and L5 DSP RAM images into carved EMI, our driver sequences power/clocks/EMI/IRQs/USRT DMA through `mtk_connsys` and TF-A, and stock `libmnl.so` boots the DSP into full RAM firmware (`AXN_5.0`) and streams 1 Hz NMEA without Android binder/HIDL/sensors/RIL.
 - Stock Android's `MNL_Config.xml` sets `L1Only = 1`, `SwitchTIA = 1`, and `CoTMS = 1`, and stock `dtb0`/`stock.dts` contain no board-specific external GPS LNA GPIO pins.
 - Idle performance, efficiency, and sleep safety are preserved by design: when no client has `/dev/gpsdl*` open, GPS holds zero power rails, zero EMI requests, zero IRQs, zero kernel threads/timers, and returns `mtk_connsys` to `radios 0x9`.
-- **Unproven:** Whether the TB375FC PCB has a connected GNSS RF antenna (the 30 s indoor cold-start run saw 0 satellites, which is inconclusive indoors and requires a window or outdoor test).
+- **Proven on 2026-12-28:** the tablet has a working GNSS antenna ([outdoor run](#outdoor-run)).
 
 ## What is not tested
 
-- **Outdoor / window RF reception:** testing `sudo gps/test-mnl.sh -d run 60` near a window or outdoors to check for `$..GSV` satellites (`C/N0 > 0`) and confirm physical GNSS antenna connectivity (and whether external LNA GPIOs exist in stock `dtbo`).
 - **Deep sleep (`s2idle`) on battery after a GPS power cycle:** power-off returns `mtk_connsys` to `radios 0x9` and clears `MT6637 0xB18[1]` + `emi_mask=0`, but the first night after the GPS tests (2026-12-26) used 30 mA, not 12 mA. The NPU was tested on the same evening, so the cause is not known: [power.md](power.md).
 - **GeoClue / Linux location daemon integration:** wrapping `mnltest` / `libmnl.so` into an on-demand NMEA/GeoClue service (starting GPS only when an app requests location, keeping zero idle draw otherwise).
 
 ## Next steps
 
-1. Run an outdoor or window-side 60–90 s `sudo gps/test-mnl.sh -d run 60` test to confirm `$..GSV` satellite `C/N0` reception and prove the TB375FC's physical GNSS antenna.
+1. Done on 2026-12-28: reception outdoors.
 2. Run a battery `s2idle` deep-sleep check after a GPS open/run/close cycle (coordinating with the NPU thread via `scripts/tablet-lock.sh`) to measure zero sleep regression.
 3. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, re-export `patches/`, and include `CONFIG_MTK_GPS_DL=m` in the next kernel build.
 4. If outdoor RF reception succeeds, build a minimal on-demand GPS daemon (`gpsd` / GeoClue NMEA bridge) that opens `/dev/gpsdl0` only while location is requested so idle power/sleep stay at zero.

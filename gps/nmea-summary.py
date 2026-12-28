@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""nmea-summary.py <log of test-mnl.sh>: reception, time to the first fix and spread. Never prints a position."""
+"""nmea-summary.py <log of test-mnl.sh>: reception, time to the first fix and spread, without a position.
+
+--position prints the median position too. Only for the user, in their own terminal: an agent never uses it.
+"""
 import math
 import re
 import statistics
@@ -36,7 +39,7 @@ def sentences(lines):
 
 
 def main():
-    found = [(n, x) for n, x in parts(sys.argv[1]) if any(True for _ in sentences(x))]
+    found = [(n, x) for n, x in parts(sys.argv[-1]) if any(True for _ in sentences(x))]
     if not found:
         print("no NMEA in this log")
     for name, lines in found:
@@ -71,6 +74,8 @@ def report(lines):
         print("fix: none")
         return
     lat, lon = (statistics.median(x[i] for x in fixes) for i in (1, 2))
+    if "--position" in sys.argv:
+        print(f"position (private): {lat:.5f}, {lon:.5f}")
     r = sorted(math.hypot((a - lat) * 111320, (o - lon) * 111320 * math.cos(math.radians(lat))) for _, a, o, _, _ in fixes)
     print(f"first fix after {fixes[0][0]} s, {len(fixes)} positions")
     print(f"satellites in use: median {statistics.median(x[3] for x in fixes):g}, HDOP median {statistics.median(x[4] for x in fixes):g}")
