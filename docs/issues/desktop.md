@@ -602,11 +602,11 @@ hardware bring-up and sleep are done:
 
 ## Workspaces jump when the fingers lift
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0029`, on top of `0020`.
+- **State:** fixed, not installed. Patch `patches/to-apply/0029`, on top of `0021`.
 - **Seen:** after a slow swipe the windows jump when the fingers lift.
 - **Cause:** a fixed movement of 280 ms (300 ms for the overview) took over, and it always starts at its top speed. The speed of the fingers only decided which way to go.
 - **Fix:** a spring (`comp/src/spring.rs`) starts at the speed that the fingers had and gets slower without a swing.
-- **Tested:** 455 tests of `bunt-comp`, with 4 new ones.
+- **Tested:** 461 tests of `bunt-comp` on top of `0023`, with 4 new ones.
 - **To check on the tablet:** slow and fast swipes on the trackpad and on the screen, the overview, and `⌘1` to `⌘3`. **To decide:** a change by a key now starts softly and takes 240 ms for 95% of the way (177 ms before). `STRENGTH` in `spring.rs` sets it; a higher value is faster.
 
 ## Trackpad scrolls too fast

@@ -1,4 +1,4 @@
-From 8d4892734450ad3df4650dd26e1e93370d79c98f Mon Sep 17 00:00:00 2001
+From 8e6becb9ff37033e0ea0ecdd809f3d56246f804f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:19:10 +0000
 Subject: [PATCH] fix(comp): workspaces and the overview go on at the speed of
@@ -40,13 +40,13 @@ Signed-off-by: Claude <noreply@anthropic.com>
  create mode 100644 comp/src/spring.rs
 
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 90bbc51..c4af2be 100644
+index 3ec2304..429d0f3 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
-@@ -48,6 +48,8 @@ mod render;
- mod screenshot;
- mod shmdiff;
+@@ -50,6 +50,8 @@ mod shmdiff;
  mod shortcuts;
+ #[cfg(test)]
+ mod spare_buffer;
 +// How the workspaces and the overview get to their place
 +mod spring;
  mod state;
