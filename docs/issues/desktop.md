@@ -637,7 +637,7 @@ hardware bring-up and sleep are done:
 
 ## A deleted user stays in Settings › Users & Groups
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0041`, on top of `0021`.
+- **State:** fixed in the source, not installed. Patch `patches/to-apply/0001`. It comes with the next desktop packages.
 - **Cause:** the page read `/etc/passwd` only when it was made. After `userdel`, the user stayed in the list until Settings started again.
 - **Fix:** the page watches the file and fills the list again 1 s after a change (`settings/src/pages/users.rs`).
 - **Tested** on 2026-12-26: the 98 tests of `bunt-settings` pass. One is new and replaces a file two times by a rename, as `userdel` does it.
@@ -906,7 +906,7 @@ hardware bring-up and sleep are done:
 
 ## Helium and T3 Code show only File and Window in the menu bar
 
-- **State:** fixed in the source, not installed. The patch waits in `patches/to-apply/` (0041) for the branches `tablet` and `up105b`. It needs a yes from the user: it replaces `bunt-comp` and `bunt-shell`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0041`, on top of `0021`.
 - **Cause:** these apps export their whole menu over D-Bus, but only if the desktop asks for it. Chromium, Helium and Electron look for the Wayland protocol `org_kde_kwin_appmenu_manager` and for an owner of the D-Bus name `com.canonical.AppMenu.Registrar`. buntOS had neither, so the shell showed its simple menu: File › Close and Window.
 - **Fix:** `bunt-comp` offers the protocol and tells the shell the menu and the process of each window (`comp/src/appmenu.rs`, private protocol `bunt_appmenu_v1`, only for the shell). `bunt-shell` owns the D-Bus name (`shell/src/menu_registrar.rs`) and shows the menu (`shell/src/dbus_menu.rs`, `shell/src/appmenu.rs`). Helium gives an address for each window. T3 Code gives it with its process only, so the process leads to the window.
 - **The menu bar then:** the menu with the name of the app stays ours (Quit). File, Edit, View and the others come from the app. Zoom, Full Screen and the workspaces are below the items of the app in its Window menu, or in our own Window menu before Help. All other apps keep the menu that they have now.

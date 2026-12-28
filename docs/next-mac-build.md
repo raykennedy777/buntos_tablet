@@ -1,0 +1,46 @@
+# Next build on the Mac
+
+What the Mac takes over from the tablet. Delete this file when all of it is done.
+
+**Tried on the tablet on 2026-12-28**, on the branches in `source-backup/` (`up105b` = `4ef59f3`, `tablet` = `b8074bf`), with the 42 patches that waited then. If the
+Mac has newer commits on them, or `patches/to-apply/` has more patches, a new conflict is possible.
+
+## 1. Apply the patches
+
+```bash
+git -C source switch up105b
+git -C source am -3 "$PWD"/patches/to-apply/0*.patch
+```
+
+- **`up105b`: all 42 apply without a conflict,** in the order of their numbers. The result is the source that the tablet runs, plus `0001`, the kernel patches and the video driver.
+- **Build the kernel and the desktop packages from `up105b`.** Its `kernel/` folder is the same as that of `tablet` after the patches. The commands in `build.md` name `tablet`: use `up105b` in their place.
+- **`tablet`: 4 patches stop,** because this older base lacks the update page and `packagekit`. The build does not need this branch, only the export to `patches/` does. In each case keep our new part and leave
+  out what belongs to updates:
+
+| Patch | File | Keep |
+|---|---|---|
+| `0006` | `docs/design/DESIGN-SPEC.md` | Only the new line `v0.6.51` |
+| `0013` | `shell/src/main.rs` | `mod overview;`, not `mod updates;` |
+| `0018` | `Cargo.toml` | Add `theme/electron-buttons` to the members, not `packagekit` |
+| `0031` | `comp/src/dbus.rs`, `settings/src/pages/update.rs` | Not solved on the tablet. Compile and test after it |
+
+## 2. Before the kernel build
+
+- **Pull request 17** (GPU speed steps, kernel patch 0450) is open and has never run on a tablet. Merge it first if it goes into this kernel.
+- New kernel patches: 0430 and 0431 (GPS), 0440 (AV1), 0441 (memory during a video), 0421 (pen). On the tablet, 0441 and 0421 ran as modules. 0440 only compiled.
+- The modules that are built outside the kernel need a build for the new number: `scripts/modules-vm.sh <n>`.
+
+## 3. Build, test, install
+
+Follow [build.md, section 5](build.md#5-rebuild-after-a-change), for the kernel and for the desktop packages.
+
+- **Run the tests of the whole workspace.** The tablet tested its source without `0001`, so that patch is not yet compiled together with the others.
+- The desktop packages replace the programs that were copied in by hand, and bring what is not installed yet: `0001` (a deleted user goes from the list), `0036` (pull request 19) and the
+  login screen part of `0038` (pull request 21).
+- `buntos-upower` and the video driver are already on the tablet ([tablet-state.md](tablet-state.md)). Do not put older ones over them.
+
+## 4. After the installation
+
+1. Test a YouTube Short. If AV1 is good with kernel patch 0440, take the software way (`0007`) out of the video driver. Keep `0032`.
+2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
+3. Export `patches/` again, delete the patches in `patches/to-apply/`, and make `source-backup/` again.

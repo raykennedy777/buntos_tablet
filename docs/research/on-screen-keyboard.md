@@ -1,6 +1,6 @@
 # Which keyboard could replace the on-screen keyboard?
 
-**State (2026-12-28):** research only, nothing installed. Recommendation: a trial of **Stevia**. Pull requests 5 and 6 repair the present keyboard and stay open until this is decided.
+**State (2026-12-28):** parked by the user after the research. Nothing is installed or changed. When it goes on, start with a trial of **Stevia** ([steps](#steps-of-the-trial)). **cosmic-osk** is the one to watch. Pull requests 5 and 6 repair the present keyboard and stay open until then.
 
 **Wish of the user:** a mature project, no own keyboard to maintain. The user types English (US) only: `fcitx5` has just `keyboard-us`.
 
@@ -33,3 +33,18 @@ Not looked at in depth: Onboard (made for X11 first), Fcitx 5 Osk (its README sa
   `fcitx5`. Way back: the old line and a new login.
 - Still to do after a good trial: turn the present keyboard off in the shell, show Stevia only in touch mode and after a tap (`comp/src/osk.rs` knows both), make room for it above the Dock, and check T3 Code, Helium and Foot.
 - Stevia as unpacked packages with its libraries, its source and that of cosmic-osk: `~/buntos-build/osk-research`.
+
+## Steps of the trial
+
+Not started. Each step can end it.
+
+1. Look again at both candidates: a newer Stevia, and completion, emoji or a Debian package for cosmic-osk.
+2. Patch Stevia so that `zphoc_device_state_v1` and the window list are optional, and build it.
+3. Show it in a hidden session at the size of the tablet. The user judges the look and the width of the keys from a picture.
+4. With a yes from the user: Stevia in place of `fcitx5` in `comp.toml`, the present keyboard off, and a new login. Undo: the old line and a new login.
+5. If it is good, do the work that is left (above), and close pull requests 5 and 6. The lock and login screens still use the present keyboard then, so decide first if its repairs are worth it there.
+
+## Sources
+
+[Phosh moves to Stevia](https://postmarketos.org/edge/2025/06/03/switch-to-p-o-s/), [Stevia in Debian](https://tracker.debian.org/pkg/phosh-osk-stevia), [cosmic-osk](https://github.com/pop-os/cosmic-osk),
+[COSMIC 1.9](https://www.phoronix.com/news/COSMIC-Epoch-1.9-Released), [Plasma Keyboard](https://invent.kde.org/plasma/plasma-keyboard)
