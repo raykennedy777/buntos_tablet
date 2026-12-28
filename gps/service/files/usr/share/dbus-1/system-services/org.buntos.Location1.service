@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.buntos.Location1
+Exec=/bin/false
+User=root
+SystemdService=tb375fc-gps.service

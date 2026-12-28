@@ -1,0 +1,1 @@
+KERNEL=="gpsdl0", SUBSYSTEM=="misc", GROUP="tb375fc-gps", MODE="0660"

@@ -1,0 +1,40 @@
+[Unit]
+Description=GPS for apps
+Requires=tb375fc-gps.socket
+After=tb375fc-gps.socket
+
+[Service]
+Type=dbus
+BusName=org.buntos.Location1
+ExecStart=/usr/libexec/buntos/tb375fc-gps
+# 3: location went off after GeoClue got a position. GeoClue keeps the last one while it runs, so it starts again
+SuccessExitStatus=3
+ExecStopPost=+/bin/sh -c '[ "$EXIT_STATUS" != 3 ] || systemctl --no-block try-restart geoclue.service'
+User=tb375fc-gps
+Group=tb375fc-gps
+# The satellite data in it holds the last position
+StateDirectory=tb375fc-gps tb375fc-gps/data
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+
+# The vendor library sees a small root folder of its own, one device and no network
+TemporaryFileSystem=/:ro
+BindReadOnlyPaths=/usr /bin /lib /etc/ld.so.cache /etc/passwd /etc/group /run/dbus/system_bus_socket -/run/systemd/seats
+BindReadOnlyPaths=/usr/lib/tb375fc-gps/system:/system /usr/lib/tb375fc-gps/vendor:/vendor
+BindPaths=/var/lib/tb375fc-gps /var/lib/tb375fc-gps/data:/data/vendor/gps
+MountAPIVFS=yes
+DevicePolicy=closed
+DeviceAllow=/dev/gpsdl0 rw
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes

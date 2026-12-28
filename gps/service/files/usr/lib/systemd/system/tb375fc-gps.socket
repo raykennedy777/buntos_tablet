@@ -1,0 +1,10 @@
+[Unit]
+Description=GPS for apps (GeoClue connects here)
+
+[Socket]
+ListenStream=/run/tb375fc-gps.sock
+SocketGroup=geoclue
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

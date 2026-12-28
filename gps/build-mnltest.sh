@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build mnltest and stage a minimal isolated bionic root in ~/buntos-build/gps/mnlroot
+# Build mnltest and gpsmnl, and stage a minimal isolated bionic root in ~/buntos-build/gps/mnlroot
 # Never modifies ~/buntos-build/android or ~/buntos-build/teeiroot.
 set -euo pipefail
 
@@ -9,9 +9,9 @@ OUT="$W/gps/user"
 ROOT="$W/gps/mnlroot"
 
 mkdir -p "$OUT"
-cp "$HERE/user/bionic.h" "$HERE/user/mnltest.c" "$HERE/user/Makefile" "$OUT/"
+cp "$HERE"/user/*.h "$HERE"/user/*.c "$HERE/user/Makefile" "$OUT/"
 
-echo "=== Building mnltest (bionic arm64 PIE) ==="
+echo "=== Building mnltest and gpsmnl (bionic arm64 PIE) ==="
 "$W/k5/userchroot.sh" "make -C \$HOME/gps/user CC=gcc-14 BIONIC=\$HOME/teeiroot/system/lib64 clean all"
 
 echo "=== Staging isolated bionic root in $ROOT ==="
@@ -26,8 +26,8 @@ for lib in libc.so libm.so libdl.so libc++.so; do
 done
 cp "$W/android/vendor/lib64/mt6897/libmnl.so" "$ROOT/vendor/lib64/mt6897/"
 cp "$W/android/vendor/etc/MNL_Config.xml" "$ROOT/vendor/etc/"
-cp "$OUT/mnltest" "$ROOT/system/bin/mnltest"
-chmod 755 "$ROOT/system/bin/mnltest" "$ROOT/system/bin/linker64"
+cp "$OUT/mnltest" "$OUT/gpsmnl" "$ROOT/system/bin/"
+chmod 755 "$ROOT/system/bin/mnltest" "$ROOT/system/bin/gpsmnl" "$ROOT/system/bin/linker64"
 
 echo "=== Built and staged cleanly ==="
 ls -lh "$ROOT/system/bin/mnltest" "$ROOT/vendor/lib64/mt6897/libmnl.so"

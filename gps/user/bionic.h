@@ -34,8 +34,16 @@ int pthread_create(pthread_t *, const void *, void *(*)(void *), void *);
 int pthread_join(pthread_t, void **);
 int mkdir(const char *, unsigned int);
 
+struct pollfd {
+	int fd;
+	short events;
+	short revents;
+};
+int poll(struct pollfd *, unsigned int, int);
+
 #define O_RDONLY	0
 #define O_RDWR		2
 #define RTLD_NOW	2
+#define POLLIN		1
 
 #endif /* _GPS_USER_BIONIC_H */

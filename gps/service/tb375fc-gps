@@ -1,0 +1,350 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""GPS for apps: gives GeoClue positions, and holds the switch "Location".
+
+GeoClue connects to our socket as soon as an app asks for an exact position, and leaves when the last app is done. systemd starts this service
+then. The receiver (gpsmnl) runs only while GeoClue is connected AND the user allows it, and 30 s longer: a page that asks again gets its
+position in about 2 s.
+
+While location is off, a connection is held open without data, and the state goes to "asking": the desktop shows a question. Its answer comes
+back over D-Bus. The connection must stay open after a "no" too, else GeoClue connects again every 5 s.
+
+D-Bus: org.buntos.Location1 on the system bus, at /org/buntos/Location1. Only the user in front (or root) may call the methods.
+  Enabled (b)      the switch, kept in the state folder. Off at first
+  State (s)        off | asking | refused | idle | searching | fix | unavailable
+  SetEnabled(b)    off: GPS stops at once, and GeoClue forgets the last position (exit status 3, see tb375fc-gps.service)
+  Answer(s)        to the question: "once" (until GPS goes off), "on" (as SetEnabled(true)), "later" (no question for 10 minutes)
+
+Positions go to GeoClue only: never to the log or a file. Test: gps/service/test.py
+"""
+import functools, os, socket, subprocess, sys, time
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+NAME, PATH = "org.buntos.Location1", "/org/buntos/Location1"
+XML = """<node><interface name="org.buntos.Location1">
+<property name="Enabled" type="b" access="read"/><property name="State" type="s" access="read"/>
+<method name="SetEnabled"><arg name="on" type="b" direction="in"/></method>
+<method name="Answer"><arg name="answer" type="s" direction="in"/></method>
+</interface></node>"""
+FORGET = 3  # exit status: GeoClue has a position that it must forget
+
+# The test sets its own values
+env = os.environ.get
+DEVICE = env("GPS_DEVICE", "/dev/gpsdl0")
+RECEIVER = env("GPS_RECEIVER", "/system/bin/gpsmnl").split()
+STATE = env("STATE_DIRECTORY", "/var/lib/tb375fc-gps")
+SEAT = env("GPS_SEAT", "/run/systemd/seats/seat0")
+UNIT = float(env("GPS_SECOND", "1"))  # length of a second, for a quick test
+LINGER, REFUSED, IDLE, SILENT, STOP = 30, 600, 60, 20, 5
+RETRY = 2, 5, 15, 60
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+def after(seconds, f):
+    """Call f once. Returns the id for GLib.source_remove."""
+    return GLib.timeout_add(int(seconds * UNIT * 1000), lambda: f() and False)
+
+
+def sentence(line):
+    """The fields of an NMEA line with a good checksum, else None."""
+    if line[:1] != b"$" or line[-3:-2] != b"*":
+        return None
+    try:
+        if functools.reduce(lambda a, b: a ^ b, line[1:-3], 0) != int(line[-2:], 16):
+            return None
+        return line[1:-3].decode("ascii").split(",")
+    except ValueError:
+        return None
+
+
+def nmea(fields):
+    body = ",".join(fields).encode()
+    return b"$%s*%02X\r\n" % (body, functools.reduce(lambda a, b: a ^ b, body, 0))
+
+
+def hdop(metres):
+    """GeoClue knows only steps, and takes them from the HDOP: 4 is 3 m, 8 is 50 m, 15 is 100 m, 25 is 300 m."""
+    return "4.0" if metres <= 15 else "8.0" if metres <= 75 else "15.0" if metres <= 200 else "25.0"
+
+
+class Service:
+    def __init__(self, bus, listener):
+        self.bus, self.loop = bus, GLib.MainLoop()
+        self.clients = {}  # socket: GLib source
+        self.once = False
+        self.refused_until = 0
+        self.asked = False  # the question counts for the clients that are here now
+        self.receiver = None  # Popen, also while it stops
+        self.stopping = False
+        self.linger = self.retry = self.idle = self.silent = self.kill = 0
+        self.failures = 0
+        self.gave = False  # GeoClue got a position
+        self.fix = False
+        self.shown = None
+        self.status = 0
+        try:
+            self.enabled = open(f"{STATE}/enabled").read().strip() == "1"
+        except OSError:
+            self.enabled = False
+        bus.register_object(PATH, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.call, self.get, None)
+        listener.setblocking(False)
+        GLib.io_add_watch(listener.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN, lambda *a: self.accept(listener))
+        self.update()
+
+    # The switch and the question
+
+    def state(self):
+        if not self.allowed():
+            return "off" if not self.clients else "unavailable" if not os.path.exists(DEVICE) else "refused" if self.asked else "asking"
+        if self.receiver and not self.stopping:
+            return "fix" if self.fix else "searching"
+        if self.clients:
+            return "searching" if os.path.exists(DEVICE) else "unavailable"
+        return "idle"
+
+    def allowed(self):
+        return self.enabled or self.once
+
+    def get(self, bus, sender, path, iface, name):
+        return GLib.Variant("b", self.enabled) if name == "Enabled" else GLib.Variant("s", self.state())
+
+    def in_front(self, sender):
+        uid = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
+                                 GLib.Variant("(s)", (sender,)), None, 0, 1000, None).unpack()[0]
+        try:
+            return uid == 0 or f"ACTIVE_UID={uid}\n" in open(SEAT)
+        except OSError:
+            return False
+
+    def call(self, bus, sender, path, iface, method, args, invocation):
+        (arg,) = args.unpack()
+        try:
+            if not self.in_front(sender):
+                return invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "only for the user in front")
+            if method == "Answer" and arg not in ("once", "on", "later"):
+                return invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", "once, on or later")
+            if method == "Answer" and arg != "on":
+                # An answer after the app has gone must not allow the next one
+                if self.state() in ("asking", "refused"):
+                    self.once = arg == "once"
+                    if arg == "later":
+                        self.asked = True
+                        self.refused_until = time.monotonic() + REFUSED * UNIT
+            else:
+                self.set_enabled(arg == "on" or arg is True)
+        except (GLib.Error, OSError) as e:
+            log("cannot do", method, e)
+            return invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
+        invocation.return_value(None)
+        self.update()
+
+    def set_enabled(self, on):
+        with open(f"{STATE}/enabled.new", "w") as f:
+            f.write("1\n" if on else "0\n")
+        os.replace(f"{STATE}/enabled.new", f"{STATE}/enabled")
+        self.enabled = on
+        self.refused_until = 0
+        if not on:
+            self.once = False
+            self.asked = True  # who is here now was just switched off: no question for them
+
+    # GeoClue
+
+    def accept(self, listener):
+        try:
+            c, _ = listener.accept()
+        except OSError:
+            return True
+        c.setblocking(False)
+        if not self.clients:
+            self.asked = time.monotonic() < self.refused_until
+        self.clients[c] = GLib.io_add_watch(c.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, lambda *a: self.heard(c))
+        self.update()
+        return True
+
+    def heard(self, c):
+        try:
+            if c.recv(4096):
+                return True
+        except BlockingIOError:
+            return True
+        except OSError:
+            pass
+        self.gone(c)
+        return False
+
+    def gone(self, c):
+        if self.clients.pop(c, None) is not None:
+            c.close()
+            self.update()
+
+    def give(self, data):
+        for c, watch in list(self.clients.items()):
+            try:
+                if c.send(data) != len(data):
+                    raise OSError("short")
+                self.gave = True
+            except BlockingIOError:
+                pass  # GeoClue does not read now: the next position is newer
+            except OSError:
+                GLib.source_remove(watch)
+                self.gone(c)
+
+    # One place decides what runs
+
+    def timer(self, name, wanted, seconds, f):
+        """Keep exactly one timer `name` while it is wanted."""
+        now = getattr(self, name)
+        if wanted and not now:
+            def run():
+                setattr(self, name, 0)
+                f()
+            setattr(self, name, after(seconds, run))
+        elif now and not wanted:
+            GLib.source_remove(now)
+            setattr(self, name, 0)
+
+    def update(self):
+        wanted = self.allowed() and bool(self.clients)
+        if not self.allowed():
+            self.stop()
+            self.timer("retry", False, 0, None)
+            if self.gave and not self.receiver:
+                return self.quit(FORGET)
+        elif wanted and not self.receiver and not self.retry:
+            self.start()
+        self.timer("linger", self.allowed() and not self.clients and bool(self.receiver or self.retry or self.once), LINGER, self.unused)
+        busy = self.clients or self.receiver or self.linger or time.monotonic() < self.refused_until
+        self.timer("idle", not busy, IDLE, lambda: self.quit(0))
+        if self.shown != (now := (self.enabled, self.state())):
+            self.shown = now
+            self.bus.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
+                NAME, {"Enabled": GLib.Variant("b", now[0]), "State": GLib.Variant("s", now[1])}, [])))
+
+    def unused(self):
+        """No app for 30 s."""
+        self.once = False
+        self.timer("retry", False, 0, None)
+        self.failures = 0
+        self.stop()
+        self.update()
+
+    def quit(self, status):
+        self.status = status
+        self.bus.flush_sync(None)
+        self.loop.quit()
+
+    # The receiver
+
+    def start(self):
+        if not os.path.exists(DEVICE):
+            return
+        try:
+            self.receiver = subprocess.Popen(RECEIVER, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd="/",
+                                             env={"LD_LIBRARY_PATH": "/system/lib64:/vendor/lib64:/vendor/lib64/mt6897", "PATH": "/usr/bin"})
+        except OSError as e:
+            log("the receiver does not start:", e)
+            return self.again()
+        self.stopping = self.fix = False
+        self.begin, self.first, self.count, self.rest, self.gga, self.rmc = time.monotonic(), None, 0, b"", None, None
+        out = self.receiver.stdout
+        os.set_blocking(out.fileno(), False)
+        GLib.io_add_watch(out.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, functools.partial(self.read, self.receiver))
+        GLib.child_watch_add(GLib.PRIORITY_DEFAULT, self.receiver.pid, functools.partial(self.ended, self.receiver))
+        self.alive()
+
+    def alive(self):
+        """It writes each second, also without a position. Silence is a fault."""
+        self.timer("silent", False, 0, None)
+        self.timer("silent", True, SILENT, lambda: (log("the receiver is silent"), self.receiver.kill()))
+
+    def stop(self):
+        if self.receiver and not self.stopping:
+            self.stopping, self.fix = True, False
+            self.receiver.stdin.close()
+            self.timer("silent", False, 0, None)
+            self.timer("kill", True, STOP, self.receiver.kill)
+
+    def read(self, receiver, fd, condition):
+        try:
+            data = os.read(fd, 65536)
+        except BlockingIOError:
+            return True
+        if not data:
+            return False
+        if receiver is self.receiver and not self.stopping:
+            self.alive()
+            *lines, self.rest = (self.rest + data).split(b"\n")
+            for line in lines:
+                self.line(line.strip())
+        return True
+
+    def line(self, line):
+        """Of each second: GGA, then RMC, then the accuracy in metres."""
+        f = sentence(line[max(line.rfind(b"$"), 0):])  # libmnl.so prints other text to stdout too, some of it without a line end
+        if not f:
+            return
+        if f[0][2:] == "GGA":
+            self.gga = f if len(f) > 10 and f[6] in ("1", "2", "3", "4", "5") else None
+            self.rmc = None
+        elif f[0][2:] == "RMC":
+            self.rmc = f if len(f) > 11 and f[2] == "A" else None
+        elif f[0][2:] == "ACCURACY":
+            fix = bool(self.gga and self.rmc and self.gga[1] == self.rmc[1])
+            if fix:
+                try:
+                    self.gga[8] = hdop(float(f[1]))
+                except (ValueError, IndexError):
+                    self.gga[8] = "25.0"
+                self.count += 1
+                self.failures = 0
+                if self.first is None:
+                    self.first = time.monotonic() - self.begin
+                self.give(nmea(self.gga) + nmea(self.rmc))
+            self.gga = self.rmc = None
+            if fix != self.fix:
+                self.fix = fix
+                self.update()
+
+    def ended(self, receiver, pid, status):
+        receiver.returncode = os.waitstatus_to_exitcode(status)
+        receiver.stdout.close()
+        if not self.stopping:
+            receiver.stdin.close()
+        wanted_end = self.stopping
+        self.receiver, self.stopping, self.fix = None, False, False
+        self.timer("kill", False, 0, None)
+        self.timer("silent", False, 0, None)
+        log(f"GPS was on for {time.monotonic() - self.begin:.0f} s, " +
+            (f"first position after {self.first:.0f} s, {self.count} positions" if self.count else "no position") + f", status {receiver.returncode}")
+        if not wanted_end:
+            self.again()
+        self.update()
+
+    def again(self):
+        """After a sleep of the system, or a fault."""
+        self.timer("retry", True, RETRY[min(self.failures, len(RETRY) - 1)], self.update)
+        self.failures += 1
+
+
+def main():
+    if env("LISTEN_FDS") != "1":
+        sys.exit("start tb375fc-gps.socket")
+    listener = socket.socket(fileno=3)
+    bus = Gio.bus_get_sync(Gio.BusType.SESSION if env("GPS_TEST_BUS") else Gio.BusType.SYSTEM)
+    s = Service(bus, listener)
+    Gio.bus_own_name_on_connection(bus, NAME, 0, None, lambda *a: (log("no bus name"), s.quit(1)))
+    s.loop.run()
+    if s.receiver:
+        s.receiver.kill()
+    sys.exit(s.status)
+
+
+if __name__ == "__main__":
+    main()

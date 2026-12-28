@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **third draft (2026-12-29), step 1 (browsers) is tested.** `geoclue-2.0` is installed without a source of positions, nothing else is built. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and tested with an invented receiver (2026-12-29).** On the tablet there is only `geoclue-2.0`, without a source of positions. The reader never ran with the real GPS. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 
@@ -18,7 +18,7 @@ State: **third draft (2026-12-29), step 1 (browsers) is tested.** `geoclue-2.0` 
 | Portal `org.freedesktop.portal.Location` (1.22.1, `location.c`, `get_location_permissions`) | Gives the exact position without a question |
 | GeoClue `org.freedesktop.GeoClue2` (2.8.2, `gclue-service-client.c`, `handle_post_agent_check_auth`) | Never asks the agent (`system_app`). Only the agent's `MaxAccuracyLevel` of 0 stops such an app |
 
-Flatpak apps are asked at both doors. The tablet has none now, and `geoclue-2.0` is not installed.
+Flatpak apps are asked at both doors. The tablet has none now.
 
 **What this means without patches:**
 
@@ -39,8 +39,9 @@ app ─┬─ portal ──┐
                     gps reader ── /dev/gpsdl0 (off without a client)
 ```
 
-1. **GPS reader, new, the main part.** A system service with a socket (`/run/tb375fc-gps/nmea.sock`). systemd starts it when GeoClue connects. It opens `/dev/gpsdl0`, runs the stock
-   `libmnl.so` as `gps/user/mnltest.c` does now, and writes NMEA to the socket.
+1. **GPS reader, built: [`gps/service/`](../../gps/service/tb375fc-gps).** A system service with a socket (`/run/tb375fc-gps.sock`). systemd starts it when GeoClue connects. It starts and ends the receiver
+   `gpsmnl`, which runs the stock `libmnl.so` on `/dev/gpsdl0`, and passes on only good positions.
+   - The desktop talks to it over D-Bus: `org.buntos.Location1`, described at the top of the program. Only the user in front can change something.
    - It closes GPS 30 s after the last client left. A page that asks again soon then gets a position in about 2 s, not after a cold start.
    - After a sleep the driver ends the link (`-EPIPE`): the reader opens the device again if GeoClue is still connected.
    - Own user, no network, no other device, a read-only root folder. Only GeoClue may open the socket (group `geoclue`, 0660).
@@ -60,8 +61,8 @@ The usual switch (`org.gnome.system.location enabled`, or `MaxAccuracyLevel` 0) 
 1. An app asks. GeoClue connects to the reader's socket. So the reader knows that somebody wants a position.
 2. Location is off: GPS stays without power, and the reader sends nothing. It tells `bunt-shell`.
 3. The user sees: "An app or website wants to use your location. Location is off." with **Only this time**, **Turn on** and **Not now**.
-4. *Only this time* and *Turn on*: GPS starts, and the waiting request gets its position. *Only this time* ends when GeoClue closes the connection, so when the last app is done.
-5. *Not now*: the app gets no answer and gives up by itself. No new question for 10 minutes; the icon shows a crossed-out sign, and a click on it turns location on.
+4. *Only this time* and *Turn on*: GPS starts, and the waiting request gets its position. *Only this time* ends 30 s after the last app is done, together with GPS. Else a page that asks twice would bring the question twice.
+5. *Not now*: the app gets no answer and gives up by itself. No new question for 10 minutes, and none at all for an app that keeps asking; the icon shows a crossed-out sign, and a click on it turns location on.
 
 - The reader must keep the connection open after *Not now*. If it closes it, GeoClue connects again every 5 s.
 - GeoClue is the only source of positions, and has no other source than the reader. So "off" is safe for normal apps too.
@@ -86,7 +87,8 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 - **The portal needs `org.gnome.system.location enabled` on**, else it refuses at once ("Location services disabled"). Firefox does not use the portal, and works with both values.
 - **A cold start took 201 s,** and many websites give up earlier. A second try soon after works, because GPS then needs only seconds. Orbit data from the internet would make the cold start much shorter; the download does
   not contain the position. Decide after the first tests with the real receiver.
-- GeoClue says "accuracy 0 m" for a good HDOP. The reader must write an HDOP that gives a true value.
+- GeoClue takes the accuracy from the HDOP, and says 0 m for a good one. So the reader writes an HDOP that fits the receiver's own value (2 to 11 m outdoors). GeoClue knows only steps: up to 15 m becomes "3 m", more
+  becomes "50 m".
 - GeoClue can give an old position to a second app while a first one waits (seen once). So the reader restarts it when location goes off.
 - Firefox also asks `location.services.mozilla.com` once at each start, without any page that asks for a position. That is not part of this work.
 
@@ -109,7 +111,7 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 | Step | Result | Needs |
 |---|---|---|
 | 1 | **Done (2026-12-29):** Firefox works with one setting, Helium not before a newer Chromium ([results](#browsers)) | - |
-| 2 | GPS reader with the switch, tested with invented NMEA and then with the test modules | A yes for each load of the modules |
+| 2 | GPS reader with the switch. **Built, 17 tests with an invented receiver are good** (`gps/service/test.py`), the vendor library loads in the sandbox. Left: a run with the test modules and Firefox | A yes for the load of the modules and for `gps/service/install.sh` |
 | 3 | Agent, question, icon, tile and Settings page, tested in a hidden test session | The desktop build |
 | 4 | Installed, a real map in Helium and Firefox outdoors | The kernel with patch `0002` from the Mac, a yes for the install and the restart |
 
