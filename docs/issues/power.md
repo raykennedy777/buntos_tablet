@@ -16,15 +16,19 @@
   - VCORE was off for more than 99.99 % of the time, all registers of memory scaling were as before, 0 repairs. So memory scaling is probably not the cause.
   - **Suspect 1, not proven:** a part that the SPM counters do not show stayed on. Between the two sleeps, GPS (20:25 to 21:23) and the APU (22:01 to 22:09) were
     tested for the first time. Both reported a clean power-off ([gps.md](gps.md), [apu.md](apu.md)). The compositor was also replaced and restarted (22:27, 22:34).
-  - **Suspect 2, more probable, not proven:** the gauge corrected itself in the sleep. In the three long sleeps the loss follows the difference between the raw charge
-    (as % of `charge_full`) and the shown %, not the time. All three end at almost the same difference. Only three points, and the shown % is rounded:
+  - **Suspect 2, more probable, not proven:** the gauge corrected itself in the sleep. In the four long sleeps the loss follows the difference between the raw charge
+    (as % of `charge_full`) and the shown %, not the time. All of them end at almost the same difference. Only four points, and the shown % is rounded:
 
     | Sleep | Time | Loss | Difference before | After |
     |---|---|---|---|---|
     | 2026-12-25 22:10 | 8.0 h | 85 mAh | +0.3 | -0.7 |
     | 2026-12-26 06:20 | 13.2 h | 169 mAh | +0.9 | -1.0 |
     | 2026-12-26 22:37 | 7.7 h | 232 mAh | +1.9 | -0.8 |
+    | 2026-12-28 11:14 | 2.7 h | 174 mAh | +1.5 | -0.6 |
 
+    **The fourth point (2026-12-28 11:14 to 13:57, 9775 s, new `bunt-comp`, the first long sleep after a restart) reads 64 mA,** but VCORE was off for 9773 of 9775 s,
+    `released 0x1f`, 0 repairs. It is also the shortest of the four, so a constant leak does not explain the table.
+    The sleep of 2026-12-27 09:20 (8399 s, VCORE off all the time, no charger at the start or end) **gained 186 mAh**: a jump of the gauge in a deep sleep, in the other direction.
     So 12 to 13 mA is not exact either. The shown % stands still in every sleep, so "60 % before and after" proves nothing.
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
