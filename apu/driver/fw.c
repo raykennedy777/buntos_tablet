@@ -274,6 +274,7 @@ int apu_send(u32 id, const void *data, u32 len)
 	if (!ret && !on)
 		ret = power_on();
 	if (!ret) {
+		ask_off = true;
 		atomic_inc(&pending);
 		ret = post(id, data, len);
 		if (ret)
@@ -341,9 +342,10 @@ static void answered(u32 id, const u8 *d, u32 len)
 	spin_lock(&call_spin);
 	mine = call.waits && call.id == id;
 	if (mine) {
-		call.good = len == call.len;
+		/* The MDLA firmware repeats our 16 bytes and adds 8. The stock driver does not look at the length */
+		call.good = len == call.len || (id == MSG_MDLA_TX && len > call.len);
 		if (call.good)
-			memcpy(call.reply, d, len);
+			memcpy(call.reply, d, call.len);
 		call.waits = false;
 		complete(&call.done);
 	}
@@ -674,6 +676,12 @@ static int stats_show(struct seq_file *s, void *data)
 	seq_printf(s, "on %d\nlocked %d\nfailed %d\nmissing answers %d\nstarts %u\ntimes off %u\nlast start us %llu\nmessages sent %u\n"
 		   "interrupts %u\nfound by polling %u\nlock refused %u\nasked to go off %u\nIOMMU faults %u\n",
 		   on, locked, failed, atomic_read(&pending), n_start, n_off, boot_us, n_sent, n_irq, n_poll, n_busy, n_nudge, n_fault);
+	/* The APU stays on while gate is held. Control, power saving, write order, write length, address range */
+	mutex_lock(&gate);
+	for (int i = 0; i < 2 && on && !locked && !failed; i++)
+		seq_printf(s, "IOMMU %d %08x %08x %08x %08x %08x\n", i, readl(mmu[i] + 0x110), readl(mmu[i] + 0x50),
+			   readl(mmu[i] + 0x48), readl(mmu[i] + 0x54), readl(mmu[i] + 0x118));
+	mutex_unlock(&gate);
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(stats);

@@ -314,9 +314,9 @@ int apu_call(u32 id, const void *req, void *reply, u32 len)
 	if (id == MSG_APUMMU) {
 		if (r[0] == 0) {	/* question */
 			r[3] = 7;
-			r[4] = 12;	/* pages of 512 KB */
+			r[4] = 32;	/* as on the tablet: 192 MB */
 			r[5] = VLM;
-			r[6] = VLM_SIZE / 12;
+			r[6] = VLM_SIZE;
 		}
 		r[2] = 0;
 	} else if (id == MSG_MIDWARE) {

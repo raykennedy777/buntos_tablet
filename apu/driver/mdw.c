@@ -47,6 +47,12 @@ MODULE_PARM_DESC(cmd_timeout, "seconds until a command without an answer is a fa
 static unsigned int mem_limit = 1536;
 module_param(mem_limit, uint, 0644);
 MODULE_PARM_DESC(mem_limit, "MB of memory for all programs together");
+static unsigned int boost_max = 100;
+module_param(boost_max, uint, 0644);
+MODULE_PARM_DESC(boost_max, "limit for the speed that a program asks for, 0 to 100");
+static bool times;
+module_param(times, bool, 0644);
+MODULE_PARM_DESC(times, "log start, end and speed of each part of a command");
 static atomic_long_t mem_used;		/* pages */
 static int mem_used_get(char *b, const struct kernel_param *kp)
 {
@@ -411,6 +417,8 @@ static int exp_begin(struct dma_buf *d, enum dma_data_direction dir)
 {
 	struct buf *b = d->priv;
 
+	if (times)
+		pr_info("mtk_apu: buffer %p: before the CPU, %d\n", b, dir);
 	if (b->pages && b->cached)
 		dma_sync_sgtable_for_cpu(apu_dev, &b->sgt, dir);
 	return 0;
@@ -420,6 +428,8 @@ static int exp_end(struct dma_buf *d, enum dma_data_direction dir)
 {
 	struct buf *b = d->priv;
 
+	if (times)
+		pr_info("mtk_apu: buffer %p: after the CPU, %d\n", b, dir);
 	if (b->pages && b->cached)
 		dma_sync_sgtable_for_device(apu_dev, &b->sgt, dir);
 	return 0;
@@ -513,6 +523,8 @@ static int mem_alloc(union mdw_mem_args *args)
 		dma_buf_put(d);
 		return fd;
 	}
+	if (times)
+		pr_info("mtk_apu: buffer %p: %zu bytes, type %u, flags %#llx\n", b, b->size, type, flags);
 	memset(args, 0, sizeof(*args));
 	args->out.alloc.handle = fd;
 	return 0;
@@ -821,6 +833,17 @@ static void finish_fn(struct work_struct *w)
 	for (i = 0; i < c->num_cb; i++)
 		if (c->cb[i].dir != MDW_CB_IN)
 			memcpy(c->cb[i].cpu.vaddr, c->cbs.cpu + c->cb[i].ofs, c->cb[i].size);
+	for (i = 0; times && i < c->in.exec.num_subcmds; i++) {
+		struct mdw_subcmd_exec_info *x = c->rv.cpu + c->exec_ofs + sizeof(*e) + i * sizeof(*x);
+
+		pr_info("mtk_apu: command %llu part %u: VLM %u, context %u, forced %u, turbo %u, speed %u to %u, HSE %u, bandwidth %u, pack %u, cores %#x, trigger %u, buffers %u\n",
+			c->kid, i, c->sc[i].vlm_usage, c->sc[i].vlm_ctx_id, c->sc[i].vlm_force, c->sc[i].turbo_boost, c->sc[i].min_boost,
+			c->sc[i].max_boost, c->sc[i].hse_en, c->sc[i].bw, c->sc[i].pack_id, c->sc[i].affinity, c->sc[i].trigger_type,
+			c->sc[i].num_cmdbufs);
+		pr_info("mtk_apu: command %llu part %u: unit %u, start %u, end %u, driver %u us, unit %u us, boost %u of %u, tcm %u, cores %#x, ret %d, after %*ph\n",
+			c->kid, i, c->sc[i].type, x->ip_start_ts, x->ip_end_ts, x->driver_time, x->ip_time, x->boost, c->sc[i].boost,
+			x->tcm_usage, x->executed_core_bitmap, x->ret, min(c->in.exec.num_subcmds, 8U), c->adj + i * c->in.exec.num_subcmds);
+	}
 	if (e->sc_rets && !ret)
 		ret = -EIO;
 	if (ret)
@@ -1172,7 +1195,7 @@ static int cmd_build(struct cmd *c)
 
 		sc[i] = (struct rv_sc) {
 			.type = u->type, .suggest_time = u->suggest_time, .vlm_usage = u->vlm_usage, .vlm_ctx_id = u->vlm_ctx_id,
-			.vlm_force = u->vlm_force, .boost = u->boost, .turbo_boost = u->turbo_boost, .min_boost = u->min_boost,
+			.vlm_force = u->vlm_force, .boost = min(u->boost, boost_max), .turbo_boost = u->turbo_boost, .min_boost = u->min_boost,
 			.max_boost = u->max_boost, .hse_en = u->hse_en, .driver_time = u->driver_time, .ip_time = u->ip_time,
 			.bw = u->bw, .pack_id = u->pack_id, .affinity = u->affinity, .trigger_type = u->trigger_type,
 			.cmdbuf_start_idx = k, .num_cmdbufs = u->num_cmdbufs,
@@ -1582,8 +1605,11 @@ static int ask_all(void)
 	ammu_sn = a.sn;
 	pr_info("mtk_apu: units %#llx, memory %#llx, VLM %#llx size %#x. APUMMU: %u x %#x at %#x, SLB %#x %#x size %#x\n", dev_mask,
 		mem_mask, vlm_start, mem_size[MDW_MEM_TYPE_VLM], a.data[0], a.data[2], a.data[1], a.data[3], a.data[4], a.data[5]);
-	if (a.data[1] != vlm_start || a.data[2] > SZ_16M || a.data[0] > 16)
+	/* The firmware of this tablet: 32 parts of 6 MB. The stock driver takes all of it too */
+	if (a.data[1] != vlm_start || a.data[2] > SZ_16M || (u64)a.data[0] * a.data[2] > SZ_256M) {
+		pr_err("mtk_apu: values of the APUMMU that this driver does not know\n");
 		return -EPROTO;
+	}
 	vlm_dram_size = a.data[0] * a.data[2];
 	return 0;
 }

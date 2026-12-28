@@ -275,7 +275,7 @@ static void t_memory(int d)
 	check(mmap(NULL, 4096, PROT_READ, MAP_SHARED, h, 0) == MAP_FAILED, "mmap of VLM");
 	close(h);
 	/* the limit */
-	set("mem_limit", 40);
+	set("mem_limit", get("mem_used") + 36);
 	h = mem_alloc(d, 0, 30 << 20, 0, 0);
 	check(h >= 0 && mem_alloc(d, 0, 20 << 20, 0, 0) == -1 && errno == ENOMEM, "limit");
 	close(h);

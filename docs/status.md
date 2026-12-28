@@ -52,7 +52,7 @@ Each one needs the user's yes.
 - **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
-- **NPU (AI processor) for models:** its restart works (20 of 20) and its firmware answers. No model runs yet: the driver for programs and a chroot with the stock libraries are missing ([npu.md](issues/npu.md)).
+- **NPU (AI processor) for models:** models run with a driver that is loaded only for tests. A stock detector and our own model are right, 0.4 ms against 76 ms on the CPU. Open: the current, a long load, wrong commands, sleeps, and one stock model with wrong results at times ([npu.md](issues/npu.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)

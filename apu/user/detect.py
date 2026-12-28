@@ -27,13 +27,12 @@ def show(out, labels, scale=0.03386146202683449, zero=115):
     d = open(out, 'rb').read(); names = open(labels).read().split('\n'); found = []; i = 0
     assert len(d) == 2100 * 85
     raw = [(v - zero) * scale for v in range(256)]
-    sig = (lambda x: x) if max(d) and raw[max(d)] <= 1.01 and raw[min(d)] >= -0.01 else (lambda x: 1 / (1 + math.exp(-x)))
     for step in (8, 16, 32):
         for y in range(320 // step):
             for x in range(320 // step):
                 r = d[i * 85:i * 85 + 85]; i += 1
                 c = max(range(80), key=lambda k: r[5 + k])
-                score = sig(raw[r[4]]) * sig(raw[r[5 + c]])
+                score = raw[r[4]] * raw[r[5 + c]]
                 if score > 0.3:
                     cx, cy = (raw[r[0]] + x) * step, (raw[r[1]] + y) * step
                     w, h = math.exp(raw[r[2]]) * step, math.exp(raw[r[3]]) * step

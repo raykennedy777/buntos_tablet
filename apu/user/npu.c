@@ -147,12 +147,17 @@ static int dla(int n, char **v)
 	int (*set_out)(void *, uint64_t, void *, size_t, struct attr) = sym(l, "NeuronRuntime_setOutput");
 	int (*run)(void *) = sym(l, "NeuronRuntime_inference");
 	void (*release)(void *) = sym(l, "NeuronRuntime_release");
-	struct env e = { 4, 0, 1, 0, 0 };
+	struct env e = { 4, getenv("CORES") ? strtoull(getenv("CORES"), NULL, 10) : 0, 1, 0, 0 };
 	size_t ni = 0, no = 0, si[32], so[32], i, k;
 	int ret, t, times = strtoull(v[2], NULL, 10), differ = 0;
-	uint64_t sum0 = 0;
+	uint64_t sum0 = 0, sums[2] = { 0, 0 };
+	int alt = !!getenv("ALT"), p;	/* ALT: each second run has the inverted input, so an old result shows */
 	double t0, first = 0, sum = 0, max = 0;
 	char name[256];
+	uint8_t *keep[2][32];
+	uint64_t ref = getenv("REF") ? strtoull(getenv("REF"), NULL, 16) : 0;	/* the right result, if the first run can be wrong */
+
+	uint64_t *all = calloc(times, sizeof(*all));
 
 	ret = create(&e, &r);
 	printf("create: %d\n", ret);
@@ -192,8 +197,23 @@ static int dla(int n, char **v)
 	for (t = 0; t < times; t++) {
 		uint64_t s = 1469598103934665603ull;
 
+		if (getenv("WAIT"))
+			usleep(strtoull(getenv("WAIT"), NULL, 10));
+
 		for (i = 0; i < no; i++)
-			memset(out[i], 0xa5, so[i]);
+			memset(out[i], 0xa5 + (getenv("FILL") ? t : 0), so[i]);
+		p = alt ? t & 1 : 0;
+		for (i = 0; i < ni && alt && t; i++) {
+			for (k = 0; k < si[i]; k++)
+				((uint8_t *)in[i])[k] ^= 0xff;
+			set_in(r, i, in[i], si[i], (struct attr) { -1 });
+		}
+		if (getenv("SET")) {
+			for (i = 0; i < ni && strtoull(getenv("SET"), NULL, 10) & 1; i++)
+				set_in(r, i, in[i], si[i], (struct attr) { -1 });
+			for (i = 0; i < no && strtoull(getenv("SET"), NULL, 10) & 2; i++)
+				set_out(r, i, out[i], so[i], (struct attr) { -1 });
+		}
 		t0 = now();
 		ret = run(r);
 		t0 = now() - t0;
@@ -203,13 +223,55 @@ static int dla(int n, char **v)
 			for (k = 0; k < so[i]; k++)
 				s = (s ^ ((uint8_t *)out[i])[k]) * 1099511628211ull;
 		if (!t)
-			first = t0, sum0 = s;
+			first = t0;
 		else
 			sum += t0, max = t0 > max ? t0 : max;
-		differ += s != sum0;
+		if (t <= alt)
+			sums[p] = !t && ref ? ref : s;
+		sum0 = sums[0];
+		differ += s != sums[p];
+		if (all)
+			all[t] = s;
+		for (i = 0; i < no; i++) {	/* where it differs from the first run */
+			size_t bad = 0, at = 0, a5 = 0;
+			int big = 0;
+
+			if (t <= alt)
+				memcpy(keep[p][i] = malloc(so[i]), out[i], so[i]);
+			for (k = 0; k < so[i]; k++) {
+				int x = keep[p][i][k] - ((uint8_t *)out[i])[k];
+
+				a5 += ((uint8_t *)out[i])[k] == 0xa5 + (getenv("FILL") ? t : 0);
+				x = x < 0 ? -x : x;
+				if (x && !bad++)
+					at = k;
+				big = x > big ? x : big;
+			}
+			if (bad && t >= 12 && i == 0 && differ < 40)
+				printf("run %d: hash %016llx, %zu bytes differ, first at %zu, largest %d, %.2f ms\n", t, (unsigned long long)s, bad, at, big, t0);
+			if ((bad && t < 12) || (!t && getenv("SHOW")))
+				printf("run %d, output %zu: %zu bytes differ, first at %zu, largest %d, %zu bytes have the fill value\n", t, i, bad, at, big, a5);
+		}
 	}
 	printf("%d runs: first %.2f ms, then mean %.2f ms, longest %.2f ms. Hash %016llx, %d runs with another result\n", times, first,
 	       times > 1 ? sum / (times - 1) : 0, max, (unsigned long long)sum0, differ);
+	for (p = 0; all && p <= alt; p++) {	/* the most frequent result is the right one, also if the first run was wrong */
+		int best = 0, kinds = 0, n = 0, a, b, c;
+		uint64_t top = 0;
+
+		for (a = p; a < times; a += 1 + alt, n++) {
+			for (b = p; b < a && all[b] != all[a]; b += 1 + alt)
+				;
+			if (b < a)
+				continue;
+			kinds++;
+			for (c = 0, b = a; b < times; b += 1 + alt)
+				c += all[b] == all[a];
+			if (c > best)
+				best = c, top = all[a];
+		}
+		printf("input %d: %d of %d runs differ from the most frequent result %016llx, %d different results\n", p, n - best, n, (unsigned long long)top, kinds);
+	}
 	for (i = 0; i < no; i++) {
 		snprintf(name, sizeof(name), "%s.%zu", v[1], i);
 		put(name, out[i], so[i]);
@@ -318,7 +380,8 @@ static int model(const char *file, int times, const char *size, const char *opti
 	uint32_t dim[4] = { 1, 0, 0, C }, wdim[4] = { C, 3, 3, C }, bdim[1] = { C }, id = 0, last = 0, n, i, k;
 	struct { uint8_t major, minor, patch; } ver = {};
 	size_t bytes, left[8] = {};
-	uint8_t *in = NULL, *out = NULL, *ref;
+	uint8_t *in = NULL, *out = NULL, *ref, *right[2], *want[2];	/* each second run has the inverted input, so an old result shows */
+	int wrong = 0;
 	const char *text;
 	double t0, sum = 0, first = 0, max = 0, cpu;
 	int t, ret, worst = 0;
@@ -392,7 +455,14 @@ static int model(const char *file, int times, const char *size, const char *opti
 	for (t = 0; t < 5; t++)
 		on_cpu(in, ref, 4);
 	cpu = (now() - t0) / 5;
+	want[0] = ref;
+	want[1] = malloc(bytes); right[0] = malloc(bytes); right[1] = malloc(bytes);
+	for (i = 0; i < bytes; i++)
+		in[i] ^= 0xff;
+	on_cpu(in, want[1], 4);
 	for (t = 0; t < times; t++) {
+		for (i = 0; i < bytes; i++)
+			in[i] ^= 0xff;
 		memset(out, 0xa5, bytes);
 		DO(e_new(c, &e));
 		DO(e_in(e, 0, NULL, in, bytes));
@@ -405,7 +475,11 @@ static int model(const char *file, int times, const char *size, const char *opti
 			first = t0;
 		else
 			sum += t0, max = t0 > max ? t0 : max;
-		if (!t || t == times - 1)
+		ref = want[t & 1];
+		if (t < 2)
+			memcpy(right[t], out, bytes);
+		wrong += !!memcmp(right[t & 1], out, bytes);
+		if (t < 2 || t >= times - 2)
 			for (i = 0; i < bytes; i++) {
 				int x = out[i] > ref[i] ? out[i] - ref[i] : ref[i] - out[i];
 
@@ -414,8 +488,9 @@ static int model(const char *file, int times, const char *size, const char *opti
 			}
 	}
 	printf("NPU: %d runs, first %.2f ms, then mean %.2f ms, longest %.2f ms. CPU, 4 threads: %.2f ms\n", times, first, times > 1 ? sum / (times - 1) : 0, max, cpu);
+	printf("%d of %d runs differ from the first run with the same input\n", wrong, times);
 	printf("difference to the CPU: 0: %zu, 1: %zu, 2: %zu, 3 or more: %zu, largest %d\n", left[0], left[1], left[2], left[3] + left[4] + left[5] + left[6] + left[7], worst);
-	return worst > 2;
+	return worst > 2 || wrong;
 }
 
 /* Only the CPU, for its current: npu cpu SECONDS [SIZE] */

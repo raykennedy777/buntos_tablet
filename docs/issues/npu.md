@@ -2,8 +2,9 @@
 
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
-State on 2026-12-28: **the driver is ready for its first load, but it has not run on the NPU yet.** In a virtual machine with a simulated NPU it passes all tests,
-and the stock libraries work with it there. The NPU itself starts and goes off (20 of 20 times, 2026-12-26). The next step needs the user's yes: `apu/test-driver.sh`.
+State on 2026-12-28, 17:32: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
+the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** step 6 and the current of step 5 are open, and one stock model (`tcut`)
+gives wrong results at times. The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
 
@@ -11,21 +12,48 @@ The study with the parts and the order of work is in `docs/research/mt6897-npu.m
 |---|---|
 | 1. Restart in the stock way | **Good.** 20 of 20 in a row, two times. Start message after about 0.6 ms, off when asked, the SPM gets its answer after each one |
 | 2. Questions to the firmware | **Good.** Command format 4. Units: MDLA 1, MVPU 1, EDMA 2, controller 1, sample 2 |
-| 3. IOMMU and driver | **Builds without warnings as a module for `-21`,** so no new kernel is needed. Reviewed. In the virtual machine: `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back. **Not loaded on the tablet** |
-| 4. Chroot and a stock model | The Android folder is ready. Six stock models load and give commands in the right format in the virtual machine. **No result yet:** the simulated NPU does not calculate |
-| 5. A model of our own | The stock compiler makes it (3 convolutions, 8 bits), and the same on the CPU is ready to compare. **Not run on the NPU** |
-| 6. Robustness | In the virtual machine: hangs, errors, killed clients, wrong commands, 8 recoveries under load. **Not on the tablet** |
+| 3. IOMMU and driver | **Good.** Builds without warnings as a module for `-21`, so no new kernel is needed. `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back, 0 IOMMU faults. Start in 0.57 to 0.65 ms |
+| 4. Chroot and a stock model | **Good, with one open point.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **Open: `tcut`, see below** |
+| 5. A model of our own | **The result is good:** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Open: the current of both** |
+| 6. Robustness | In the virtual machine: hangs, errors, killed clients, wrong commands, 8 recoveries under load. On the tablet only one part: a model that hangs ends after 2 s with an error, and the next one runs. **Open: the rest** |
 | 7. A service and a real use | Not part of the all clear |
 
 Open: the first deep sleep after these tests used 30 mA, not 12 mA (2026-12-26, night). GPS was tested on the same evening, so the cause is not known: [power.md](power.md).
 
+## Open: `tcut` gives a wrong result at times
+
+`tcut.dla` is a stock model for object tracking. In a wrong run, half to three quarters of its 4096 bytes are off, by 8 at most. All tests on 2026-12-28:
+
+| Test | Wrong runs |
+|---|---|
+| `tcut`, no other load | 0.7 to 2 % |
+| `tcut`, with a load on the memory (`dd` with blocks of 64 MB on two CPUs) | 6 to 27 %, with 20 to 50 different results |
+| Same load: `yxs`, `project`, `filter` with two inputs in turn, `tiny` and `reid` with one input | 0 of 1000 each |
+| Same load: our own model with two inputs in turn, sizes 64, 128, 256 and 512 | 0 of 3240 |
+
+So a step of `tcut` probably reads data before the step before it has written it (inference). **The cause is not proven.** The model file is the first suspect, because
+no other model does this. But `tcut` can also use an operation that the others do not have, and then our driver could still be the cause.
+A test of `tcut` in Android (slot A) with a load on the memory would show if stock has the fault too.
+
+No effect, each with 1000 runs or more: all memory uncached for the CPU, 500 us of pause before the start or after the end, the VLM given to each part, another input,
+a wish for the one or the other MDLA core (which core then ran was not checked). The registers for the write order of the IOMMU (`0x48`, `0x54`) are not written by
+our driver, and stock does not change them. A lower speed (`boost_max`) helps only without the load: with it, 8 % are wrong at 40.
+
 ## Facts from the test
+
+- **Test each model with two inputs in turn and a load on the memory** (`ALT=1` for `npu dla`, and `dd`). With one input, old data looks right. Compare with the most
+  frequent result: the first run can be the wrong one.
+- **The stock runtime wants `setOutput` before each run** (`SET=2`). Without it, it does not fill the buffer of the program from the second run on.
+- **Numbers without sense can hang a model:** `tiny` with 10^32 in its second input, `reid` with inverted bytes. The firmware ends it after 2 s (report of unit 9, `ret` -5).
+- **The NPU goes off about 1 s after the last work.** Our driver sends the question for the power status each time. Not tested: if a real command alone starts the timer.
+- **The firmware wants 192 MB** (32 parts of 6 MB) in place of the VLM. Stock gives it back 5 s after the last session, our driver only at the unload. To do before step 7.
+- **An answer of the MDLA firmware has 24 bytes** for a question of 16. Stock does not look at the length.
 
 - **A warm start needs only power:** new time values, power calls 0, 1 and 2, a flush of the translation cache. The IOMMUs keep their state: no fault in any start.
 - **The IOMMU table register shows `f9f10000`, not our table.** It is the same value as after the cold start, so the hypervisor puts its own copy there (inference).
 - **The firmware goes off only after a message that starts its timer of 1000 ms.** The question for the power status (message 6, command 4) starts it. The questions for
   version, units and memory do not, and a start without a message does not. The NPU then stays on until such a message comes. After the cold start the timer is 6 s.
-- **The driver must therefore** end each start with a message that starts the timer. Check in step 4 that a real command does it (stock needs nothing else, inference).
+- **The driver therefore** ends each work with a message that starts the timer.
 - **Memory areas of the firmware:** type 1 (VLM) `0x2000000`, 6 MB; type 2 (local) 3 MB; type 4 (system, ISP) 3 MB; type 5 (system, NPU) 1 MB.
 - **The firmware reports 1 MDLA unit,** the stock device tree 2 cores. One unit entry can stand for both (inference).
 - **The firmware log** has a few lines as text. The others are numbers for texts in the encrypted image. `apu/fwlog.py` shows both. At each start it writes
@@ -58,7 +86,8 @@ off (2 of 2 times good). If that fails too, restart the tablet before a sleep.
 1. Build: `apu/build.sh driver` and `apu/user/make.sh`. The second makes the Android folder `~/buntos-build/apu/root`.
 2. Ask the user. No GPS module may be loaded. As `ray`: `scripts/tablet-lock.sh take npu 30`.
 3. As root: `apu/test-driver.sh load`, then `apu/test-driver.sh first`. Good is: "first test good", and the picture `dog.jpg` gives a dog, a bicycle and a truck.
-4. As root: `apu/test-driver.sh unload`. As `ray`: `scripts/tablet-lock.sh free npu`.
+4. As root: `apu/test-driver.sh run ARGUMENTS` for one program. The module parameter `times=1` logs each part and each buffer, `boost_max` limits the speed.
+5. As root: `apu/test-driver.sh unload`. As `ray`: `scripts/tablet-lock.sh free npu`.
 
 **After a failure** the driver gives no more work and stops each sleep. `apu/test-driver.sh recover` asks the NPU to go off. If that fails, restart the tablet before a sleep.
 

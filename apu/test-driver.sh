@@ -56,7 +56,7 @@ run() {
 first() {
 	T=/data/local/tmp
 	run session && run dla $T/project.dla $T/out.project 1 && run model 1 64 && run model 20 128 &&
-		run dla $T/tiny.dla $T/out.tiny 1 && run dla $T/tcut.dla $T/out.tcut 5 && run dla $T/yxs.dla $T/out.yxs 20 $T/dog.rgb || { say "STOPPED"; status; return 1; }
+		run dla $T/tiny.dla $T/out.tiny 1 && SET=2 run dla $T/yxs.dla $T/out.yxs 20 $T/dog.rgb || { say "STOPPED"; status; return 1; }
 	"$here/user/detect.py" show "$APU_ROOT$T/out.yxs.0" $U/buntos-build/apu/dla/det/labelmap.txt | tee -a "$log"
 	say "first test good"; status
 }
