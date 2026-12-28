@@ -408,7 +408,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The volume and brightness bars do not line up
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0021`, on top of `0020`.
+- **State:** fixed, not installed. Patch `patches/to-apply/0043`, on top of `0020`.
 - **Seen:** the brightness bar in the panel of the keys starts 20 px further left than the volume bar (10 px in pointer mode) and is longer. It jumps when one follows the other.
 - **Cause:** the volume icon is a button of 36 px (26 px in pointer mode), the brightness icon a plain image of 16 px.
 - **Fix:** the image takes the same room as the button. The two bars in Control Center also stay in place when the input mode changes, and the volume bar in the sound menu keeps the distance to the edge that its title has.
