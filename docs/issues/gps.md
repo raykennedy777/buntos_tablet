@@ -170,4 +170,4 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 ## Next steps
 
 1. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, export `patches/` again, and put `CONFIG_MTK_GPS_DL=m` in the next kernel.
-2. If the user wants location in apps: a small service that opens `/dev/gpsdl0` only while an app asks. After a sleep it must close and open the device again.
+2. Location for apps, with a question to the user for each app: [design](../research/location-service.md), waits for the user's review.
