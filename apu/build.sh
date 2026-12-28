@@ -17,6 +17,16 @@ rm -rf "$A/warm"; cp -a "$here/warm" "$A/warm"
 	[ \"\$(size \$HOME/apu/out/apuwarm.ko)\" = \"\$(size \$HOME/k21/modules-21/spmlog.ko)\" ] || { echo 'struct module has a wrong size'; exit 1; }
 	nm -u \$HOME/apu/out/apuwarm.ko | awk '{print \$2}' > \$HOME/apu/out/needs
 "
-bad=0
-while read -r s; do grep -q " __ksymtab_$s\$" /proc/kallsyms || { echo "not exported by this kernel: $s"; bad=1; }; done < "$A/out/needs"
-[ $bad = 0 ] && ls -l "$A/out/apuwarm.ko"
+if awk '
+	NR == FNR { if ($1 != "") need["__ksymtab_" $1] = $1; next }
+	NF == 3 && ($3 in need) { delete need[$3] }
+	END {
+		bad = 0
+		for (k in need) { print "not exported by this kernel: " need[k]; bad = 1 }
+		exit bad
+	}
+' "$A/out/needs" /proc/kallsyms; then
+	ls -l "$A/out/apuwarm.ko"
+else
+	exit 1
+fi
