@@ -609,6 +609,15 @@ hardware bring-up and sleep are done:
 - **Not tested:** the page itself on the tablet.
 - **Without the fix:** quit Settings and open it again.
 
+## The chosen tab is a white box in dark mode
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0045`, on top of `0020`.
+- **Seen:** in dark mode the name of the chosen tab (Settings › Trackpad, and the same control in Sound) cannot be read: white text on white.
+- **Cause:** the chosen part had the color of the switch knob, which is white in both themes.
+- **Fix:** a color of its own, `--segment-on`: white in light mode, gray in dark mode.
+- **Tested:** 115 tests of `bunt-settings`, and before and after in dark mode in a headless session.
+- **To check on the tablet:** Settings › Trackpad and Sound, dark and light.
+
 ## Gestures on the trackpad and the touch screen
 
 - **State:** installed on 2026-12-27 at 09:15, after a yes from the user; in use since the login after that. The user: "works reasonably well". The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
