@@ -54,7 +54,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Restart and Shut Down ask in a window that looks foreign
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0042`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0042`, on top of `0020`. A real restart from it works. **Not tried:** a shutdown.
 - **Seen:** in the logo menu, Restart… and Shut Down… open a small box with square buttons, next to the glass panel of Log Out…. While it is open, the menu bar shows "bunt-shell", File and Window. The logo menu has an arrow and touches the edge of the screen. "seconds." stands alone on a line of the log-out question. File › Close has an empty strip below it.
 - **Cause:** the two questions were `gtk::AlertDialog`, the last one in the shell, which is an ordinary window. The logo menu never turned GTK's arrow off, as all other menus do. GTK puts each menu in a scroller, and the slider of its hidden scroll bar is 40 px high at least.
 - **Fix:** both questions use the panel of the log-out question (`ask` in `shell/src/session.rs`), with a blue button for Shut Down too and no countdown. The logo menu has no arrow and starts at the left edge of its button. The log-out text is shorter in English, and its digits have one width. These panels, the power menu and Force Quit fade in within 0.2 s.
@@ -64,7 +64,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Control Center cuts "Rotate Automatically"
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0040`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0040`, on top of `0020`.
 - **Seen:** the tile shows "Rotate Automati…". In portrait the editor of Control Center is wider than the screen, so its right column of tiles is cut off. The notice at 5 % battery ends in "…" before "connect the charger".
 - **Cause:** the tile leaves 67 px for its text and the word "Automatically" needs 77 px. The editor always puts four controls in a row. The text of the battery notice is longer than the two lines of its card.
 - **Fix:** the control is called "Auto Rotate" now, also in System Settings › Displays; this alone makes it fit. The text of a tile gets 76 px, from smaller empty edges; tile, circle and letters keep their size. Names in Control Center have weight 500 instead of 600. So "Lock Screen" fits on one line too. The editor puts two controls in a row in portrait. The battery notice is shorter in all three languages.
@@ -138,7 +138,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Enter in the app drawer opens the wrong app
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0024`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0024`, on top of `0020`.
 - **Seen:** type "vlc" quickly and press Enter: Calculator starts, the first app of the list. The clipboard panel has the same fault and pastes the wrong entry.
 - **Cause:** the search entry of GTK reports a change 150 ms after the last letter. Enter within that time used the old list.
 - **Fix:** both entries report each letter at once, and Enter reads the text again before it chooses.
@@ -436,7 +436,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The volume and brightness bars do not line up
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0043`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0043`, on top of `0020`.
 - **Seen:** the brightness bar in the panel of the keys starts 20 px further left than the volume bar (10 px in pointer mode) and is longer. It jumps when one follows the other.
 - **Cause:** the volume icon is a button of 36 px (26 px in pointer mode), the brightness icon a plain image of 16 px.
 - **Fix:** the image takes the same room as the button. The two bars in Control Center also stay in place when the input mode changes, and the volume bar in the sound menu keeps the distance to the edge that its title has.
@@ -469,7 +469,7 @@ Move the slider one time, or let the automatic do it.
 
 ## Buttons show nothing when a finger presses them
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0028`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0028`, on top of `0020`.
 - **Seen:** Dock icons, Control Center tiles, menu rows and the chips in the app drawer do not change when a finger presses them.
 - **Cause:** they had a color for the pointer above them, but none for a press.
 - **Fix:** they change their color at once when pressed and fade back. Only the color changes, not the size: a new size makes GTK draw icons and shadows again (see "The app drawer opens slowly").
@@ -612,7 +612,7 @@ hardware bring-up and sleep are done:
 
 ## A deleted user stays in Settings › Users & Groups
 
-- **State:** fixed in the source, not installed. The patch waits in `patches/to-apply/` for the branches `tablet` and `up105b`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0041`, on top of `0021`.
 - **Cause:** the page read `/etc/passwd` only when it was made. After `userdel`, the user stayed in the list until Settings started again.
 - **Fix:** the page watches the file and fills the list again 1 s after a change (`settings/src/pages/users.rs`).
 - **Tested** on 2026-12-26: the 98 tests of `bunt-settings` pass. One is new and replaces a file two times by a rename, as `userdel` does it.
@@ -621,7 +621,7 @@ hardware bring-up and sleep are done:
 
 ## The chosen tab is a white box in dark mode
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0045`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0045`, on top of `0020`.
 - **Seen:** in dark mode the name of the chosen tab (Settings › Trackpad, and the same control in Sound) cannot be read: white text on white.
 - **Cause:** the chosen part had the color of the switch knob, which is white in both themes.
 - **Fix:** a color of its own, `--segment-on`: white in light mode, gray in dark mode.
@@ -657,7 +657,7 @@ hardware bring-up and sleep are done:
 
 ## Workspaces jump when the fingers lift
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0029`, on top of `0021`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0029`, on top of `0021`.
 - **Seen:** after a slow swipe the windows jump when the fingers lift.
 - **Cause:** a fixed movement of 280 ms (300 ms for the overview) took over, and it always starts at its top speed. The speed of the fingers only decided which way to go.
 - **Fix:** a spring (`comp/src/spring.rs`) starts at the speed that the fingers had and gets slower without a swing.
@@ -675,7 +675,7 @@ hardware bring-up and sleep are done:
 
 ## Switches have pointed ends in touch mode
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0044`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0044`, on top of `0020`.
 - **Seen:** in touch mode the ends of switches, of the category chips in the app drawer, of slider grooves and of Clear in the notification center are pointed.
 - **Cause:** touch mode gives them a transparent border so that a finger finds them. Where it is wider at the top than at the side, GTK mixes up the two axes when it works out the round corner (`gtk_css_boxes_shrink_corners`, seen in GTK 4.22).
 - **Fix:** switches have the same border on all sides, which avoids the fault. The others have a radius written for it. The areas that take a touch keep their size.
@@ -718,7 +718,7 @@ hardware bring-up and sleep are done:
 
 ## No touch mode with the cover folded behind the screen
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0030`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0030`, on top of `0020`. The log shows touch mode for the folded cover and no change for a closed lid.
 - **Seen:** with the cover folded back its keys are off, but the shell stays in pointer mode: small targets and no on-screen keyboard.
 - **Cause:** only the automatic rotation read the switch of the cover. The input mode counted the keyboard and the trackpad, because they stay attached.
 - **Fix:** the keyboard and trackpad of the cover do not count while it is behind the screen. A Bluetooth keyboard or a mouse still does. Touch mode comes after 0.7 s, because the switch also goes on about 0.5 s before the lid closes. Back in front, pointer mode comes at once.
@@ -853,7 +853,7 @@ hardware bring-up and sleep are done:
 
 ## Control Center pops up instead of coming down with the finger
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0039`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0039`, on top of `0020`. Speed not measured.
 - **Seen:** a swipe down from the right of the menu bar makes Control Center pop up at its place once the finger is 44 px down. A short pull cannot take it back, and a push up does nothing.
 - **Cause:** the swipe only opened the panel, as a tap does. Nothing moved it.
 - **Fix:** the panel follows the finger from 16 px on. When the finger lifts, it goes on at the speed of the finger: open after 88 px (about 2 cm) or a quick flick, back up otherwise. A finger that pushes up on the open panel, or from just below it, closes it the same way, and a finger that lands on it while it moves catches it. Sliders and lists that scroll keep their finger. Notification Center does the same if the settings give it a part of the menu bar. With animations off the panel jumps to its end.
@@ -885,7 +885,7 @@ hardware bring-up and sleep are done:
 
 ## Restart does not ask about unsaved work
 
-- **State:** fixed, not installed. Patch `patches/to-apply/0031`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0031`, on top of `0020`. A restart asked all windows and went on after the last one closed. **Not seen yet:** the notice after 10 s for an app that stays open, and the restart in Software Update.
 - **Seen:** Restart and Shut Down in the logo menu and the power menu, and the restart in Software Update, end everything at once. Log Out asks the apps first.
 - **Cause:** they called `logind` directly.
 - **Fix:** the compositor has a D-Bus method `EndSession`, which goes the way of Log Out: ask every window to close, wait up to 10 s, and stop with a notice that names the window which stays open. If the method fails (older compositor, locked screen), the callers ask `logind` as before.
