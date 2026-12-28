@@ -276,6 +276,10 @@ It is for modules and programs. Kernels and images still come from the VM.
 - **Run each Rust build and test on the tablet through `scripts/cargo-gentle.sh`**, never `cargo` itself: the user works on this
   tablet at the same time. It needs no root, waits while another build runs, and shares compiled libraries between
   source trees (`~/buntos-build/cargo-build`). Keep no `target` folder of your own.
+- **Tries and tests: `FAST=1 scripts/cargo-gentle.sh …`.** After one changed line in the shell a build takes 4 to 7 s, not 39 s (2026-12-28, one run each).
+  Install a build without `FAST`.
+- **Put several patches in one source tree and build them together.** A change of tree compiles all our crates again: 124 s for the shell and Settings.
+  Keep the same set of `-p` packages: each new set compiles the shared libraries again, one time.
 - In the chroot, `~` is `~/buntos-build`.
 - `sudo` needs a terminal. An agent without one puts the password in a private file
   and sets `SUDO_FILE` to its path.
