@@ -834,6 +834,15 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 - **T3 Code blocks sleep while an agent works.** That is its design. See
   `systemd-inhibit --list`.
 
+## The time left on the battery jumps by hours
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0037`, on top of `0020`.
+- **Seen:** the time left in the battery menu and in System Settings can change by hours from one look to the next.
+- **Cause:** both show the number of UPower, which divides the energy that is left by a single reading of the power draw, about every 30 seconds. A short burst of work is enough to halve the time.
+- **Fix:** the power draw is averaged with the filter that KDE uses for the same number: about 80 % of a change has come through after five minutes. It is a second small patch for the UPower that buntOS already builds for this tablet (about 15 lines). The shell and Settings do not change, and the energy rate and the time to full stay as they are.
+- **Tested:** all 98 integration tests of UPower 1.91.5, with a new one that fails without the change (the time drops from 8 to 2 hours at the first reading of a peak). Old and new UPower also ran for 6 minutes against a simulated battery at 60 %, with a reading every 30 seconds.
+- **To check on the tablet:** build the package (`bsp/lenovo-tb375fc/upower/build.sh`, not run here), install it, and compare the time in the battery menu over some minutes of mixed use.
+
 ## The shell asks for the sound volume every 3 seconds
 
 - **State:** fixed with `patches/0009`, installed on 2026-12-23.
