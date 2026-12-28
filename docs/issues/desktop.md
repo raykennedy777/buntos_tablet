@@ -670,6 +670,15 @@ hardware bring-up and sleep are done:
 - **Install and undo:** `scripts/install-keys.sh`. The programs are `up105b` with patches 0003 and 0004. This `bunt-comp` also has the fix for a monitor at a
   closed cover ([power.md](power.md)). The patch for deleted users (above) is not in this `bunt-settings`.
 
+## No touch mode with the cover folded behind the screen
+
+- **State:** fixed, not installed. Patch `patches/to-apply/0030`, on top of `0020`.
+- **Seen:** with the cover folded back its keys are off, but the shell stays in pointer mode: small targets and no on-screen keyboard.
+- **Cause:** only the automatic rotation read the switch of the cover. The input mode counted the keyboard and the trackpad, because they stay attached.
+- **Fix:** the keyboard and trackpad of the cover do not count while it is behind the screen. A Bluetooth keyboard or a mouse still does. Touch mode comes after 0.7 s, because the switch also goes on about 0.5 s before the lid closes. Back in front, pointer mode comes at once.
+- **Tested:** 455 tests of `bunt-comp`, with 4 new ones for the fold, the lid, and a keyboard and a mouse of their own.
+- **To check on the tablet:** fold the cover back and forth. Close and open the lid, also with a sleep in between: `journalctl` must show no `input mode:` line for it. Fold right after a wake-up. The same with a Bluetooth mouse. A lid that takes longer than 0.7 s to close gives touch mode for a moment.
+
 ## Fast pen lines have gaps
 
 - **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is random with the installed driver: the pen sends it in a format that the touch firmware does not know. A driver that decodes it works on the pen and waits for the next kernel (2026-12-27).
