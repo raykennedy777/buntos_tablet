@@ -24,7 +24,7 @@ git -C source am -3 "$PWD"/patches/to-apply/0*.patch
 | `0018` | `Cargo.toml` | Add `theme/electron-buttons` to the members, not `packagekit` |
 | `0031` | `comp/src/dbus.rs`, `settings/src/pages/update.rs` | Not solved on the tablet. Compile and test after it |
 
-- **New since then:** `0047` (selection colour in Helium) and `0048` (Mesa). `0048` needs a new `buntos-mesa` package from `bsp/lenovo-tb375fc/mesa/build.sh`: not built yet with 26.3.0-rc3.
+- **New since then:** `0047` (selection colour in Helium) and `0048` (Mesa). `0048` needs a new `buntos-mesa` package from `bsp/lenovo-tb375fc/mesa/build.sh`. The patched 26.3.0-rc3 runs in Helium on the tablet; the package is not built yet.
 
 ## 2. Before the kernel build
 

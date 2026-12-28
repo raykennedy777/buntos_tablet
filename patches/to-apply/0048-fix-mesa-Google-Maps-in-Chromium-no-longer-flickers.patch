@@ -1,4 +1,4 @@
-From e5ebeff15500a948e61155291535945620e330ce Mon Sep 17 00:00:00 2001
+From 010a0c36ad77b5c34b2211c10dfde3b65bf3ac5e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 07:35:18 +1100
 Subject: [PATCH] fix(mesa): Google Maps in Chromium no longer flickers
@@ -10,8 +10,9 @@ and the stencil tests of the rest of the frame failed.
 
 build.sh now applies the patches next to it.
 
-Tested on Mali-G615 with Mesa 26.3.2: 0 of 672 frames are bad, without the fix
-48 of 450. With 26.3.0-rc3 the patch applies, but it was not built.
+Tested on Mali-G615 with Mesa 26.3.0-rc3, dragging a map: 0 of 935 frames are
+bad, without the patch 28 of 227. The map draws at the same speed as before.
+The package itself was not built.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>

@@ -964,7 +964,7 @@ hardware bring-up and sleep are done:
 
 ## Google Maps flickers in Helium while the map is dragged
 
-- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. Not yet confirmed by the user on the real screen. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
+- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirmed that the flicker is gone, but the first driver was very slow. The second one (2026-12-29, 08:40) has the old speed; the user has not looked at it yet. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
 - **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
 - **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
   and the second one is not submitted yet, its submit clears the stencil. All later stencil tests fail.
@@ -979,6 +979,17 @@ hardware bring-up and sleep are done:
 
 - **No help:** `PAN_MESA_DEBUG` = `sync`, `noafbc`, `nocrc`, `noidvs`; the tiler heap settings `pan_csf_*`; the Helium option `--disable_discard_framebuffer`.
 - **Hardware video** with the new driver: H.264 2160p and AV1 1080p decode in hardware, pictures right. Not tested: other WebGL pages, a long use.
+- **Second driver, 26.3.0-rc3 as installed plus the fix:** 0 of 935 bad in 4 runs, the same build without the fix 28 of 227. Speed with `scripts/maps-flicker/speed.sh`, map pictures per second while dragging:
+
+  | Driver | Speed |
+  |---|---|
+  | Installed (`/opt/mesa`) | 43 to 52, one run 56 to 60 at a higher GPU clock |
+  | With the fix, final | 43 to 51 |
+  | Any of our builds without its `gbm` folder | 5 to 9 |
+
+- **Trap, a Mesa build must have its final path as `--prefix` and `--libdir`:** `libgbm` holds the path of `gbm/dri_gbm.so` from the build. The first driver looked in `~/buntos-build/mesa-maps/out`, which was deleted after the tests. It then copied each picture through the CPU:
+  no error, only 5 to 9 pictures per second. With a file of another version there, the GPU process crashed. So test with the build folder moved away, and measure the speed too. Check: `grep -ao "/home[^[:cntrl:]]*gbm" libgbm.so.1`.
+- **Build:** `-Dgallium-drivers=panfrost,llvmpipe -Dvulkan-drivers= -Dplatforms=wayland -Dglx=disabled -Dllvm=enabled -Dmesa-clc=auto --prefix=$HOME/.local/lib --libdir=helium-mesa`, in the build chroot with `bwrap`, about 00:06:00.
 - **Trap, the Dock keeps the old start command (2026-12-29):** `bunt-shell` reads the `Exec` line of a pinned app only when it builds the Dock (`rebuild_pins()` in `shell/src/dock.rs`), not when the file changes. So the user's first test ran the old driver and still flickered.
   Start Helium from Apps, or log in again. Check: `grep gallium /proc/<GPU process of Helium>/maps` must show `helium-mesa`. Open: let the Dock watch the files, as Apps does.
 - **After `buntos-mesa` 26.3.0~rc3-2 or newer:** remove the Helium driver ([tablet-state.md](../tablet-state.md)).

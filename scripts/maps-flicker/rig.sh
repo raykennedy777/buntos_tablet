@@ -6,4 +6,4 @@ echo '{"extensions":{"theme":{"system_theme":'${THEME:-1}'}},"helium":{"complete
 port=$2 url=$3; shift 3
 export XDG_CONFIG_HOME=$P/config XDG_CURRENT_DESKTOP=buntOS:GNOME XDG_SESSION_TYPE=wayland DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent
 unset DISPLAY WAYLAND_SOCKET
-exec dbus-run-session /opt/helium/helium --render-node-override=/dev/dri/renderD128 --user-data-dir=$P --remote-debugging-port=$port --no-first-run --password-store=basic "$@" "$url"
+exec dbus-run-session helium --render-node-override=/dev/dri/renderD128 --user-data-dir=$P --remote-debugging-port=$port --no-first-run --password-store=basic "$@" "$url"
