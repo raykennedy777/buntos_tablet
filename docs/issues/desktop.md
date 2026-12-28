@@ -57,9 +57,9 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 - **State:** fixed, not installed. Patch `patches/to-apply/0040`, on top of `0020`.
 - **Seen:** the tile shows "Rotate Automati…". In portrait the editor of Control Center is wider than the screen, so its right column of tiles is cut off. The notice at 5 % battery ends in "…" before "connect the charger".
 - **Cause:** the tile leaves 67 px for its text and the word "Automatically" needs 77 px. The editor always puts four controls in a row. The text of the battery notice is longer than the two lines of its card.
-- **Fix:** the text of a tile gets 76 px, from smaller empty edges; tile, circle and letters keep their size. Names in Control Center have weight 500 instead of 600, so the word takes 75 px. The editor puts two controls in a row in portrait. The battery notice is shorter in all three languages.
-- **Tested:** 178 tests of `bunt-shell`. A new one shows the name of every control in three languages with the real style and fails when one is cut; it fails with the old style. It needs a display and the Pretendard font and skips without them. A search through the running shell, System Settings and the lock, login and first-start screens, in English, Korean and Chinese, found no other text of the system that is cut.
-- **To check on the tablet:** Control Center in English and its editor in portrait. "Automatically" ends about 5 px from the edge of the tile: does that look too tight?
+- **Fix:** the control is called "Auto Rotate" now, also in System Settings › Displays; this alone makes it fit. The text of a tile gets 76 px, from smaller empty edges; tile, circle and letters keep their size. Names in Control Center have weight 500 instead of 600. So "Lock Screen" fits on one line too. The editor puts two controls in a row in portrait. The battery notice is shorter in all three languages.
+- **Tested:** 178 tests of `bunt-shell` and 115 of `bunt-settings`. A new one shows the name of every control in three languages with the real style and fails when one is cut. It needs a display and the Pretendard font and skips without them. A search through the running shell, System Settings and the lock, login and first-start screens, in English, Korean and Chinese, found no other text of the system that is cut.
+- **To check on the tablet:** Control Center in English and its editor in portrait. "Auto Rotate" in System Settings › Displays.
 
 ## Mouse input is late
 

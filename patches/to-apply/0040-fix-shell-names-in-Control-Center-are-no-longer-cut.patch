@@ -1,4 +1,4 @@
-From d96ad871402f49b76c64bb492a671601b8a87161 Mon Sep 17 00:00:00 2001
+From cfb6e9010e70aa76084792239f260e5d4cb4cc76 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:48:06 +0000
 Subject: [PATCH] fix(shell): names in Control Center are no longer cut
@@ -10,25 +10,25 @@ The two-cell tile of "Rotate Automatically" in Control Center showed
 "Rotate Automati…". The tile leaves 67px for the text, and the word
 "Automatically" takes 77px at 12px semibold.
 
-- The tile now has 76px for the text: a smaller margin on the right and a
-  smaller gap after the circle. The circle, the tile and the font size stay
-  the same.
-- All names in Control Center have weight 500 instead of 600. The longest
-  word then takes 75px, so it fits. "Lock Screen" now fits on one line too.
+- The control is called "Auto Rotate" now, in System Settings > Displays too.
+  This alone makes it fit. The Korean and Chinese names were short already.
+- The tile has 76px for the text: a smaller margin on the right and a smaller
+  gap after the circle. The circle, the tile and the font size stay the same.
+- All names in Control Center have weight 500 instead of 600. "Lock Screen" now
+  fits on one line too.
 
 In portrait the editor was wider than the screen (852px of 818px), so the
-right column of tiles was cut off, and the gallery also cut
-"Rotate Automatically". The gallery now puts fewer items in a row when it is
-narrow: two instead of four on the tablet. In landscape it is the same as
-before.
+right column of tiles was cut off. The gallery now puts fewer items in a row
+when it is narrow: two instead of four on the tablet. In landscape it is the
+same as before.
 
 The notice at 5% battery also ended in "…" in all three languages, before
 "connect the charger". The text is shorter now and fits the two lines of a
 closed card.
 
 A new test shows the name of each control in the three languages with the
-real style and fails when one is cut or broken inside a word. It fails with
-the old style. It skips without a display or without Pretendard.
+real style and fails when one is cut or broken inside a word. It skips without
+a display or without Pretendard.
 
 Tested on a headless Wayland compositor at the size and scale of the tablet
 in English, Korean and Chinese: no name of a control is cut, and the editor
@@ -36,17 +36,33 @@ fits the screen in portrait. Not tested on the tablet yet.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01MxitZVcsHExE5kKxpV8GHL
+Claude-Session: https://claude.ai/code/session_01MxitZYy6HYp2WRyowjELbF
 Signed-off-by: Claude <noreply@anthropic.com>
 ---
+ comp/src/auto_rotate.rs     |   2 +-
  docs/design/DESIGN-SPEC.md  |   4 +-
- i18n/en/bunt-shell.ftl      |   2 +-
+ i18n/en/bunt-settings.ftl   |   2 +-
+ i18n/en/bunt-shell.ftl      |   4 +-
  i18n/ko/bunt-shell.ftl      |   2 +-
  i18n/zh-Hans/bunt-shell.ftl |   2 +-
  shell/data/style.css        |   7 ++-
  shell/src/control_editor.rs |  91 +++++++++++++++++++++++------
  shell/src/control_tile.rs   | 111 ++++++++++++++++++++++++++++++++++++
- 7 files changed, 194 insertions(+), 25 deletions(-)
+ 9 files changed, 197 insertions(+), 28 deletions(-)
 
+diff --git a/comp/src/auto_rotate.rs b/comp/src/auto_rotate.rs
+index a8794b1..b7e980d 100644
+--- a/comp/src/auto_rotate.rs
++++ b/comp/src/auto_rotate.rs
+@@ -4,7 +4,7 @@
+ //! The picture of the built-in screen turns with the device. iio-sensor-proxy (net.hadess.SensorProxy on the system
+ //! bus) reads the accelerometer and tells which edge is up.
+ //!
+-//! - The picture follows the device while "Rotate Automatically" is on in System Settings and the built-in screen
++//! - The picture follows the device while "Auto Rotate" is on in System Settings and the built-in screen
+ //!   shows its own picture: not off, not behind a closed lid, and not a mirror of another screen.
+ //! - With a keyboard cover in use the device stands on it, so the picture goes back to the standard orientation and
+ //!   stays there. A cover that is folded behind the screen (SW_TABLET_MODE) does not count.
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
 index 6d8bc7e..b3ce07d 100644
 --- a/docs/design/DESIGN-SPEC.md
@@ -69,8 +85,21 @@ index 6d8bc7e..b3ce07d 100644
  - **더하기.** 갤러리에서 + 표시가 있는 항목을 누르면 맨 뒤에 가장 작은 크기로 놓인다. 이미 놓은 항목과 자리가 모자란 항목은 흐리다. 자리는 8줄까지다.
  - **제거.** 놓은 항목 왼쪽 위의 − 단추.
  - **옮기기.** 끌면 그림이 포인터를 따라오고 지나가는 자리의 항목이 비켜난다. 놓으면 그 자리다. 손가락도 같다. 빈 자리는 옅은 동그라미로 보인다.
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 2acc846..3f6fdc4 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -453,7 +453,7 @@ display-mirror-size = While mirroring, the display size follows { $name }.
+ display-mirror-description = Shows the screen of { $name } centered in its own proportions, with black bars in the space left over.
+ display-clamshell = Clamshell Mode
+ display-clamshell-description = Keep using the external display with the lid closed. Needs an external keyboard or mouse.
+-display-auto-rotate = Rotate Automatically
++display-auto-rotate = Auto Rotate
+ display-auto-rotate-description = The picture turns when you turn the device. Off keeps the orientation of this moment. With the keyboard cover in use, the picture has the standard orientation.
+ display-size = Display Size
+ 
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 1a8ad38..095efa4 100644
+index 1a8ad38..734e04b 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -123,7 +123,7 @@ power-duration = { $hours ->
@@ -82,6 +111,15 @@ index 1a8ad38..095efa4 100644
  power-mode = Power Mode
  power-mode-low = Low Power Mode
  power-mode-automatic = Automatic
+@@ -157,7 +157,7 @@ cc-unavailable = Unavailable
+ cc-focus = Do Not Disturb
+ cc-dark-mode = Dark Mode
+ cc-auto-brightness = Automatic Brightness
+-cc-auto-rotate = Rotate Automatically
++cc-auto-rotate = Auto Rotate
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
+ cc-display = Display
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
 index d3d81a8..5d7fbb7 100644
 --- a/i18n/ko/bunt-shell.ftl
@@ -109,14 +147,14 @@ index 5ef36ad..25ec11f 100644
  power-mode-low = 低电量模式
  power-mode-automatic = 自动
 diff --git a/shell/data/style.css b/shell/data/style.css
-index a8c9351..3f531bf 100644
+index a8c9351..472812b 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -1087,9 +1087,10 @@ button.cc-control.small:checked,
    min-width: 140px;
  }
  
-+/* 76px stay for the text: the longest word of a title ("Automatically") fits. control_tile tests it */
++/* 76px stay for the text, so that "Lock Screen" fits on one line. control_tile tests that no name is cut */
  .cc-control.medium > box {
 -  padding: 0 var(--space-3);
 -  border-spacing: 9px;
