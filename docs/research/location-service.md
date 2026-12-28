@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **third draft (2026-12-29). Nothing is built or installed.** The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **third draft (2026-12-29), step 1 (browsers) is tested.** `geoclue-2.0` is installed without a source of positions, nothing else is built. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 
@@ -71,20 +71,24 @@ The usual switch (`org.gnome.system.location enabled`, or `MaxAccuracyLevel` 0) 
 
 ## Browsers
 
-Read in the current source of both (2026-12-29), **not tried with the installed versions**:
+Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented position, hidden browsers with empty profiles, all other network refused and noted):
 
-| | Helium (Chromium) | Firefox |
+| | Firefox 153.8 ESR | Helium 0.23.4.1 (Chromium 159) |
 |---|---|---|
-| Uses GeoClue by itself | No. The portal provider is built in, but Linux uses the network provider at first | Yes |
-| Asks an online service by itself | Yes, a network provider (Google in Chromium). What Helium does is not known | Yes, when no position came within 5 s |
-| Setting | `--enable-features=LocationProviderManager:LocationProviderManagerMode/PlatformOnly` | An empty `geo.provider.network.url` |
-| Accuracy that it asks for | Exact only if the website asks for high accuracy, else "city" | Always exact |
+| As installed, position there at once | **Works** (0.2 s), also for a website that asks for low accuracy | **No location at all.** It wants Google's service, and Helium blocks that address |
+| As installed, position after 13 s | Fails after 5 s, and asks `location.services.mozilla.com` | - |
+| With settings | **Works**, position after 13 s: `geo.provider.geoclue.mls_fallback_timeout_ms` = 600000. An empty `geo.provider.network.url` alone does not help | **Crashes** with `LocationProviderManager:LocationProviderManagerMode/PlatformOnly`, before it asks the portal |
 
-- **Consequence 1:** without these settings, "Wi-Fi lookup off" does not hold inside the browsers. The settings are part of this work.
-- **Consequence 2:** GeoClue does not start GPS for a "city" request. So in Helium a website that does not ask for high accuracy gets nothing. No setting for it is known. This would be a useful change in GeoClue
-  itself, for everyone.
-- **Consequence 3:** a cold start took 201 s, and many websites give up earlier. A second try soon after works, because GPS then needs only seconds. Orbit data from the internet would make the cold start much
-  shorter; the download does not contain the position. Decide after the first tests.
+- **Helium has to wait for a newer Chromium.** Its code for the portal in version 159 was rewritten since. The new code is in Canary 162.0.8245, not in stable 159, beta 161 or dev 162.0.8222. Probably 159 talks to D-Bus
+  from the wrong thread; not proven. The new code is not tested.
+- **Helium will still get nothing for a website that does not ask for high accuracy.** Chromium then asks for "city", and GeoClue does not start GPS for it (tested without a browser: level 8 gives the position, level 4
+  nothing, also through the portal). No setting for it is known. This would be a useful change in GeoClue itself, for everyone.
+- **The portal needs `org.gnome.system.location enabled` on**, else it refuses at once ("Location services disabled"). Firefox does not use the portal, and works with both values.
+- **A cold start took 201 s,** and many websites give up earlier. A second try soon after works, because GPS then needs only seconds. Orbit data from the internet would make the cold start much shorter; the download does
+  not contain the position. Decide after the first tests with the real receiver.
+- GeoClue says "accuracy 0 m" for a good HDOP. The reader must write an HDOP that gives a true value.
+- GeoClue can give an old position to a second app while a first one waits (seen once). So the reader restarts it when location goes off.
+- Firefox also asks `location.services.mozilla.com` once at each start, without any page that asks for a position. That is not part of this work.
 
 ## What the user sees
 
@@ -104,7 +108,7 @@ Read in the current source of both (2026-12-29), **not tried with the installed 
 
 | Step | Result | Needs |
 |---|---|---|
-| 1 | **Do the browsers work at all?** GeoClue with our settings and an invented position on the socket, a test page in Helium and Firefox | A yes for the install of `geoclue-2.0` |
+| 1 | **Done (2026-12-29):** Firefox works with one setting, Helium not before a newer Chromium ([results](#browsers)) | - |
 | 2 | GPS reader with the switch, tested with invented NMEA and then with the test modules | A yes for each load of the modules |
 | 3 | Agent, question, icon, tile and Settings page, tested in a hidden test session | The desktop build |
 | 4 | Installed, a real map in Helium and Firefox outdoors | The kernel with patch `0002` from the Mac, a yes for the install and the restart |
