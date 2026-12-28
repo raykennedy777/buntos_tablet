@@ -363,6 +363,20 @@ static void on_cpu(const uint8_t *in, uint8_t *out, int threads)
 	}
 }
 
+/* RATE=n: at most n runs in a second, for the current of the same work on the NPU and the CPU */
+static void rate(int run)
+{
+	static double t0;
+	const char *r = getenv("RATE");
+	double wait;
+
+	if (!run)
+		t0 = now();
+	wait = r ? t0 + run * 1e3 / strtoull(r, NULL, 10) - now() : 0;
+	if (wait > 0)
+		usleep(wait * 1e3);
+}
+
 static volatile sig_atomic_t stop;	/* SIGTERM: end after this run and show the result */
 static void on_stop(int s) { stop = 1; }
 
@@ -466,6 +480,7 @@ static int model(const char *file, int times, const char *size, const char *opti
 	on_cpu(in2, want[1], 4);
 	signal(SIGTERM, on_stop);
 	for (t = 0; t < times && !stop; t++) {
+		rate(t);
 		look = each <= 1 || t < 2 || t / 2 % each == 0 || stop;
 		if (look)
 			memset(out, 0xa5, bytes);
@@ -513,6 +528,7 @@ static int cpu_only(int seconds)
 	for (i = 0; i < bytes; i++)
 		in[i] = 128 + (int)((i * 2654435761u >> 26) & 63) - 32;
 	while (now() - t0 < seconds * 1e3) {
+		rate(n);
 		on_cpu(in, out, 4);
 		n++;
 	}
