@@ -4,7 +4,7 @@ Start here after a break. Details are in the linked files.
 
 ## What runs on the tablet
 
-- **Kernel** `7.2.12-tb375fc-22`, **desktop packages** `0.1.0+r1149` (upstream 1.0.5 with our patches), both since 2026-12-29. All changes with their undo: [tablet-state.md](tablet-state.md).
+- **Kernel** `7.2.12-tb375fc-22`, **desktop packages** `0.1.0+r1151` (upstream 1.0.5 with our patches), both since 2026-12-29. All changes with their undo: [tablet-state.md](tablet-state.md).
 - **Source:** branch `up105b` in `source/` is the installed desktop, branch `tablet` is the one that `patches/` exports. `source/` is not pushed. A copy of all its branches is in
   [`source-backup/`](../source-backup/README.md).
 
@@ -35,7 +35,7 @@ Each one needs the user's yes.
 1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 3. **AV1 in YouTube Shorts:** the kernel fix (0440) and a VA-API driver without the software way are installed (2026-12-29), the frames are exact. The user confirms, and `source/` no longer has the software way. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
-4. **Settings › Location, and the menu of the location icon with each app and Firefox tab** (`patches/0147`, `gps/service/`): good in the build VM, never ran on the tablet. [Step 3b](research/location-service.md#order-of-work)
+4. **Settings › Location, and the menu of the location icon with each app and Firefox tab:** installed on 2026-12-29 20:16, runs from the next login. The user has not tried it yet. [Step 3b](research/location-service.md#order-of-work)
 
 ## Open
 
