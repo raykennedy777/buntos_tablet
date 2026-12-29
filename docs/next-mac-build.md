@@ -42,6 +42,10 @@ Follow [build.md, section 5](build.md#5-rebuild-after-a-change), for the kernel 
   login screen part of `0038` (pull request 21).
 - `buntos-upower` and the video driver are already on the tablet ([tablet-state.md](tablet-state.md)). Do not put older ones over them.
 
+**Built on 2026-12-29:** `up105b` = `334ec43` (only on the Mac), kernel `-22`, desktop packages `0.1.0+r1149.g334ec4301e29` and `buntos-mesa` 26.3.0~rc3-2, all in `~/buntos-build/k22/` on the tablet. Kernel package: `PASS` for `dev`
+and `release`. Desktop: 848 + 470 workspace tests and 93 package tests good. `apt-get -s` for the kernel and the desktop packages removes nothing. **Not installed.** `buntos-mesa` is on hold in apt and has not run on the GPU: install it apart
+from the rest. On `tablet`, `0008` probably needs `git apply --index -C1`, as it did on `up105b` (a comment in `series` differs).
+
 **Install only after the NPU night** (one long sleep on `-21`, started in the evening of 2026-12-29), and after a yes from the user for the restart. A new kernel or compositor before it would spoil the comparison.
 The build itself, the QEMU tests and the copy of the files to `~/buntos-build/k22/` can come before.
 
