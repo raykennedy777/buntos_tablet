@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Next: step 3, the question, the switch and the icon in the desktop. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Step 3: the question, the switch and the icon are built and tested in a hidden session (`patches/to-apply/0049`), **not installed**; the Settings page is open. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 
@@ -60,7 +60,7 @@ The usual switch (`org.gnome.system.location enabled`, or `MaxAccuracyLevel` 0) 
 
 1. An app asks. GeoClue connects to the reader's socket. So the reader knows that somebody wants a position.
 2. Location is off: GPS stays without power, and the reader sends nothing. It tells `bunt-shell`.
-3. The user sees: "An app or website wants to use your location. Location is off." with **Only this time**, **Turn on** and **Not now**.
+3. The user sees: "An app or website wants to use your location. Location is off." with **Only This Time**, **Turn On Location** and **Not Now**. No button is the default, so typing in another app cannot answer.
 4. *Only this time* and *Turn on*: GPS starts, and the waiting request gets its position. *Only this time* ends 30 s after the last app is done, together with GPS. Else a page that asks twice would bring the question twice.
 5. *Not now*: the app gets no answer and gives up by itself. No new question for 10 minutes, and none at all for an app that keeps asking; the icon shows a crossed-out sign, and a click on it turns location on.
 
@@ -94,8 +94,10 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 
 ## What the user sees
 
-- **Icon in the menu bar** while GPS is on, for every app. A click opens the Settings page. It has no name of the app: GeoClue does not tell it for normal apps.
-- **Settings › Privacy › Location:** the master switch, the Flatpak apps with their answers, and the switch "Improve location with Wi-Fi", with the text that it sends nearby networks to BeaconDB. That switch
+- **Icon in the menu bar** while GPS is on, for every app. A click opens a menu with the switch, and "Stop Now" after *Only This Time*. It has no name of the app: GeoClue does not tell it for normal apps.
+- **Tile "Location" in the Control Center:** the master switch. It is not in the default layout, because most computers have no GPS: add it with the edit mode.
+- **Without a GPS driver** (`Available` is false) there is no tile, no icon and no question.
+- **Settings › Privacy › Location (not built):** the master switch, the Flatpak apps with their answers, and the switch "Improve location with Wi-Fi", with the text that it sends nearby networks to BeaconDB. That switch
   needs an administrator, because it counts for all users.
 - **Master switch off:** GPS goes off at once, and no app gets a position.
 
@@ -112,7 +114,7 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 |---|---|---|
 | 1 | **Done (2026-12-29):** Firefox works with one setting, Helium not before a newer Chromium ([results](#browsers)) | - |
 | 2 | GPS reader with the switch. **Built, 17 tests with an invented receiver are good** (`gps/service/test.py`), the vendor library loads in the sandbox. Installed on 2026-12-29. With the real receiver indoors: "once" starts GPS, off about 30 s after the app, back by itself after a kill, off with the switch. Firefox brings the state `asking`, and still waits after 5 s. **Outdoors (`gps/location-test/outdoor.sh`, 13:43 to 14:03) Firefox got its first position after 450 s, then one each second for 709 s; each within 20 m of the first one.** | - |
-| 3 | Agent, question, icon, tile and Settings page, tested in a hidden test session | The desktop build |
+| 3 | Agent, question, icon, tile: **built, and good in a hidden session** with the real shell, GeoClue and reader, and an invented receiver (`gps/location-test/desktop.sh`, 18 checks, 40 s, 2026-12-29). Open: the Settings page; a Flatpak app and the lock screen are not tested | The desktop build |
 | 4 | Installed, a real map in Helium and Firefox outdoors | The kernel with patch `0002` from the Mac, a yes for the install and the restart |
 
 **Tests that must pass before step 4 counts as done:** a website in both browsers, a Flatpak app with each answer; each answer to the question while location is off, and no second question within 10 minutes;

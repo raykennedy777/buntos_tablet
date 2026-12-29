@@ -137,7 +137,7 @@ def check(line):
 
 def test_off_at_first_and_asks():
     r = Run()
-    assert r.get("Enabled") is False and r.get("State") == "off"
+    assert r.get("Available") is True and r.get("Enabled") is False and r.get("State") == "off"
     c = r.app()
     r.state("asking")
     silent(c, 0.3)
@@ -324,6 +324,7 @@ def test_no_device():
     r.state("unavailable")
     r.do("SetEnabled", "b", True)
     r.state("unavailable")
+    assert r.get("Available") is False
     silent(c, 0.1)
     assert r.notes() == []
     return r

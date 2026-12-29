@@ -19,6 +19,7 @@ files() {
 reload() {
 	systemctl daemon-reload
 	udevadm control --reload
+	glib-compile-schemas /usr/share/glib-2.0/schemas
 	busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
 }
 

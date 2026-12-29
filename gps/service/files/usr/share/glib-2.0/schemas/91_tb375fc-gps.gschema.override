@@ -1,0 +1,3 @@
+# The desktop portal gives no position while this is off, and asks nobody. The switch of the user is in tb375fc-gps
+[org.gnome.system.location]
+enabled=true

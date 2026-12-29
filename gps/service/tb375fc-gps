@@ -10,6 +10,7 @@ While location is off, a connection is held open without data, and the state goe
 back over D-Bus. The connection must stay open after a "no" too, else GeoClue connects again every 5 s.
 
 D-Bus: org.buntos.Location1 on the system bus, at /org/buntos/Location1. Only the user in front (or root) may call the methods.
+  Available (b)    there is a GPS. Without one the desktop shows no switch
   Enabled (b)      the switch, kept in the state folder. Off at first
   State (s)        off | asking | refused | idle | searching | fix | unavailable
   SetEnabled(b)    off: GPS stops at once, and GeoClue forgets the last position (exit status 3, see tb375fc-gps.service)
@@ -25,7 +26,7 @@ from gi.repository import Gio, GLib
 
 NAME, PATH = "org.buntos.Location1", "/org/buntos/Location1"
 XML = """<node><interface name="org.buntos.Location1">
-<property name="Enabled" type="b" access="read"/><property name="State" type="s" access="read"/>
+<property name="Available" type="b" access="read"/><property name="Enabled" type="b" access="read"/><property name="State" type="s" access="read"/>
 <method name="SetEnabled"><arg name="on" type="b" direction="in"/></method>
 <method name="Answer"><arg name="answer" type="s" direction="in"/></method>
 </interface></node>"""
@@ -109,11 +110,14 @@ class Service:
             return "searching" if os.path.exists(DEVICE) else "unavailable"
         return "idle"
 
+    def properties(self):
+        return {"Available": GLib.Variant("b", os.path.exists(DEVICE)), "Enabled": GLib.Variant("b", self.enabled), "State": GLib.Variant("s", self.state())}
+
     def allowed(self):
         return self.enabled or self.once
 
     def get(self, bus, sender, path, iface, name):
-        return GLib.Variant("b", self.enabled) if name == "Enabled" else GLib.Variant("s", self.state())
+        return self.properties()[name]
 
     def in_front(self, sender):
         uid = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
@@ -226,7 +230,7 @@ class Service:
         if self.shown != (now := (self.enabled, self.state())):
             self.shown = now
             self.bus.emit_signal(None, PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged", GLib.Variant("(sa{sv}as)", (
-                NAME, {"Enabled": GLib.Variant("b", now[0]), "State": GLib.Variant("s", now[1])}, [])))
+                NAME, self.properties(), [])))
 
     def unused(self):
         """No app for 30 s."""
