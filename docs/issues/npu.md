@@ -3,8 +3,8 @@
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
 State on 2026-12-29, 13:15: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
-the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** the one long sleep of step 6 is open, and one stock model (`tcut`)
-gives wrong results at times. The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
+the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** only the one long sleep of step 6 is open. One stock model (`tcut`)
+gives wrong results at times and is not used (decision by the user). The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
 
@@ -13,14 +13,17 @@ The study with the parts and the order of work is in `docs/research/mt6897-npu.m
 | 1. Restart in the stock way | **Good.** 20 of 20 in a row, two times. Start message after about 0.6 ms, off when asked, the SPM gets its answer after each one |
 | 2. Questions to the firmware | **Good.** Command format 4. Units: MDLA 1, MVPU 1, EDMA 2, controller 1, sample 2 |
 | 3. IOMMU and driver | **Good.** Builds without warnings as a module for `-21`, so no new kernel is needed. `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back, 0 IOMMU faults. Start in 0.57 to 0.65 ms |
-| 4. Chroot and a stock model | **Good, with one open point.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **Open: `tcut`, see below** |
+| 4. Chroot and a stock model | **Good, with one exception.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **`tcut` gives wrong results at times: not used, by a decision of the user (2026-12-29), see below** |
 | 5. A model of our own | **Good.** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Current of the same work, 10 runs per second, screen off (2026-12-29): NPU +66 mA (±10), CPU +162 mA (±8).** The NPU works for only 0.3 % of that time, so nearly all of its 66 mA is probably the cost of being on: with 10 runs per second it never goes off |
 | 6. Robustness | **Good, but the long sleep is open.** On the tablet: 159 checks with wrong requests, 8 commands with a wrong content, 60 killed programs, 5 hangs next to a second program, 10 minutes of full load. No wrong result in the other programs, no IOMMU fault, all memory back. See below. 10 of 10 deep sleeps are good. **Open: one long sleep after NPU use, in a start of the tablet without GPS** |
 | 7. A service and a real use | Not part of the all clear |
 
 Open: the first deep sleep after these tests used 30 mA, not 12 mA (2026-12-26, night). GPS was tested on the same evening, so the cause is not known: [power.md](power.md).
 
-## Open: `tcut` gives a wrong result at times
+## Not used: `tcut` gives a wrong result at times
+
+**Decision by the user on 2026-12-29: do not use `tcut`, and do not look for the cause now.** So it does not block the all clear. Our driver is not ruled out as the cause:
+check each new model for equal runs under a load on the memory (as in the table) before you trust it.
 
 `tcut.dla` is a stock model for object tracking. In a wrong run, half to three quarters of its 4096 bytes are off, by 8 at most. All tests on 2026-12-28:
 
