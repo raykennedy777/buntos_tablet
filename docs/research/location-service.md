@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Step 3: the question, the switch and the icon are built and tested in a hidden session (`patches/0145`), and **installed on 2026-12-29 with kernel `-22`,** which has the GPS driver. The Settings page is open. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Step 3: the question, the switch and the icon are built and tested in a hidden session (`patches/0145`), and **installed on 2026-12-29 with kernel `-22`,** which has the GPS driver. **Step 3b: the Location page in Settings and the menu with the name of each app and tab are built and tested on the Mac (`patches/0147`), not installed.** The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 
@@ -52,7 +52,11 @@ app ─┬─ portal ──┐
 3. **Portal from Debian, unchanged.** It asks for Flatpak apps with its own window.
 4. **Agent in `bunt-shell`, new and small.** GeoClue gives no position without one. It lets every normal app pass, answers for Flatpak apps from the permission store (table `location`), and shows the
    icon while GPS is on.
-5. **Settings page "Privacy", new,** and a tile in the Control Center for the master switch.
+5. **Settings page "Location", new,** and a tile in the Control Center for the master switch.
+6. **Who uses the location, new: `gps/service/tb375fc-location-apps`,** a system service (`org.buntos.LocationApps1`). GeoClue does not tell it, so the service watches the calls of the apps to GeoClue on the system bus: only
+   start, stop and the name of the app, never a position. It starts before GeoClue and ends 30 s after it. A user sees only their own apps.
+7. **The tabs of Firefox, new: `/usr/lib/firefox-esr/tb375fc-location.cfg`** (AutoConfig). It writes title and website of each tab that uses the location to `$XDG_RUNTIME_DIR/buntos-location/<pid>.json`, and deletes the
+   file when Firefox ends. A private tab gives neither title nor website. AutoConfig needs its sandbox off (`general.config.sandbox_enabled`), so only root may change that file.
 
 ## A request while location is off
 
@@ -78,10 +82,12 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 |---|---|---|
 | As installed, position there at once | **Works** (0.2 s), also for a website that asks for low accuracy | **No location at all.** It wants Google's service, and Helium blocks that address |
 | As installed, position after 13 s | Fails after 5 s, and asks `location.services.mozilla.com` | - |
-| With settings | **Works**, position after 13 s: `geo.provider.geoclue.mls_fallback_timeout_ms` = 600000 (installed: 3600000, because 450 s was near the limit). An empty `geo.provider.network.url` alone does not help | **Crashes** with `LocationProviderManager:LocationProviderManagerMode/PlatformOnly`, before it asks the portal |
+| With settings | **Works**, position after 13 s: `geo.provider.geoclue.mls_fallback_timeout_ms` = 600000 (installed: 3600000, because 450 s was near the limit). An empty `geo.provider.network.url` alone does not help | **Crashes** with `LocationProviderManager:LocationProviderManagerMode/PlatformOnly`, before it asks the portal. Debian's Chromium 156 does the same |
 
 - **Helium has to wait for a newer Chromium.** Its code for the portal in version 159 was rewritten since. The new code is in Canary 162.0.8245, not in stable 159, beta 161 or dev 162.0.8222. Probably 159 talks to D-Bus
-  from the wrong thread; not proven. The new code is not tested.
+  from the wrong thread; not proven. The code for the portal is off by default in each version: with `--enable-features=LocationProviderManager:LocationProviderManagerMode/PlatformOnly` it is on.
+- **Canary with that setting does not crash, and asks the portal** (`TEST=chromium.py gps/location-test/apps.sh`, 2026-12-29): two pages made two portal sessions, and GeoClue had one user, `xdg-desktop-portal`. No page got a position
+  in 6 s; why is not looked into. So the menu shows such a browser as "An app", not by its name and without tabs. A later step can name it: the path of a portal session holds the bus name of the app.
 - **Helium will still get nothing for a website that does not ask for high accuracy.** Chromium then asks for "city", and GeoClue does not start GPS for it (tested without a browser: level 8 gives the position, level 4
   nothing, also through the portal). No setting for it is known. This would be a useful change in GeoClue itself, for everyone.
 - **The portal needs `org.gnome.system.location enabled` on**, else it refuses at once ("Location services disabled"). Firefox does not use the portal, and works with both values.
@@ -94,11 +100,11 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 
 ## What the user sees
 
-- **Icon in the menu bar** while GPS is on, for every app. A click opens a menu with the switch, and "Stop Now" after *Only This Time*. It has no name of the app: GeoClue does not tell it for normal apps.
+- **Icon in the menu bar** while GPS is on, for every app. A click opens a menu with the switch, a row for each app, and "Stop Now" after *Only This Time*. Firefox has a row for each tab: the title, cut to the width of the menu, and the website below.
 - **Tile "Location" in the Control Center:** the master switch. It is not in the default layout, because most computers have no GPS: add it with the edit mode.
 - **Without a GPS driver** (`Available` is false) there is no tile, no icon and no question.
-- **Settings › Privacy › Location (not built):** the master switch, the Flatpak apps with their answers, and, only if Wi-Fi lookup comes later, the switch "Improve location with Wi-Fi", with the text that it sends nearby networks to BeaconDB. That switch
-  needs an administrator, because it counts for all users.
+- **Settings › Location:** the master switch, who uses the location now, and the apps with access. A Flatpak app has a switch that takes its permission back. Every other app has no permission that can be taken back, so it comes into the list after
+  its first use, with the time. A text on the page says so. If Wi-Fi lookup comes later, the switch "Improve location with Wi-Fi" goes there too, with the text that it sends nearby networks to BeaconDB. That switch needs an administrator, because it counts for all users.
 - **Master switch off:** GPS goes off at once, and no app gets a position.
 
 ## Faster positions, not now
@@ -122,7 +128,8 @@ The user decided on 2026-12-29 to stay with GPS only. For a later try:
 |---|---|---|
 | 1 | **Done (2026-12-29):** Firefox works with one setting, Helium not before a newer Chromium ([results](#browsers)) | - |
 | 2 | GPS reader with the switch. **Built, 17 tests with an invented receiver are good** (`gps/service/test.py`), the vendor library loads in the sandbox. Installed on 2026-12-29. With the real receiver indoors: "once" starts GPS, off about 30 s after the app, back by itself after a kill, off with the switch. Firefox brings the state `asking`, and still waits after 5 s. **Outdoors (`gps/location-test/outdoor.sh`, 13:43 to 14:03) Firefox got its first position after 450 s, then one each second for 709 s; each within 20 m of the first one.** | - |
-| 3 | Agent, question, icon, tile: **built, and good in a hidden session** with the real shell, GeoClue and reader, and an invented receiver (`gps/location-test/desktop.sh`, 18 checks, 40 s, 2026-12-29). Open: the Settings page; a Flatpak app and the lock screen are not tested | The desktop build |
+| 3 | Agent, question, icon, tile: **built, and good in a hidden session** with the real shell, GeoClue and reader, and an invented receiver (`gps/location-test/desktop.sh`, 18 checks, 40 s, 2026-12-29). Open: a real Flatpak app and the lock screen are not tested | The desktop build |
+| 3b | Settings page, names of apps and tabs: **built, and good in a machine of its own** in the build VM (`gps/location-test/apps.sh`, 2026-12-29): `apps.py` (apps, tabs, private windows), `screen.py` (menu and page, with pictures), `question.py` (the question and its answers). The Flatpak app there is only an entry in the permission store. **Not installed, never ran on the tablet** | A yes for the install: `gps/service/install.sh install`, new `bunt-shell`, `bunt-settings` and settings schema, then a new login |
 | 4 | Installed, a real map in Helium and Firefox outdoors | The kernel with patch `0002` from the Mac, a yes for the install and the restart |
 
 **Tests that must pass before step 4 counts as done:** a website in both browsers, a Flatpak app with each answer; each answer to the question while location is off, and no second question within 10 minutes;

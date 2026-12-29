@@ -1,7 +1,7 @@
 From 2741fb887995cb6ef262f5a0e997ec9c04acdb42 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 07:20:48 +1100
-Subject: [PATCH 106/146] feat: gestures with several fingers, and a swipe down
+Subject: [PATCH 106/147] feat: gestures with several fingers, and a swipe down
  from the menu bar
 
 The compositor dropped each gesture of the trackpad, so a pinch did nothing in

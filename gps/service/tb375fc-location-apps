@@ -1,0 +1,170 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Who uses the location: the programs that have a running client at GeoClue.
+
+GeoClue tells nobody which app asks. The system bus knows it: each app calls Start and Stop on its own GeoClue client. This service watches only
+those calls, and only while GeoClue runs (geoclue.service wants it). It never sees a position: the answers of GeoClue are not in its rules.
+
+D-Bus: org.buntos.LocationApps1 on the system bus, at /org/buntos/LocationApps1.
+  List() -> a(usx)   the programs of the caller's own user: process, the name that the app gave to GeoClue, start (Unix time in seconds)
+  Changed()          call List again
+
+A program can give a false name. So the desktop goes by the process, and by the name only if the process says nothing. Test: test-apps.py
+"""
+import json, os, subprocess, sys, time
+
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+NAME, PATH = "org.buntos.LocationApps1", "/org/buntos/LocationApps1"
+XML = """<node><interface name="org.buntos.LocationApps1">
+<method name="List"><arg name="apps" type="a(usx)" direction="out"/></method><signal name="Changed"/>
+</interface></node>"""
+GEOCLUE = "org.freedesktop.GeoClue2"
+CLIENT, MANAGER = GEOCLUE + ".Client", GEOCLUE + ".Manager"
+RULES = [f"type='method_call',destination='{GEOCLUE}',interface='{CLIENT}'",
+         f"type='method_call',destination='{GEOCLUE}',interface='{MANAGER}',member='DeleteClient'",
+         f"type='method_call',destination='{GEOCLUE}',interface='org.freedesktop.DBus.Properties',member='Set'",
+         f"type='error',sender='{GEOCLUE}'",
+         f"type='signal',interface='{NAME}',member='Probe'"]
+# GeoClue starts again when location goes off: do not end in between
+LINGER = float(os.environ.get("LOCATION_LINGER", "30"))
+MONITOR = ["busctl", "monitor", "--json=short"]
+
+
+def log(*a):
+    print(*a, file=sys.stderr, flush=True)
+
+
+class Apps:
+    """What the calls say, without D-Bus. A client is (unique name of the app, object path)."""
+
+    def __init__(self):
+        self.names, self.running, self.pending = {}, {}, {}
+
+    def message(self, m, now):
+        """Returns the unique name of an app that has just started, or None."""
+        sender, member, data = m.get("sender"), m.get("member"), (m.get("payload") or {}).get("data") or []
+        client = sender, m.get("path")
+        if m["type"] == "error":
+            # GeoClue refused a Start
+            self.running.pop(self.pending.pop((m.get("destination"), m.get("reply_cookie")), None), None)
+        elif member == "Set" and len(data) == 3 and data[:2] == [CLIENT, "DesktopId"]:
+            self.names[client] = str(data[2].get("data", ""))[:200]
+        elif m.get("interface") == CLIENT and member == "Start":
+            self.running.setdefault(client, int(now))
+            self.pending = {k: c for k, c in self.pending.items() if c in self.running and c != client}
+            self.pending[sender, m.get("cookie")] = client
+            return sender
+        elif m.get("interface") == CLIENT and member == "Stop":
+            self.running.pop(client, None)
+        elif member == "DeleteClient" and data:
+            self.running.pop((sender, data[0]), None)
+            self.names.pop((sender, data[0]), None)
+
+    def gone(self, sender):
+        for d in (self.names, self.running):
+            for k in [k for k in d if k[0] == sender]:
+                del d[k]
+
+
+class Service:
+    def __init__(self, bus):
+        self.bus, self.loop, self.apps, self.processes, self.shown = bus, GLib.MainLoop(), Apps(), {}, None
+        self.rest, self.end = b"", 0
+        self.monitor = subprocess.Popen(MONITOR + [f"--address={os.environ.get('DBUS_SYSTEM_BUS_ADDRESS', 'unix:path=/run/dbus/system_bus_socket')}"]
+                                        + [f"--match={r}" for r in RULES], stdout=subprocess.PIPE)
+        os.set_blocking(self.monitor.stdout.fileno(), False)
+        GLib.io_add_watch(self.monitor.stdout.fileno(), GLib.PRIORITY_DEFAULT, GLib.IO_IN | GLib.IO_HUP, self.read)
+        bus.register_object(PATH, Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0], self.call, None, None)
+        bus.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus", None, 0, self.owner)
+        self.wait_for_geoclue(True)
+        self.watching = False
+        self.probe()
+        GLib.timeout_add(20, self.probe)
+
+    def probe(self):
+        """busctl does not say when it watches. So we send signals until it shows one, and take our name then: with Type=dbus GeoClue starts
+        after that, and no Start is missed."""
+        if self.watching:
+            Gio.bus_own_name_on_connection(self.bus, NAME, 0, None, lambda *a: (log("no bus name"), self.loop.quit()))
+            return False
+        self.bus.emit_signal(None, PATH, NAME, "Probe", None)
+        return True
+
+    def wait_for_geoclue(self, wait):
+        if self.end:
+            GLib.source_remove(self.end)
+        self.end = GLib.timeout_add(int(LINGER * 1000), self.loop.quit) if wait else 0
+
+    def owner(self, bus, sender, path, iface, signal, args):
+        name, old, new = args.unpack()
+        if name == GEOCLUE:
+            self.wait_for_geoclue(not new)
+            if not new:
+                self.apps = Apps()
+                self.update()
+        elif name in self.processes and not new:
+            del self.processes[name]
+            self.apps.gone(name)
+            self.update()
+
+    def read(self, fd, condition):
+        try:
+            data = os.read(fd, 65536)
+        except BlockingIOError:
+            return True
+        if not data:
+            log("the monitor ended")
+            self.loop.quit()
+            return False
+        *lines, self.rest = (self.rest + data).split(b"\n")
+        for line in lines:
+            self.watching = True
+            if line.strip():
+                started = self.apps.message(json.loads(line), time.time())
+                if started and started not in self.processes:
+                    self.find(started)
+        self.update()
+        return True
+
+    def find(self, sender):
+        """Process and user of an app. It can be gone already."""
+        self.processes[sender] = None
+        try:
+            got = self.bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionCredentials",
+                                     GLib.Variant("(s)", (sender,)), None, 0, 2000, None).unpack()[0]
+            self.processes[sender] = got["ProcessID"], got["UnixUserID"]
+        except (GLib.Error, KeyError):
+            del self.processes[sender]
+            self.apps.gone(sender)
+
+    def list(self):
+        """(user, (process, name, start)) of each running client."""
+        return sorted((self.processes[c[0]][1], (self.processes[c[0]][0], self.apps.names.get(c, ""), start))
+                      for c, start in self.apps.running.items() if self.processes.get(c[0]))
+
+    def update(self):
+        if self.shown != (now := self.list()):
+            self.shown = now
+            self.bus.emit_signal(None, PATH, NAME, "Changed", None)
+
+    def call(self, bus, sender, path, iface, method, args, invocation):
+        try:
+            uid = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixUser",
+                                GLib.Variant("(s)", (sender,)), None, 0, 2000, None).unpack()[0]
+        except GLib.Error as e:
+            return invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", e.message)
+        invocation.return_value(GLib.Variant("(a(usx))", ([app for user, app in self.list() if user == uid],)))
+
+
+def main():
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+    s = Service(bus)
+    s.loop.run()
+    s.monitor.kill()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,7 @@
 From 3b5fecf17ff784c44bf8d3f2ef7343d16b470c1d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:42:41 +0000
-Subject: [PATCH 133/146] fix(upower): average the rate for the time left on
+Subject: [PATCH 133/147] fix(upower): average the rate for the time left on
  the battery
 
 UPower divides the energy that is left by the last reading of the rate.

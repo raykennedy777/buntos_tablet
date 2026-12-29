@@ -12,7 +12,7 @@ LIB=/usr/lib/tb375fc-gps
 files() {
 	local d=$1
 	(cd "$HERE/files" && find . -type f -printf '%P\n') | while read -r f; do install -Dm644 "$HERE/files/$f" "$d/$f"; done
-	install -Dm755 "$HERE/tb375fc-gps" "$d/usr/libexec/buntos/tb375fc-gps"
+	for f in tb375fc-gps tb375fc-location-apps; do install -Dm755 "$HERE/$f" "$d/usr/libexec/buntos/$f"; done
 	for f in system/bin/linker64 system/bin/gpsmnl; do install -Dm755 "$SRC/$f" "$d$LIB/$f"; done
 	for f in system/lib64/{libc,libm,libdl,libc++}.so vendor/lib64/mt6897/libmnl.so vendor/etc/MNL_Config.xml; do install -Dm644 "$SRC/$f" "$d$LIB/$f"; done
 }
@@ -38,7 +38,8 @@ undo)
 	systemctl disable --now tb375fc-gps.socket || true
 	systemctl stop tb375fc-gps.service || true
 	(cd "$HERE/files" && find . -type f -printf '/%P\n') | while read -r f; do rm -f "$f"; done
-	rm -f /usr/libexec/buntos/tb375fc-gps
+	systemctl stop tb375fc-location-apps.service || true
+	rm -f /usr/libexec/buntos/tb375fc-gps /usr/libexec/buntos/tb375fc-location-apps
 	rm -rf /usr/lib/tb375fc-gps /var/lib/tb375fc-gps
 	rmdir --ignore-fail-on-non-empty /usr/lib/systemd/system/geoclue.service.d 2>/dev/null || true
 	! getent passwd tb375fc-gps >/dev/null || userdel tb375fc-gps

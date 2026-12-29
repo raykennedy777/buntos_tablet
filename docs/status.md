@@ -35,6 +35,7 @@ Each one needs the user's yes.
 1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
 3. **AV1 in YouTube Shorts:** the kernel fix (0440) and a VA-API driver without the software way are installed (2026-12-29), the frames are exact. The user confirms, and `source/` no longer has the software way. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
+4. **Settings › Location, and the menu of the location icon with each app and Firefox tab** (`patches/0147`, `gps/service/`): good in the build VM, never ran on the tablet. [Step 3b](research/location-service.md#order-of-work)
 
 ## Open
 

@@ -1,0 +1,29 @@
+[Unit]
+Description=Which apps use the location
+
+[Service]
+Type=dbus
+BusName=org.buntos.LocationApps1
+# GeoClue waits for this start. If it fails, location works as before, without names
+TimeoutStartSec=5
+ExecStart=/usr/libexec/buntos/tb375fc-location-apps
+# Only root and the user of the bus itself may watch the bus
+User=messagebus
+Group=messagebus
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+SystemCallFilter=~@debug @mount @privileged
+LimitCORE=0

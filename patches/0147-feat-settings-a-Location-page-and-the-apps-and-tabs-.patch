@@ -1,0 +1,2478 @@
+From 21e7c5b2a29a991fa8198d9fdeaf41a8bcf37b74 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Tue, 29 Dec 2026 19:59:56 +1100
+Subject: [PATCH 147/147] feat(settings): a Location page, and the apps and
+ tabs that use it in the menu bar
+
+System Settings gets the page Location: the switch, who uses the location
+now, and the apps with access. A Flatpak app has a stored answer of the
+user, and its switch there takes it back. Every other app is not asked,
+so it comes into the list after its first use, with the time. The shell
+keeps these times in the new key location-apps.
+
+The menu of the sign in the menu bar has a row for each app. A browser
+that tells its tabs has a row for each tab, with the website below. A
+private tab shows no title and no website.
+
+The switch, the state and the users of the location are in the new crate
+bunt-location, for the shell and System Settings. The names come from the
+optional system service org.buntos.LocationApps1, and the tabs from files
+in $XDG_RUNTIME_DIR/buntos-location. Without them the menu says only that
+the location is in use.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ Cargo.lock                              |  11 +
+ Cargo.toml                              |   2 +-
+ REUSE.toml                              |   2 +-
+ i18n/en/bunt-settings.ftl               |  25 ++
+ i18n/en/bunt-shell.ftl                  |   5 +
+ i18n/ko/bunt-settings.ftl               |  25 ++
+ i18n/ko/bunt-shell.ftl                  |   5 +
+ i18n/zh-Hans/bunt-settings.ftl          |  25 ++
+ i18n/zh-Hans/bunt-shell.ftl             |   5 +
+ location/Cargo.toml                     |  18 +
+ location/src/apps.rs                    | 253 ++++++++++++
+ location/src/lib.rs                     | 502 ++++++++++++++++++++++++
+ location/src/permissions.rs             | 127 ++++++
+ location/src/tabs.rs                    | 108 +++++
+ settings/Cargo.toml                     |   2 +
+ settings/src/pages/location.rs          | 408 +++++++++++++++++++
+ settings/src/pages/mod.rs               |  15 +-
+ shell/Cargo.toml                        |   2 +
+ shell/data/org.buntos.shell.gschema.xml |   5 +
+ shell/src/extras.rs                     |  57 +++
+ shell/src/location.rs                   | 418 ++++++--------------
+ shell/src/main.rs                       |   9 +-
+ 22 files changed, 1714 insertions(+), 315 deletions(-)
+ create mode 100644 location/Cargo.toml
+ create mode 100644 location/src/apps.rs
+ create mode 100644 location/src/lib.rs
+ create mode 100644 location/src/permissions.rs
+ create mode 100644 location/src/tabs.rs
+ create mode 100644 settings/src/pages/location.rs
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 514a057..4f51c90 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -312,6 +312,15 @@ dependencies = [
+  "wayland-server",
+ ]
+ 
++[[package]]
++name = "bunt-location"
++version = "0.1.0"
++dependencies = [
++ "gio",
++ "gio-unix",
++ "serde_json",
++]
++
+ [[package]]
+ name = "bunt-packages"
+ version = "0.1.0"
+@@ -330,6 +339,7 @@ dependencies = [
+  "bunt-face-glyph",
+  "bunt-greeter",
+  "bunt-i18n",
++ "bunt-location",
+  "bunt-sound",
+  "gio-unix",
+  "gtk4",
+@@ -343,6 +353,7 @@ dependencies = [
+  "bunt-face-glyph",
+  "bunt-i18n",
+  "bunt-keyboard",
++ "bunt-location",
+  "bunt-sound",
+  "gdk4-wayland",
+  "gio-unix",
+diff --git a/Cargo.toml b/Cargo.toml
+index a48eec3..0d04f56 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -3,7 +3,7 @@
+ 
+ [workspace]
+ resolver = "3"
+-members = ["access", "agent", "comp", "face/faced", "face/glyph", "face/pam", "greeter", "i18n", "keyboard", "packages", "recovery", "settings", "shell", "sound", "theme/electron-buttons"]
++members = ["access", "agent", "comp", "face/faced", "face/glyph", "face/pam", "greeter", "i18n", "keyboard", "location", "packages", "recovery", "settings", "shell", "sound", "theme/electron-buttons"]
+ # 고쳐 쓰는 외부 크레이트(third_party/README.md)는 작업 공간에 넣지 않는다
+ exclude = ["third_party"]
+ 
+diff --git a/REUSE.toml b/REUSE.toml
+index 716fae5..888e3cd 100644
+--- a/REUSE.toml
++++ b/REUSE.toml
+@@ -15,7 +15,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
+ # 코드 파일은 각자 SPDX 헤더를 단다. 이 항목은 헤더를 읽지 못할 때만 쓰인다.
+ # reuse는 앞 2KiB로 인코딩을 추정하는데, 그 경계에서 한글 글자가 잘리면 파일을 읽지 못한다.
+ [[annotations]]
+-path = ["access/**", "agent/**", "bsp/**", "comp/**", "face/**", "greeter/**", "i18n/**", "image/**", "keyboard/**", "packages/**", "recovery/**", "settings/**", "shell/**", "sound/**", "tests/**", "theme/**", "tools/**"]
++path = ["access/**", "agent/**", "bsp/**", "comp/**", "face/**", "greeter/**", "i18n/**", "image/**", "keyboard/**", "location/**", "packages/**", "recovery/**", "settings/**", "shell/**", "sound/**", "tests/**", "theme/**", "tools/**"]
+ precedence = "closest"
+ SPDX-FileCopyrightText = "2026 buntOS contributors"
+ SPDX-License-Identifier = "GPL-3.0-or-later"
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 3f6fdc4..358245d 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -39,6 +39,8 @@ page-datetime = Date & Time
+ page-datetime-keywords = time zone clock 24-hour date sync ntp
+ page-default-apps = Default Apps
+ page-default-apps-keywords = default programs open with file type extension associations web browser mail images video
++page-location = Location
++page-location-keywords = gps position maps privacy permission apps places satellite
+ page-agent = AI Agents
+ page-agent-keywords = artificial intelligence agent control access permission allow block apps
+ page-users = Users & Groups
+@@ -495,3 +497,26 @@ keyboard-language-japanese = Japanese
+ keyboard-language-chinese = Chinese
+ keyboard-language-chinese-simplified = Chinese (Simplified)
+ keyboard-language-chinese-traditional = Chinese (Traditional)
++
++## Location (pages/location.rs)
++location-description = Apps can find out where you are with GPS. GPS has power only while an app asks for your location. The first position can take several minutes outdoors.
++location-no-gps = No GPS
++location-no-gps-description = This device has no GPS receiver, or its driver is not running.
++location-now = Using Your Location Now
++location-nobody = No app uses your location
++location-somebody = An app or website
++location-asked = Asked for your location
++location-once = GPS is on for this time only.
++location-stop = Stop Now
++location-portal = An app
++location-private-tab = Private tab
++location-apps = Apps With Access
++location-no-apps = No app has used your location
++location-apps-description = Only Flatpak apps ask for permission, and you can take it back here. Every other app can use your location while it is on. Such an app is in this list after its first use.
++location-asks-each-site = Asks you for each website
++location-used-now = Using it now
++location-used-today = Used today
++location-used-yesterday = Used yesterday
++location-used-on = Used on { $date }
++location-never-used = Not used yet
++location-permission-failed = Could not change the permission: { $error }
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 81d833e..3363aaa 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -407,3 +407,8 @@ location-later = Not Now
+ location-active = GPS is on for an app or website.
+ location-refused = An app or website asked for your location.
+ location-stop = Stop Now
++location-used-by = Using Your Location
++location-asked-by = Asked for Your Location
++location-portal = An app
++location-private-tab = Private tab
++location-settings = Location Settings…
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 742639a..11ce42a 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -39,6 +39,8 @@ page-datetime = 날짜와 시간
+ page-datetime-keywords = 시간대 시계 24시간 날짜 time date 동기화 sync ntp
+ page-default-apps = 기본 앱
+ page-default-apps-keywords = 기본 프로그램 연결 프로그램 다음으로 열기 확장자 파일 형식 웹 브라우저 메일 이미지 동영상 default apps open with file type extension browser
++page-location = 위치
++page-location-keywords = gps 위치 지도 개인정보 권한 앱 장소 위성 location privacy permission
+ page-agent = AI 에이전트
+ page-agent-keywords = 인공지능 에이전트 제어 접근 권한 허용 차단 앱 ai agent access control permission
+ page-users = 사용자 및 그룹
+@@ -509,3 +511,26 @@ keyboard-language-japanese = 일본어
+ keyboard-language-chinese = 중국어
+ keyboard-language-chinese-simplified = 중국어(간체)
+ keyboard-language-chinese-traditional = 중국어(번체)
++
++## 위치 (pages/location.rs)
++location-description = 앱이 GPS로 현재 위치를 알 수 있습니다. GPS는 앱이 위치를 요청하는 동안에만 켜집니다. 실외에서 첫 위치를 찾는 데 몇 분이 걸릴 수 있습니다.
++location-no-gps = GPS 없음
++location-no-gps-description = 이 기기에 GPS 수신기가 없거나 드라이버가 실행되고 있지 않습니다.
++location-now = 지금 위치를 사용 중
++location-nobody = 위치를 사용하는 앱이 없습니다
++location-somebody = 앱이나 웹사이트
++location-asked = 위치를 요청함
++location-once = 이번에만 GPS가 켜져 있습니다.
++location-stop = 지금 중지
++location-portal = 앱
++location-private-tab = 개인 정보 보호 탭
++location-apps = 접근할 수 있는 앱
++location-no-apps = 위치를 사용한 앱이 없습니다
++location-apps-description = Flatpak 앱만 권한을 요청하며, 여기에서 권한을 취소할 수 있습니다. 다른 모든 앱은 위치가 켜져 있는 동안 위치를 사용할 수 있고, 처음 사용한 뒤에 이 목록에 나타납니다.
++location-asks-each-site = 웹사이트마다 묻습니다
++location-used-now = 지금 사용 중
++location-used-today = 오늘 사용함
++location-used-yesterday = 어제 사용함
++location-used-on = { $date }에 사용함
++location-never-used = 아직 사용하지 않음
++location-permission-failed = 권한을 바꾸지 못했습니다: { $error }
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 53a5df9..da6836f 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -403,3 +403,8 @@ location-later = 나중에
+ location-active = 앱이나 웹사이트를 위해 GPS가 켜져 있습니다.
+ location-refused = 앱이나 웹사이트가 위치를 요청했습니다.
+ location-stop = 지금 중지
++location-used-by = 위치를 사용 중
++location-asked-by = 위치를 요청함
++location-portal = 앱
++location-private-tab = 개인 정보 보호 탭
++location-settings = 위치 설정…
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 1c12371..73f1cbb 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -39,6 +39,8 @@ page-datetime = 日期与时间
+ page-datetime-keywords = 时区 时钟 24 小时制 日期 时间 time zone clock 24-hour date 同步 sync ntp
+ page-default-apps = 默认应用
+ page-default-apps-keywords = 默认应用 默认程序 打开方式 文件类型 扩展名 关联 网页浏览器 邮件 图像 视频 default programs open with file type extension associations web browser mail images video
++page-location = 位置
++page-location-keywords = gps 定位 地图 隐私 权限 应用 地点 卫星 location privacy permission
+ page-agent = AI 智能体
+ page-agent-keywords = 人工智能 智能体 控制 访问 权限 允许 阻止 应用 artificial intelligence agent control access permission allow block apps
+ page-users = 用户与群组
+@@ -485,3 +487,26 @@ keyboard-language-japanese = 日语
+ keyboard-language-chinese = 中文
+ keyboard-language-chinese-simplified = 简体中文
+ keyboard-language-chinese-traditional = 繁体中文
++
++## 位置 (pages/location.rs)
++location-description = App 可以通过 GPS 获取你的位置。GPS 仅在 App 请求位置时通电。在室外，首次定位可能需要几分钟。
++location-no-gps = 没有 GPS
++location-no-gps-description = 此设备没有 GPS 接收器，或其驱动程序未运行。
++location-now = 正在使用你的位置
++location-nobody = 没有 App 在使用你的位置
++location-somebody = 某个 App 或网站
++location-asked = 请求了你的位置
++location-once = GPS 仅本次打开。
++location-stop = 立即停止
++location-portal = 某个 App
++location-private-tab = 隐私标签页
++location-apps = 可以访问的 App
++location-no-apps = 没有 App 使用过你的位置
++location-apps-description = 只有 Flatpak App 会请求权限，你可以在这里收回权限。位置打开时，其他所有 App 都可以使用你的位置，并在首次使用后出现在此列表中。
++location-asks-each-site = 每个网站都会询问你
++location-used-now = 正在使用
++location-used-today = 今天使用过
++location-used-yesterday = 昨天使用过
++location-used-on = 使用于 { $date }
++location-never-used = 尚未使用
++location-permission-failed = 无法更改权限：{ $error }
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index c01a7aa..ab432af 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -404,3 +404,8 @@ location-later = 以后再说
+ location-active = GPS 正在为某个 App 或网站工作。
+ location-refused = 某个 App 或网站请求了你的位置。
+ location-stop = 立即停止
++location-used-by = 正在使用你的位置
++location-asked-by = 请求了你的位置
++location-portal = 某个 App
++location-private-tab = 隐私标签页
++location-settings = 位置设置…
+diff --git a/location/Cargo.toml b/location/Cargo.toml
+new file mode 100644
+index 0000000..e6184c2
+--- /dev/null
++++ b/location/Cargo.toml
+@@ -0,0 +1,18 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++
++[package]
++name = "bunt-location"
++description = "buntOS location: the switch, and the apps and browser tabs that use it"
++version.workspace = true
++edition.workspace = true
++license.workspace = true
++repository.workspace = true
++publish.workspace = true
++
++[dependencies]
++# The same versions as GTK uses
++gio = "0.22"
++gio-unix = "0.22"
++# The list of tabs that a browser writes
++serde_json = "1"
+diff --git a/location/src/apps.rs b/location/src/apps.rs
+new file mode 100644
+index 0000000..45e10d2
+--- /dev/null
++++ b/location/src/apps.rs
+@@ -0,0 +1,253 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Finds the app of a process. An app can give GeoClue any name, so what the process is counts first
++
++use std::{
++    ffi::OsStr,
++    fs,
++    os::unix::ffi::OsStrExt,
++    path::{Path, PathBuf},
++};
++
++use gio::{glib, prelude::*};
++
++/// Programs that run a script: the script is the app
++const INTERPRETERS: [&str; 8] = [
++    "python", "gjs", "perl", "ruby", "node", "bash", "dash", "sh",
++];
++
++/// Who uses the location
++#[derive(Clone, Debug)]
++pub enum Who {
++    /// An installed app
++    App(gio_unix::DesktopAppInfo),
++    /// The desktop portal asks for an app, and does not say for which one
++    Portal,
++    /// A program without a desktop file, with its name
++    Program(String),
++}
++
++impl Who {
++    /// `name` is what the process told GeoClue
++    pub(crate) fn find(pid: u32, name: &str) -> Self {
++        let process = Process::read(pid);
++        if process
++            .exe
++            .as_deref()
++            .and_then(Path::file_name)
++            .is_some_and(|name| name == "xdg-desktop-portal")
++        {
++            return Self::Portal;
++        }
++        process
++            .flatpak
++            .as_deref()
++            .and_then(desktop)
++            .or_else(|| process.launched_as(pid).and_then(|id| desktop(&id)))
++            .or_else(|| by_program(&process.programs()))
++            .or_else(|| desktop(name))
++            .map_or_else(|| Self::Program(process.name(name)), Self::App)
++    }
++
++    /// The name of its desktop file without .desktop
++    pub fn id(&self) -> Option<String> {
++        match self {
++            Self::App(info) => {
++                let id = info.id()?;
++                Some(id.trim_end_matches(".desktop").to_owned())
++            }
++            _ => None,
++        }
++    }
++
++    /// The name for the user. None for the portal
++    pub fn name(&self) -> Option<String> {
++        match self {
++            Self::App(info) => Some(info.name().into()),
++            Self::Program(name) => Some(name.clone()),
++            Self::Portal => None,
++        }
++    }
++
++    pub fn icon(&self) -> gio::Icon {
++        match self {
++            Self::App(info) => info.icon(),
++            _ => None,
++        }
++        .unwrap_or_else(|| gio::ThemedIcon::new("application-x-executable").upcast())
++    }
++}
++
++/// The installed app with this ID, with or without .desktop
++pub fn desktop(id: &str) -> Option<gio_unix::DesktopAppInfo> {
++    let id = id.trim_end_matches(".desktop");
++    // A name from another process, not a path
++    if id.is_empty() || id.contains('/') {
++        return None;
++    }
++    gio_unix::DesktopAppInfo::new(&format!("{id}.desktop"))
++}
++
++/// What /proc says about a process of the same user
++#[derive(Default)]
++struct Process {
++    exe: Option<PathBuf>,
++    arguments: Vec<Vec<u8>>,
++    environment: Vec<u8>,
++    flatpak: Option<String>,
++}
++
++impl Process {
++    fn read(pid: u32) -> Self {
++        let folder = PathBuf::from(format!("/proc/{pid}"));
++        let split = |bytes: Vec<u8>| bytes.split(|b| *b == 0).map(<[u8]>::to_vec).collect();
++        let info = glib::KeyFile::new();
++        // Flatpak puts this file into each sandbox, also into that of its D-Bus proxy
++        let flatpak = info
++            .load_from_file(folder.join("root/.flatpak-info"), glib::KeyFileFlags::NONE)
++            .ok()
++            .and_then(|()| info.string("Application", "name").ok())
++            .map(Into::into);
++        Self {
++            exe: fs::read_link(folder.join("exe")).ok(),
++            arguments: fs::read(folder.join("cmdline"))
++                .map(split)
++                .unwrap_or_default(),
++            environment: fs::read(folder.join("environ")).unwrap_or_default(),
++            flatpak,
++        }
++    }
++
++    /// The desktop file that GLib started this process from. A child has the same variables, but another number
++    fn launched_as(&self, pid: u32) -> Option<String> {
++        let value = |key: &str| {
++            self.environment.split(|b| *b == 0).find_map(|entry| {
++                let value = entry.strip_prefix(key.as_bytes())?.strip_prefix(b"=")?;
++                std::str::from_utf8(value).ok()
++            })
++        };
++        if value("GIO_LAUNCHED_DESKTOP_FILE_PID")? != pid.to_string() {
++            return None;
++        }
++        let file = Path::new(value("GIO_LAUNCHED_DESKTOP_FILE")?);
++        Some(file.file_name()?.to_str()?.to_owned())
++    }
++
++    fn argument(&self, index: usize) -> Option<&Path> {
++        let argument = self.arguments.get(index)?;
++        Some(Path::new(OsStr::from_bytes(argument))).filter(|path| path.is_absolute())
++    }
++
++    /// The files that this process runs: of an interpreter the script, else the program
++    fn programs(&self) -> Vec<PathBuf> {
++        let file = self.exe.as_deref().and_then(Path::file_name);
++        let file = file.and_then(OsStr::to_str).unwrap_or_default();
++        // python3.13, not pythonista
++        let version = |rest: &str| rest.chars().all(|c| c.is_ascii_digit() || c == '.');
++        if INTERPRETERS
++            .iter()
++            .any(|name| file.strip_prefix(name).is_some_and(version))
++        {
++            return self.argument(1).map(Path::to_owned).into_iter().collect();
++        }
++        let exe = self.exe.clone().into_iter();
++        exe.chain(self.argument(0).map(Path::to_owned)).collect()
++    }
++
++    fn name(&self, given: &str) -> String {
++        self.programs()
++            .first()
++            .and_then(|path| path.file_name())
++            .map(|name| name.to_string_lossy().into_owned())
++            .unwrap_or_else(|| given.to_owned())
++    }
++}
++
++/// The installed app that starts one of these programs. One that the user can see in the list of apps comes first
++fn by_program(programs: &[PathBuf]) -> Option<gio_unix::DesktopAppInfo> {
++    let real = |path: &Path| fs::canonicalize(path).ok();
++    let programs: Vec<PathBuf> = programs.iter().filter_map(|path| real(path)).collect();
++    if programs.is_empty() {
++        return None;
++    }
++    let mut found: Vec<gio_unix::DesktopAppInfo> = gio::AppInfo::all()
++        .into_iter()
++        .filter_map(|info| info.downcast().ok())
++        .filter(|info: &gio_unix::DesktopAppInfo| {
++            let program = info.executable();
++            let path = if program.is_absolute() {
++                Some(program)
++            } else {
++                glib::find_program_in_path(program)
++            };
++            path.and_then(|path| real(&path))
++                .is_some_and(|path| programs.contains(&path))
++        })
++        .collect();
++    found.sort_by_key(|info| !info.should_show());
++    found.into_iter().next()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn process(exe: &str, arguments: &[&str], environment: &[&str]) -> Process {
++        Process {
++            exe: Some(exe.into()),
++            arguments: arguments.iter().map(|a| a.as_bytes().to_vec()).collect(),
++            environment: environment.join("\0").into_bytes(),
++            flatpak: None,
++        }
++    }
++
++    #[test]
++    fn a_child_is_not_the_app_that_started_it() {
++        let app = process(
++            "/usr/bin/maps",
++            &["maps"],
++            &[
++                "GIO_LAUNCHED_DESKTOP_FILE_PID=70",
++                "GIO_LAUNCHED_DESKTOP_FILE=/usr/share/applications/org.example.Maps.desktop",
++            ],
++        );
++        assert_eq!(
++            app.launched_as(70).as_deref(),
++            Some("org.example.Maps.desktop")
++        );
++        assert_eq!(app.launched_as(71), None);
++        assert_eq!(process("/usr/bin/maps", &[], &[]).launched_as(70), None);
++    }
++
++    #[test]
++    fn a_script_is_the_app_and_not_its_interpreter() {
++        let script = process(
++            "/usr/bin/python3.13",
++            &["/usr/bin/python3", "/usr/bin/gps-tool"],
++            &[],
++        );
++        assert_eq!(script.programs(), [PathBuf::from("/usr/bin/gps-tool")]);
++        assert_eq!(script.name("given"), "gps-tool");
++        let console = process("/usr/bin/python3.13", &["python3"], &[]);
++        assert_eq!(console.name("given"), "given");
++        let app = process(
++            "/usr/lib/shotgun/shotgun",
++            &["/usr/bin/shotgun", "/tmp/x"],
++            &[],
++        );
++        assert_eq!(
++            app.programs(),
++            [
++                PathBuf::from("/usr/lib/shotgun/shotgun"),
++                "/usr/bin/shotgun".into()
++            ]
++        );
++    }
++
++    #[test]
++    fn a_name_cannot_be_a_path() {
++        assert!(desktop("../../home/me/x").is_none());
++        assert!(desktop("").is_none());
++    }
++}
+diff --git a/location/src/lib.rs b/location/src/lib.rs
+new file mode 100644
+index 0000000..6c0ae5e
+--- /dev/null
++++ b/location/src/lib.rs
+@@ -0,0 +1,502 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Location for apps, for the menu bar and System Settings: the switch, and who uses the location now.
++//!
++//! - org.buntos.Location1 (system bus) holds the switch and gives GeoClue its positions. It starts when an app asks for
++//!   one, and ends a minute after the last. While location is off it keeps the app waiting, and its state is "asking".
++//!   Without the service or without a GPS there is no switch.
++//! - org.buntos.LocationApps1 (system bus) says which processes use GeoClue. It is there only while GeoClue runs.
++//!   Without it everything else works, and nobody has a name.
++//! - A browser is one process with many tabs. It writes the tabs that use the location to a file ([`tabs`]).
++//! - The desktop portal keeps the answers for Flatpak apps ([`permissions`]).
++
++mod apps;
++pub mod permissions;
++mod tabs;
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++};
++
++use gio::{glib, prelude::*};
++
++pub use apps::{Who, desktop};
++pub use tabs::Tab;
++
++const NAME: &str = "org.buntos.Location1";
++const PATH: &str = "/org/buntos/Location1";
++const APPS_NAME: &str = "org.buntos.LocationApps1";
++const APPS_PATH: &str = "/org/buntos/LocationApps1";
++const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
++
++/// What the service does now
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum State {
++    /// GPS is off, and nobody waits
++    #[default]
++    Idle,
++    /// Location is off and an app waits: the question
++    Asking,
++    /// An app waits, and the answer was "Not Now"
++    Refused,
++    /// GPS is on
++    Active,
++}
++
++impl State {
++    fn parse(state: &str) -> Self {
++        match state {
++            "asking" => Self::Asking,
++            "refused" => Self::Refused,
++            "searching" | "fix" => Self::Active,
++            // off, idle, unavailable
++            _ => Self::Idle,
++        }
++    }
++}
++
++/// One row on the screen: an app, or a tab of a browser
++#[derive(Clone, Debug)]
++pub struct Use {
++    pub who: Who,
++    /// None for an app without tabs, and for a browser that does not name them
++    pub tab: Option<Tab>,
++    /// When the app started to use the location (Unix time in seconds)
++    pub since: i64,
++}
++
++impl Use {
++    /// Title and subtitle of its row. `app` is the name of the app, `private` the text for a tab of a private window
++    pub fn text(&self, app: &str, private: &str) -> (String, Option<String>) {
++        let Some(tab) = &self.tab else {
++            return (app.to_owned(), None);
++        };
++        let title = match (tab.private, tab.title.as_str(), tab.host.as_str()) {
++            (true, _, _) => private,
++            (_, "", "") => return (app.to_owned(), None),
++            (_, "", host) => host,
++            (_, title, _) => title,
++        };
++        let below = if tab.private || tab.host.is_empty() || tab.host == title {
++            app.to_owned()
++        } else {
++            format!("{app} – {}", tab.host)
++        };
++        (title.to_owned(), Some(below))
++    }
++}
++
++/// A process that uses the location: process, the name that it gave to GeoClue, start
++type Process = (u32, String, i64);
++type Listeners = RefCell<Vec<Rc<dyn Fn(&Location)>>>;
++
++/// The switch, the state and the users of the location. A clone shows the same one
++#[derive(Clone, Default)]
++pub struct Location(Rc<Inner>);
++
++#[derive(Default)]
++struct Inner {
++    /// None without the service or without a GPS
++    enabled: Cell<Option<bool>>,
++    /// The service answered, or there is none
++    known: Cell<bool>,
++    state: Cell<State>,
++    processes: RefCell<Vec<Process>>,
++    bus: RefCell<Option<gio::DBusConnection>>,
++    subscriptions: RefCell<Vec<gio::SignalSubscription>>,
++    tabs: RefCell<Option<gio::FileMonitor>>,
++    listeners: Listeners,
++    use_listeners: Listeners,
++}
++
++impl Location {
++    /// Follows both services on this connection to the system bus, until the program ends
++    pub fn follow(&self, bus: &gio::DBusConnection) {
++        self.0.bus.replace(Some(bus.clone()));
++        let on_properties = self.listen(bus, NAME, PATH, PROPERTIES, "PropertiesChanged", {
++            |this, parameters| this.update(&parameters.child_value(1))
++        });
++        let on_apps = self.listen(bus, APPS_NAME, APPS_PATH, APPS_NAME, "Changed", {
++            |this, _| this.read_processes()
++        });
++        // Both services end when nobody asks for a position
++        let on_owner = {
++            let weak = Rc::downgrade(&self.0);
++            bus.subscribe_to_signal(
++                Some("org.freedesktop.DBus"),
++                Some("org.freedesktop.DBus"),
++                Some("NameOwnerChanged"),
++                Some("/org/freedesktop/DBus"),
++                None,
++                gio::DBusSignalFlags::NONE,
++                move |signal| {
++                    let (Some(inner), Some((name, _, new))) = (
++                        weak.upgrade(),
++                        signal.parameters.get::<(String, String, String)>(),
++                    ) else {
++                        return;
++                    };
++                    Location(inner).owner_changed(&name, !new.is_empty());
++                },
++            )
++        };
++        self.0
++            .subscriptions
++            .replace(vec![on_properties, on_apps, on_owner]);
++        let weak = Rc::downgrade(&self.0);
++        self.0.tabs.replace(tabs::watch(move || {
++            if let Some(inner) = weak.upgrade() {
++                Location(inner).notify_uses();
++            }
++        }));
++        // The first question starts the service, and tells if there is one
++        self.read();
++        self.read_processes();
++    }
++
++    fn listen(
++        &self,
++        bus: &gio::DBusConnection,
++        name: &str,
++        path: &str,
++        interface: &str,
++        member: &str,
++        run: impl Fn(&Location, &glib::Variant) + 'static,
++    ) -> gio::SignalSubscription {
++        let weak = Rc::downgrade(&self.0);
++        bus.subscribe_to_signal(
++            Some(name),
++            Some(interface),
++            Some(member),
++            Some(path),
++            None,
++            gio::DBusSignalFlags::NONE,
++            move |signal| {
++                if let Some(inner) = weak.upgrade() {
++                    run(&Location(inner), signal.parameters);
++                }
++            },
++        )
++    }
++
++    fn owner_changed(&self, name: &str, there: bool) {
++        match (name, there) {
++            (NAME, true) => self.read(),
++            // The switch stays as it was
++            (NAME, false) => {
++                if self.0.state.replace(State::Idle) != State::Idle {
++                    self.notify();
++                }
++            }
++            (APPS_NAME, true) => self.read_processes(),
++            (APPS_NAME, false) => self.set_processes(Vec::new()),
++            _ => {}
++        }
++    }
++
++    /// If the switch is on. None if there is nothing to switch
++    pub fn current(&self) -> Option<bool> {
++        self.0.enabled.get()
++    }
++
++    /// If it is known whether there is something to switch
++    pub fn known(&self) -> bool {
++        self.0.known.get()
++    }
++
++    pub fn state(&self) -> State {
++        self.0.state.get()
++    }
++
++    /// Who uses the location, or waits for it: each app, or each tab of a browser
++    pub fn uses(&self) -> Vec<Use> {
++        let mut uses = Vec::new();
++        for (pid, name, since) in self.0.processes.borrow().iter() {
++            let who = Who::find(*pid, name);
++            let mut tabs: Vec<Option<Tab>> = tabs::read(*pid).into_iter().map(Some).collect();
++            if tabs.is_empty() {
++                tabs.push(None);
++            }
++            uses.extend(tabs.into_iter().map(|tab| Use {
++                who: who.clone(),
++                tab,
++                since: *since,
++            }));
++        }
++        uses
++    }
++
++    pub fn set(&self, on: bool) {
++        self.call("SetEnabled", (on,).to_variant());
++    }
++
++    /// The answer to the question: "once", "on" or "later"
++    pub fn answer(&self, answer: &str) {
++        self.call("Answer", (answer,).to_variant());
++    }
++
++    /// Calls it now, and when the switch or the state changes
++    pub fn subscribe(&self, listener: impl Fn(&Location) + 'static) {
++        listener(self);
++        self.0.listeners.borrow_mut().push(Rc::new(listener));
++    }
++
++    /// Calls it now, and when [`Location::uses`] may give something else
++    pub fn subscribe_uses(&self, listener: impl Fn(&Location) + 'static) {
++        listener(self);
++        self.0.use_listeners.borrow_mut().push(Rc::new(listener));
++    }
++
++    fn read(&self) {
++        let Some(bus) = self.0.bus.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let reply = bus
++                .call_future(
++                    Some(NAME),
++                    PATH,
++                    PROPERTIES,
++                    "GetAll",
++                    Some(&(NAME,).to_variant()),
++                    glib::VariantTy::new("(a{sv})").ok(),
++                    gio::DBusCallFlags::NONE,
++                    -1,
++                )
++                .await;
++            match reply {
++                Ok(reply) => this.update(&reply.child_value(0)),
++                Err(err) => {
++                    if !err.matches(gio::DBusError::ServiceUnknown) {
++                        eprintln!("{NAME}: {err}");
++                    }
++                    if !this.0.known.replace(true) {
++                        this.notify();
++                    }
++                }
++            }
++        });
++    }
++
++    fn read_processes(&self) {
++        let Some(bus) = self.0.bus.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let reply = bus
++                .call_future(
++                    Some(APPS_NAME),
++                    APPS_PATH,
++                    APPS_NAME,
++                    "List",
++                    None,
++                    glib::VariantTy::new("(a(usx))").ok(),
++                    // It runs only together with GeoClue
++                    gio::DBusCallFlags::NO_AUTO_START,
++                    -1,
++                )
++                .await;
++            // No service: GeoClue does not run, so nobody uses the location
++            let list = reply
++                .ok()
++                .and_then(|reply| reply.child_value(0).get::<Vec<Process>>());
++            this.set_processes(list.unwrap_or_default());
++        });
++    }
++
++    fn set_processes(&self, processes: Vec<Process>) {
++        let processes = one_for_each_process(processes);
++        if self.0.processes.replace(processes.clone()) != processes {
++            self.notify_uses();
++        }
++    }
++
++    /// Takes the values of a{sv}
++    fn update(&self, properties: &glib::Variant) {
++        let properties = glib::VariantDict::new(Some(properties));
++        let (Ok(Some(available)), Ok(Some(enabled)), Ok(Some(state))) = (
++            properties.lookup::<bool>("Available"),
++            properties.lookup::<bool>("Enabled"),
++            properties.lookup::<String>("State"),
++        ) else {
++            return;
++        };
++        let now = (available.then_some(enabled), State::parse(&state), true);
++        let before = (
++            self.0.enabled.replace(now.0),
++            self.0.state.replace(now.1),
++            self.0.known.replace(now.2),
++        );
++        if before != now {
++            self.notify();
++        }
++    }
++
++    fn call(&self, method: &'static str, args: glib::Variant) {
++        let Some(bus) = self.0.bus.borrow().clone() else {
++            return;
++        };
++        let this = self.clone();
++        glib::spawn_future_local(async move {
++            let flags = gio::DBusCallFlags::NONE;
++            let reply = bus
++                .call_future(Some(NAME), PATH, NAME, method, Some(&args), None, flags, -1)
++                .await;
++            if let Err(err) = reply {
++                eprintln!("{NAME}.{method}: {err}");
++                // Buttons and the question go back to the real state
++                this.notify();
++            }
++        });
++    }
++
++    fn notify(&self) {
++        self.tell(&self.0.listeners);
++    }
++
++    fn notify_uses(&self) {
++        self.tell(&self.0.use_listeners);
++    }
++
++    fn tell(&self, listeners: &Listeners) {
++        // A listener may add another one
++        let listeners = listeners.borrow().clone();
++        for listener in listeners {
++            listener(self);
++        }
++    }
++}
++
++/// An app can have several clients at GeoClue. The first one counts
++fn one_for_each_process(mut processes: Vec<Process>) -> Vec<Process> {
++    processes.sort_by_key(|(pid, _, since)| (*since, *pid));
++    let mut seen = Vec::new();
++    processes.retain(|(pid, _, _)| {
++        let new = !seen.contains(pid);
++        seen.push(*pid);
++        new
++    });
++    processes
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn properties(available: bool, enabled: bool, state: &str) -> glib::Variant {
++        let dict = glib::VariantDict::new(None);
++        dict.insert("Available", available);
++        dict.insert("Enabled", enabled);
++        dict.insert("State", state);
++        dict.end()
++    }
++
++    #[test]
++    fn the_switch_and_the_state_follow_the_service() {
++        let location = Location::default();
++        let seen = Rc::new(RefCell::new(Vec::new()));
++        let log = seen.clone();
++        location.subscribe(move |location| {
++            log.borrow_mut()
++                .push((location.current(), location.state()));
++        });
++        assert!(!location.known());
++        for (enabled, state) in [
++            (false, "off"),
++            (false, "asking"),
++            (false, "searching"),
++            (false, "fix"),
++            (false, "refused"),
++            (true, "idle"),
++        ] {
++            location.update(&properties(true, enabled, state));
++        }
++        location.update(&properties(false, true, "unavailable"));
++        assert!(location.known());
++        assert_eq!(
++            *seen.borrow(),
++            [
++                (None, State::Idle),
++                (Some(false), State::Idle),
++                (Some(false), State::Asking),
++                // From the search to a position nothing changes on the screen
++                (Some(false), State::Active),
++                (Some(false), State::Refused),
++                (Some(true), State::Idle),
++                (None, State::Idle),
++            ]
++        );
++    }
++
++    #[test]
++    fn half_an_answer_changes_nothing() {
++        let location = Location::default();
++        let dict = glib::VariantDict::new(None);
++        dict.insert("State", "asking");
++        location.update(&dict.end());
++        assert_eq!((location.current(), location.state()), (None, State::Idle));
++        assert!(!location.known());
++    }
++
++    #[test]
++    fn a_tab_has_its_title_and_below_it_the_browser() {
++        let text = |tab: Option<(&str, &str, bool)>| {
++            let used = Use {
++                who: Who::Portal,
++                tab: tab.map(|(title, host, private)| Tab {
++                    title: title.into(),
++                    host: host.into(),
++                    private,
++                }),
++                since: 0,
++            };
++            let (title, below) = used.text("Firefox", "Private tab");
++            format!("{title}|{}", below.unwrap_or_default())
++        };
++        assert_eq!(text(None), "Firefox|");
++        assert_eq!(
++            text(Some(("Berlin", "maps.example", false))),
++            "Berlin|Firefox – maps.example"
++        );
++        assert_eq!(
++            text(Some(("", "maps.example", false))),
++            "maps.example|Firefox"
++        );
++        assert_eq!(text(Some(("a.html", "", false))), "a.html|Firefox");
++        assert_eq!(text(Some(("x", "y", true))), "Private tab|Firefox");
++        assert_eq!(text(Some(("", "", false))), "Firefox|");
++    }
++
++    #[test]
++    fn a_process_with_two_clients_is_one_app() {
++        let process = |pid, since| (pid, "app".to_owned(), since);
++        assert_eq!(
++            one_for_each_process(vec![process(7, 30), process(5, 20), process(7, 10)]),
++            [process(7, 10), process(5, 20)]
++        );
++    }
++
++    #[test]
++    fn the_users_are_told_only_when_they_change() {
++        let location = Location::default();
++        let count = Rc::new(Cell::new(0));
++        let counter = count.clone();
++        location.subscribe_uses(move |_| counter.set(counter.get() + 1));
++        assert_eq!(count.get(), 1);
++        location.set_processes(Vec::new());
++        assert_eq!(count.get(), 1);
++        location.set_processes(vec![(u32::MAX, "maps".into(), 1)]);
++        location.set_processes(vec![(u32::MAX, "maps".into(), 1)]);
++        assert_eq!(count.get(), 2);
++        // The process has gone: the name that it gave is left
++        let uses = location.uses();
++        assert_eq!(uses.len(), 1);
++        assert!(uses[0].tab.is_none());
++        location.owner_changed(APPS_NAME, false);
++        assert_eq!((count.get(), location.uses().len()), (3, 0));
++    }
++}
+diff --git a/location/src/permissions.rs b/location/src/permissions.rs
+new file mode 100644
+index 0000000..e2d1ab2
+--- /dev/null
++++ b/location/src/permissions.rs
+@@ -0,0 +1,127 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! What the user allowed Flatpak apps, in the permission store of the desktop portal: table "location", entry
++//! "location", for each app its accuracy and the time of its last use. Other apps are never asked.
++
++use std::collections::HashMap;
++
++use gio::{glib, prelude::*};
++
++const NAME: &str = "org.freedesktop.impl.portal.PermissionStore";
++const PATH: &str = "/org/freedesktop/impl/portal/PermissionStore";
++const ENTRY: &str = "location";
++/// GCLUE_ACCURACY_LEVEL_EXACT
++pub const EXACT: u32 = 8;
++
++/// The answer for one app
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Permission {
++    /// The accuracy level of GeoClue. 0 is no
++    pub level: u32,
++    /// Unix time in seconds, 0 for never
++    pub last_use: i64,
++}
++
++/// The answers of all apps that ever asked
++pub async fn all() -> HashMap<String, Permission> {
++    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
++        return HashMap::new();
++    };
++    let reply = call(&bus, "Lookup", &(ENTRY, ENTRY).to_variant(), "(a{sas}v)").await;
++    // Without an answer in the store it gives an error
++    reply.map_or_else(|_| HashMap::new(), |reply| parse(&reply.child_value(0)))
++}
++
++/// The accuracy level that the user allowed this app. 0 without an answer
++pub async fn level(app: &str) -> u32 {
++    all().await.get(app).map_or(0, |answer| answer.level)
++}
++
++/// Changes the answer of an app that has one. It counts from the next request of the app
++pub async fn set(app: &str, allow: bool) -> Result<(), glib::Error> {
++    let bus = gio::bus_get_future(gio::BusType::Session).await?;
++    let last_use = all().await.get(app).map_or(0, |answer| answer.last_use);
++    let values = vec![
++        if allow { "EXACT" } else { "NONE" }.to_owned(),
++        last_use.to_string(),
++    ];
++    let args = (ENTRY, false, ENTRY, app, values).to_variant();
++    call(&bus, "SetPermission", &args, "()").await.map(|_| ())
++}
++
++/// Calls `changed` when an answer changes. It stops when the returned value is dropped
++pub fn watch(bus: &gio::DBusConnection, changed: impl Fn() + 'static) -> gio::SignalSubscription {
++    bus.subscribe_to_signal(
++        Some(NAME),
++        Some(NAME),
++        Some("Changed"),
++        Some(PATH),
++        Some(ENTRY),
++        gio::DBusSignalFlags::NONE,
++        move |_| changed(),
++    )
++}
++
++async fn call(
++    bus: &gio::DBusConnection,
++    method: &str,
++    args: &glib::Variant,
++    reply: &str,
++) -> Result<glib::Variant, glib::Error> {
++    bus.call_future(
++        Some(NAME),
++        PATH,
++        NAME,
++        method,
++        Some(args),
++        glib::VariantTy::new(reply).ok(),
++        gio::DBusCallFlags::NONE,
++        -1,
++    )
++    .await
++}
++
++/// {app: [accuracy, time of the last use]}
++fn parse(apps: &glib::Variant) -> HashMap<String, Permission> {
++    let apps: HashMap<String, Vec<String>> = apps.get().unwrap_or_default();
++    apps.into_iter()
++        .map(|(app, values)| {
++            let level = match values.first().map(String::as_str) {
++                Some("EXACT") => EXACT,
++                Some("STREET") => 6,
++                Some("NEIGHBORHOOD") => 5,
++                Some("CITY") => 4,
++                Some("COUNTRY") => 1,
++                _ => 0,
++            };
++            let last_use = values.get(1).and_then(|time| time.parse().ok());
++            let last_use = last_use.unwrap_or(0);
++            (app, Permission { level, last_use })
++        })
++        .collect()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn flatpak_apps_need_a_stored_answer() {
++        let apps = parse(
++            &HashMap::from([
++                ("org.example.Maps", vec!["EXACT", "123"]),
++                ("org.example.Weather", vec!["CITY", "0"]),
++                ("org.example.No", vec!["NONE", "0"]),
++                ("org.example.Empty", vec![]),
++            ])
++            .to_variant(),
++        );
++        let get = |app: &str| apps.get(app).map(|answer| (answer.level, answer.last_use));
++        assert_eq!(get("org.example.Maps"), Some((EXACT, 123)));
++        assert_eq!(get("org.example.Weather"), Some((4, 0)));
++        assert_eq!(get("org.example.No"), Some((0, 0)));
++        assert_eq!(get("org.example.Empty"), Some((0, 0)));
++        assert_eq!(get("org.example.Unknown"), None);
++    }
++}
+diff --git a/location/src/tabs.rs b/location/src/tabs.rs
+new file mode 100644
+index 0000000..60c112f
+--- /dev/null
++++ b/location/src/tabs.rs
+@@ -0,0 +1,108 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The tabs that use the location. A browser that can name them writes $XDG_RUNTIME_DIR/buntos-location/<process>.json,
++//! and removes it after the last one: {"tabs": [{"title": "…", "host": "…", "private": false}]}. The titles of private
++//! windows are not in it. The folder is gone after the user logs out.
++
++use std::{fs, os::unix::fs::DirBuilderExt, path::PathBuf};
++
++use gio::{glib, prelude::*};
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Tab {
++    pub title: String,
++    pub host: String,
++    pub private: bool,
++}
++
++fn folder() -> PathBuf {
++    glib::user_runtime_dir().join("buntos-location")
++}
++
++pub(crate) fn read(pid: u32) -> Vec<Tab> {
++    fs::read(folder().join(format!("{pid}.json")))
++        .map(|text| parse(&text))
++        .unwrap_or_default()
++}
++
++/// A line of its own for each tab, without line breaks from the title
++fn parse(text: &[u8]) -> Vec<Tab> {
++    let value: serde_json::Value = serde_json::from_slice(text).unwrap_or_default();
++    let Some(tabs) = value["tabs"].as_array() else {
++        return Vec::new();
++    };
++    let text = |tab: &serde_json::Value, key: &str| {
++        let text = tab[key].as_str().unwrap_or_default();
++        text.split_whitespace().collect::<Vec<_>>().join(" ")
++    };
++    tabs.iter()
++        .map(|tab| Tab {
++            title: text(tab, "title"),
++            host: text(tab, "host"),
++            private: tab["private"].as_bool().unwrap_or(false),
++        })
++        .collect()
++}
++
++/// Calls `changed` after a browser wrote its file. It makes the folder: GLib looks for a missing one every few seconds
++pub(crate) fn watch(changed: impl Fn() + 'static) -> Option<gio::FileMonitor> {
++    let folder = folder();
++    let made = fs::DirBuilder::new()
++        .recursive(true)
++        .mode(0o700)
++        .create(&folder);
++    if let Err(err) = made {
++        eprintln!("{}: {err}", folder.display());
++        return None;
++    }
++    let monitor = gio::File::for_path(&folder)
++        .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
++        .map_err(|err| eprintln!("{}: {err}", folder.display()))
++        .ok()?;
++    monitor.connect_changed(move |_, file, other, _| {
++        // Browsers write to another name first
++        let json = |file: &gio::File| {
++            file.basename()
++                .is_some_and(|name| name.extension().is_some_and(|end| end == "json"))
++        };
++        if json(file) || other.is_some_and(json) {
++            changed();
++        }
++    });
++    Some(monitor)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn each_tab_of_the_file_is_read() {
++        let text = r#"{"tabs": [
++            {"title": "Berlin -\n Maps ", "host": "maps.example.org", "private": false, "since": 5},
++            {"title": "", "host": "", "private": true},
++            {"title": 7}
++        ]}"#;
++        let tab = |title: &str, host: &str, private| Tab {
++            title: title.into(),
++            host: host.into(),
++            private,
++        };
++        assert_eq!(
++            parse(text.as_bytes()),
++            [
++                tab("Berlin - Maps", "maps.example.org", false),
++                tab("", "", true),
++                tab("", "", false)
++            ]
++        );
++    }
++
++    #[test]
++    fn a_broken_file_gives_no_tabs() {
++        for text in ["", "{", "[]", r#"{"tabs": 3}"#] {
++            assert!(parse(text.as_bytes()).is_empty(), "{text}");
++        }
++    }
++}
+diff --git a/settings/Cargo.toml b/settings/Cargo.toml
+index 086d9a6..b6140c3 100644
+--- a/settings/Cargo.toml
++++ b/settings/Cargo.toml
+@@ -18,6 +18,8 @@ bunt-face-glyph = { path = "../face/glyph" }
+ # Add User: the account rules and the bus name of buntd-setup
+ bunt-greeter = { path = "../greeter" }
+ bunt-i18n = { path = "../i18n" }
++# The Location page: the switch, and who uses it (shared with the shell)
++bunt-location = { path = "../location" }
+ # 사운드 페이지: 셸의 사운드 메뉴와 같은 장치 목록, 채널 음량(균형), 경고음, 입력 레벨
+ bunt-sound = { path = "../sound" }
+ # 알림 페이지: 데스크톱 항목의 X-GNOME-UsesNotifications와 데스크톱 ID로 앱 찾기 (셸이 쓰는 판과 같다)
+diff --git a/settings/src/pages/location.rs b/settings/src/pages/location.rs
+new file mode 100644
+index 0000000..d3466e3
+--- /dev/null
++++ b/settings/src/pages/location.rs
+@@ -0,0 +1,408 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Location: the switch, the apps and browser tabs that use the location now, and the apps with access.
++//!
++//! Only Flatpak apps have a permission that can be given and taken back: the desktop portal asks for them and keeps the
++//! answer. All other apps can use the location while the switch is on. The shell notes each one that did (GSettings
++//! org.buntos.shell location-apps), and the page says so instead of a switch that could not stop them.
++
++use std::{
++    cell::{Cell, RefCell},
++    collections::HashMap,
++    rc::Rc,
++};
++
++use bunt_i18n::{FluentArgs, Translations};
++use bunt_location::{
++    Location, State, desktop,
++    permissions::{self, Permission},
++};
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++use super::{Context, has_key, shell_settings};
++use crate::{
++    dbus,
++    widgets::{self, BadgeSize, Tint, badge},
++};
++
++const ICON: &str = "location-services-active-symbolic";
++const HISTORY: &str = "location-apps";
++const APP_ICON_SIZE: i32 = 24;
++
++struct LocationPage {
++    context: Rc<Context>,
++    location: Location,
++    switch: gtk::Switch,
++    content: gtk::ScrolledWindow,
++    no_gps: gtk::Box,
++    now: gtk::ListBox,
++    once: gtk::ListBox,
++    apps: gtk::ListBox,
++    history: Option<gio::Settings>,
++    permissions: RefCell<HashMap<String, Permission>>,
++    /// Follows the answers of the portal
++    watch: RefCell<Option<gio::SignalSubscription>>,
++    /// Counts the readings of the permissions, so that an old one stops
++    reading: Cell<u64>,
++}
++
++pub fn build(context: &Rc<Context>) -> gtk::Widget {
++    let tr = &context.tr;
++    let (scroller, column) = widgets::page();
++    let switch = gtk::Switch::new();
++    switch.update_property(&[gtk::accessible::Property::Label(&tr.get("page-location"))]);
++    let hero = widgets::group(&column, None, None);
++    hero.append(&widgets::hero_row(
++        &badge(ICON, Tint::Blue, BadgeSize::Medium),
++        &tr.get("page-location"),
++        &tr.get("location-description"),
++        Some(switch.upcast_ref()),
++    ));
++    // "Only This Time" in the question of the shell: the switch is off, and GPS is on
++    let once = widgets::group(&column, None, None);
++    let (once_row, accessories) = widgets::rich_row(None, &tr.get("location-once"), None);
++    let stop = gtk::Button::with_label(&tr.get("location-stop"));
++    accessories.append(&stop);
++    once.append(&once_row);
++
++    let now = widgets::group(&column, Some(&tr.get("location-now")), None);
++    let apps = widgets::group(
++        &column,
++        Some(&tr.get("location-apps")),
++        Some(&tr.get("location-apps-description")),
++    );
++    let no_gps = widgets::placeholder(
++        ICON,
++        Tint::Gray,
++        &tr.get("location-no-gps"),
++        &tr.get("location-no-gps-description"),
++    );
++    let whole = gtk::Box::builder()
++        .orientation(gtk::Orientation::Vertical)
++        .build();
++    whole.append(&scroller);
++    whole.append(&no_gps);
++
++    let page = Rc::new(LocationPage {
++        context: context.clone(),
++        location: Location::default(),
++        switch: switch.clone(),
++        content: scroller,
++        no_gps,
++        now,
++        once,
++        apps,
++        history: shell_settings().filter(|settings| has_key(settings, HISTORY)),
++        permissions: RefCell::default(),
++        watch: RefCell::default(),
++        reading: Cell::default(),
++    });
++    let location = page.location.clone();
++    switch.connect_active_notify(move |switch| {
++        // Also after the page itself set it
++        if location
++            .current()
++            .is_some_and(|current| current != switch.is_active())
++        {
++            location.set(switch.is_active());
++        }
++    });
++    let location = page.location.clone();
++    stop.connect_clicked(move |_| location.set(false));
++    page.follow();
++    widgets::keep_alive(&whole, page);
++    whole.upcast()
++}
++
++impl LocationPage {
++    fn follow(self: &Rc<Self>) {
++        // The page can go before the bus answers
++        let weak = Rc::downgrade(self);
++        let on_state = weak.clone();
++        self.location.subscribe(move |_| {
++            if let Some(page) = on_state.upgrade() {
++                page.show_state();
++            }
++        });
++        let on_uses = weak.clone();
++        self.location.subscribe_uses(move |_| {
++            if let Some(page) = on_uses.upgrade() {
++                page.show_users();
++                page.show_apps();
++            }
++        });
++        if let Some(history) = &self.history {
++            let on_history = weak.clone();
++            history.connect_changed(Some(HISTORY), move |_, _| {
++                if let Some(page) = on_history.upgrade() {
++                    page.show_apps();
++                }
++            });
++        }
++        let on_permissions = weak.clone();
++        glib::spawn_future_local(async move {
++            match dbus::system().await {
++                Ok(bus) => {
++                    if let Some(page) = weak.upgrade() {
++                        page.location.follow(&bus);
++                    }
++                }
++                Err(err) => eprintln!("bunt-settings: no system bus: {err}"),
++            }
++            let Ok(bus) = dbus::session().await else {
++                return;
++            };
++            if let Some(page) = weak.upgrade() {
++                let watch = permissions::watch(&bus, move || {
++                    if let Some(page) = on_permissions.upgrade() {
++                        page.read_permissions();
++                    }
++                });
++                page.watch.replace(Some(watch));
++                page.read_permissions();
++            }
++        });
++    }
++
++    fn read_permissions(self: &Rc<Self>) {
++        let reading = self.reading.get() + 1;
++        self.reading.set(reading);
++        let weak = Rc::downgrade(self);
++        glib::spawn_future_local(async move {
++            let answers = permissions::all().await;
++            if let Some(page) = weak.upgrade()
++                && page.reading.get() == reading
++            {
++                page.permissions.replace(answers);
++                page.show_apps();
++            }
++        });
++    }
++
++    fn show_state(self: &Rc<Self>) {
++        let current = self.location.current();
++        self.switch.set_active(current == Some(true));
++        self.content
++            .set_visible(current.is_some() || !self.location.known());
++        self.switch.set_sensitive(current.is_some());
++        self.no_gps
++            .set_visible(current.is_none() && self.location.known());
++        let once = current == Some(false) && self.location.state() == State::Active;
++        widgets::set_group_visible(&self.once, once);
++        self.show_users();
++        self.show_apps();
++    }
++
++    fn show_users(&self) {
++        let tr = &self.context.tr;
++        widgets::clear(&self.now);
++        let state = self.location.state();
++        let asked = state != State::Active;
++        let mut uses = self.location.uses();
++        if state == State::Idle {
++            // An app that has just started or stopped
++            uses.clear();
++        }
++        for used in &uses {
++            let app = used.who.name().unwrap_or_else(|| tr.get("location-portal"));
++            let (title, mut below) = used.text(&app, &tr.get("location-private-tab"));
++            if asked {
++                let text = tr.get("location-asked");
++                below = Some(below.map_or(text.clone(), |below| format!("{below} – {text}")));
++            }
++            let icon = app_icon(&used.who.icon());
++            let (row, _) = widgets::rich_row(Some(icon.upcast_ref()), &title, below.as_deref());
++            row.set_tooltip_text(Some(&title));
++            self.now.append(&row);
++        }
++        if uses.is_empty() {
++            // GPS is on, but the service that knows the apps is not there
++            let text = if state == State::Active {
++                "location-somebody"
++            } else {
++                "location-nobody"
++            };
++            self.now
++                .append(&widgets::rich_row(None, &tr.get(text), None).0);
++        }
++    }
++
++    fn show_apps(self: &Rc<Self>) {
++        let tr = &self.context.tr;
++        let history: HashMap<String, i64> = self
++            .history
++            .as_ref()
++            .and_then(|settings| settings.value(HISTORY).get())
++            .unwrap_or_default();
++        let active = self.location.state() == State::Active;
++        let now: Vec<String> = self
++            .location
++            .uses()
++            .iter()
++            .filter(|_| active)
++            .filter_map(|used| used.who.id())
++            .collect();
++        let mut apps: Vec<_> = access(&history, &self.permissions.borrow())
++            .into_iter()
++            // An app that was removed has no desktop file
++            .filter_map(|app| Some((desktop(&app.id)?, app)))
++            .collect();
++        apps.sort_by_key(|(info, _)| info.name().to_lowercase());
++
++        widgets::clear(&self.apps);
++        if apps.is_empty() {
++            self.apps
++                .append(&widgets::rich_row(None, &tr.get("location-no-apps"), None).0);
++        }
++        for (info, app) in apps {
++            let mut below = if now.contains(&app.id) {
++                tr.get("location-used-now")
++            } else {
++                last_use(tr, app.last_use)
++            };
++            if app.allowed.is_none() && is_browser(&info) {
++                below = format!("{below} – {}", tr.get("location-asks-each-site"));
++            }
++            let icon = info
++                .icon()
++                .unwrap_or_else(|| gio::ThemedIcon::new("application-x-executable").upcast());
++            let name = info.name();
++            let (row, accessories) =
++                widgets::rich_row(Some(app_icon(&icon).upcast_ref()), &name, Some(&below));
++            if let Some(allowed) = app.allowed {
++                accessories.append(&self.permission_switch(&app.id, &name, allowed));
++            }
++            self.apps.append(&row);
++        }
++    }
++
++    fn permission_switch(self: &Rc<Self>, id: &str, name: &str, allowed: bool) -> gtk::Switch {
++        let switch = gtk::Switch::builder()
++            .active(allowed)
++            .valign(gtk::Align::Center)
++            .build();
++        switch.update_property(&[gtk::accessible::Property::Label(name)]);
++        let (weak, id) = (Rc::downgrade(self), id.to_owned());
++        switch.connect_active_notify(move |switch| {
++            let (weak, id, allow) = (weak.clone(), id.clone(), switch.is_active());
++            glib::spawn_future_local(async move {
++                let result = permissions::set(&id, allow).await;
++                if let Some(page) = weak.upgrade()
++                    && let Err(err) = result
++                {
++                    page.context
++                        .notify_error("location-permission-failed", dbus::message(&err));
++                    // The switch goes back
++                    page.show_apps();
++                }
++            });
++        });
++        switch
++    }
++}
++
++fn app_icon(icon: &gio::Icon) -> gtk::Image {
++    gtk::Image::builder()
++        .gicon(icon)
++        .pixel_size(APP_ICON_SIZE)
++        .build()
++}
++
++fn is_browser(info: &impl IsA<gio::AppInfo>) -> bool {
++    info.as_ref()
++        .supported_types()
++        .iter()
++        .any(|kind| kind == "x-scheme-handler/https")
++}
++
++/// An app in the list
++#[derive(Debug, PartialEq, Eq)]
++struct Access {
++    id: String,
++    /// The answer for a Flatpak app. None for an app that is never asked
++    allowed: Option<bool>,
++    last_use: i64,
++}
++
++/// Each app once: the ones with an answer at the portal, and the ones that used the location
++fn access(
++    history: &HashMap<String, i64>,
++    permissions: &HashMap<String, Permission>,
++) -> Vec<Access> {
++    let mut apps: Vec<Access> = permissions
++        .iter()
++        // The portal keeps answers without an app under an empty name
++        .filter(|(id, _)| !id.is_empty())
++        .map(|(id, answer)| Access {
++            id: id.clone(),
++            allowed: Some(answer.level > 0),
++            last_use: answer.last_use.max(history.get(id).copied().unwrap_or(0)),
++        })
++        .collect();
++    let others = history
++        .iter()
++        .filter(|(id, _)| !permissions.contains_key(*id));
++    apps.extend(others.map(|(id, last_use)| Access {
++        id: id.clone(),
++        allowed: None,
++        last_use: *last_use,
++    }));
++    apps
++}
++
++fn last_use(tr: &Translations, time: i64) -> String {
++    let (Ok(then), Ok(now)) = (
++        glib::DateTime::from_unix_local(time),
++        glib::DateTime::now_local(),
++    ) else {
++        return tr.get("location-never-used");
++    };
++    if time <= 0 {
++        return tr.get("location-never-used");
++    }
++    let day = |date: &glib::DateTime| date.ymd();
++    if day(&then) == day(&now) {
++        return tr.get("location-used-today");
++    }
++    if now
++        .add_days(-1)
++        .is_ok_and(|before| day(&before) == day(&then))
++    {
++        return tr.get("location-used-yesterday");
++    }
++    let mut args = FluentArgs::new();
++    args.set("date", then.format("%x").unwrap_or_default().to_string());
++    tr.get_with("location-used-on", &args)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn an_app_is_in_the_list_once_and_only_an_asked_app_has_a_switch() {
++        let history = HashMap::from([("maps".to_owned(), 90), ("firefox".to_owned(), 70)]);
++        let answer = |level, last_use| Permission { level, last_use };
++        let permissions = HashMap::from([
++            ("maps".to_owned(), answer(8, 20)),
++            ("weather".to_owned(), answer(0, 0)),
++            (String::new(), answer(8, 5)),
++        ]);
++        let mut apps = access(&history, &permissions);
++        apps.sort_by(|a, b| a.id.cmp(&b.id));
++        let app = |id: &str, allowed, last_use| Access {
++            id: id.into(),
++            allowed,
++            last_use,
++        };
++        assert_eq!(
++            apps,
++            [
++                app("firefox", None, 70),
++                app("maps", Some(true), 90),
++                app("weather", Some(false), 0),
++            ]
++        );
++    }
++}
+diff --git a/settings/src/pages/mod.rs b/settings/src/pages/mod.rs
+index bcb380e..ac882fb 100644
+--- a/settings/src/pages/mod.rs
++++ b/settings/src/pages/mod.rs
+@@ -23,6 +23,8 @@ pub(crate) mod face;
+ pub(crate) mod fingerprint;
+ mod keyboard;
+ mod language;
++// Location: the switch, who uses it now, and which apps have access
++mod location;
+ // 모든 앱 패널: 클립보드 기록 (macOS의 Spotlight 설정에 해당)
+ mod launcher;
+ mod menu_bar;
+@@ -71,11 +73,12 @@ pub enum Page {
+     About,
+     Sound,
+     Notifications,
++    Location,
+ }
+ 
+ impl Page {
+     /// 왼쪽 목록에 놓는 순서. 알림과 사운드는 macOS처럼 디스플레이 다음 묶음이다. 모든 앱은 macOS의 Spotlight 자리다
+-    pub const ALL: [Page; 21] = [
++    pub const ALL: [Page; 22] = [
+         Page::Wifi,
+         Page::Bluetooth,
+         Page::Network,
+@@ -94,6 +97,7 @@ impl Page {
+         Page::Language,
+         Page::DateTime,
+         Page::DefaultApps,
++        Page::Location,
+         Page::Agent,
+         Page::Users,
+         Page::About,
+@@ -123,6 +127,7 @@ impl Page {
+             Self::About => "about",
+             Self::Sound => "sound",
+             Self::Notifications => "notifications",
++            Self::Location => "location",
+         }
+     }
+ 
+@@ -154,6 +159,7 @@ impl Page {
+             Self::About => "page-about",
+             Self::Sound => "page-sound",
+             Self::Notifications => "page-notifications",
++            Self::Location => "page-location",
+         }
+     }
+ 
+@@ -187,6 +193,7 @@ impl Page {
+             Self::About => "computer-symbolic",
+             Self::Sound => "audio-volume-high-symbolic",
+             Self::Notifications => "preferences-system-notifications-symbolic",
++            Self::Location => "location-services-active-symbolic",
+         }
+     }
+ 
+@@ -197,7 +204,7 @@ impl Page {
+             Self::Battery => Tint::Green,
+             Self::Appearance | Self::MenuBar | Self::DesktopDock | Self::Launcher => Tint::Graphite,
+             Self::Wallpaper => Tint::Cyan,
+-            Self::DefaultApps | Self::Users => Tint::Blue,
++            Self::DefaultApps | Self::Users | Self::Location => Tint::Blue,
+             Self::Agent | Self::Sound => Tint::Pink,
+             Self::Keyboard | Self::Mouse | Self::Trackpad | Self::DateTime | Self::About => {
+                 Tint::Gray
+@@ -225,7 +232,7 @@ impl Page {
+             | Self::Language
+             | Self::DateTime
+             | Self::DefaultApps => 3,
+-            Self::Agent | Self::Users => 4,
++            Self::Location | Self::Agent | Self::Users => 4,
+             Self::About => 5,
+         }
+     }
+@@ -253,6 +260,7 @@ impl Page {
+             Self::About => about::build(context),
+             Self::Sound => sound::build(context),
+             Self::Notifications => notifications::build(context),
++            Self::Location => location::build(context),
+         }
+     }
+ }
+@@ -436,6 +444,7 @@ mod tests {
+             "datetime",
+             "about",
+             "sound",
++            "location",
+         ] {
+             assert!(Page::from_name(name).is_some(), "{name}");
+         }
+diff --git a/shell/Cargo.toml b/shell/Cargo.toml
+index 01a973a..6547bf9 100644
+--- a/shell/Cargo.toml
++++ b/shell/Cargo.toml
+@@ -18,6 +18,8 @@ bunt-face-glyph = { path = "../face/glyph" }
+ bunt-i18n = { path = "../i18n" }
+ # 화면 키보드 (bunt-osk 창). 로그인·잠금 화면과 같은 키보드를 쓴다
+ bunt-keyboard = { path = "../keyboard" }
++# Location: the switch, and who uses it (shared with System Settings)
++bunt-location = { path = "../location" }
+ # 사운드 메뉴와 알림 소리: wpctl·pw-dump·pw-cli 출력 읽기, 채널 음량(균형), 사운드 테마 (시스템 설정과 같이 쓴다)
+ bunt-sound = { path = "../sound" }
+ gdk4-wayland = { version = "0.11", features = ["wayland_crate"] }
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 66addf8..13f1a27 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -205,6 +205,11 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <summary>알림의 미리 보기 보기 (항상, 잠금 해제 시, 안 함)</summary>
+       <description>never면 알림 카드에 제목과 본문 대신 "알림"만 보인다. when-unlocked는 잠금 화면에서만 숨긴다</description>
+     </key>
++    <key name="location-apps" type="a{sx}">
++      <default>{}</default>
++      <summary>The apps that used the location</summary>
++      <description>The name of the desktop file without .desktop, and the start of the last use as Unix time. The shell writes it, and System Settings shows it on the Location page. It never holds a position</description>
++    </key>
+   </schema>
+   <!-- 앱마다의 알림 설정 가운데 GNOME 스키마(org.gnome.desktop.notifications.application)에 없는 것. 경로는
+        /org/buntos/shell/app-notifications/<GNOME 셸처럼 정규화한 앱 ID>/ 이다. 시스템 설정의 알림 페이지가 바꾼다 -->
+diff --git a/shell/src/extras.rs b/shell/src/extras.rs
+index e39f6ed..eaf837d 100644
+--- a/shell/src/extras.rs
++++ b/shell/src/extras.rs
+@@ -85,6 +85,26 @@ impl Menu {
+         }
+     }
+ 
++    /// Fills the menu again if it is open. It does not keep the menu alive, so a listener of the state can hold it
++    pub fn refresher(&self) -> impl Fn() + 'static {
++        let (popover, content) = (self.popover.downgrade(), self.content.downgrade());
++        let fill = self.fill.clone();
++        move || {
++            let (Some(popover), Some(content)) = (popover.upgrade(), content.upgrade()) else {
++                return;
++            };
++            if popover.is_visible() {
++                let fill = fill.clone();
++                Menu {
++                    popover,
++                    content,
++                    fill,
++                }
++                .refill();
++            }
++        }
++    }
++
+     pub fn clear(&self) {
+         while let Some(child) = self.content.first_child() {
+             self.content.remove(&child);
+@@ -221,6 +241,43 @@ impl Menu {
+         self.row_button(&content, activate)
+     }
+ 
++    /// An app with its own icon, and a title and a subtitle that are cut when they are long. It is not in the menu yet
++    pub fn app_row(
++        &self,
++        icon: &gio::Icon,
++        title: &str,
++        subtitle: Option<&str>,
++        activate: impl Fn() + 'static,
++    ) -> gtk::Button {
++        let line = |text: &str, classes: &[&str]| {
++            gtk::Label::builder()
++                .label(text)
++                .xalign(0.0)
++                .ellipsize(gtk::pango::EllipsizeMode::End)
++                .max_width_chars(28)
++                .css_classes(classes.to_vec())
++                .build()
++        };
++        let text = gtk::Box::builder()
++            .orientation(gtk::Orientation::Vertical)
++            .valign(gtk::Align::Center)
++            .hexpand(true)
++            .build();
++        text.append(&line(title, &[]));
++        if let Some(subtitle) = subtitle {
++            text.append(&line(subtitle, &["extra-subtitle"]));
++        }
++        let image = gtk::Image::from_gicon(icon);
++        image.set_pixel_size(26);
++        let content = gtk::Box::builder().spacing(10).build();
++        content.append(&image);
++        content.append(&text);
++        let button = self.row_button(&content, activate);
++        // The whole title, for a long one
++        button.set_tooltip_text(Some(title));
++        button
++    }
++
+     /// 고를 수 있는 것 하나. 고른 것 앞에 체크 표시 (입력 소스, 전원 모드)
+     pub fn check(&self, text: &str, checked: bool, activate: impl Fn() + 'static) -> gtk::Button {
+         let mark = gtk::Image::from_icon_name("object-select-symbolic");
+diff --git a/shell/src/location.rs b/shell/src/location.rs
+index 717e54f..2e1531a 100644
+--- a/shell/src/location.rs
++++ b/shell/src/location.rs
+@@ -1,63 +1,35 @@
+ // SPDX-FileCopyrightText: 2026 buntOS contributors
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+-//! Location for apps: the switch, the question while it is off, and the sign in the menu bar while GPS is on.
++//! Location for apps: the question while it is off, and the sign in the menu bar while GPS is on.
+ //!
+-//! A system service (org.buntos.Location1) holds the switch and gives GeoClue its positions. It starts when an app asks
+-//! for one, and ends a minute after the last. While location is off it keeps the app waiting, and its state is "asking":
+-//! then the question comes up here. It never says which app asks, because GeoClue does not know it for normal apps.
+-//! Without the service or without a GPS there is no switch, no question and no sign.
++//! The switch, the state and who uses the location come from the crate bunt-location. While location is off the system
++//! service keeps the app waiting, and its state is "asking": then the question comes up here. Without the service or
++//! without a GPS there is no switch, no question and no sign.
+ //!
+ //! GeoClue gives no position without an agent in the session, so the shell is that too ([`Agent`]).
+ 
+-use std::{
+-    cell::{Cell, RefCell},
+-    collections::HashMap,
+-    rc::Rc,
+-};
++use std::{cell::RefCell, collections::HashMap, rc::Rc};
+ 
+ use bunt_i18n::Translations;
++pub use bunt_location::{Location, State};
++use bunt_location::{Use, permissions};
+ use gtk4::{self as gtk, gio, glib, prelude::*};
+ use gtk4_layer_shell::KeyboardMode;
+ 
+ use crate::{
+-    extras::{self, Listeners, Menu},
++    extras::{self, Menu},
++    menubar,
+     service_dialog::Frame,
++    shell_settings,
+ };
+ 
+-const NAME: &str = "org.buntos.Location1";
+-const PATH: &str = "/org/buntos/Location1";
+-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
+ /// Only a person answers this window: it is in the lists of comp/src/agent.rs and agent/src/atspi.rs
+ pub(crate) const NAMESPACE: &str = "bunt-location";
+ pub const ICON: &str = "location-services-active-symbolic";
+ pub const OFF_ICON: &str = "location-services-disabled-symbolic";
+-
+-/// What the service does now
+-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+-pub enum State {
+-    /// GPS is off, and nobody waits
+-    #[default]
+-    Idle,
+-    /// Location is off and an app waits: the question
+-    Asking,
+-    /// An app waits, and the answer was "Not Now"
+-    Refused,
+-    /// GPS is on
+-    Active,
+-}
+-
+-impl State {
+-    fn parse(state: &str) -> Self {
+-        match state {
+-            "asking" => Self::Asking,
+-            "refused" => Self::Refused,
+-            "searching" | "fix" => Self::Active,
+-            // off, idle, unavailable
+-            _ => Self::Idle,
+-        }
+-    }
+-}
++/// The apps that got the location, with the time: {name of the desktop file: Unix time}. System Settings shows them
++const HISTORY: &str = "location-apps";
+ 
+ /// The answers to the question, with their names on D-Bus and their messages
+ const ANSWERS: [(&str, &str); 3] = [
+@@ -67,159 +39,54 @@ const ANSWERS: [(&str, &str); 3] = [
+ ];
+ const LATER: &str = "later";
+ 
+-/// The switch and the state. A clone shows the same one
+-#[derive(Clone)]
+-pub struct Location(Rc<Inner>);
+-
+-#[derive(Default)]
+-struct Inner {
+-    /// None without the service or without a GPS
+-    enabled: Cell<Option<bool>>,
+-    state: Cell<State>,
+-    bus: RefCell<Option<gio::DBusConnection>>,
+-    subscription: RefCell<Option<gio::SignalSubscription>>,
+-    listeners: Listeners<Location>,
+-}
+-
+-impl Location {
+-    pub fn start() -> Self {
+-        let location = Self(Rc::default());
+-        let this = location.clone();
+-        glib::spawn_future_local(async move {
+-            match gio::bus_get_future(gio::BusType::System).await {
+-                Ok(bus) => {
+-                    Agent::start(&bus);
+-                    this.follow(bus);
+-                }
+-                Err(err) => eprintln!("bunt-shell: no system bus, location is off: {err}"),
++/// Follows the services of the location, and is the agent of GeoClue
++pub fn start() -> Location {
++    let location = Location::default();
++    let this = location.clone();
++    glib::spawn_future_local(async move {
++        match gio::bus_get_future(gio::BusType::System).await {
++            Ok(bus) => {
++                Agent::start(&bus);
++                this.follow(&bus);
+             }
+-        });
+-        location
+-    }
+-
+-    /// If the switch is on. None if there is nothing to switch
+-    pub fn current(&self) -> Option<bool> {
+-        self.0.enabled.get()
+-    }
+-
+-    pub fn state(&self) -> State {
+-        self.0.state.get()
+-    }
+-
+-    pub fn set(&self, on: bool) {
+-        self.call("SetEnabled", (on,).to_variant());
+-    }
+-
+-    fn answer(&self, answer: &str) {
+-        self.call("Answer", (answer,).to_variant());
+-    }
+-
+-    pub fn subscribe(&self, listener: impl Fn(&Location) + 'static) {
+-        listener(self);
+-        self.0.listeners.borrow_mut().push(Box::new(listener));
+-    }
+-
+-    fn follow(&self, bus: gio::DBusConnection) {
+-        let weak = Rc::downgrade(&self.0);
+-        let subscription = bus.subscribe_to_signal(
+-            Some(NAME),
+-            Some(PROPERTIES),
+-            Some("PropertiesChanged"),
+-            Some(PATH),
+-            None,
+-            gio::DBusSignalFlags::NONE,
+-            move |signal| {
+-                if let Some(inner) = weak.upgrade() {
+-                    Location(inner).update(&signal.parameters.child_value(1));
+-                }
+-            },
+-        );
+-        self.0.subscription.replace(Some(subscription));
+-        self.0.bus.replace(Some(bus.clone()));
+-        let (appeared, vanished) = (self.clone(), self.clone());
+-        crate::dbus::watch_name_owner(
+-            &bus,
+-            NAME,
+-            gio::BusNameWatcherFlags::NONE,
+-            move |_, _| appeared.read(),
+-            // It ends by itself when nobody asks. The switch stays as it was
+-            move || {
+-                if vanished.0.state.replace(State::Idle) != State::Idle {
+-                    vanished.notify();
+-                }
+-            },
+-        );
+-        // The first question starts the service, and tells if there is one
+-        self.read();
++            Err(err) => eprintln!("bunt-shell: no system bus, location is off: {err}"),
++        }
++    });
++    if let Some(settings) = shell_settings().filter(has_history) {
++        let on_state = settings.clone();
++        location.subscribe(move |location| remember(location, &on_state));
++        location.subscribe_uses(move |location| remember(location, &settings));
+     }
++    location
++}
+ 
+-    fn read(&self) {
+-        let Some(bus) = self.0.bus.borrow().clone() else {
+-            return;
+-        };
+-        let this = self.clone();
+-        glib::spawn_future_local(async move {
+-            let reply = bus
+-                .call_future(
+-                    Some(NAME),
+-                    PATH,
+-                    PROPERTIES,
+-                    "GetAll",
+-                    Some(&(NAME,).to_variant()),
+-                    glib::VariantTy::new("(a{sv})").ok(),
+-                    gio::DBusCallFlags::NONE,
+-                    -1,
+-                )
+-                .await;
+-            match reply {
+-                Ok(reply) => this.update(&reply.child_value(0)),
+-                Err(err) if err.matches(gio::DBusError::ServiceUnknown) => {}
+-                Err(err) => eprintln!("bunt-shell: {NAME}: {err}"),
+-            }
+-        });
+-    }
++/// A schema of an older version has no such key
++fn has_history(settings: &gio::Settings) -> bool {
++    settings
++        .settings_schema()
++        .is_some_and(|schema| schema.has_key(HISTORY))
++}
+ 
+-    /// Takes the values of a{sv}
+-    fn update(&self, properties: &glib::Variant) {
+-        let properties = glib::VariantDict::new(Some(properties));
+-        let (Ok(Some(available)), Ok(Some(enabled)), Ok(Some(state))) = (
+-            properties.lookup::<bool>("Available"),
+-            properties.lookup::<bool>("Enabled"),
+-            properties.lookup::<String>("State"),
+-        ) else {
+-            return;
+-        };
+-        let enabled = available.then_some(enabled);
+-        let state = State::parse(&state);
+-        let before = (self.0.enabled.replace(enabled), self.0.state.replace(state));
+-        if before != (enabled, state) {
+-            self.notify();
+-        }
++/// Notes the apps that get the location now. An app that only waits for an answer did not get it
++fn remember(location: &Location, settings: &gio::Settings) {
++    if location.state() != State::Active {
++        return;
+     }
+-
+-    fn call(&self, method: &'static str, args: glib::Variant) {
+-        let Some(bus) = self.0.bus.borrow().clone() else {
+-            return;
+-        };
+-        let this = self.clone();
+-        glib::spawn_future_local(async move {
+-            let flags = gio::DBusCallFlags::NONE;
+-            let reply = bus
+-                .call_future(Some(NAME), PATH, NAME, method, Some(&args), None, flags, -1)
+-                .await;
+-            if let Err(err) = reply {
+-                eprintln!("bunt-shell: {NAME}.{method}: {err}");
+-                // Buttons and the question go back to the real state
+-                this.notify();
+-            }
+-        });
++    let old: HashMap<String, i64> = settings.value(HISTORY).get().unwrap_or_default();
++    let new = with_uses(old.clone(), &location.uses());
++    if new != old
++        && let Err(err) = settings.set_value(HISTORY, &new.to_variant())
++    {
++        eprintln!("bunt-shell: {HISTORY}: {err}");
+     }
++}
+ 
+-    fn notify(&self) {
+-        for listener in self.0.listeners.borrow().iter() {
+-            listener(self);
+-        }
++fn with_uses(mut history: HashMap<String, i64>, uses: &[Use]) -> HashMap<String, i64> {
++    for (id, since) in uses.iter().filter_map(|u| Some((u.who.id()?, u.since))) {
++        let time = history.entry(id).or_default();
++        *time = since.max(*time);
+     }
++    history
+ }
+ 
+ /// Shows the question for as long as an app waits for the answer
+@@ -301,26 +168,60 @@ pub fn extra(tr: &Rc<Translations>, location: &Location) -> gtk::MenuButton {
+         }
+         button.set_visible(icon.is_some());
+     });
++    // The rows follow a new app or a new title while the menu is open
++    let refresh = menu.refresher();
++    location.subscribe_uses(move |_| refresh());
+     let (tr, location) = (tr.clone(), location.clone());
+-    menu.on_show(move |menu| {
+-        let setter = location.clone();
+-        menu.title_switch(
+-            &tr.get("location-title"),
+-            location.current() == Some(true),
+-            move |on| setter.set(on),
+-        );
+-        menu.text(&tr.get(if location.state() == State::Active {
++    menu.on_show(move |menu| fill(menu, &tr, &location));
++    button
++}
++
++/// The menu of the sign: the switch, a row for each app or tab, and the way to System Settings
++fn fill(menu: &Menu, tr: &Translations, location: &Location) {
++    let active = location.state() == State::Active;
++    let setter = location.clone();
++    menu.title_switch(
++        &tr.get("location-title"),
++        location.current() == Some(true),
++        move |on| setter.set(on),
++    );
++    let uses = location.uses();
++    if uses.is_empty() {
++        menu.text(&tr.get(if active {
+             "location-active"
+         } else {
+             "location-refused"
+         }));
+-        // "Only This Time": the switch is off already, so it cannot turn GPS off
+-        if location.state() == State::Active && location.current() == Some(false) {
+-            let stop = location.clone();
+-            menu.action(&tr.get("location-stop"), move || stop.set(false));
++    } else {
++        menu.section(&tr.get(if active {
++            "location-used-by"
++        } else {
++            "location-asked-by"
++        }));
++        for used in &uses {
++            let (title, subtitle) = row_text(tr, used);
++            menu.append(
++                &menu.app_row(&used.who.icon(), &title, subtitle.as_deref(), || {
++                    menubar::open_settings(Some("location"))
++                }),
++            );
+         }
++    }
++    menu.separator();
++    // "Only This Time": the switch is off already, so it cannot turn GPS off
++    if active && location.current() == Some(false) {
++        let stop = location.clone();
++        menu.action(&tr.get("location-stop"), move || stop.set(false));
++    }
++    menu.action(&tr.get("location-settings"), || {
++        menubar::open_settings(Some("location"))
+     });
+-    button
++}
++
++/// The tab with its browser and website below, or the app alone
++fn row_text(tr: &Translations, used: &Use) -> (String, Option<String>) {
++    let app = used.who.name().unwrap_or_else(|| tr.get("location-portal"));
++    used.text(&app, &tr.get("location-private-tab"))
+ }
+ 
+ const GEOCLUE: &str = "org.freedesktop.GeoClue2";
+@@ -338,8 +239,6 @@ const AGENT_XML: &str = r#"
+   </interface>
+ </node>
+ "#;
+-/// GCLUE_ACCURACY_LEVEL_EXACT
+-const EXACT: u32 = 8;
+ 
+ /// The GeoClue agent of the session (its name must be in the whitelist of geoclue.conf). It never refuses all at once:
+ /// with a lower MaxAccuracyLevel GeoClue would turn apps away without a word, and the question could not come.
+@@ -359,11 +258,11 @@ impl Agent {
+             .method_call(|_, _, _, _, _, params, invocation| {
+                 let (app, wanted) = params.get::<(String, u32)>().unwrap_or_default();
+                 glib::spawn_future_local(async move {
+-                    let allowed = stored_permission(&app).await.min(wanted);
++                    let allowed = permissions::level(&app).await.min(wanted);
+                     invocation.return_value(Some(&(allowed > 0, allowed).to_variant()));
+                 });
+             })
+-            .property(|_, _, _, _, _| EXACT.to_variant())
++            .property(|_, _, _, _, _| permissions::EXACT.to_variant())
+             .build();
+         if let Err(err) = registered {
+             eprintln!("bunt-shell: GeoClue agent: {err}");
+@@ -398,113 +297,22 @@ impl Agent {
+     }
+ }
+ 
+-/// What the user allowed this Flatpak app in the question of the desktop portal. 0 without an answer
+-async fn stored_permission(app: &str) -> u32 {
+-    let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
+-        return 0;
+-    };
+-    let reply = bus
+-        .call_future(
+-            Some("org.freedesktop.impl.portal.PermissionStore"),
+-            "/org/freedesktop/impl/portal/PermissionStore",
+-            "org.freedesktop.impl.portal.PermissionStore",
+-            "Lookup",
+-            Some(&("location", "location").to_variant()),
+-            glib::VariantTy::new("(a{sas}v)").ok(),
+-            gio::DBusCallFlags::NONE,
+-            -1,
+-        )
+-        .await;
+-    reply.map_or(0, |reply| permission(&reply.child_value(0), app))
+-}
+-
+-/// The accuracy level of `app` in the permissions of the portal: {app: [level, time of the last use]}
+-fn permission(apps: &glib::Variant, app: &str) -> u32 {
+-    let apps: HashMap<String, Vec<String>> = apps.get().unwrap_or_default();
+-    match apps
+-        .get(app)
+-        .and_then(|values| values.first())
+-        .map(String::as_str)
+-    {
+-        Some("EXACT") => EXACT,
+-        Some("STREET") => 6,
+-        Some("NEIGHBORHOOD") => 5,
+-        Some("CITY") => 4,
+-        Some("COUNTRY") => 1,
+-        _ => 0,
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests {
+-    use super::*;
+-
+-    fn properties(available: bool, enabled: bool, state: &str) -> glib::Variant {
+-        let dict = glib::VariantDict::new(None);
+-        dict.insert("Available", available);
+-        dict.insert("Enabled", enabled);
+-        dict.insert("State", state);
+-        dict.end()
+-    }
++    use bunt_location::Who;
+ 
+-    #[test]
+-    fn the_switch_and_the_state_follow_the_service() {
+-        let location = Location(Rc::default());
+-        let seen = Rc::new(RefCell::new(Vec::new()));
+-        let log = seen.clone();
+-        location.subscribe(move |location| {
+-            log.borrow_mut()
+-                .push((location.current(), location.state()));
+-        });
+-        for (enabled, state) in [
+-            (false, "off"),
+-            (false, "asking"),
+-            (false, "searching"),
+-            (false, "fix"),
+-            (false, "refused"),
+-            (true, "idle"),
+-        ] {
+-            location.update(&properties(true, enabled, state));
+-        }
+-        location.update(&properties(false, true, "unavailable"));
+-        assert_eq!(
+-            *seen.borrow(),
+-            [
+-                (None, State::Idle),
+-                (Some(false), State::Idle),
+-                (Some(false), State::Asking),
+-                // From the search to a position nothing changes on the screen
+-                (Some(false), State::Active),
+-                (Some(false), State::Refused),
+-                (Some(true), State::Idle),
+-                (None, State::Idle),
+-            ]
+-        );
+-    }
+-
+-    #[test]
+-    fn half_an_answer_changes_nothing() {
+-        let location = Location(Rc::default());
+-        let dict = glib::VariantDict::new(None);
+-        dict.insert("State", "asking");
+-        location.update(&dict.end());
+-        assert_eq!((location.current(), location.state()), (None, State::Idle));
+-    }
++    use super::*;
+ 
+     #[test]
+-    fn flatpak_apps_need_a_stored_answer() {
+-        let apps = HashMap::from([
+-            ("org.example.Maps", vec!["EXACT", "123"]),
+-            ("org.example.Weather", vec!["CITY", "0"]),
+-            ("org.example.No", vec!["NONE", "0"]),
+-            ("org.example.Empty", vec![]),
+-        ])
+-        .to_variant();
+-        let level = |app| permission(&apps, app);
+-        assert_eq!(level("org.example.Maps"), EXACT);
+-        assert_eq!(level("org.example.Weather"), 4);
+-        assert_eq!(level("org.example.No"), 0);
+-        assert_eq!(level("org.example.Empty"), 0);
+-        assert_eq!(level("org.example.Unknown"), 0);
++    fn the_history_keeps_the_last_use_of_installed_apps() {
++        let used = |who| Use {
++            who,
++            tab: None,
++            since: 50,
++        };
++        let old = HashMap::from([("org.example.Maps".to_owned(), 40)]);
++        // A program without a desktop file and the portal have no name to keep
++        let uses = [used(Who::Program("gps-tool".into())), used(Who::Portal)];
++        assert_eq!(with_uses(old.clone(), &uses), old);
+     }
+ }
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 54a6a86..ce3febd 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -43,7 +43,7 @@ mod extras;
+ mod face;
+ mod input_source;
+ mod launcher;
+-// Location for apps: the switch, the question while it is off, the sign in the menu bar
++// Location for apps: the question while it is off, the sign in the menu bar with the apps and tabs that use it
+ mod location;
+ mod menubar;
+ // GTK 메뉴 항목의 접근성 이름 (GTK 4.24까지 비어 있다)
+@@ -92,9 +92,8 @@ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+ 
+ use crate::{
+     bluetooth::Bluetooth, compositor_switch::CompositorSwitch, config::Config,
+-    control_center::Services, input_source::InputSources, launcher::Launcher, location::Location,
+-    network::Network, notifications::Notifications, power::Power, sound::Sound,
+-    toplevels::Toplevels,
++    control_center::Services, input_source::InputSources, launcher::Launcher, network::Network,
++    notifications::Notifications, power::Power, sound::Sound, toplevels::Toplevels,
+ };
+ 
+ const APP_ID: &str = "org.buntos.Shell";
+@@ -156,7 +155,7 @@ fn main() -> glib::ExitCode {
+             sound: Sound::start(),
+             stay_awake: CompositorSwitch::start("StayAwake"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
+-            location: Location::start(),
++            location: location::start(),
+             workspaces: workspaces::Workspaces::start(shell_settings()),
+             menus: menu_registrar::MenuRegistrar::start(),
+         };
+-- 
+2.54.0 (Apple Git-157)
+

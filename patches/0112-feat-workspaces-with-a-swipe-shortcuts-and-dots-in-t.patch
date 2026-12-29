@@ -1,7 +1,7 @@
 From d5604830732f5f305871aedb1652a999e1a35441 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 13:41:33 +1100
-Subject: [PATCH 112/146] feat: workspaces, with a swipe, shortcuts and dots in
+Subject: [PATCH 112/147] feat: workspaces, with a swipe, shortcuts and dots in
  the menu bar
 
 There is a fixed number of workspaces, 1 at first and up to 3 in System

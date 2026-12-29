@@ -1,7 +1,7 @@
 From 8c9c319c1e531baad19cef67eda0b0c3b31445a9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:19:12 +0000
-Subject: [PATCH 129/146] fix(vaapi): pick surface line alignment from context
+Subject: [PATCH 129/147] fix(vaapi): pick surface line alignment from context
  or newest config
 
 surface_own() scanned all open configs and forced 32-line H.264

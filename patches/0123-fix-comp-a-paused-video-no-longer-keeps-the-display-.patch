@@ -1,7 +1,7 @@
 From 0e2d2121ea9520d011223bacd0814859d89c4fa9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 11:09:27 +1100
-Subject: [PATCH 123/146] fix(comp): a paused video no longer keeps the display
+Subject: [PATCH 123/147] fix(comp): a paused video no longer keeps the display
  on in a sleep
 
 On the TB375FC the display must stay on while the hardware decoder runs or can

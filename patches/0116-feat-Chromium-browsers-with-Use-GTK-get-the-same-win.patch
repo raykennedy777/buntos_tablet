@@ -1,7 +1,7 @@
 From bf302290f2363590d67ed74ecfb75233fa3c3d0e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:13:34 +1100
-Subject: [PATCH 116/146] feat: Chromium browsers with "Use GTK" get the same
+Subject: [PATCH 116/147] feat: Chromium browsers with "Use GTK" get the same
  window buttons
 
 Chromium takes the window buttons and the frame colors from GTK when "Use GTK"

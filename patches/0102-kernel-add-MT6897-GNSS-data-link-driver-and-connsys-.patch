@@ -1,7 +1,7 @@
 From de3d7c90d0f200024f917e5a4fb57c41aca55538 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 20:31:56 +1100
-Subject: [PATCH 102/146] kernel: add MT6897 GNSS data-link driver and connsys
+Subject: [PATCH 102/147] kernel: add MT6897 GNSS data-link driver and connsys
  A-die SPI helpers
 
 Add the MT6897 GNSS block (gps@18c00000) to mt6897.dtsi and test-stage.dtsi, disable it in builtin-dtb.py when connsys is off, export A-die RFSPI SMC helpers from mtk-connsys (patch 0430), and add the full USRT DMA L1/L5 MT6897 GNSS data-link driver mtk-gps-dl (patch 0431, CONFIG_MTK_GPS_DL=m).
