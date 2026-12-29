@@ -6,9 +6,9 @@ State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed
 
 - GeoClue and the portal come from Debian **without patches**: no own version of them to maintain. The [gap](#the-gap-read-in-the-source-not-tried) for normal apps stays, and is accepted.
 - An app that is allowed keeps the position until it closes, also in the background. The icon shows it.
-- **The master switch is off at first.** If an app asks while it is off, the user gets a question and can turn it on there ([below](#a-request-while-location-is-off)).
+- **The master switch is off at first, because a GPS lock is extremely slow:** 201 s and 450 s from a cold start outdoors, and nothing indoors. If an app asks while it is off, the user gets a question and can turn it on there ([below](#a-request-while-location-is-off)).
 - GPS has no switch of its own. It has power only while an app asks for a position and the master switch is on.
-- Wi-Fi lookup and the guess from the internet address are off at first.
+- **GPS is the only source for now (2026-12-29).** Wi-Fi lookup and the guess from the internet address stay off. See [faster positions](#faster-positions-not-now).
 - **Upstream:** all of this work goes to buntOS later, after GPS and the NPU are done, in batches that are planned separately. Few, reviewed pull requests; none before that plan.
 
 ## The gap (read in the source, not tried)
@@ -97,9 +97,17 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 - **Icon in the menu bar** while GPS is on, for every app. A click opens a menu with the switch, and "Stop Now" after *Only This Time*. It has no name of the app: GeoClue does not tell it for normal apps.
 - **Tile "Location" in the Control Center:** the master switch. It is not in the default layout, because most computers have no GPS: add it with the edit mode.
 - **Without a GPS driver** (`Available` is false) there is no tile, no icon and no question.
-- **Settings › Privacy › Location (not built):** the master switch, the Flatpak apps with their answers, and the switch "Improve location with Wi-Fi", with the text that it sends nearby networks to BeaconDB. That switch
+- **Settings › Privacy › Location (not built):** the master switch, the Flatpak apps with their answers, and, only if Wi-Fi lookup comes later, the switch "Improve location with Wi-Fi", with the text that it sends nearby networks to BeaconDB. That switch
   needs an administrator, because it counts for all users.
 - **Master switch off:** GPS goes off at once, and no app gets a position.
+
+## Faster positions, not now
+
+The user decided on 2026-12-29 to stay with GPS only. For a later try:
+
+- **Orbit data from the internet** should make a cold start much shorter. Not tested, and not known if `libmnl.so` accepts it here. It does not help indoors.
+- **Wi-Fi lookup with BeaconDB:** one request on 2026-12-29 with 9 networks (20 seen; hidden, `_nomap` and locally administered ones left out) got "Not found". That is one place only.
+- **Before Wi-Fi lookup goes on, the switch needs more work:** the reader controls only GPS, so GeoClue would give a position from Wi-Fi while location is "off".
 
 ## Limits
 
