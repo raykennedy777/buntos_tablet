@@ -38,6 +38,7 @@
     battery, below 18 mA in any case ([gps.md](gps.md#current-of-the-night)). The gauge went **up** by 56 mAh in it, so a gauge jump explains the 30 mA too. Not excluded: the NPU.
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
+  - **Not on `-21` any more** (skipped by the user on 2026-12-29 for the install of `-22`). On `-22` first one normal night without the NPU, and `mtk_apu.ko` built again.
   - **Next test:** the same night after an NPU run, in a start without GPS, with `gps/gauge-log.py` for the voltage. More than about 18 mA: the NPU leaves a part on; compare with
     `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet.
   - **`sleep/gauge-series.sh` does not fit this kernel and service:** it looks for `take back ok` in `dmesg`, which is gone after some hours, and the hook of

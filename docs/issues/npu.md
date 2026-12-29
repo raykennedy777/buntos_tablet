@@ -3,7 +3,7 @@
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
 State on 2026-12-29, 13:15: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
-the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** only the one long sleep of step 6 is open. One stock model (`tcut`)
+the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** only the one long sleep of step 6 is open. The user skipped it on `-21` (2026-12-29); on `-22` the driver needs a new build and one normal night comes first. One stock model (`tcut`)
 gives wrong results at times and is not used (decision by the user). The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
