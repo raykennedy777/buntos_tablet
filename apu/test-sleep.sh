@@ -3,7 +3,7 @@
 # while the tablet goes to sleep. THE TABLET CAN RESTART: only with the yes of the user and all work saved, on battery, as root, with the driver loaded
 # (test-driver.sh load), the service tb375fc-deep-sleep as always, and the lock. The first sleep that is not good ends the test. Log: /var/lib/apu-test/sleep.log
 # It waits while a program blocks the sleep, such as T3 Code with an agent at work: start it with systemd-run and end the turn.
-# The alarm rings after 20 s, and the watchdog starts a tablet that hangs again after 31 s. About 00:00:45 for each sleep.
+# The alarm rings after 20 s, and the watchdog starts a tablet that hangs again after 31 s. About 00:00:35 for each sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) N=${1:-10} REST=${REST:-8} L=/var/lib/apu-test/sleep.log P=/sys/module/mtk_apu/parameters D=/sys/kernel/debug/mtk_apu
 W=/sys/module/mtk_wdt/parameters/sleep_timeout C=/sys/power/suspend_stats RUN=/run/deep-sleep; export APU_ROOT=${APU_ROOT:-/home/ray/buntos-build/apu/root}
