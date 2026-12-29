@@ -49,12 +49,12 @@ from the rest. On `tablet`, `0008` probably needs `git apply --index -C1`, as it
 **Installed on 2026-12-29 at 17:47** with `scripts/install-22.sh`, without `buntos-mesa`; it runs from the next restart. The user decided to skip the NPU night on `-21`. A long sleep after NPU use stays open: on `-22` it needs one normal night
 first for comparison, and `mtk_apu.ko` built again for `-22`.
 
-**After the restart, first:** `uname -r` is `-22`, `apuboot` ran with result 0, and `tb375fc-deep-sleep` ended with success. No sleep test before that.
+**After the restart (17:52), good:** `-22` runs, `apuboot: result 0`, `tb375fc-deep-sleep` says "ready" and ended with success, the compositor stays up, no failed service, the same kernel errors as on `-21`. Not tested yet: a sleep, YouTube Shorts, the pen.
 
 ## 4. After the installation
 
-0. Location for apps, on the tablet: `sudo gps/service/install.sh install` (new files since the first install), and the tile "Location" in the Control Center layout. Then GPS without test modules: `/dev/gpsdl0` is
-   there after the start, GPS has no power, and Firefox outdoors gets a position through the question.
+0. Location for apps: **installed, with the tile.** `/dev/gpsdl0` is there after the start and GPS has no power. Indoors an app brings `asking`, "once" starts GPS, and it goes off about 30 s after the app (35 s in all). Left: Firefox outdoors gets a
+   position through the question.
 
 1. Test a YouTube Short. If AV1 is good with kernel patch 0440, take the software way (`0007`) out of the video driver. Keep `0032`.
 2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
