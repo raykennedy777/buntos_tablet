@@ -1,0 +1,338 @@
+From 2d522f891d16a177921f6b96f4dc4b64f7705b02 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 13:34:04 +1100
+Subject: [PATCH 111/146] feat: the trackpad has its own scroll speed, half as
+ fast at first
+
+Scrolling with two fingers used the speed of the mouse wheel, 1.0, and that is
+far too fast on the trackpad of a keyboard cover. It now has its own value from
+0.1 to 1.0. The old speed is the fastest one, and the default is 0.5.
+
+System Settings > Trackpad > Scroll & Zoom has the slider. On D-Bus it is
+GetTouchpadScrollSpeed and SetTouchpadScrollSpeed, so SetTouchpad stays as it
+is and an older System Settings still works. The mouse wheel does not change.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs               | 31 ++++++++++++++++-
+ comp/src/input.rs              |  8 +++--
+ comp/src/prefs.rs              |  9 +++++
+ comp/src/state.rs              |  1 +
+ comp/src/udev.rs               | 16 ++++++++-
+ settings/src/pages/trackpad.rs | 61 ++++++++++++++++++++++++++++++++++
+ 6 files changed, 122 insertions(+), 4 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index a0e8a3e..9b62b9d 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -34,7 +34,7 @@ use crate::{
+     panels::{Autohide, Panels},
+     prefs::{
+         AgentTerminalPrefs, GesturePrefs, PointerPrefs, SecondaryClick, SidewaysAction,
+-        TouchpadPrefs, VerticalAction,
++        TOUCHPAD_SCROLL_SPEEDS, TouchpadPrefs, VerticalAction,
+     },
+     recording,
+     session::SessionRequest,
+@@ -618,6 +618,8 @@ pub enum Request {
+         prefs: TouchpadPrefs,
+         natural_scroll: bool,
+     },
++    /// The scroll speed of the trackpad
++    TouchpadScrollSpeed(f64),
+     /// Pinch and the swipes with three fingers (gestures.rs)
+     Gestures(GesturePrefs),
+     /// The agent terminal comes down (agent_terminal.rs)
+@@ -1964,11 +1966,28 @@ impl Api {
+                 tap_to_click,
+                 secondary_click,
+                 speed,
++                // The request keeps the speed that is set (set_touchpad_prefs)
++                ..TouchpadPrefs::default()
+             },
+             natural_scroll,
+         })
+     }
+ 
++    /// The scroll speed of the trackpad, a factor. The wheel of a mouse has its own (GetPointer)
++    fn get_touchpad_scroll_speed(&self) -> f64 {
++        self.snapshot.lock().unwrap().touchpad.scroll_speed
++    }
++
++    /// Change the scroll speed of the trackpad. It stays for the next login
++    fn set_touchpad_scroll_speed(&self, speed: f64) -> fdo::Result<()> {
++        if !TOUCHPAD_SCROLL_SPEEDS.contains(&speed) {
++            return Err(fdo::Error::InvalidArgs(format!(
++                "scroll speed must be {TOUCHPAD_SCROLL_SPEEDS:?} (got {speed})"
++            )));
++        }
++        self.request(Request::TouchpadScrollSpeed(speed))
++    }
++
+     /// Gestures: (pinch on the trackpad goes to apps, the swipes also work on the touch screen, what a swipe with three
+     /// fingers does to the left or right, up, down)
+     fn get_gestures(&self) -> (bool, bool, String, String, String) {
+@@ -3123,6 +3142,16 @@ mod tests {
+             })
+         ));
+ 
++        // The scroll speed of the trackpad: the default, a change, and nothing faster than libinput
++        let speed = proxy.call::<_, _, f64>("GetTouchpadScrollSpeed", &());
++        assert_eq!(speed.unwrap(), 0.5);
++        let set = |speed: f64| proxy.call::<_, _, ()>("SetTouchpadScrollSpeed", &(speed,));
++        set(1.0).unwrap();
++        assert!(matches!(next(), Request::TouchpadScrollSpeed(speed) if speed == 1.0));
++        for wrong in [0.0, 1.1, f64::NAN] {
++            assert!(set(wrong).is_err(), "{wrong}");
++        }
++
+         // The agent terminal: the defaults, a change, and the swipe from the menu bar
+         let (command, folder) = proxy
+             .call::<_, _, (String, String)>("GetAgentTerminal", &())
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 295b944..e6b9ce8 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -945,8 +945,12 @@ impl BuntState {
+             return;
+         }
+         let source = event.source();
+-        // 시스템 설정의 스크롤 속도 (배수)
+-        let speed = self.pointer_prefs().scroll_speed;
++        // 시스템 설정의 스크롤 속도 (배수). Only a trackpad scrolls with fingers; it has its own speed
++        let speed = if source == AxisSource::Finger {
++            self.touchpad_prefs().scroll_speed
++        } else {
++            self.pointer_prefs().scroll_speed
++        };
+         let amount = |axis: Axis| {
+             event
+                 .amount(axis)
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 7ee1144..e2cbc41 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -118,8 +118,13 @@ pub struct TouchpadPrefs {
+     pub tap_to_click: bool,
+     pub secondary_click: SecondaryClick,
+     pub speed: f64,
++    /// Scrolling with two fingers, apart from the wheel of a mouse. 1.0 sends the distance of libinput
++    pub scroll_speed: f64,
+ }
+ 
++/// The scroll speeds that a trackpad can have. The distance of libinput is the fastest one
++pub const TOUCHPAD_SCROLL_SPEEDS: std::ops::RangeInclusive<f64> = 0.1..=1.0;
++
+ impl Default for TouchpadPrefs {
+     /// 탭하여 클릭하기는 macOS(기본 꺼짐)와 달리 켠다. 키보드 덮개의 트랙패드를 두고 사용자가
+     /// 골랐다(2026-11-11)
+@@ -128,6 +133,7 @@ impl Default for TouchpadPrefs {
+             tap_to_click: true,
+             secondary_click: SecondaryClick::TwoFingers,
+             speed: 0.0,
++            scroll_speed: 0.5,
+         }
+     }
+ }
+@@ -477,6 +483,7 @@ mod tests {
+                 tap_to_click: false,
+                 secondary_click: SecondaryClick::BottomRight,
+                 speed: 0.5,
++                scroll_speed: 0.3,
+             }),
+             ..Prefs::default()
+         };
+@@ -494,6 +501,8 @@ mod tests {
+             })
+         );
+         assert!(TouchpadPrefs::default().tap_to_click);
++        // A file from before the scroll speed gets the default too
++        assert_eq!(partial.touchpad.unwrap().scroll_speed, 0.5);
+     }
+ 
+     #[test]
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index d0e6e4d..9b85fb4 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -2690,6 +2690,7 @@ impl BuntState {
+                 prefs,
+                 natural_scroll,
+             } => self.set_touchpad_prefs(prefs, natural_scroll),
++            Request::TouchpadScrollSpeed(speed) => self.set_touchpad_scroll_speed(speed),
+             Request::Gestures(prefs) => self.set_gesture_prefs(prefs),
+             Request::ShowAgentTerminal => self.show_agent_terminal(),
+             Request::AgentTerminal(prefs) => self.set_agent_terminal_prefs(prefs),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 5a0a5e6..c8387ee 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -3329,7 +3329,9 @@ impl BuntState {
+ 
+     /// 시스템 설정이 트랙패드 설정을 바꿨다. 다음 로그인에도 쓴다. 자연스러운 스크롤은 마우스와 같은
+     /// 값이라 마우스 설정에도 쓴다(macOS와 같다)
+-    pub fn set_touchpad_prefs(&mut self, prefs: TouchpadPrefs, natural_scroll: bool) {
++    /// SetTouchpad has no scroll speed, so that one stays as it is
++    pub fn set_touchpad_prefs(&mut self, mut prefs: TouchpadPrefs, natural_scroll: bool) {
++        prefs.scroll_speed = self.touchpad_prefs().scroll_speed;
+         let mut pointer = self.pointer_prefs();
+         pointer.natural_scroll = natural_scroll;
+         self.prefs.pointer = Some(pointer);
+@@ -3345,6 +3347,18 @@ impl BuntState {
+         );
+     }
+ 
++    /// System Settings changed the scroll speed of the trackpad. on_axis (input.rs) uses it from the next event on
++    pub fn set_touchpad_scroll_speed(&mut self, scroll_speed: f64) {
++        let prefs = TouchpadPrefs {
++            scroll_speed,
++            ..self.touchpad_prefs()
++        };
++        self.prefs.touchpad = Some(prefs);
++        self.prefs.save();
++        self.dbus.update(|snapshot| snapshot.touchpad = prefs);
++        tracing::info!("touchpad: scroll speed {scroll_speed}");
++    }
++
+     /// 마우스와 트랙패드 설정을 연결된 장치와 커서에 쓴다
+     pub fn apply_pointer_prefs(&mut self) {
+         let prefs = self.pointer_prefs();
+diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
+index ecbb17a..9e22c54 100644
+--- a/settings/src/pages/trackpad.rs
++++ b/settings/src/pages/trackpad.rs
+@@ -32,6 +32,8 @@ const ICON: &str = "input-touchpad-symbolic";
+ 
+ /// 이동 속도 눈금 (libinput 가속, 가운데가 기본). 마우스 페이지와 같다
+ const SPEEDS: [f64; 9] = [-1.0, -0.75, -0.5, -0.25, 0.0, 0.25, 0.5, 0.75, 1.0];
++/// The scroll speeds. The fastest is the distance of libinput, the default is half of it (TouchpadPrefs in the compositor)
++const SCROLL_SPEEDS: [f64; 10] = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0];
+ /// 드롭다운 항목 순서대로 보조 클릭의 컴포지터 이름과 Fluent 메시지 ID
+ const SECONDARY: [(&str, &str); 2] = [
+     ("two-fingers", "trackpad-secondary-two-fingers"),
+@@ -61,6 +63,9 @@ struct TrackpadPage {
+     secondary: gtk::DropDown,
+     tap: gtk::Switch,
+     natural: gtk::Switch,
++    /// GetTouchpadScrollSpeed and SetTouchpadScrollSpeed
++    scroll: gtk::Scale,
++    scroll_debounce: Debounce,
+     gestures: Gestures,
+     /// 연결된 트랙패드가 없을 때만 보이는 안내
+     missing: gtk::ListBox,
+@@ -186,6 +191,13 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         Some(&tr.get("trackpad-natural-scroll-description")),
+     );
+     scroll.append(&row);
++    let scroll_speed = widgets::step_scale(SCROLL_SPEEDS.len());
++    scroll.append(&widgets::slider_row(
++        &tr.get("mouse-scroll-speed"),
++        &scroll_speed,
++        &tr.get("mouse-slow"),
++        &tr.get("mouse-fast"),
++    ));
+     let (row, pinch) = widgets::switch_row(
+         &tr.get("trackpad-zoom"),
+         Some(&tr.get("trackpad-zoom-description")),
+@@ -233,6 +245,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         secondary: secondary.clone(),
+         tap: tap.clone(),
+         natural: natural.clone(),
++        scroll: scroll_speed.clone(),
++        scroll_debounce: Debounce::default(),
+         gestures: Gestures {
+             pinch: pinch.clone(),
+             touch_screen: touch_screen.clone(),
+@@ -247,6 +261,7 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     });
+     page.set_available(false);
+     page.gestures.set_available(false);
++    page.scroll.set_sensitive(false);
+ 
+     let weak = Rc::downgrade(&page);
+     speed.connect_change_value(move |scale, _, value| {
+@@ -257,6 +272,14 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         }
+         glib::Propagation::Stop
+     });
++    let weak = Rc::downgrade(&page);
++    scroll_speed.connect_change_value(move |scale, _, value| {
++        scale.set_value(value.round());
++        if let Some(page) = weak.upgrade() {
++            page.schedule_scroll_speed();
++        }
++        glib::Propagation::Stop
++    });
+     for switch in [&tap, &natural] {
+         let weak = Rc::downgrade(&page);
+         switch.connect_active_notify(move |_| {
+@@ -327,6 +350,7 @@ impl TrackpadPage {
+         let compositor = Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH);
+         self.compositor.replace(Some(compositor.clone()));
+         self.refresh_settings(&compositor).await;
++        self.refresh_scroll_speed(&compositor).await;
+         self.refresh_gestures(&compositor).await;
+         self.refresh_devices().await;
+     }
+@@ -363,6 +387,20 @@ impl TrackpadPage {
+         }
+     }
+ 
++    /// A compositor without GetTouchpadScrollSpeed (not restarted after an update) leaves the slider grey
++    async fn refresh_scroll_speed(&self, compositor: &Remote) {
++        let reply = compositor
++            .call(COMPOSITOR_INTERFACE, "GetTouchpadScrollSpeed", None)
++            .await;
++        let speed = reply
++            .ok()
++            .and_then(|reply| reply.child_value(0).get::<f64>());
++        self.scroll.set_sensitive(speed.is_some());
++        if let Some(speed) = speed {
++            self.scroll.set_value(nearest(&SCROLL_SPEEDS, speed) as f64);
++        }
++    }
++
+     /// A compositor without GetGestures (not restarted after an update) leaves the controls grey
+     async fn refresh_gestures(&self, compositor: &Remote) {
+         let reply = compositor
+@@ -436,6 +474,28 @@ impl TrackpadPage {
+         });
+     }
+ 
++    fn schedule_scroll_speed(self: &Rc<Self>) {
++        let weak = Rc::downgrade(self);
++        self.scroll_debounce.run(APPLY_DELAY, move || {
++            let Some(page) = weak.upgrade() else {
++                return;
++            };
++            let Some(compositor) = page.compositor.borrow().clone() else {
++                return;
++            };
++            let args = (step(&SCROLL_SPEEDS, &page.scroll),).to_variant();
++            glib::spawn_future_local(async move {
++                if let Err(err) = compositor
++                    .call(COMPOSITOR_INTERFACE, "SetTouchpadScrollSpeed", Some(args))
++                    .await
++                {
++                    page.context
++                        .notify_error("trackpad-error", dbus::message(&err));
++                }
++            });
++        });
++    }
++
+     fn schedule_apply(self: &Rc<Self>) {
+         if self.loading.get() {
+             return;
+@@ -519,5 +579,6 @@ mod tests {
+         assert_eq!(nearest(&SPEEDS, 0.1), 4);
+         assert_eq!(nearest(&SPEEDS, -1.0), 0);
+         assert_eq!(nearest(&SPEEDS, 0.9), 8);
++        assert_eq!(nearest(&SCROLL_SPEEDS, 0.5), 4);
+     }
+ }
+-- 
+2.54.0 (Apple Git-157)
+

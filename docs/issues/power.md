@@ -106,7 +106,7 @@
 
 ## A sleep with a video open keeps the display hardware on
 
-- **State:** **open**, a fix is installed (`patches/to-apply/0023`, 457 tests pass, 2026-12-28 11:11). Not tested on the tablet yet.
+- **State:** **open**, a fix is installed (`patches/0123`, 457 tests pass, 2026-12-28 11:11). Not tested on the tablet yet.
 - **Seen:** the night of 2026-12-27 23:56 to 06:40 took 415 mAh in 24233 s: **61 mA**. The other long sleeps took 12 to 30 mA.
 - **Cause:** the four display domains stayed on for the whole sleep.
   - 23:56:47 `the built-in screen gets dark (the video decoder needs the display)`: the compositor only switched the backlight off.
@@ -581,7 +581,7 @@ The permanent version must set `keep_power` before a monitor can go off, or the 
 
 ### Battery level on the screen when a charger is plugged in
 
-- **State:** works on the tablet (2026-12-27 17:09, by the user, 3 rings). The log shows the screen off before each sleep, and no ring with a closed cover. Seen: the lock screen for about 0.2 s after the ring, because it came back before the light was off. Fixed in `bunt-lock` (black first, installed 17:12). The user confirms: no flicker, and a touch opens the lock screen. Undo: `sudo scripts/charge-screen/install.sh undo`, then log out. Patch `patches/to-apply/0020`, script `scripts/charge-screen/install.sh`, files in `~/buntos-build/charge-screen/ready`.
+- **State:** works on the tablet (2026-12-27 17:09, by the user, 3 rings). The log shows the screen off before each sleep, and no ring with a closed cover. Seen: the lock screen for about 0.2 s after the ring, because it came back before the light was off. Fixed in `bunt-lock` (black first, installed 17:12). The user confirms: no flicker, and a touch opens the lock screen. Undo: `sudo scripts/charge-screen/install.sh undo`, then log out. Patch `patches/0120`, script `scripts/charge-screen/install.sh`, files in `~/buntos-build/charge-screen/ready`.
 - **What it does:** a charger that comes while the tablet sleeps on battery turns the built-in screen on for 5 s with a ring and the level. Then it sleeps on, in the light sleep with a check each 10 s.
   With a closed cover the screen stays off. A touch or a key in the 5 s opens the lock screen, and the face check starts.
 - **Who does what:** `charge-sleep` decides and writes `/run/buntos/charge-view`. `bunt-comp` (`charge_view.rs`) turns the screen on, and its light 0.4 s later. `bunt-lock` (`charge.rs`) draws.
@@ -846,7 +846,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ## The time left on the battery jumps by hours
 
-- **State:** fixed, installed on 2026-12-28 15:06 as `buntos-upower` 1.91.5-1+buntos2, built on the tablet. Patch `patches/to-apply/0037`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28 15:06 as `buntos-upower` 1.91.5-1+buntos2, built on the tablet. Patch `patches/0133`, on top of `0120`.
 - **Measured on the tablet** (13 readings in 5 min 30 s, mixed load of 2.8 to 8.6 W, both numbers from the same readings): the old time went between 1 h 38 and 5 h 02 with steps of up to 161 min, the new one between 2 h 01 and 3 h 13 with steps of up to 18 min. All 99 tests pass.
 - **Seen:** the time left in the battery menu and in System Settings can change by hours from one look to the next.
 - **Cause:** both show the number of UPower, which divides the energy that is left by a single reading of the power draw, about every 30 seconds. A short burst of work is enough to halve the time.

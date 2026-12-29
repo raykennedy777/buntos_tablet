@@ -1,6 +1,6 @@
 # Copy of the branches of `source/`
 
-`source/` is a clone of a public repository and is never pushed, so our branches exist only on the Mac. `source-branches.bundle` holds all of them (2026-12-26), on top of the public
+`source/` is a clone of a public repository and is never pushed, so our branches exist only on the Mac. `source-branches.bundle` holds all of them (2026-12-29), on top of the public
 commit `9fc7615` (upstream 1.0.5).
 
 | Branch | Content |

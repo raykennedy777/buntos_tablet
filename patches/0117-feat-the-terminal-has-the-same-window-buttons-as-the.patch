@@ -1,0 +1,474 @@
+From ea1e3c23c793114677805736e1b0453c030ecd72 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 15:28:50 +1100
+Subject: [PATCH 117/146] feat: the terminal has the same window buttons as the
+ other apps
+
+foot draws its own title bar, without GTK and with the buttons fixed on the
+right. Patch 0002 adds the settings button-side and button-shape, patch 0003
+makes left and circles the default. Not in foot.ini: that file comes only with
+the image, and foot does not read it when the user has an own one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md                    |   3 +-
+ ...csd-add-button-side-and-button-shape.patch | 340 ++++++++++++++++++
+ ...csd-buntos-window-buttons-by-default.patch |  84 +++++
+ 3 files changed, 426 insertions(+), 1 deletion(-)
+ create mode 100644 image/foot/0002-csd-add-button-side-and-button-shape.patch
+ create mode 100644 image/foot/0003-csd-buntos-window-buttons-by-default.patch
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 43ef858..4bbccc3 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -986,7 +986,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 14px 원을 8px 띄우고, 창 왼쪽 끝에서 16px쯤 안쪽에 둔다. 색은 닫기 `#ff5f57`, 최소화 `#febc2e`, 확대 `#28c840`이고 0.5px 어두운 테두리가 있다. 누르면 더 어둡다.
+ - 기호(×, −, +)는 단추 무리를 가리킬 때만 보인다. 앞에 있지 않은 창은 회색 원(밝게 검정 13%, 어둡게 흰색 20%)이고, 가리키면 다시 색이 난다.
+ - 모양은 `theme/gtk4-apps.css`(GTK4·libadwaita 앱)와 `theme/gtk3-apps.css`(GTK3 앱)에 있다. GTK는 시스템 전체에 입힐 CSS를 읽지 않으므로, 세션 스크립트가 사용자 CSS(`~/.config/gtk-4.0/gtk.css`, `gtk-3.0`)가 없을 때 이 파일을 읽는 사용자 CSS를 만든다. 앱마다 읽으므로 디자인 토큰 대신 값을 직접 쓴다.
+-- 자기 단추를 그리는 앱(foot, Electron의 창 단추 겹치기)은 그 앱의 모양이다. Chromium 계열 브라우저는 설정의 "Use GTK"를 켜면 신호등을 쓴다. 크기와 창 틀의 색은 `gtk4-apps.css`의 `.chromium` 규칙이 맞춘다.
++- foot은 GTK를 쓰지 않으므로 buntOS가 고친 foot(`image/foot`의 0002·0003 패치)이 같은 모양을 그린다.
++- 자기 단추를 그리는 다른 앱(Electron의 창 단추 겹치기)은 그 앱의 모양이다. Chromium 계열 브라우저는 설정의 "Use GTK"를 켜면 신호등을 쓴다. 크기와 창 틀의 색은 `gtk4-apps.css`의 `.chromium` 규칙이 맞춘다.
+ 
+ **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
+ 
+diff --git a/image/foot/0002-csd-add-button-side-and-button-shape.patch b/image/foot/0002-csd-add-button-side-and-button-shape.patch
+new file mode 100644
+index 0000000..95005ba
+--- /dev/null
++++ b/image/foot/0002-csd-add-button-side-and-button-shape.patch
+@@ -0,0 +1,340 @@
++From: buntOS contributors
++Subject: [PATCH] csd: add button-side and button-shape
++
++button-side=left puts the titlebar buttons on the left, in the order
++close, minimize, maximize, and the title after them. button-shape=circle
++draws them as filled circles in the button-*-color colors, with the
++symbol only while the pointer is on the button, and gray ones when the
++window is not focused.
++
++The defaults, right and symbol, keep the look of foot.
++---
++diff --git a/config.c b/config.c
++index bc9a875..ba26fb0 100644
++--- a/config.c
+++++ b/config.c
++@@ -1741,6 +1741,26 @@ parse_section_csd(struct context *ctx)
++     else if (streq(key, "button-width"))
++         return value_to_uint16(ctx, 10, &conf->csd.button_width);
++ 
+++    else if (streq(key, "button-side")) {
+++        _Static_assert(sizeof(conf->csd.button_side) == sizeof(int),
+++                       "enum is not 32-bit");
+++
+++        return value_to_enum(
+++            ctx,
+++            (const char *[]){"right", "left", NULL},
+++            (int *)&conf->csd.button_side);
+++    }
+++
+++    else if (streq(key, "button-shape")) {
+++        _Static_assert(sizeof(conf->csd.button_shape) == sizeof(int),
+++                       "enum is not 32-bit");
+++
+++        return value_to_enum(
+++            ctx,
+++            (const char *[]){"symbol", "circle", NULL},
+++            (int *)&conf->csd.button_shape);
+++    }
+++
++     else if (streq(key, "button-color")) {
++         if (!value_to_color(ctx, &conf->csd.color.buttons, true))
++             return false;
++@@ -3623,6 +3643,8 @@ config_load(struct config *conf, const char *conf_path,
++             .border_width = 5,
++             .border_width_visible = 0,
++             .button_width = 26,
+++            .button_side = CSD_BUTTON_SIDE_RIGHT,
+++            .button_shape = CSD_BUTTON_SHAPE_SYMBOL,
++         },
++ 
++         .render_worker_count = sysconf(_SC_NPROCESSORS_ONLN),
++diff --git a/config.h b/config.h
++index f8e99df..a044051 100644
++--- a/config.h
+++++ b/config.h
++@@ -390,6 +390,8 @@ struct config {
++         uint16_t border_width;
++         uint16_t border_width_visible;
++         uint16_t button_width;
+++        enum { CSD_BUTTON_SIDE_RIGHT, CSD_BUTTON_SIDE_LEFT } button_side;
+++        enum { CSD_BUTTON_SHAPE_SYMBOL, CSD_BUTTON_SHAPE_CIRCLE } button_shape;
++ 
++         bool hide_when_maximized;
++         bool double_click_to_maximize;
++diff --git a/doc/foot.ini.5.scd b/doc/foot.ini.5.scd
++index cd1c485..ae735a9 100644
++--- a/doc/foot.ini.5.scd
+++++ b/doc/foot.ini.5.scd
++@@ -1251,6 +1251,17 @@ Examples:
++ 	Width, in pixels (subject to output scaling), of the
++ 	minimize/maximize/close buttons. Default: _26_.
++ 
+++*button-side*
+++	Side of the titlebar with the buttons, *right* or *left*. On the
+++	left the order is close, minimize, maximize. Default: _right_.
+++
+++*button-shape*
+++	*symbol* draws the button symbols on the titlebar. *circle* draws
+++	filled circles in *button-close-color*, *button-minimize-color* and
+++	*button-maximize-color*, with the symbol only while the pointer is on
+++	the button, and gray ones when the window is not focused. Default:
+++	_symbol_.
+++
++ *button-color*
++ 	Foreground color on the minimize/maximize/close buttons and the
++ 	titlebar text. Default: use the default _background_ color.
++diff --git a/foot.ini b/foot.ini
++index 197ea05..d29b78b 100644
++--- a/foot.ini
+++++ b/foot.ini
++@@ -190,6 +190,8 @@
++ # border-width=0
++ # border-color=<csd.color>
++ # button-width=26
+++# button-side=right
+++# button-shape=symbol
++ # button-color=<background color>
++ # button-minimize-color=<regular4>
++ # button-maximize-color=<regular2>
++diff --git a/render.c b/render.c
++index 2bc4414..6040afb 100644
++--- a/render.c
+++++ b/render.c
++@@ -2334,21 +2334,31 @@ get_csd_data(const struct terminal *term, enum csd_surface surf_idx)
++     const int button_width = title_visible
++         ? roundf(term->conf->csd.button_width * scale) : 0;
++ 
++-    int remaining_width = term->width;
+++    const bool left = term->conf->csd.button_side == CSD_BUTTON_SIDE_LEFT;
+++
+++    /* Left side: a gap to the window edge */
+++    const int button_gap = left ? min(roundf(12 * scale), term->width) : 0;
+++    int remaining_width = term->width - button_gap;
++ 
++     const int button_close_width = remaining_width >= button_width ? button_width : 0;
++     remaining_width -= button_close_width;
++-    const int button_close_start = remaining_width;
+++    int button_close_start = remaining_width;
++ 
++     const int button_maximize_width = remaining_width >= button_width &&
++         term->window->wm_capabilities.maximize ? button_width : 0;
++     remaining_width -= button_maximize_width;
++-    const int button_maximize_start = remaining_width;
+++    int button_maximize_start = remaining_width;
++ 
++     const int button_minimize_width = remaining_width >= button_width &&
++         term->window->wm_capabilities.minimize ? button_width : 0;
++     remaining_width -= button_minimize_width;
++-    const int button_minimize_start = remaining_width;
+++    int button_minimize_start = remaining_width;
+++
+++    if (left) {
+++        button_close_start = button_gap;
+++        button_minimize_start = button_close_start + button_close_width;
+++        button_maximize_start = button_minimize_start + button_minimize_width;
+++    }
++ 
++     /*
++      * With fractional scaling, we must ensure the offset, when
++@@ -2539,7 +2549,13 @@ render_csd_title(struct terminal *term, const struct csd_data *info,
++     const struct fcft_glyph *M = fcft_rasterize_char_utf32(
++         win->csd.font, U'M', term->font_subpixel);
++ 
++-    const int margin = M != NULL ? M->advance.x : win->csd.font->max_advance.x;
+++    int margin = M != NULL ? M->advance.x : win->csd.font->max_advance.x;
+++
+++    if (term->conf->csd.button_side == CSD_BUTTON_SIDE_LEFT) {
+++        /* The title starts after the last button */
+++        const struct csd_data last = get_csd_data(term, CSD_SURF_MAXIMIZE);
+++        margin += last.x + last.width;
+++    }
++ 
++     render_osd(term, surf, win->csd.font, buf, title_text, fg, bg, margin);
++     csd_commit(term, &surf->surface, buf);
++@@ -2651,9 +2667,9 @@ get_csd_button_fg_color(const struct terminal *term)
++ }
++ 
++ static void
++-render_csd_button_minimize(struct terminal *term, struct buffer *buf)
+++render_csd_button_minimize(struct terminal *term, struct buffer *buf,
+++                           pixman_color_t color)
++ {
++-    pixman_color_t color = get_csd_button_fg_color(term);
++     pixman_image_t *src = pixman_image_create_solid_fill(&color);
++ 
++     const int max_height = buf->height / 3;
++@@ -2679,9 +2695,8 @@ render_csd_button_minimize(struct terminal *term, struct buffer *buf)
++ 
++ static void
++ render_csd_button_maximize_maximized(
++-    struct terminal *term, struct buffer *buf)
+++    struct terminal *term, struct buffer *buf, pixman_color_t color)
++ {
++-    pixman_color_t color = get_csd_button_fg_color(term);
++     pixman_image_t *src = pixman_image_create_solid_fill(&color);
++ 
++     const int max_height = buf->height / 3;
++@@ -2711,9 +2726,8 @@ render_csd_button_maximize_maximized(
++ 
++ static void
++ render_csd_button_maximize_window(
++-    struct terminal *term, struct buffer *buf)
+++    struct terminal *term, struct buffer *buf, pixman_color_t color)
++ {
++-    pixman_color_t color = get_csd_button_fg_color(term);
++     pixman_image_t *src = pixman_image_create_solid_fill(&color);
++ 
++     const int max_height = buf->height / 3;
++@@ -2742,18 +2756,19 @@ render_csd_button_maximize_window(
++ }
++ 
++ static void
++-render_csd_button_maximize(struct terminal *term, struct buffer *buf)
+++render_csd_button_maximize(struct terminal *term, struct buffer *buf,
+++                           pixman_color_t color)
++ {
++     if (term->window->is_maximized)
++-        render_csd_button_maximize_maximized(term, buf);
+++        render_csd_button_maximize_maximized(term, buf, color);
++     else
++-        render_csd_button_maximize_window(term, buf);
+++        render_csd_button_maximize_window(term, buf, color);
++ }
++ 
++ static void
++-render_csd_button_close(struct terminal *term, struct buffer *buf)
+++render_csd_button_close(struct terminal *term, struct buffer *buf,
+++                        pixman_color_t color)
++ {
++-    pixman_color_t color = get_csd_button_fg_color(term);
++     pixman_image_t *src = pixman_image_create_solid_fill(&color);
++ 
++     const int max_height = buf->height / 3;
++@@ -2837,6 +2852,35 @@ render_csd_button_close(struct terminal *term, struct buffer *buf)
++     pixman_image_unref(src);
++ }
++ 
+++static void
+++render_csd_button_circle(struct terminal *term, struct buffer *buf,
+++                         pixman_color_t color)
+++{
+++    /* One pixel wide soft edge */
+++    const double outer = min(
+++        7. * term->scale + .5, min(buf->width, buf->height) / 2.);
+++    const pixman_point_fixed_t center = {
+++        pixman_double_to_fixed(buf->width / 2.),
+++        pixman_double_to_fixed(buf->height / 2.),
+++    };
+++
+++    pixman_color_t edge = color;
+++    edge.alpha = 0;
+++
+++    const pixman_gradient_stop_t stops[] = {
+++        {0, color},
+++        {pixman_double_to_fixed(max(outer - 1., 0.) / outer), color},
+++        {pixman_fixed_1, edge},
+++    };
+++
+++    pixman_image_t *src = pixman_image_create_radial_gradient(
+++        &center, &center, 0, pixman_double_to_fixed(outer), stops, ALEN(stops));
+++    pixman_image_composite32(
+++        PIXMAN_OP_OVER, src, NULL, buf->pix[0],
+++        0, 0, 0, 0, 0, 0, buf->width, buf->height);
+++    pixman_image_unref(src);
+++}
+++
++ static bool
++ any_pointer_is_on_button(const struct terminal *term, enum csd_surface csd_surface)
++ {
++@@ -2911,7 +2955,37 @@ render_csd_button(struct terminal *term, enum csd_surface surf_idx,
++         break;
++     }
++ 
++-    if (is_active) {
+++    const bool gamma_correct = wayl_do_linear_blending(term->wl, term->conf);
+++    const bool circle =
+++        term->conf->csd.button_shape == CSD_BUTTON_SHAPE_CIRCLE;
+++    pixman_color_t symbol = get_csd_button_fg_color(term);
+++    pixman_color_t circle_color = {0};
+++
+++    if (circle) {
+++        uint32_t rgb = (is_set ? *conf_color : _color) & 0xffffff;
+++        circle_color = color_hex_to_pixman_with_alpha(rgb, 0xffff, gamma_correct);
+++
+++        if (!term->visual_focus && !is_active) {
+++            /* Not focused: 20% black on a light titlebar, white on a dark one */
+++            const uint32_t bar = term->conf->csd.color.title_set
+++                ? term->conf->csd.color.title
+++                : term->conf->colors_dark.fg;
+++            const bool light = ((bar >> 16 & 0xff) * 2 + (bar >> 8 & 0xff) * 5 +
+++                                (bar & 0xff)) / 8 >= 0x80;
+++            const uint16_t c = light ? 0 : 0xffff;
+++            circle_color = (pixman_color_t){c, c, c, 0x3333};
+++        }
+++
+++        /* Black, at 55%, on the circle */
+++        symbol = (pixman_color_t){
+++            .red = circle_color.red * .45,
+++            .green = circle_color.green * .45,
+++            .blue = circle_color.blue * .45,
+++            .alpha = 0xffff,
+++        };
+++    }
+++
+++    if (is_active && !circle) {
++         if (is_set) {
++             _color = *conf_color;
++             alpha = _color >> 24 | (_color >> 24 << 8);
++@@ -2924,18 +2998,22 @@ render_csd_button(struct terminal *term, enum csd_surface surf_idx,
++     if (!term->visual_focus)
++         _color = color_dim(term, _color);
++ 
++-    const bool gamma_correct = wayl_do_linear_blending(term->wl, term->conf);
++     pixman_color_t color = color_hex_to_pixman_with_alpha(_color, alpha, gamma_correct);
++     render_csd_part(term, surf->surf, buf, info->width, info->height, &color);
++ 
++-    switch (surf_idx) {
++-    case CSD_SURF_MINIMIZE: render_csd_button_minimize(term, buf); break;
++-    case CSD_SURF_MAXIMIZE: render_csd_button_maximize(term, buf); break;
++-    case CSD_SURF_CLOSE:    render_csd_button_close(term, buf); break;
+++    if (circle)
+++        render_csd_button_circle(term, buf, circle_color);
++ 
++-    default:
++-        BUG("unhandled surface type: %u", (unsigned)surf_idx);
++-        break;
+++    if (!circle || is_active) {
+++        switch (surf_idx) {
+++        case CSD_SURF_MINIMIZE: render_csd_button_minimize(term, buf, symbol); break;
+++        case CSD_SURF_MAXIMIZE: render_csd_button_maximize(term, buf, symbol); break;
+++        case CSD_SURF_CLOSE:    render_csd_button_close(term, buf, symbol); break;
+++
+++        default:
+++            BUG("unhandled surface type: %u", (unsigned)surf_idx);
+++            break;
+++        }
++     }
++ 
++     csd_commit(term, surf, buf);
++diff --git a/tests/test-config.c b/tests/test-config.c
++index 4fff7f0..2e5e1e9 100644
++--- a/tests/test-config.c
+++++ b/tests/test-config.c
++@@ -893,6 +893,16 @@ test_section_csd(void)
++                &conf.csd.color.border);
++     test_uint16(&ctx, &parse_section_csd, "button-width",
++                 &conf.csd.button_width);
+++    test_enum(
+++        &ctx, &parse_section_csd, "button-side",
+++        2, (const char *[]){"right", "left"},
+++        (int []){CSD_BUTTON_SIDE_RIGHT, CSD_BUTTON_SIDE_LEFT},
+++        (int *)&conf.csd.button_side);
+++    test_enum(
+++        &ctx, &parse_section_csd, "button-shape",
+++        2, (const char *[]){"symbol", "circle"},
+++        (int []){CSD_BUTTON_SHAPE_SYMBOL, CSD_BUTTON_SHAPE_CIRCLE},
+++        (int *)&conf.csd.button_shape);
++     test_color(&ctx, &parse_section_csd, "button-color", true,
++                &conf.csd.color.buttons);
++     test_color(&ctx, &parse_section_csd, "button-minimize-color", true,
+diff --git a/image/foot/0003-csd-buntos-window-buttons-by-default.patch b/image/foot/0003-csd-buntos-window-buttons-by-default.patch
+new file mode 100644
+index 0000000..5b8623f
+--- /dev/null
++++ b/image/foot/0003-csd-buntos-window-buttons-by-default.patch
+@@ -0,0 +1,84 @@
++From: buntOS contributors
++Subject: [PATCH] csd: buntOS window buttons by default
++
++The same buttons as in the other apps of buntOS (DESIGN-SPEC section 9):
++14 px circles with 8 px between them, on the left. They are defaults and
++not settings in foot.ini, because foot does not read that file when the
++user has an own one, and it comes only with the image, not with an
++update of the package.
++---
++diff --git a/config.c b/config.c
++index ba26fb0..057f3e5 100644
++--- a/config.c
+++++ b/config.c
++@@ -3642,9 +3642,17 @@ config_load(struct config *conf, const char *conf_path,
++             .title_height = 26,
++             .border_width = 5,
++             .border_width_visible = 0,
++-            .button_width = 26,
++-            .button_side = CSD_BUTTON_SIDE_RIGHT,
++-            .button_shape = CSD_BUTTON_SHAPE_SYMBOL,
+++            .button_width = 22,
+++            .button_side = CSD_BUTTON_SIDE_LEFT,
+++            .button_shape = CSD_BUTTON_SHAPE_CIRCLE,
+++            .color = {
+++                .minimize_set = true,
+++                .maximize_set = true,
+++                .close_set = true,
+++                .minimize = 0xfffebc2e,
+++                .maximize = 0xff28c840,
+++                .quit = 0xffff5f57,
+++            },
++         },
++ 
++         .render_worker_count = sysconf(_SC_NPROCESSORS_ONLN),
++diff --git a/doc/foot.ini.5.scd b/doc/foot.ini.5.scd
++index ae735a9..b87a744 100644
++--- a/doc/foot.ini.5.scd
+++++ b/doc/foot.ini.5.scd
++@@ -1249,18 +1249,18 @@ Examples:
++ 
++ *button-width*
++ 	Width, in pixels (subject to output scaling), of the
++-	minimize/maximize/close buttons. Default: _26_.
+++	minimize/maximize/close buttons. Default: _22_.
++ 
++ *button-side*
++ 	Side of the titlebar with the buttons, *right* or *left*. On the
++-	left the order is close, minimize, maximize. Default: _right_.
+++	left the order is close, minimize, maximize. Default: _left_.
++ 
++ *button-shape*
++ 	*symbol* draws the button symbols on the titlebar. *circle* draws
++ 	filled circles in *button-close-color*, *button-minimize-color* and
++ 	*button-maximize-color*, with the symbol only while the pointer is on
++ 	the button, and gray ones when the window is not focused. Default:
++-	_symbol_.
+++	_circle_.
++ 
++ *button-color*
++ 	Foreground color on the minimize/maximize/close buttons and the
++diff --git a/foot.ini b/foot.ini
++index d29b78b..424f437 100644
++--- a/foot.ini
+++++ b/foot.ini
++@@ -189,13 +189,13 @@
++ # double-click-to-maximize=yes
++ # border-width=0
++ # border-color=<csd.color>
++-# button-width=26
++-# button-side=right
++-# button-shape=symbol
+++# button-width=22
+++# button-side=left
+++# button-shape=circle
++ # button-color=<background color>
++-# button-minimize-color=<regular4>
++-# button-maximize-color=<regular2>
++-# button-close-color=<regular1>
+++# button-minimize-color=fffebc2e
+++# button-maximize-color=ff28c840
+++# button-close-color=ffff5f57
++ 
++ [key-bindings]
++ # scrollback-up-page=Shift+Page_Up Shift+KP_Page_Up
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,837 @@
+From b01b00fbfd2b42b09306f6a7d71a44aefd5d2bd0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 09:32:28 +0000
+Subject: [PATCH 128/146] fix: restart and shut down ask apps to close first,
+ as log-out does
+
+Log-out asks every window to close, waits up to 10 seconds and stops with a
+notice when an app still asks about a document. Restart and Shut Down in the
+logo menu and in the power menu, and the restart in Software Update, called
+logind at once, so apps could not ask about unsaved work.
+
+The compositor has a new D-Bus method EndSession ("restart", "power-off").
+It takes the path of LogOut and asks logind only after the last window has
+closed. When a window stays open, the notice names it, with its own words
+for restart and shut down in en, ko and zh-Hans. When logind refuses, a
+notice gives the reason and the session stays. LogOut is unchanged.
+
+Only the shell may call EndSession, as LogOut. For "restart" System Settings
+may too, checked by its file like buntd-agent, because Software Update is
+in that program.
+
+When EndSession fails (older compositor, not running, locked screen), the
+callers ask logind directly as before, so a restart stays possible.
+
+Tested: unit tests for the wait, the cancel and the end after the last
+window, for who may call EndSession on a private bus, and for the messages
+in every language. In a headless session with the real shell and Settings,
+a stand-in compositor and a mocked logind: an editor with unsaved text
+stops the restart, a restart without open documents goes through, and an
+older compositor falls back to logind, also when logind refuses.
+Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ comp/src/dbus.rs            | 168 +++++++++++++++++++++++++++-
+ comp/src/logind.rs          |  15 +++
+ comp/src/session.rs         | 211 +++++++++++++++++++++++++++++++-----
+ docs/design/ARCHITECTURE.md |   3 +-
+ docs/design/DESIGN-SPEC.md  |   3 +-
+ i18n/en/bunt-comp.ftl       |   8 ++
+ i18n/ko/bunt-comp.ftl       |   8 ++
+ i18n/zh-Hans/bunt-comp.ftl  |   8 ++
+ shell/src/menubar.rs        |  42 ++-----
+ shell/src/session.rs        |  45 +++++---
+ 10 files changed, 436 insertions(+), 75 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index c07c41b..fe95fb1 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -37,7 +37,7 @@ use crate::{
+         TOUCHPAD_SCROLL_SPEEDS, TouchpadPrefs, VerticalAction,
+     },
+     recording,
+-    session::SessionRequest,
++    session::{Ending, SessionRequest},
+     shortcuts::{self, Category, ShortcutInfo},
+ };
+ // 에이전트의 창 스크린샷, 셸의 ⇧⌘5 도구 막대
+@@ -65,6 +65,8 @@ const FCITX_INTERFACE: &str = "org.fcitx.Fcitx.Controller1";
+ 
+ /// 에이전트 전용 메서드(창 목록, 창 활성화, 키·포인터 입력)를 부를 수 있는 프로그램
+ const AGENT_PATH: &str = "/usr/bin/buntd-agent";
++/// Software Update restarts the device (EndSession)
++const SETTINGS_PATH: &str = "/usr/bin/bunt-settings";
+ /// 이벤트 루프가 에이전트 요청에 답하기를 기다리는 시간. 소프트웨어 렌더링으로 바쁜 VM에서는 프레임
+ /// 하나에 수백 ms가 걸려, 500ms로는 창 목록의 답을 놓쳤다
+ const AGENT_REPLY: Duration = Duration::from_secs(2);
+@@ -2449,6 +2451,32 @@ impl Api {
+         self.request(Request::Session(SessionRequest::LogOut))
+     }
+ 
++    /// Restarts ("restart") or shuts down ("power-off") the way LogOut logs out: every window is asked to close, and
++    /// logind is asked when all are gone. A window that stays open for 10 seconds stops it, with a notice. Answers at
++    /// once. Refused while the screen is locked: nobody sees an app that asks about a document. Only the shell may call
++    /// this, as LogOut. System Settings may ask for a restart (Software Update)
++    async fn end_session(
++        &self,
++        #[zbus(header)] header: Header<'_>,
++        #[zbus(connection)] connection: &zbus::Connection,
++        ending: &str,
++    ) -> fdo::Result<()> {
++        let shell_pid = self.snapshot.lock().unwrap().shell_pid;
++        let ending = Ending::from_word(ending);
++        if let Err(denied) = check_shell(connection, &header, shell_pid).await {
++            if ending != Some(Ending::Restart) {
++                return Err(denied);
++            }
++            check_program(connection, &header, SETTINGS_PATH).await?;
++        }
++        let ending =
++            ending.ok_or_else(|| fdo::Error::InvalidArgs("restart or power-off".into()))?;
++        if self.snapshot.lock().unwrap().locked {
++            return Err(fdo::Error::Failed("the screen is locked".into()));
++        }
++        self.request(Request::Session(SessionRequest::End(ending)))
++    }
++
+     /// 셸 전용: 창을 가진 앱 (pid, 앱 ID, 맨 위 창의 제목, 응답하는지). 맨 위 창의 앱이 앞이다. 부를 때마다 앱에
+     /// 핑을 보내, 3초 넘게 답하지 않은 앱을 응답 없음으로 알린다 (응용 프로그램 강제 종료 창)
+     async fn get_apps(
+@@ -3297,4 +3325,142 @@ mod tests {
+         proxy.call::<_, _, ()>("SetAutoRotate", &(false,)).unwrap();
+         assert!(matches!(next(), Request::AutoRotate(false)));
+     }
++
++    /// 이 시험만 다른 프로세스에서 다시 돌린다. 그 안의 세션 버스 주소는 시험의 빈 디렉터리 안 소켓이고 버스는 시험이
++    /// 띄운다([`Daemon`]). 그 안이면 소켓의 경로를, 밖이면 다 돌린 뒤 None을 준다. dbus-daemon이 없으면 건너뛴다
++    fn inside_own_bus(test: &str) -> Option<std::path::PathBuf> {
++        const INSIDE: &str = "BUNT_COMP_TEST_BUS_SOCKET";
++        if let Some(socket) = std::env::var_os(INSIDE) {
++            return Some(socket.into());
++        }
++        if !std::path::Path::new(DBUS_DAEMON).exists() {
++            eprintln!("no {DBUS_DAEMON}; skipping");
++            return None;
++        }
++        let dir = std::env::temp_dir().join(format!("{test}-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let socket = dir.join("bus");
++        let output = std::process::Command::new(std::env::current_exe().unwrap())
++            .args(["--exact", &format!("dbus::tests::{test}"), "--nocapture"])
++            .env(INSIDE, &socket)
++            .env(
++                "DBUS_SESSION_BUS_ADDRESS",
++                format!("unix:path={}", socket.display()),
++            )
++            .output()
++            .unwrap();
++        std::fs::remove_dir_all(&dir).unwrap();
++        assert!(
++            output.status.success(),
++            "{}\n{}",
++            String::from_utf8_lossy(&output.stdout),
++            String::from_utf8_lossy(&output.stderr)
++        );
++        None
++    }
++
++    const DBUS_DAEMON: &str = "/usr/bin/dbus-daemon";
++    const BUS_WAIT: Duration = Duration::from_secs(10);
++
++    /// 시험이 띄운 세션 버스. 놓으면 메모리가 모자랄 때의 커널처럼 SIGKILL로 끝낸다
++    struct Daemon(std::process::Child);
++
++    impl Daemon {
++        fn start(socket: &std::path::Path) -> Self {
++            // 죽은 버스가 남긴 소켓이면 치운다
++            let _ = std::fs::remove_file(socket);
++            let child = std::process::Command::new(DBUS_DAEMON)
++                .args(["--session", "--nofork", "--nopidfile"])
++                .arg(format!("--address=unix:path={}", socket.display()))
++                .spawn()
++                .unwrap();
++            until("the bus socket", || socket.exists().then_some(()));
++            Self(child)
++        }
++    }
++
++    impl Drop for Daemon {
++        fn drop(&mut self) {
++            self.0.kill().unwrap();
++            self.0.wait().unwrap();
++        }
++    }
++
++    /// 값이 나올 때까지 되풀이해 본다
++    fn until<T>(what: &str, mut read: impl FnMut() -> Option<T>) -> T {
++        let deadline = std::time::Instant::now() + BUS_WAIT;
++        loop {
++            if let Some(value) = read() {
++                return value;
++            }
++            assert!(std::time::Instant::now() < deadline, "no {what}");
++            std::thread::sleep(Duration::from_millis(10));
++        }
++    }
++
++    fn ask_input_mode(connection: &blocking::Connection) -> Option<String> {
++        connection
++            .call_method(
++                Some(BUS_NAME),
++                OBJECT_PATH,
++                Some(INTERFACE),
++                "GetInputMode",
++                &(),
++            )
++            .ok()?
++            .body()
++            .deserialize()
++            .ok()
++    }
++
++    /// Only the shell ends the session, and not while the screen is locked. The callers then ask logind themselves
++    #[test]
++    fn only_the_shell_restarts_and_not_a_locked_screen() {
++        use smithay::reexports::calloop::channel;
++
++        let Some(socket) = inside_own_bus("only_the_shell_restarts_and_not_a_locked_screen") else {
++            return;
++        };
++        let _daemon = Daemon::start(&socket);
++        let (requests, channel) = channel::channel();
++        let service = Service::start(requests);
++        let connection = blocking::Connection::session().unwrap();
++        until("GetInputMode", || ask_input_mode(&connection));
++        let end = |word: &str| {
++            let call = connection.call_method(
++                Some(BUS_NAME),
++                OBJECT_PATH,
++                Some(INTERFACE),
++                "EndSession",
++                &(word,),
++            );
++            match call {
++                Ok(_) => Ok(()),
++                Err(zbus::Error::MethodError(name, ..)) => Err(name.to_string()),
++                Err(err) => panic!("{err}"),
++            }
++        };
++        let denied = || Err("org.freedesktop.DBus.Error.AccessDenied".to_owned());
++
++        service.update(|snapshot| snapshot.shell_pid = 1);
++        assert_eq!(end("restart"), denied());
++        assert_eq!(end("power-off"), denied());
++        service.update(|snapshot| snapshot.shell_pid = std::process::id());
++        service.update(|snapshot| snapshot.locked = true);
++        assert!(end("restart").is_err());
++        service.update(|snapshot| snapshot.locked = false);
++        assert!(end("log-out").is_err());
++        assert!(channel.try_recv().is_err());
++
++        for (word, ending) in [
++            ("restart", Ending::Restart),
++            ("power-off", Ending::PowerOff),
++        ] {
++            assert_eq!(end(word), Ok(()));
++            match channel.try_recv() {
++                Ok(Request::Session(SessionRequest::End(asked))) => assert_eq!(asked, ending),
++                other => panic!("{other:?}"),
++            }
++        }
++    }
+ }
+diff --git a/comp/src/logind.rs b/comp/src/logind.rs
+index eff46af..e81b937 100644
+--- a/comp/src/logind.rs
++++ b/comp/src/logind.rs
+@@ -290,6 +290,21 @@ pub fn suspend() -> bool {
+     }
+ }
+ 
++/// Restarts (Reboot) or shuts down (PowerOff). Waits while polkit asks for a password. The error is logind's own text
++pub fn end(method: &str) -> Result<(), String> {
++    let result = blocking::Connection::system().and_then(|connection| {
++        // interactive: polkit may ask
++        connection.call_method(Some(LOGIN1), MANAGER_PATH, Some(MANAGER), method, &(true,))
++    });
++    result.map(|_| ()).map_err(|err| {
++        tracing::warn!("logind refused {method}: {err}");
++        match err {
++            zbus::Error::MethodError(_, Some(text), _) => text,
++            err => err.to_string(),
++        }
++    })
++}
++
+ /// 전원 키를 logind가 다루지 않게 막는 잠금 (HandlePowerKey). 파일을 닫으면 풀린다. 쓰지 않을 때 화면을 끈 동안
+ /// 전원 키는 화면만 깨워야 한다: logind가 받으면 깨우는 그 누름으로 잠들어, 한 번 더 눌러야 화면이 켜졌다
+ /// (idle.rs). 로그인 화면에는 logind 스레드가 없으므로 시스템 버스에 따로 붙는다. 화면을 끌 때만 부른다
+diff --git a/comp/src/session.rs b/comp/src/session.rs
+index bc67fd1..217daa2 100644
+--- a/comp/src/session.rs
++++ b/comp/src/session.rs
+@@ -8,6 +8,7 @@
+ //! - 로그아웃(macOS의 "<이름> 로그아웃…"): 셸의 확인 창(60초 뒤 자동)이나 ⌥⇧⌘Q로 시작한다. 모든 앱 창에 닫기를
+ //!   요청하고, 다 닫히면 컴포지터가 끝나 세션이 끝난다(greetd가 로그인 화면을 다시 띄운다). 저장하지 않은
+ //!   문서를 묻는 앱처럼 LOGOUT_WAIT 안에 닫히지 않는 창이 있으면 그만두고 알린다(macOS도 앱이 로그아웃을 멈춘다).
++//! - Restart and shut down (EndSession) go the same way: logind is asked only after the last window has closed.
+ //! - 응용 프로그램 강제 종료(⌥⌘⎋): 셸이 창을 가진 앱 목록과 응답 여부를 받고(GetApps) 고른 앱을 끝낸다
+ //!   (ForceQuit, SIGKILL). 응답 없는 앱은 핑(xdg_wm_base.ping)에 NOT_RESPONDING 넘게 답하지 않은 앱이다.
+ //! - 셸 전용 D-Bus 메서드(로그아웃, 앱 목록, 강제 종료)는 컴포지터가 띄운 셸 프로세스만 부른다(dbus.rs).
+@@ -72,12 +73,85 @@ const TRANSLATIONS: &Sources = &[
+     ("zh-Hans", include_str!("../../i18n/zh-Hans/bunt-comp.ftl")),
+ ];
+ 
++/// What happens after the last window has closed
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Ending {
++    LogOut,
++    Restart,
++    PowerOff,
++}
++
++impl Ending {
++    /// The words of EndSession. LogOut has its own method
++    pub fn from_word(word: &str) -> Option<Self> {
++        match word {
++            "restart" => Some(Self::Restart),
++            "power-off" => Some(Self::PowerOff),
++            _ => None,
++        }
++    }
++
++    /// The method of logind's manager. None: the compositor ends, and the session with it
++    fn logind_method(self) -> Option<&'static str> {
++        match self {
++            Self::LogOut => None,
++            Self::Restart => Some("Reboot"),
++            Self::PowerOff => Some("PowerOff"),
++        }
++    }
++
++    /// Title and body of the notice that a window did not close
++    fn cancelled(self) -> (&'static str, &'static str) {
++        match self {
++            Self::LogOut => ("logout-cancelled-title", "logout-cancelled-body"),
++            Self::Restart => ("restart-cancelled-title", "restart-cancelled-body"),
++            Self::PowerOff => ("power-off-cancelled-title", "power-off-cancelled-body"),
++        }
++    }
++
++    /// Title of the notice that logind refused
++    fn failed(self) -> &'static str {
++        match self {
++            Self::PowerOff => "power-off-failed-title",
++            Self::LogOut | Self::Restart => "restart-failed-title",
++        }
++    }
++}
++
++/// The windows were asked to close
++struct Closing {
++    ending: Ending,
++    started: Instant,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++enum Step {
++    /// Windows are still open; look again
++    Wait,
++    /// A window stayed open too long
++    Cancel,
++    /// The last window is gone
++    End(Ending),
++}
++
++impl Closing {
++    fn step(&self, windows_left: bool, now: Instant) -> Step {
++        if !windows_left {
++            Step::End(self.ending)
++        } else if now.saturating_duration_since(self.started) < LOGOUT_WAIT {
++            Step::Wait
++        } else {
++            Step::Cancel
++        }
++    }
++}
++
+ /// 세션 상태 (BuntState::session)
+ pub struct Session {
+     /// 컴포지터가 띄운 셸의 pid
+     shell: Option<u32>,
+-    /// 로그아웃을 시작한 때
+-    logging_out: Option<Instant>,
++    /// The session is ending: log-out, restart or shut down
++    closing: Option<Closing>,
+     /// logind의 잠금·잠자기 신호. 잠금 화면이 없는 로그인 화면도 잠자기 신호는 듣는다: 깬 뒤 쓰지 않을 때 끈
+     /// 화면을 켜는 일은 잠금과 따로다
+     logind: Logind,
+@@ -117,7 +191,7 @@ impl Session {
+         let logind = Logind::start(events);
+         Ok(Self {
+             shell: None,
+-            logging_out: None,
++            closing: None,
+             logind,
+             shell_restarts: ShellRestarts::default(),
+         })
+@@ -146,6 +220,8 @@ pub enum SessionRequest {
+     Lock,
+     /// 셸의 확인 창에서 로그아웃을 골랐다 (LogOut)
+     LogOut,
++    /// Restart or shut down (EndSession)
++    End(Ending),
+     /// 창을 가진 앱 (GetApps)
+     Apps(mpsc::Sender<Vec<RunningApp>>),
+     /// 그 pid의 앱을 강제 종료한다 (ForceQuit)
+@@ -218,7 +294,7 @@ impl BuntState {
+             self.loop_signal.stop();
+             return;
+         }
+-        if !crashed || self.session.logging_out.is_some() {
++        if !crashed || self.session.closing.is_some() {
+             tracing::warn!("the shell ended ({status})");
+             return;
+         }
+@@ -234,7 +310,7 @@ impl BuntState {
+             Timer::from_duration(SHELL_RESTART_DELAY),
+             |_, _, state| {
+                 // 그새 로그아웃을 시작했으면 띄우지 않는다
+-                if state.session.shell.is_none() && state.session.logging_out.is_none() {
++                if state.session.shell.is_none() && state.session.closing.is_none() {
+                     state.spawn_shell();
+                 }
+                 TimeoutAction::Drop
+@@ -249,6 +325,7 @@ impl BuntState {
+         match request {
+             SessionRequest::Lock => self.lock_screen("asked over D-Bus"),
+             SessionRequest::LogOut => self.log_out(),
++            SessionRequest::End(ending) => self.end_session(ending),
+             SessionRequest::Apps(reply) => {
+                 let _ = reply.send(self.running_apps());
+             }
+@@ -281,15 +358,25 @@ impl BuntState {
+ 
+     /// 로그아웃: 모든 앱 창에 닫기를 요청하고, 다 닫히면 컴포지터를 끝낸다. 잠긴 동안에는 하지 않는다
+     pub fn log_out(&mut self) {
+-        if self.session.logging_out.is_some() {
++        self.end_session(Ending::LogOut);
++    }
++
++    /// Asks every window to close. When all are gone, logs out, restarts or shuts down
++    fn end_session(&mut self, ending: Ending) {
++        if let Some(closing) = &mut self.session.closing {
++            // The windows were asked already. The last choice counts
++            closing.ending = ending;
+             return;
+         }
+         if self.session_lock.is_locked() {
+-            tracing::warn!("refused to log out while the screen is locked");
++            tracing::warn!("refused to end the session while the screen is locked");
+             return;
+         }
+-        tracing::info!("logging out: asking every window to close");
+-        self.session.logging_out = Some(Instant::now());
++        tracing::info!("ending the session ({ending:?}): asking every window to close");
++        self.session.closing = Some(Closing {
++            ending,
++            started: Instant::now(),
++        });
+         for window in self.all_windows() {
+             if let Some(toplevel) = window.toplevel() {
+                 toplevel.send_close();
+@@ -300,7 +387,7 @@ impl BuntState {
+             .insert_source(Timer::immediate(), |_, _, state| state.logout_step());
+         if let Err(err) = timer {
+             tracing::warn!("failed to watch the windows close: {}", err.error);
+-            self.session.logging_out = None;
++            self.session.closing = None;
+         }
+     }
+ 
+@@ -320,31 +407,67 @@ impl BuntState {
+     }
+ 
+     fn logout_step(&mut self) -> TimeoutAction {
+-        let Some(started) = self.session.logging_out else {
++        let Some(closing) = &self.session.closing else {
+             return TimeoutAction::Drop;
+         };
+-        let Some(window) = self.all_windows().next().cloned() else {
+-            tracing::info!("every window closed; ending the session");
+-            self.end_session_after_last_frame();
+-            return TimeoutAction::Drop;
+-        };
+-        if started.elapsed() < LOGOUT_WAIT {
+-            return TimeoutAction::ToDuration(LOGOUT_STEP);
++        let ending = closing.ending;
++        let window = self.all_windows().next();
++        match closing.step(window.is_some(), Instant::now()) {
++            Step::Wait => return TimeoutAction::ToDuration(LOGOUT_STEP),
++            Step::End(ending) => {
++                tracing::info!("every window closed; ending the session ({ending:?})");
++                match ending.logind_method() {
++                    None => self.end_session_after_last_frame(),
++                    Some(method) => self.ask_logind(ending, method),
++                }
++                return TimeoutAction::Drop;
++            }
++            Step::Cancel => {}
+         }
+         // 닫히지 않은 창이 있다(저장하지 않은 문서를 묻는 앱 등). 그만두고 그 창을 알린다
+-        self.session.logging_out = None;
+-        let name = window.toplevel().map(window_name).unwrap_or_default();
+-        tracing::warn!("logout cancelled: {name:?} did not close");
++        let name = window
++            .and_then(Window::toplevel)
++            .map(window_name)
++            .unwrap_or_default();
++        self.session.closing = None;
++        tracing::warn!("logout cancelled ({ending:?}): {name:?} did not close");
+         let tr = Translations::load(TRANSLATIONS);
+         let mut args = FluentArgs::new();
+         args.set("app", name);
++        let (title, body) = ending.cancelled();
+         self.dbus.send(Command::Notify {
+-            title: tr.get("logout-cancelled-title"),
+-            body: tr.get_with("logout-cancelled-body", &args),
++            title: tr.get(title),
++            body: tr.get_with(body, &args),
+         });
+         TimeoutAction::Drop
+     }
+ 
++    /// Restarts or shuts down. In a thread: polkit can ask for a password, in a dialog that this loop has to show.
++    /// The compositor goes on until systemd stops it. A refusal is shown, and the session stays
++    fn ask_logind(&mut self, ending: Ending, method: &'static str) {
++        let (refused, receiver) = channel::channel();
++        let source = self
++            .loop_handle
++            .insert_source(receiver, move |event, _, state| {
++                if let channel::Event::Msg(reason) = event {
++                    state.session.closing = None;
++                    state.dbus.send(Command::Notify {
++                        title: Translations::load(TRANSLATIONS).get(ending.failed()),
++                        body: reason,
++                    });
++                }
++            });
++        if let Err(err) = source {
++            tracing::warn!("failed to wait for logind: {}", err.error);
++            self.session.closing = None;
++        }
++        std::thread::spawn(move || {
++            if let Err(reason) = logind::end(method) {
++                let _ = refused.send(reason);
++            }
++        });
++    }
++
+     /// 창을 가진 앱. 맨 위 창이 앞이다. 부를 때마다 앱에 핑을 보내 응답 여부를 잰다
+     pub fn running_apps(&self) -> Vec<RunningApp> {
+         let mut apps: Vec<(ClientId, RunningApp)> = Vec::new();
+@@ -555,14 +678,48 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn logout_cancel_messages_exist_in_every_language() {
++    fn a_restart_waits_for_the_last_window() {
++        let started = Instant::now();
++        for (word, ending, method) in [
++            ("restart", Ending::Restart, "Reboot"),
++            ("power-off", Ending::PowerOff, "PowerOff"),
++        ] {
++            assert_eq!(Ending::from_word(word), Some(ending));
++            let closing = Closing { ending, started };
++            // logind is not asked while a window is open
++            for wait in [Duration::ZERO, LOGOUT_WAIT - Duration::from_millis(1)] {
++                assert_eq!(closing.step(true, started + wait), Step::Wait);
++            }
++            // The last window is gone: what was chosen happens
++            assert_eq!(closing.step(false, started), Step::End(ending));
++            assert_eq!(ending.logind_method(), Some(method));
++            // A window that asks about a document stops it
++            assert_eq!(closing.step(true, started + LOGOUT_WAIT), Step::Cancel);
++            // It closed between the last two looks: nothing is in the way
++            assert_eq!(
++                closing.step(false, started + LOGOUT_WAIT),
++                Step::End(ending)
++            );
++        }
++        // Log-out ends the compositor and does not ask logind
++        assert_eq!(Ending::LogOut.logind_method(), None);
++        assert_eq!(Ending::from_word("log-out"), None);
++        assert_eq!(Ending::from_word(""), None);
++    }
++
++    #[test]
++    fn messages_for_a_cancelled_end_exist_in_every_language() {
+         for (language, source) in TRANSLATIONS {
+             let tr = Translations::from_source(language, source);
+             let mut args = FluentArgs::new();
+             args.set("app", "TextEdit");
+-            assert_ne!(tr.get("logout-cancelled-title"), "logout-cancelled-title");
+-            let body = tr.get_with("logout-cancelled-body", &args);
+-            assert!(body.contains("TextEdit"), "{language}: {body}");
++            for ending in [Ending::LogOut, Ending::Restart, Ending::PowerOff] {
++                let (title, body) = ending.cancelled();
++                assert_ne!(tr.get(title), title, "{language}");
++                let body = tr.get_with(body, &args);
++                assert!(body.contains("TextEdit"), "{language}: {body}");
++                assert_ne!(tr.get(ending.failed()), ending.failed(), "{language}");
++            }
+         }
+     }
+ }
+diff --git a/docs/design/ARCHITECTURE.md b/docs/design/ARCHITECTURE.md
+index 00c9f31..06c0e47 100644
+--- a/docs/design/ARCHITECTURE.md
++++ b/docs/design/ARCHITECTURE.md
+@@ -416,12 +416,13 @@ macOS 26의 화면 잠금(⌃⌘Q), 로그아웃(⇧⌘Q), 응용 프로그램 
+   - 로그인 화면(`greeter.toml`)에는 잠금 화면이 없으므로 잠그지 않는다. 잠자기 신호는 듣는다: 잠들기 직전에 백라이트를 끄고 억제를 바로 놓으며, 깨면 밝기를 돌리고 쓰지 않아 꺼 둔 화면을 켠다.
+   - AI 에이전트는 잠긴 동안 아무것도 읽거나 하지 못하고, 잠금 화면도 읽지 못한다(6.3절, 6.5절).
+ - 로그아웃: 셸의 로그아웃 확인 창(⇧⌘Q, 로고 메뉴의 "<별칭> 로그아웃…")이 60초를 센 뒤 스스로, 또는 [로그아웃]으로 컴포지터의 `LogOut`을 부른다. ⌥⇧⌘Q는 묻지 않고 컴포지터가 바로 한다. 컴포지터는 모든 앱 창에 닫기를 요청하고, 창이 다 닫히면 끝난다. 세션이 끝나면 greetd가 로그인 화면을 다시 띄운다. 10초 안에 닫히지 않는 창(저장할지 묻는 앱)이 있으면 그만두고 알림으로 알린다. 잠긴 동안에는 하지 않는다.
++- 다시 시작과 시스템 종료: 로고 메뉴, 전원 메뉴, 소프트웨어 업데이트 페이지가 컴포지터의 `EndSession`(`restart`, `power-off`)을 부른다. 로그아웃과 같이 모든 앱 창에 닫기를 요청하고, 마지막 창이 닫힌 뒤에만 logind의 `Reboot`나 `PowerOff`를 부른다(interactive라 polkit이 인증을 물을 수 있다). 닫히지 않는 창이 있으면 그만두고 그 창을 알림으로 알린다. logind가 거절하면 그 까닭을 알림으로 알리고 세션은 그대로 있다. `EndSession`이 오류로 답하면(옛 컴포지터, 떠 있지 않음, 잠긴 화면) 부른 쪽이 logind를 바로 부른다: 다시 시작할 길은 늘 남는다. 전에는 셋 다 logind를 바로 불러 저장하지 않은 문서를 잃었다.
+ - 세션의 시작과 끝에 실행하는 명령(`comp.toml`의 `[session] prepare`와 `finish`): 컴포지터는 뜬 뒤 셸을 띄우기 전에 `prepare`를, 끝날 때 화면(Wayland 소켓)이 사라지기 전에 `finish`를 차례로 실행하며 하나씩 끝나기를 기다린다. `prepare`는 세션 환경을 D-Bus와 systemd 사용자 서비스에 알리고 포털을 새로 띄우며, `finish`는 포털을 내린다.
+   - 포털을 이렇게 다루는 까닭: 로그아웃 뒤 10초(logind의 `UserStopDelaySec`) 안에 다시 로그인하면 앞 세션의 사용자 관리자와 dbus-daemon이 남는다. 포털 구현(`xdg-desktop-portal-gtk`)은 화면과 함께 죽는데, 그때 남은 포털(`xdg-desktop-portal`)이 그것을 다시 부르면 그 시작은 화면이 없어 실패한다. systemd는 대기열에 넣지 못한 때만 실패를 dbus-daemon에 알리므로(`ActivationFailure`), dbus-daemon은 그 활성화를 120초(`service_start_timeout`) 동안 쥐고 있고 그동안 같은 이름을 부르는 쪽은 새로 띄워 달라고 하지 못한 채 기다린다. 새 세션의 포털이 그렇게 멈추면 셸(GTK)은 포털의 답을 25초씩 세 번 기다린 뒤에야 뜬다.
+   - `finish`가 포털을 먼저, 그 구현을 다음에 내려 구현을 다시 부를 쪽을 없앤다. 컴포지터가 죽어 `finish`가 돌지 못했거나 그사이 다른 프로그램이 포털을 부른 때는 `prepare`가 푼다: 남은 둘을 내리고(5초까지) 둘을 직접 띄운다(기다리지 않는다). dbus-daemon이 쥔 활성화는 그 이름을 누가 가져가면 풀린다.
+   - 셸은 포털을 그대로 쓴다. GTK 4.24는 포털이 없으면 설정을 GSettings에서 읽지 않고 기본값을 쓴다(`gdk/wayland/gdksettings-wayland.c`). 시험 VM에서 셸의 포털을 끄자 메뉴의 글꼴이 달라졌다.
+ - 응용 프로그램 강제 종료: 셸의 강제 종료 창(⌥⌘⎋, 로고 메뉴의 "강제 종료…")이 컴포지터의 `GetApps`로 창을 가진 앱(pid, 앱 ID, 창 제목, 응답 여부)을 받는다. 응답 여부는 xdg_wm_base 핑에 3초 안에 답했는지다. 고른 앱은 `ForceQuit(pid)`로 SIGKILL을 보낸다. 컴포지터는 그 pid가 창을 가진 앱의 클라이언트인지 확인한다. 컴포지터가 띄운 셸, 입력기, 잠금 화면은 목록에 없고 끝낼 수도 없다.
+-- 셸 전용 메서드(`LogOut`, `GetApps`, `ForceQuit`)는 컴포지터가 띄운 셸 프로세스(pid)만 부른다. `Lock`과 `GetLocked`(신호 `LockedChanged`)는 세션의 누구나 부른다.
++- 셸 전용 메서드(`LogOut`, `EndSession`, `GetApps`, `ForceQuit`)는 컴포지터가 띄운 셸 프로세스(pid)만 부른다. `EndSession`의 다시 시작만 시스템 설정(`/usr/bin/bunt-settings`, 파일로 확인)도 부른다. `Lock`과 `GetLocked`(신호 `LockedChanged`)는 세션의 누구나 부른다.
+ - 셸이 끝나면 컴포지터도 끝나는 설정(`[session] exit-with-shell`): 로그인 화면이 쓴다. 로그인하면 bunt-greeter가 끝나고 컴포지터가 따라 끝나 greetd가 사용자 세션을 연다. 전에는 로그인 화면의 `greeter-shell` 스크립트가 컴포지터에 SIGTERM을 보냈다.
+ - 사용자 세션에서 셸이 비정상으로 끝나면(종료 코드가 0이 아니거나 시그널) 컴포지터가 0.5초 뒤 다시 띄운다. 1분 안에 세 번을 넘으면 그만둔다. 로그아웃 중이거나 셸이 뜨지 못했으면 다시 띄우지 않는다(`comp/src/session.rs`). 바뀐 곳(2026-12-09): 전에는 경고만 남겨, 메뉴 막대·Dock·배경이 없는 빈 화면이 로그아웃할 때까지 남았다.
+ - 클라이언트 연결의 보내기 버퍼 상한은 1 MiB다(`comp/src/state.rs`의 `CLIENT_BUFFER_MAX`). wayland-backend 기본값(4 KiB)이면 클라이언트가 잠깐 읽지 못하는 사이 소켓 버퍼까지 차는 순간 그 클라이언트를 끊는다. 화면이 빠지고 붙을 때는 출력, 레이어 배치, 창 목록 이벤트가 한꺼번에 나가, TB375FC에서 덮개를 닫아 클램쉘로 바뀌는 순간과 독을 꽂은 순간 셸이 "Error 104"(연결 재설정)로 끊겼다(2026-12-09). KWin도 같은 까닭으로 1 MiB로 올렸다. 끊긴 까닭(프로토콜 오류, 또는 셸·잠금 화면·입력기의 연결 끊김)은 컴포지터 기록에 남는다. 기기 확인(2026-12-10): 이 고침(58b2aa1)을 넣은 TB375FC에서 Dock을 바깥 모니터로 옮기고 덮개를 닫아 클램쉘로 바꾸는 것을 세 번(DP·DisplayLink 모니터 둘을 붙인 채) 했고, 셸은 끊기지 않았고 끊김 기록도 없었다.
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index b54df71..7432483 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -266,6 +266,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+   ```
+ 
+   - 로그아웃 항목의 별칭은 메뉴를 열 때마다 다시 읽는다. 시스템 설정의 사용자 및 그룹에서 바꾼 이름이 바로 보인다.
++  - 다시 시작…과 시스템 종료…는 확인한 뒤 로그아웃처럼 앱 창에 닫기를 요청하고, 창이 다 닫히면 한다. 10초 안에 닫히지 않는 창(저장할지 묻는 앱)이 있으면 그만두고 "다시 시작 취소됨"이나 "시스템 종료 취소됨" 알림으로 그 창을 알린다. 전원 메뉴와 소프트웨어 업데이트 페이지의 다시 시작도 같다.
+   - 잠자기는 logind에 바로 잠들기를 요청하고, 잠들기 직전에 컴포지터가 화면을 잠근다. 강제 종료…와 로그아웃…은 8장의 창을 띄운다.
+   - 잠들기 시작하면 컴포지터가 백라이트부터 끄고 깨어나면 원래 밝기로 돌린다. 앱이 잠금 화면으로 바뀌는 모습이 보이지 않아 macOS처럼 화면이 바로 꺼진 것으로 보인다.
+   - logind가 잠자기를 받지 않으면(CanSuspend가 yes나 challenge가 아니다) 잠자기를 흐리게 둔다. 지금 고를 수 없는 메뉴 항목은 흐리게 두는 HIG의 규칙이다. 가상 기기에서는 잠든 VM을 깨울 수 없어 이미지가 잠자기를 끈다([설계안 5.4절](ARCHITECTURE.md#54-세션-화면-잠금-로그아웃-강제-종료)).
+@@ -746,7 +747,7 @@ macOS 26 Spotlight의 클립보드 기록을 따른다. buntOS에는 Spotlight
+   - 굵은 제목 "지금 시스템을 종료할까요?"(로고 메뉴의 시스템 종료 확인과 같은 문구)
+   - 패널 너비의 캡슐 단추 넷을 세로로: 시스템 종료(`--red`, 흰 글자), 다시 시작, 잠자기, 취소. 로그아웃 확인 창의 단추와 같고 터치 화면에서는 44px다. 처음 초점은 취소다.
+   - 바뀐 곳(2026-12-14 기기 확인, 사람 요청): 전에는 제목 "전원"과 GTK 기본 모양의 56px 단추였다. 다른 확인 창과 모양이 달랐다.
+-- 길게 누른 것이 이미 확인이라 고르면 묻지 않고 바로 한다. 허용은 polkit이 정한다. Esc는 닫는다.
++- 길게 누른 것이 이미 확인이라 고르면 다시 묻지 않는다. 시스템 종료와 다시 시작은 앱 창이 다 닫힌 뒤에 한다(4장의 로고 메뉴와 같다). 허용은 polkit이 정한다. Esc는 닫는다.
+ - 잠긴 화면 위에서는 띄우지 않고, 2초 안에 떼면 짧은 누름처럼 잠든다. 메뉴가 없어도 10초 잡으면 커널이 끈다.
+ 
+ **응용 프로그램 강제 종료 창** (`shell/src/session.rs`). macOS의 응용 프로그램 강제 종료 창을 따른다.
+diff --git a/i18n/en/bunt-comp.ftl b/i18n/en/bunt-comp.ftl
+index da2bec3..f45b9ae 100644
+--- a/i18n/en/bunt-comp.ftl
++++ b/i18n/en/bunt-comp.ftl
+@@ -21,3 +21,11 @@ recording-unavailable = Can’t record the screen. The screen recording tool (GS
+ # Shown when a window did not close in time while logging out. $app: the window's title
+ logout-cancelled-title = Logout Cancelled
+ logout-cancelled-body = “{ $app }” did not close, so logout was cancelled. Quit the app and log out again.
++# The same while restarting or shutting down
++restart-cancelled-title = Restart Cancelled
++restart-cancelled-body = “{ $app }” did not close, so restart was cancelled. Quit the app and restart again.
++power-off-cancelled-title = Shutdown Cancelled
++power-off-cancelled-body = “{ $app }” did not close, so shutdown was cancelled. Quit the app and shut down again.
++# Titles shown when the system refused after all windows had closed. The body is the system's own message
++restart-failed-title = Couldn’t Restart
++power-off-failed-title = Couldn’t Shut Down
+diff --git a/i18n/ko/bunt-comp.ftl b/i18n/ko/bunt-comp.ftl
+index f8619f1..086ab90 100644
+--- a/i18n/ko/bunt-comp.ftl
++++ b/i18n/ko/bunt-comp.ftl
+@@ -20,3 +20,11 @@ recording-unavailable = 화면을 기록할 수 없습니다. 화면 기록 도
+ # 로그아웃할 때 정한 시간 안에 닫히지 않은 윈도우가 있어 그만뒀을 때의 알림. $app: 그 윈도우의 제목
+ logout-cancelled-title = 로그아웃 취소됨
+ logout-cancelled-body = ‘{ $app }’이(가) 닫히지 않아 로그아웃을 중단했습니다. 앱을 종료한 다음 다시 로그아웃하십시오.
++# 다시 시작하거나 시스템을 종료할 때의 같은 알림
++restart-cancelled-title = 다시 시작 취소됨
++restart-cancelled-body = ‘{ $app }’이(가) 닫히지 않아 다시 시작을 중단했습니다. 앱을 종료한 다음 다시 시작하십시오.
++power-off-cancelled-title = 시스템 종료 취소됨
++power-off-cancelled-body = ‘{ $app }’이(가) 닫히지 않아 시스템 종료를 중단했습니다. 앱을 종료한 다음 다시 시스템을 종료하십시오.
++# 윈도우가 다 닫힌 뒤 시스템이 거절했을 때의 알림 제목. 본문은 시스템이 보낸 글이다
++restart-failed-title = 다시 시작할 수 없음
++power-off-failed-title = 시스템을 종료할 수 없음
+diff --git a/i18n/zh-Hans/bunt-comp.ftl b/i18n/zh-Hans/bunt-comp.ftl
+index fd0993d..b882853 100644
+--- a/i18n/zh-Hans/bunt-comp.ftl
++++ b/i18n/zh-Hans/bunt-comp.ftl
+@@ -21,3 +21,11 @@ recording-unavailable = 无法录制屏幕。未安装录屏工具（GStreamer
+ # 退出登录时有窗口未能按时关闭。$app：该窗口的标题
+ logout-cancelled-title = 已取消退出登录
+ logout-cancelled-body = “{ $app }”未关闭，因此已取消退出登录。请退出该应用后再次退出登录。
++# 重新启动或关机时的同类通知
++restart-cancelled-title = 已取消重新启动
++restart-cancelled-body = “{ $app }”未关闭，因此已取消重新启动。请退出该应用后再次重新启动。
++power-off-cancelled-title = 已取消关机
++power-off-cancelled-body = “{ $app }”未关闭，因此已取消关机。请退出该应用后再次关机。
++# 所有窗口关闭后系统拒绝时的通知标题。正文为系统返回的信息
++restart-failed-title = 无法重新启动
++power-off-failed-title = 无法关机
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index 02a18ad..d103ba0 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -741,20 +741,28 @@ pub fn open_settings(page: Option<&str>) {
+ }
+ 
+ #[derive(Clone, Copy)]
+-enum Power {
++pub enum Power {
+     Restart,
+     PowerOff,
+ }
+ 
+ impl Power {
+     /// org.freedesktop.login1.Manager의 메서드
+-    fn method(self) -> &'static str {
++    pub fn method(self) -> &'static str {
+         match self {
+             Self::Restart => "Reboot",
+             Self::PowerOff => "PowerOff",
+         }
+     }
+ 
++    /// The word for the compositor's EndSession
++    pub fn ending(self) -> &'static str {
++        match self {
++            Self::Restart => "restart",
++            Self::PowerOff => "power-off",
++        }
++    }
++
+     /// 확인 질문과 확인 버튼의 Fluent 메시지 ID
+     fn messages(self) -> (&'static str, &'static str) {
+         match self {
+@@ -778,35 +786,7 @@ fn confirm_power(tr: &Translations, power: Power) {
+         gio::Cancellable::NONE,
+         move |choice| {
+             if choice == Ok(1) {
+-                request_power(power);
+-            }
+-        },
+-    );
+-}
+-
+-/// logind에 다시 시작이나 종료를 요청한다. 허용 여부는 polkit이 정한다.
+-fn request_power(power: Power) {
+-    let bus = match gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) {
+-        Ok(bus) => bus,
+-        Err(err) => {
+-            eprintln!("bunt-shell: no system bus: {err}");
+-            return;
+-        }
+-    };
+-    bus.call(
+-        Some("org.freedesktop.login1"),
+-        "/org/freedesktop/login1",
+-        "org.freedesktop.login1.Manager",
+-        power.method(),
+-        // interactive: polkit이 인증을 물을 수 있게 한다
+-        Some(&(true,).to_variant()),
+-        None,
+-        gio::DBusCallFlags::NONE,
+-        -1,
+-        gio::Cancellable::NONE,
+-        move |result| {
+-            if let Err(err) = result {
+-                eprintln!("bunt-shell: {} failed: {err}", power.method());
++                session::request_power(power);
+             }
+         },
+     );
+diff --git a/shell/src/session.rs b/shell/src/session.rs
+index 38ae535..f5ad768 100644
+--- a/shell/src/session.rs
++++ b/shell/src/session.rs
+@@ -11,7 +11,10 @@
+ //! - 화면 잠금은 컴포지터(Lock), 잠자기는 logind(Suspend)에 맡긴다. 잠자기 직전에는 컴포지터가 화면을 잠근다.
+ //!   logind가 잠자기를 받지 않으면(CanSuspend, 가상 기기) 잠자기를 흐리게 둔다.
+ //!
+-//! 셸 전용 컴포지터 메서드(LogOut, GetApps, ForceQuit)는 컴포지터가 띄운 이 셸 프로세스만 부를 수 있다.
++//! - Restart and shut down (logo menu, power menu) also go through the compositor (EndSession), so that apps can ask
++//!   about documents that are not saved.
++//!
++//! 셸 전용 컴포지터 메서드(LogOut, EndSession, GetApps, ForceQuit)는 컴포지터가 띄운 이 셸 프로세스만 부를 수 있다.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -23,7 +26,7 @@ use bunt_i18n::{FluentArgs, Translations};
+ use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+ 
+-use crate::agent_access::keep_words;
++use crate::{agent_access::keep_words, menubar::Power};
+ 
+ const COMPOSITOR: &str = "org.buntos.Compositor";
+ const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
+@@ -225,6 +228,23 @@ async fn call_logind(
+     .await
+ }
+ 
++/// Restarts or shuts down. The compositor asks every window to close first, as at log-out, and stops with a notice when
++/// one stays open. A compositor that cannot do it (older, not running) is not in the way: then logind does it at once
++pub fn request_power(power: Power) {
++    let args = (power.ending(),).to_variant();
++    call_compositor("EndSession", Some(args), move |result| {
++        if result.is_ok() {
++            return;
++        }
++        glib::spawn_future_local(async move {
++            // interactive: polkit이 인증을 물을 수 있게 한다
++            if let Err(err) = call_logind(power.method(), Some((true,).to_variant())).await {
++                eprintln!("bunt-shell: {} failed: {}", power.method(), err.message());
++            }
++        });
++    });
++}
++
+ /// logind에 잠자기를 요청한다. 허용 여부는 polkit이 정하고, 잠들기 직전에 컴포지터가 화면을 잠근다
+ fn suspend() {
+     glib::spawn_future_local(async {
+@@ -411,7 +431,7 @@ fn logout_dialog(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
+ 
+ /// 전원 메뉴 창 (macOS의 전원 키 창, 로그아웃 확인 창과 같은 모양): 그래파이트 타일의 전원 기호, 굵은 질문,
+ /// 패널 너비의 캡슐 단추를 세로로 [시스템 종료](빨강) [다시 시작] [잠자기] [취소]. 고르면 바로 한다(길게 누른
+-/// 것이 이미 확인이다). 시스템 종료와 다시 시작은 logind가 하고, 허용은 polkit이 정한다
++/// 것이 이미 확인이다). 시스템 종료와 다시 시작은 request_power가 한다
+ fn power_menu(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
+     let tr = &inner.tr;
+     let window = dialog_window(&inner.app, POWER_MENU_NAMESPACE);
+@@ -466,19 +486,16 @@ fn power_menu(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
+             }
+         }
+     };
+-    let logind = |close: &dyn Fn(), method: &'static str| {
+-        close();
+-        glib::spawn_future_local(async move {
+-            // interactive: polkit이 인증을 물을 수 있게 한다
+-            if let Err(err) = call_logind(method, Some((true,).to_variant())).await {
+-                eprintln!("bunt-shell: {method} failed: {}", err.message());
+-            }
+-        });
+-    };
+     let on_close = close.clone();
+-    power_off.connect_clicked(move |_| logind(&on_close, "PowerOff"));
++    power_off.connect_clicked(move |_| {
++        on_close();
++        request_power(Power::PowerOff);
++    });
+     let on_close = close.clone();
+-    restart.connect_clicked(move |_| logind(&on_close, "Reboot"));
++    restart.connect_clicked(move |_| {
++        on_close();
++        request_power(Power::Restart);
++    });
+     let on_close = close.clone();
+     sleep.connect_clicked(move |_| {
+         on_close();
+-- 
+2.54.0 (Apple Git-157)
+

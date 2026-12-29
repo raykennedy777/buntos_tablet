@@ -64,7 +64,7 @@ scaler of the display (MML), so it is not worth it now.
 
 ## Each picture was shown two times
 
-- **State:** fixed and installed on 2026-12-28 (`patches/to-apply/0021`). The user thinks that the flicker is gone.
+- **State:** fixed and installed on 2026-12-28 (`patches/0121`). The user thinks that the flicker is gone.
 - **Seen:** video flickers and uses more power than expected. A window that changes 30 times a second gave 60 refreshes, 8 and 25 ms apart.
 - **Cause:** after each flip the compositor renders again. The next buffer is older, so the damage tracker of smithay repaints it, also without a change, and `DrmCompositor`
   shows the same picture a second time. A fixed rate hides this. Smithay `master` of 2026-12-28 does the same.

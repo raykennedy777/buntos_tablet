@@ -1,7 +1,7 @@
 # Built-in GPS receiver (MT6897 / MT6637)
 
-State: **all clear (2026-12-29), not installed.** GPS finds satellites and a position, switches off cleanly, and a night after it was deep at about 6 mA. Each row below is good, or left out by the user.
-The kernel patch `patches/to-apply/0002` waits for the next kernel from the Mac. No app can use GPS before a service for it exists ([next steps](#next-steps)).
+State: **all clear (2026-12-29), the driver is in kernel `-22`.** GPS finds satellites and a position, switches off cleanly, and a night after it was deep at about 6 mA. Each row below is good, or left out by the user.
+The kernel patch is `patches/0102`. The service for apps is installed, with location off ([next steps](#next-steps)).
 
 ## All clear: state of each test
 
@@ -114,8 +114,8 @@ Instead of porting MediaTek's out-of-tree `gps_drv_dl_v051` (~27,000 lines of `d
   - `gps/test-gps.sh` — detached self-cleaning hardware proof script (`probe_test` + `/dev/gpsdl0` & `/dev/gpsdl1` checks) with persistent disk log in `/var/lib/gps-test/`
   - `gps/gauge-log.py` — battery recorder for the baseline sleep; `gps/nmea-summary.py` — reception, time to the first fix and spread from a log, without a position
   - `gps/user/bionic.h`, `gps/user/mnltest.c`, `gps/user/Makefile`, `gps/build-mnltest.sh`, `gps/test-mnl.sh` — standalone bionic `libmnl.so` harness and detached 20–30 s live DSP RAM + NMEA test script
-- **Kernel integration patch (for `source` branch `tablet` on the Mac):**
-  - `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch`
+- **Kernel integration patch (on both branches of `source`):**
+  - `patches/0102-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-.patch`
     - `0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch` — exports `mtk_connsys_spi_read/write/update_bits()` serialized under `cs->lock`
     - `0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch` — adds `drivers/soc/mediatek/mtk-gps-dl.c`, `CONFIG_MTK_GPS_DL`
     - `kernel/tb375fc/dts/mediatek/mt6897.dtsi` (`gps: gps@18c00000`, `status = "disabled"`), `test-stage.dtsi` (`&gps { status = "okay"; };`), `builtin-dtb.py` (disables `mediatek,mt6897-gps` when `!connsys_on`), and `tb375fc.config` (`CONFIG_MTK_GPS_DL=m`)
@@ -169,5 +169,5 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 
 ## Next steps
 
-1. On the Mac, apply `patches/to-apply/0002-kernel-add-MT6897-GNSS-data-link-driver-and-connsys-SPI.patch` to `source` branch `tablet`, export `patches/` again, and put `CONFIG_MTK_GPS_DL=m` in the next kernel.
-2. Location for apps with the unpatched GeoClue: [design](../research/location-service.md). Firefox works with it, Helium needs a newer Chromium (0.23.4.1 is the newest on 2026-12-29). The GPS reader (`gps/service/`) is installed, location off. **Firefox got a real position outdoors on 2026-12-29,** 450 s after the start, then one each second. A window is not enough: 0 satellites in 360 s. The question, the switch and the icon are built (`patches/to-apply/0049`) and good in a hidden session (`gps/location-test/desktop.sh`). Location is off by default, because a GPS lock is extremely slow (201 s and 450 s outdoors), and GPS stays the only source for now (decision of the user, 2026-12-29). Left: install them, together with a kernel that has patch `0002`: without the driver nothing of it can be seen. The install needs `bunt-shell`, `bunt-comp`, `bunt-agent` and `gps/service/install.sh install` again (new: `Available`, the agent in the GeoClue whitelist, the setting for the portal).
+1. **Done (2026-12-29):** the driver is in kernel `-22` with `CONFIG_MTK_GPS_DL=m`, and in the export as `patches/0102`.
+2. Location for apps with the unpatched GeoClue: [design](../research/location-service.md). Firefox works with it, Helium needs a newer Chromium (0.23.4.1 is the newest on 2026-12-29). The GPS reader (`gps/service/`) is installed, location off. **Firefox got a real position outdoors on 2026-12-29,** 450 s after the start, then one each second. A window is not enough: 0 satellites in 360 s. The question, the switch and the icon are built (`patches/0145`) and good in a hidden session (`gps/location-test/desktop.sh`). Location is off by default, because a GPS lock is extremely slow (201 s and 450 s outdoors), and GPS stays the only source for now (decision of the user, 2026-12-29). They are installed since 2026-12-29, with kernel `-22` and `gps/service/install.sh install`. Left: Firefox outdoors through the question.

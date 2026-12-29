@@ -1,0 +1,1375 @@
+From d54021912b87925738fbeda9a5f8cf22c2600077 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 17:06:42 +1100
+Subject: [PATCH 120/146] feat: the battery level shows when a charger is
+ plugged in during a sleep
+
+As on a phone: a ring with the percentage on the built-in screen for 5
+seconds, then the TB375FC sleeps on. With a closed lid the screen stays
+off. A touch or a key in that time opens the lock screen.
+
+The suspend job (charge-sleep) decides when and writes the level into
+/run/buntos/charge-view, between two sleeps. The compositor turns the
+built-in screen on for it, and its light a moment later, and bunt-lock
+draws the ring. The job sleeps again only when the screen is off: with
+the screen on, a sleep can reset the tablet. If the screen stays on, the
+job ends.
+
+Not tested on hardware yet. The job runs against a simulated tablet, and
+the ring was looked at in bunt-lock --preview.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../usr/libexec/buntos/charge-sleep           | 192 +++++++++-
+ comp/src/charge_view.rs                       | 126 +++++++
+ comp/src/idle.rs                              |   6 +
+ comp/src/main.rs                              |   1 +
+ comp/src/session.rs                           |   2 +
+ comp/src/udev.rs                              |  61 +++
+ docs/design/DESIGN-SPEC.md                    |   4 +-
+ greeter/src/lock/charge.rs                    | 347 ++++++++++++++++++
+ greeter/src/lock/main.rs                      |  10 +-
+ greeter/src/lock/screen.rs                    |  59 +++
+ i18n/en/bunt-greeter.ftl                      |   4 +
+ i18n/ko/bunt-greeter.ftl                      |   4 +
+ i18n/zh-Hans/bunt-greeter.ftl                 |   4 +
+ tests/unit/charge-sleep-test.py               | 174 ++++++++-
+ 14 files changed, 986 insertions(+), 8 deletions(-)
+ create mode 100644 comp/src/charge_view.rs
+ create mode 100644 greeter/src/lock/charge.rs
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+index 75952cf..a53fb53 100755
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
+@@ -30,6 +30,12 @@ the ExecStart of systemd-suspend.service:
+ - A port that wakes the system again and again is muted: for a time it cannot wake it. The
+   time starts at 10 seconds and doubles up to 10 minutes. Without a charger the alarm
+   ends it. What the port has to say is handled in each wake.
++- A charger that is plugged in while the system sleeps without one shows the battery level on
++  the built-in screen for 5 seconds, as on a phone, then the system sleeps on. This job only
++  asks for it in /run/buntos/charge-view: the compositor turns the screen on and off
++  (comp/src/charge_view.rs) and the lock screen draws it (greeter/src/lock/charge.rs). With a
++  closed lid the screen stays off. A touch or a key in that time ends the job. The system
++  sleeps only when the screen is off again: with the screen on, a sleep can reset the tablet.
+ - The job leaves in /run/buntos/woke whether a "person" ended it or something "other".
+   The lock screen starts the face check only for a person.
+ - A press while the system goes to sleep must stop the suspend, or the screen stays
+@@ -131,6 +137,25 @@ SW_LID = 0
+ WOKE = "/run/buntos/woke"
+ PERSON = ("key", "power key", "lid", "input", "finger")
+ 
++# Asks the compositor and the lock screen for the battery level: "show <percent> <charging,
++# slow or full>". "end": a person ended the job, so the screen stays on and shows the lock
++# screen. No file: the screen goes off
++VIEW = "/run/buntos/charge-view"
++PANEL = "/sys/class/drm/card*-DSI-*"
++# How long the level is to be seen. The compositor turns the light on this long after the screen
++VIEW_S = 5.0
++VIEW_LIGHT_S = 0.4
++# Wait this long for the screen to come on, and to go off
++VIEW_ON_WAIT_S = 2.0
++VIEW_OFF_WAIT_S = 4.0
++# It must be off for this long: the compositor can just have begun to turn it on
++VIEW_OFF_S = 0.5
++# A loose plug does not light the screen again and again
++VIEW_AGAIN_S = 10
++# A charger gets this long to agree on more than USB gives (0.5 A) before it counts as slow
++SLOW_AFTER_S = 3.0
++SLOW_UA = 500000
++
+ # The USB-C port. Its chip wakes the system for each message, and two interrupts of the
+ # charger come with a plug and an unplug
+ INTERRUPTS = "/proc/interrupts"
+@@ -159,6 +184,9 @@ MUTE_MAX_S = 600
+ 
+ EV_KEY = 0x01
+ EV_REL = 0x02
++EV_ABS = 0x03
++BTN_TOUCH = 0x14a
++ABS_MT_TRACKING_ID = 0x39
+ KEY_POWER = 116
+ # Bus types of input devices that a person brings: USB and Bluetooth
+ OUTER_BUSES = (0x03, 0x05)
+@@ -345,6 +373,81 @@ class People:
+             self.drop(e)
+ 
+ 
++class Touch:
++    """Sees a finger or the pen on the tablet itself, while the battery level is shown"""
++
++    def __init__(self):
++        self.fds = []
++        base = "/sys/class/input"
++        for e in os.listdir(base) if os.path.isdir(base) else []:
++            if not e.startswith("event") or not read(
++                    f"{base}/{e}/device/capabilities/abs", "0").strip("0 "):
++                continue
++            try:
++                self.fds.append(os.open(f"/dev/input/{e}", os.O_RDONLY | os.O_NONBLOCK))
++            except OSError:
++                pass
++
++    def touched(self):
++        touched = False
++        for fd in self.fds:
++            while True:
++                try:
++                    data = os.read(fd, EVENT.size * 64)
++                except OSError:
++                    break
++                if not data:
++                    break
++                for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
++                    _, _, etype, code, value = EVENT.unpack_from(data, i)
++                    touched |= (etype == EV_KEY and code == BTN_TOUCH and value == 1 or
++                                etype == EV_ABS and code == ABS_MT_TRACKING_ID and value >= 0)
++        return touched
++
++    def close(self):
++        for fd in self.fds:
++            os.close(fd)
++
++
++def panel_on():
++    """Whether the built-in screen is on, or None without one"""
++    panels = glob.glob(PANEL)
++    if not panels:
++        return None
++    return any(read(p + "/enabled") == "enabled" and read(p + "/dpms") == "On" for p in panels)
++
++
++def set_view(text):
++    try:
++        os.makedirs(os.path.dirname(VIEW), exist_ok=True)
++        with open(VIEW + ".new", "w") as f:
++            f.write(text + "\n")
++        os.replace(VIEW + ".new", VIEW)
++        return True
++    except OSError as e:
++        log(f"write {VIEW}: {e.strerror}")
++        return False
++
++
++def end_view():
++    try:
++        os.unlink(VIEW)
++    except OSError:
++        pass
++
++
++def charge_text(since):
++    """What to show, `since` seconds after the plug was seen"""
++    level = read(GAUGE + "/capacity")
++    if read(CHG + "/status") == "Full" or level == "100":
++        kind = "full"
++    else:
++        limit = read(CHG + "/input_current_limit")
++        slow = since >= SLOW_AFTER_S and limit.isdigit() and int(limit) <= SLOW_UA
++        kind = "slow" if slow and not pump_on() else "charging"
++    return f"show {level} {kind}"
++
++
+ def boottime():
+     """Seconds since the boot, with the time asleep"""
+     return time.clock_gettime(time.CLOCK_BOOTTIME)
+@@ -474,6 +577,9 @@ class Job:
+         self.people.acted()
+         self.port = Port()
+         self.test = load_test()
++        # A charger came by the port, and its level was not shown yet
++        self.plugged = False
++        self.viewed_at = None
+ 
+     def pressed(self):
+         """The power key or the lid since the job began, or None"""
+@@ -505,9 +611,77 @@ class Job:
+         """A dock came while the lid is closed: it can make a clamshell"""
+         return self.port.new_dock() and self.lid.closed
+ 
+-    def port_quiet(self):
++    def can_view(self):
++        """Whether the battery level can be shown. A screen that is on now is on for something
++        else (comp/src/media.rs)"""
++        return (panel_on() is False and not self.lid.closed and
++                read(GAUGE + "/capacity").isdigit() and
++                (self.viewed_at is None or boottime() - self.viewed_at >= VIEW_AGAIN_S))
++
++    def view(self):
++        """Shows the battery level. Returns why the job ends, or None when the system can sleep
++        again: the screen is off"""
++        if not self.can_view():
++            return None
++        disarm_alarm()
++        self.viewed_at = boottime()
++        self.people.acted()
++        touch = Touch()
++        start = time.monotonic()
++        text = charge_text(0)
++        why = lit = None
++        try:
++            if not set_view(text):
++                return None
++            log("view: " + text + ", " + state())
++            while True:
++                why = self.pressed()
++                # The screen is on and the lid open: the keys of the cover count too
++                if why is None and (touch.touched() or self.people.acted(inner=True)):
++                    why = "input"
++                if why:
++                    set_view("end")
++                    return why
++                if test_over(self.test):
++                    return "test"
++                now = time.monotonic()
++                if lit is None and panel_on():
++                    lit = now
++                if lit is None and now - start >= VIEW_ON_WAIT_S:
++                    log("view: the screen did not come on")
++                    break
++                if lit is not None and now - lit >= VIEW_LIGHT_S + VIEW_S:
++                    break
++                if self.lid.closed or not charger_in():
++                    break
++                new = charge_text(now - start)
++                if new != text:
++                    text = new
++                    set_view(text)
++                time.sleep(LOOK_S)
++        finally:
++            touch.close()
++            if why is None:
++                end_view()
++        start = off = time.monotonic()
++        while True:
++            why = self.person()
++            if why:
++                return why
++            now = time.monotonic()
++            if panel_on():
++                off = now
++            if now - off >= VIEW_OFF_S:
++                return None
++            if now - start >= VIEW_OFF_WAIT_S:
++                # Not safe to sleep. The end of the job gives the screen back to the compositor
++                return "the screen stays on"
++            time.sleep(LOOK_S)
++
++    def port_quiet(self, plain=False):
+         """The port ended a sleep. Waits until it is quiet, with the screens off. Returns why
+-        the job ends, or None when the system can sleep again"""
++        the job ends, or None when the system can sleep again. `plain`: there was no charger.
++        "charger" then says that one came and that its level can be shown at once"""
+         self.port.spoke()
+         # The alarm of this job is not needed now, and would look like another one
+         disarm_alarm()
+@@ -525,6 +699,8 @@ class Job:
+             others = self.port.others()
+             if others:
+                 return "finger" if FINGER in others else "other"
++            if plain and can_watch() and self.can_view():
++                return "charger"
+             now = time.monotonic()
+             port = self.port.counts()[0]
+             if port != count:
+@@ -734,6 +910,7 @@ def plain(job, watchable=True):
+         foreign = read(RTC + "/wakealarm") if muted else ""
+         if muted and not (foreign.isdigit() and int(foreign) <= time.time() + muted):
+             arm(math.ceil(muted))
++        job.plugged = False
+         slept = suspend_guarded(job, busy)
+         # The clock clears an alarm that has rung. If it is still set, another timer came first
+         rang = armed and slept == "slept" and not read(RTC + "/wakealarm")
+@@ -751,7 +928,9 @@ def plain(job, watchable=True):
+                 return "plain"
+         if slept not in ("port", "port stopped it"):
+             return slept
+-        why = job.port_quiet()
++        why = job.port_quiet(plain=True)
++        # The charger came just now, not in a time when the port was muted
++        job.plugged = why in (None, "charger")
+         if why:
+             return why
+ 
+@@ -947,6 +1126,7 @@ def main():
+     # Without this file (no job, or one that died) the lock screen counts on a person
+     if os.path.exists(WOKE):
+         os.unlink(WOKE)
++    end_view()
+     job = Job(keys)
+     watched = False
+     why = "charger" if can_watch() else "unplugged"
+@@ -954,7 +1134,8 @@ def main():
+         while why in ("charger", "unplugged"):
+             if why == "charger":
+                 watched = True
+-                why = watch(job)
++                plugged, job.plugged = job.plugged, False
++                why = (job.view() if plugged else None) or watch(job)
+             else:
+                 why = plain(job)
+         tell_who(why)
+@@ -964,6 +1145,9 @@ def main():
+         why = "error"
+         raise
+     finally:
++        # "end" stays until the next job: the compositor keeps the screen on for the lock screen
++        if read(VIEW) != "end":
++            end_view()
+         job.close()
+         disarm()
+         log(f"end: {why}, " + state())
+diff --git a/comp/src/charge_view.rs b/comp/src/charge_view.rs
+new file mode 100644
+index 0000000..e5f94e1
+--- /dev/null
++++ b/comp/src/charge_view.rs
+@@ -0,0 +1,126 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The battery level on the built-in screen for a moment, when a charger is plugged in during a sleep.
++//!
++//! The suspend job of the device (bsp/lenovo-tb375fc, charge-sleep) decides when, and for how long. It writes [`FILE`]
++//! while the system is up between two sleeps. The compositor then turns the built-in screen on, and the lock screen
++//! draws the level (greeter/src/lock/charge.rs). The device still sleeps for logind, so all input goes on being dropped
++//! (udev.rs, idle_event): a touch or a key ends the job, and that wakes the screens as always.
++//!
++//! - The light comes a moment after the screen, and goes a moment before it. So the lock screen has drawn the level
++//!   before anybody sees it, and has drawn itself again before the next wake-up shows it
++//! - The job sleeps only when the screen is off. On the TB375FC a sleep with the screen on can reset the tablet
++//! - Not with a closed lid, not on a screen that is not locked, and not where no job writes the file
++
++use std::time::{Duration, Instant};
++
++pub const FILE: &str = "/run/buntos/charge-view";
++/// How often to look for the file. Only from the start of a sleep to its end, and the programs of the session do not run
++/// while the system sleeps
++pub const LOOK: Duration = Duration::from_millis(100);
++/// From the screen to its light
++const LIGHT_AFTER: Duration = Duration::from_millis(400);
++/// From the end of the light to the end of the screen
++const OFF_AFTER: Duration = Duration::from_millis(200);
++
++/// What the file says
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Asked {
++    /// Show the level
++    Show,
++    /// A person ended the sleep. A screen that is on stays on until the end of the sleep gives it to the lock screen
++    Stay,
++    Nothing,
++}
++
++pub fn asked(file: Option<&str>) -> Asked {
++    match file.map(|text| text.split_whitespace().next()) {
++        Some(Some("show")) => Asked::Show,
++        Some(Some("end")) => Asked::Stay,
++        _ => Asked::Nothing,
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum View {
++    #[default]
++    Off,
++    /// The screen is on without its light, since then
++    Dark(Instant),
++    Lit,
++    /// The light is off again, since then
++    Ending(Instant),
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Act {
++    ScreenOn,
++    LightOn,
++    LightOff,
++    ScreenOff,
++}
++
++impl View {
++    /// The next state, and what to do for it
++    pub fn step(self, asked: Asked, now: Instant) -> (Self, Option<Act>) {
++        let passed = |since: Instant, time| now.saturating_duration_since(since) >= time;
++        match self {
++            Self::Off if asked == Asked::Show => (Self::Dark(now), Some(Act::ScreenOn)),
++            Self::Dark(_) if asked == Asked::Nothing => (Self::Off, Some(Act::ScreenOff)),
++            Self::Dark(since) if passed(since, LIGHT_AFTER) => (Self::Lit, Some(Act::LightOn)),
++            Self::Lit if asked == Asked::Nothing => (Self::Ending(now), Some(Act::LightOff)),
++            Self::Ending(since) if passed(since, OFF_AFTER) => (Self::Off, Some(Act::ScreenOff)),
++            same => (same, None),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_file_is_read() {
++        assert_eq!(asked(Some("show 63 charging\n")), Asked::Show);
++        assert_eq!(asked(Some("end\n")), Asked::Stay);
++        assert_eq!(asked(Some("")), Asked::Nothing);
++        assert_eq!(asked(None), Asked::Nothing);
++    }
++
++    #[test]
++    fn the_light_is_on_only_inside_the_time_of_the_screen() {
++        let start = Instant::now();
++        let at = |ms| start + Duration::from_millis(ms);
++        let (view, act) = View::Off.step(Asked::Show, at(0));
++        assert_eq!(act, Some(Act::ScreenOn));
++        assert_eq!(view.step(Asked::Show, at(300)), (view, None));
++        let (view, act) = view.step(Asked::Show, at(400));
++        assert_eq!((view, act), (View::Lit, Some(Act::LightOn)));
++        assert_eq!(view.step(Asked::Show, at(5000)), (view, None));
++        let (view, act) = view.step(Asked::Nothing, at(5400));
++        assert_eq!(act, Some(Act::LightOff));
++        assert_eq!(view.step(Asked::Nothing, at(5500)), (view, None));
++        // Also if the level is asked for again meanwhile
++        assert_eq!(
++            view.step(Asked::Show, at(5600)),
++            (View::Off, Some(Act::ScreenOff))
++        );
++    }
++
++    #[test]
++    fn a_person_keeps_a_screen_that_is_on_but_turns_none_on() {
++        let now = Instant::now();
++        assert_eq!(View::Off.step(Asked::Stay, now), (View::Off, None));
++        assert_eq!(View::Lit.step(Asked::Stay, now), (View::Lit, None));
++    }
++
++    #[test]
++    fn a_charger_that_goes_at_once_shows_nothing() {
++        let now = Instant::now();
++        assert_eq!(
++            View::Dark(now).step(Asked::Nothing, now),
++            (View::Off, Some(Act::ScreenOff))
++        );
++    }
++}
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index e26cbdf..c4ba09b 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -339,6 +339,10 @@ pub struct Idle {
+     pub resumed_at: Option<Instant>,
+     /// 전원 키가 누름과 뗌을 바로 알리게 해 두었다 (전원 메뉴를 쓰고 키를 가진 동안)
+     pub press_report: Option<PressReport>,
++    /// The battery level on the built-in screen, for a charger that came during a sleep (charge_view.rs)
++    pub charge_view: crate::charge_view::View,
++    /// The timer that looks for that charger runs
++    pub charge_timer: bool,
+     /// The connectors that lost their monitor while the screens were off, and when
+     gone: HashMap<String, Instant>,
+ }
+@@ -383,6 +387,8 @@ impl Default for Idle {
+             sleeping: false,
+             resumed_at: None,
+             press_report: None,
++            charge_view: Default::default(),
++            charge_timer: false,
+             gone: HashMap::new(),
+         }
+     }
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index f150185..90bbc51 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -14,6 +14,7 @@ mod auto_rotate;
+ mod background_effect;
+ mod blur;
+ mod caps_lock;
++mod charge_view;
+ mod clipboard;
+ mod config;
+ mod cursor;
+diff --git a/comp/src/session.rs b/comp/src/session.rs
+index c66da7c..bc67fd1 100644
+--- a/comp/src/session.rs
++++ b/comp/src/session.rs
+@@ -265,9 +265,11 @@ impl BuntState {
+                 self.idle.sleeping = true;
+                 self.session.logind.darken_screen(true);
+                 self.lock_before_sleep();
++                self.watch_charger();
+             }
+             logind::Event::PrepareForSleep(false) => {
+                 self.idle.sleeping = false;
++                self.idle.charge_view = Default::default();
+                 self.idle.resumed_at = Some(Instant::now());
+                 self.session.logind.take_sleep_inhibitor();
+                 self.session.logind.darken_screen(false);
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 64b77d7..54ab34d 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2940,6 +2940,67 @@ impl BuntState {
+         self.lock_when_blanked();
+     }
+ 
++    /// From the start of a sleep to its end: looks whether the battery level is asked for (charge_view.rs)
++    pub(crate) fn watch_charger(&mut self) {
++        if std::mem::replace(&mut self.idle.charge_timer, true) {
++            return;
++        }
++        let timer = self.loop_handle.insert_source(
++            Timer::from_duration(crate::charge_view::LOOK),
++            |_, _, state| {
++                if !state.idle.sleeping {
++                    state.idle.charge_timer = false;
++                    return TimeoutAction::Drop;
++                }
++                state.charge_view_step();
++                TimeoutAction::ToDuration(crate::charge_view::LOOK)
++            },
++        );
++        if let Err(err) = timer {
++            tracing::warn!("failed to watch for a charger: {}", err.error);
++            self.idle.charge_timer = false;
++        }
++    }
++
++    fn charge_view_step(&mut self) {
++        use crate::charge_view::{Act, Asked, FILE, asked};
++        let mut asked = asked(std::fs::read_to_string(FILE).ok().as_deref());
++        // The lid turns the screen off by itself. Only the lock screen can draw the level, and before idle_blank the
++        // screen is still on for something else
++        if self.lid.closed
++            || self.idle.dark
++            || !self.idle.blanked
++            || !self.session_lock.is_locked()
++            || !self.backend.session.is_active()
++        {
++            asked = Asked::Nothing;
++        }
++        let Some(crtc) = self
++            .backend
++            .outputs
++            .iter()
++            .find(|(_, surface)| surface.builtin)
++            .map(|(crtc, _)| *crtc)
++        else {
++            return;
++        };
++        let (view, act) = self.idle.charge_view.step(asked, Instant::now());
++        if view != self.idle.charge_view {
++            tracing::info!("charge view: {act:?}");
++        }
++        self.idle.charge_view = view;
++        match act {
++            Some(Act::ScreenOn) => {
++                self.set_output_power(crtc, true);
++                self.queue_redraw(crtc);
++            }
++            Some(Act::LightOn) => self.session.darken_screen(false),
++            Some(Act::LightOff) => self.session.darken_screen(true),
++            Some(Act::ScreenOff) => self.set_output_power(crtc, false),
++            None => {}
++        }
++    }
++
+     /// 쓰지 않을 때 끈 화면을 켠다. 덮개가 닫혀 있으면 내장 화면은 켜지 않는다 (lid.rs가 정한다)
+     pub(crate) fn idle_wake(&mut self) {
+         self.idle.last_input = Instant::now();
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index a55f677..c83ff99 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.55
++# buntOS 디자인 스펙 v0.6.56
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -60,6 +60,7 @@
+   - v0.6.53 (2026-12-27): Workspaces (section 11), their dots or numbers in the menu bar (section 4), the Window menu, and their settings (section 9). Differences from macOS (section 15). The trackpad has its own scroll speed (section 9)
+   - v0.6.54 (2026-12-27): The overview of all windows (section 11), its choice for the swipes up and down (section 9). Differences from macOS (section 15)
+   - v0.6.55 (2026-12-27): The agent terminal has one size on all screens (section 11)
++  - v0.6.56 (2026-12-27): The battery level on the lock screen when a charger is plugged in during a sleep (section 8)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -724,6 +725,7 @@ macOS 26 Spotlight의 클립보드 기록을 따른다. buntOS에는 Spotlight
+   - 암호 칸은 붙여넣기(⌃V, 메뉴)를 받지 않는다. 자리를 비운 사이 세션 클립보드의 글을 암호로 넣어 보지 못하게 한다.
+ - AI 에이전트는 잠금 화면을 읽지도 조작하지도 못한다(창 제목 `bunt-lock`, [설계안 5.4절](ARCHITECTURE.md#54-세션-화면-잠금-로그아웃-강제-종료)).
+ - 얼굴을 등록하고 사용자 및 그룹에서 화면 잠금 해제를 켰으면 암호 칸 아래에 얼굴 기호가 있고, 화면을 깨우면 얼굴을 확인한다(17장).
++- A charger that is plugged in while the device sleeps shows the battery level for 5 seconds (`greeter/src/lock/charge.rs`, TB375FC): a ring on black in the middle, as wide as 57 % of the short side, with a bolt and the percentage inside and "Charging", "Charging slowly" or "Fully charged" below. The ring is green, red at 20 % and below, orange for a slow charger, and fills once. A touch or a key opens the lock screen, else the device sleeps on. Nothing shows with a closed lid, and nothing when "lock after" is "never".
+ - 개발할 때는 `bunt-lock --preview`로 잠그지 않고 보통 창으로 모양을 본다.
+ 
+ **로그아웃 확인 창** (`shell/src/session.rs`). macOS의 로그아웃 확인을 따른다.
+diff --git a/greeter/src/lock/charge.rs b/greeter/src/lock/charge.rs
+new file mode 100644
+index 0000000..30c1ab9
+--- /dev/null
++++ b/greeter/src/lock/charge.rs
+@@ -0,0 +1,347 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The battery level over the whole lock screen, for some seconds after a charger was plugged in during a sleep: a ring
++//! on black, as on a phone. The suspend job (bsp/lenovo-tb375fc, charge-sleep) writes the level into [`FILE`], and the
++//! compositor turns the screen on for it (comp/src/charge_view.rs). Without the file nothing changes here.
++
++use std::{cell::Cell, time::Duration};
++
++use bunt_i18n::Translations;
++use gtk4::{self as gtk, gio, glib, prelude::*, subclass::prelude::*};
++
++pub const FILE: &str = "/run/buntos/charge-view";
++/// At this level and below the ring is red, as the first warning of the shell (shell/src/power.rs)
++const LOW: u32 = 20;
++/// The ring fills up in this time. It waits for the light of the screen (LIGHT_AFTER in the compositor)
++const FILL: Duration = Duration::from_millis(900);
++const FILL_AFTER: Duration = Duration::from_millis(350);
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Kind {
++    Charging,
++    Slow,
++    Full,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Charge {
++    pub level: u32,
++    pub kind: Kind,
++}
++
++impl Charge {
++    /// "show <percent> <charging, slow or full>". Anything else shows nothing
++    fn parse(text: &str) -> Option<Self> {
++        let mut words = text.split_whitespace();
++        if words.next() != Some("show") {
++            return None;
++        }
++        let level = words.next()?.parse::<u32>().ok()?.min(100);
++        let kind = match words.next()? {
++            "slow" => Kind::Slow,
++            "full" => Kind::Full,
++            _ => Kind::Charging,
++        };
++        Some(Self { level, kind })
++    }
++
++    fn message(self) -> &'static str {
++        match self.kind {
++            Kind::Charging => "lock-charge-charging",
++            Kind::Slow => "lock-charge-slow",
++            Kind::Full => "lock-charge-full",
++        }
++    }
++
++    /// --green, --orange and --red of the dark tokens (theme/tokens.css)
++    fn color(self) -> (f64, f64, f64) {
++        let (r, g, b) = match self.kind {
++            Kind::Slow => (255, 146, 48),
++            Kind::Charging if self.level <= LOW => (255, 66, 69),
++            _ => (48, 209, 88),
++        };
++        (
++            f64::from(r) / 255.0,
++            f64::from(g) / 255.0,
++            f64::from(b) / 255.0,
++        )
++    }
++}
++
++/// What the lock screen shows
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Show {
++    Level(Charge),
++    /// The level goes: black at once, and the lock screen only after [`DARK`]. The compositor sees the end up to 0.1 s
++    /// later and then turns the light off, so the lock screen was seen for a moment
++    Dark,
++    /// A person ended the sleep
++    Lock,
++}
++
++/// Longer than the compositor needs for the light, and shorter than the time until the system sleeps again: the next
++/// wake-up must find the lock screen
++pub const DARK: Duration = Duration::from_millis(350);
++
++fn show(file: Option<&str>) -> Show {
++    match file {
++        None => Show::Dark,
++        Some(text) => Charge::parse(text).map_or(Show::Lock, Show::Level),
++    }
++}
++
++/// How much of its way the ring has gone after this time: fast first, then slower
++fn filled(passed: Duration) -> f64 {
++    let part = passed.saturating_sub(FILL_AFTER).as_secs_f64() / FILL.as_secs_f64();
++    1.0 - (1.0 - part.min(1.0)).powi(3)
++}
++
++mod imp {
++    use super::*;
++    use gtk::{gdk, graphene, pango};
++    use std::cell::RefCell;
++
++    pub struct Ring {
++        pub charge: Cell<Charge>,
++        pub text: RefCell<String>,
++        pub filled: Cell<f64>,
++        /// Only black
++        pub dark: Cell<bool>,
++    }
++
++    impl Default for Ring {
++        fn default() -> Self {
++            Self {
++                charge: Cell::new(Charge {
++                    level: 0,
++                    kind: Kind::Charging,
++                }),
++                text: RefCell::default(),
++                filled: Cell::new(1.0),
++                dark: Cell::new(false),
++            }
++        }
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for Ring {
++        const NAME: &'static str = "BuntChargeRing";
++        type Type = super::Ring;
++        type ParentType = gtk::Widget;
++    }
++
++    impl ObjectImpl for Ring {}
++
++    impl Ring {
++        /// One line with its middle at (x, y). `size` is the size of the letters in pixels
++        fn line(
++            &self,
++            snapshot: &gtk::Snapshot,
++            markup: &str,
++            size: f64,
++            alpha: f32,
++            (x, y): (f64, f64),
++        ) {
++            let layout = self.obj().create_pango_layout(None);
++            let mut font = layout.context().font_description().unwrap_or_default();
++            font.set_absolute_size(size * f64::from(pango::SCALE));
++            layout.set_font_description(Some(&font));
++            layout.set_markup(markup);
++            let (width, height) = layout.pixel_size();
++            snapshot.save();
++            snapshot.translate(&graphene::Point::new(
++                (x - f64::from(width) / 2.0) as f32,
++                (y - f64::from(height) / 2.0) as f32,
++            ));
++            snapshot.append_layout(&layout, &gdk::RGBA::new(1.0, 1.0, 1.0, alpha));
++            snapshot.restore();
++        }
++    }
++
++    impl WidgetImpl for Ring {
++        fn snapshot(&self, snapshot: &gtk::Snapshot) {
++            let widget = self.obj();
++            let (width, height) = (f64::from(widget.width()), f64::from(widget.height()));
++            let all = graphene::Rect::new(0.0, 0.0, width as f32, height as f32);
++            snapshot.append_color(&gdk::RGBA::BLACK, &all);
++            if self.dark.get() {
++                return;
++            }
++            let charge = self.charge.get();
++            // The sizes of the drawing that the user chose: a ring as wide as 57 % of the short side
++            let ring = width.min(height) * 0.57;
++            let line = ring * 0.05;
++            let (x, y) = (width / 2.0, height / 2.0 - ring * 0.08);
++            {
++                let cr = snapshot.append_cairo(&all);
++                let radius = (ring - line) / 2.0;
++                cr.set_line_width(line);
++                cr.set_line_cap(gtk::cairo::LineCap::Round);
++                cr.set_source_rgb(0.165, 0.169, 0.18);
++                cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
++                let _ = cr.stroke();
++                let (r, g, b) = charge.color();
++                cr.set_source_rgb(r, g, b);
++                let part = f64::from(charge.level) / 100.0 * self.filled.get();
++                if part > 0.0 {
++                    let top = -std::f64::consts::FRAC_PI_2;
++                    cr.arc(x, y, radius, top, top + std::f64::consts::TAU * part);
++                    let _ = cr.stroke();
++                }
++                // The bolt, on a field of 11 × 14
++                let unit = ring * 0.155 / 14.0;
++                cr.translate(x - 5.5 * unit, y - ring * 0.25);
++                cr.scale(unit, unit);
++                for (x, y) in [
++                    (7.0, 0.0),
++                    (0.0, 8.0),
++                    (4.4, 8.0),
++                    (3.6, 14.0),
++                    (11.0, 5.6),
++                    (6.2, 5.6),
++                ] {
++                    cr.line_to(x, y);
++                }
++                cr.close_path();
++                let _ = cr.fill();
++            }
++            self.line(
++                snapshot,
++                &format!(
++                    "<span weight=\"600\" font_features=\"tnum\">{}<span size=\"50%\" weight=\"500\">%</span></span>",
++                    charge.level
++                ),
++                ring * 0.29,
++                1.0,
++                (x, y + ring * 0.09),
++            );
++            self.line(
++                snapshot,
++                &glib::markup_escape_text(&self.text.borrow()),
++                ring * 0.105,
++                0.72,
++                (x, y + ring * 0.62),
++            );
++        }
++    }
++}
++
++glib::wrapper! {
++    pub struct Ring(ObjectSubclass<imp::Ring>)
++        @extends gtk::Widget,
++        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
++}
++
++impl Ring {
++    pub fn new() -> Self {
++        glib::Object::builder()
++            .property("hexpand", true)
++            .property("vexpand", true)
++            .build()
++    }
++
++    pub fn set(&self, tr: &Translations, charge: Charge) {
++        let text = tr.get(charge.message());
++        self.update_property(&[gtk::accessible::Property::Label(&format!(
++            "{}%, {text}",
++            charge.level
++        ))]);
++        self.imp().dark.set(false);
++        self.imp().charge.set(charge);
++        self.imp().text.replace(text);
++        self.queue_draw();
++    }
++
++    pub fn darken(&self) {
++        self.imp().dark.set(true);
++        self.queue_draw();
++    }
++
++    pub fn is_dark(&self) -> bool {
++        self.imp().dark.get()
++    }
++
++    /// Fills the ring from empty. The clock begins with the first frame, so with the screen
++    pub fn fill(&self) {
++        if !self.settings().is_gtk_enable_animations() {
++            return;
++        }
++        self.imp().filled.set(0.0);
++        let start = Cell::new(None);
++        self.add_tick_callback(move |ring, clock| {
++            let now = clock.frame_time();
++            let start = start.get().unwrap_or_else(|| {
++                start.set(Some(now));
++                now
++            });
++            let passed = Duration::from_micros(u64::try_from(now - start).unwrap_or(0));
++            ring.imp().filled.set(filled(passed));
++            ring.queue_draw();
++            if passed >= FILL_AFTER + FILL {
++                glib::ControlFlow::Break
++            } else {
++                glib::ControlFlow::Continue
++            }
++        });
++    }
++}
++
++/// Calls `changed` with what to show, now if there is something, and at each change. Watches as long as the value lives
++pub fn watch(path: &str, changed: impl Fn(Show) + 'static) -> Option<gio::FileMonitor> {
++    let file = gio::File::for_path(path);
++    let path = std::path::PathBuf::from(path);
++    let read = move || show(std::fs::read_to_string(&path).ok().as_deref());
++    let monitor = file
++        .monitor_file(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE)
++        .inspect_err(|err| eprintln!("bunt-lock: cannot wait for the charger: {err}"))
++        .ok()?;
++    if let level @ Show::Level(_) = read() {
++        changed(level);
++    }
++    monitor.connect_changed(move |_, _, _, _| changed(read()));
++    Some(monitor)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_a_level_is_shown() {
++        let charge = |level, kind| Some(Charge { level, kind });
++        assert_eq!(
++            Charge::parse("show 63 charging\n"),
++            charge(63, Kind::Charging)
++        );
++        assert_eq!(Charge::parse("show 8 slow"), charge(8, Kind::Slow));
++        assert_eq!(Charge::parse("show 250 full"), charge(100, Kind::Full));
++        for text in ["", "end\n", "show", "show x charging", "show 5"] {
++            assert_eq!(Charge::parse(text), None, "{text}");
++        }
++    }
++
++    #[test]
++    fn the_end_is_dark_but_a_person_gets_the_lock_screen() {
++        assert_eq!(show(None), Show::Dark);
++        assert_eq!(show(Some("end\n")), Show::Lock);
++        assert!(matches!(show(Some("show 63 slow\n")), Show::Level(_)));
++    }
++
++    #[test]
++    fn the_ring_waits_for_the_light_and_fills_once() {
++        assert_eq!(filled(Duration::ZERO), 0.0);
++        assert_eq!(filled(FILL_AFTER), 0.0);
++        assert!(filled(FILL_AFTER + FILL / 2) > 0.5);
++        assert_eq!(filled(FILL_AFTER + FILL), 1.0);
++        assert_eq!(filled(Duration::from_secs(9)), 1.0);
++    }
++
++    #[test]
++    fn a_low_battery_is_red_and_a_slow_charger_orange() {
++        let color = |level, kind| Charge { level, kind }.color();
++        assert_eq!(color(21, Kind::Charging), color(100, Kind::Full));
++        assert_ne!(color(20, Kind::Charging), color(21, Kind::Charging));
++        assert_eq!(color(5, Kind::Slow), color(90, Kind::Slow));
++    }
++}
+diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
+index d10d92e..2b035a3 100644
+--- a/greeter/src/lock/main.rs
++++ b/greeter/src/lock/main.rs
+@@ -18,6 +18,7 @@ mod accounts;
+ mod avatar;
+ #[path = "../background.rs"]
+ mod background;
++mod charge;
+ #[path = "../clock.rs"]
+ mod clock;
+ mod face;
+@@ -62,10 +63,12 @@ fn main() -> glib::ExitCode {
+         None => false,
+         Some("--preview") => true,
+         _ => {
+-            eprintln!("usage: bunt-lock [--preview]");
++            eprintln!("usage: bunt-lock [--preview [file with the battery level (charge.rs)]]");
+             return glib::ExitCode::from(2);
+         }
+     };
++    let charge = args.next().filter(|_| preview);
++    let charge = charge.unwrap_or_else(|| charge::FILE.into());
+     let app = gtk::Application::builder()
+         .application_id(APP_ID)
+         .flags(gio::ApplicationFlags::NON_UNIQUE)
+@@ -80,6 +83,7 @@ fn main() -> glib::ExitCode {
+         if preview {
+             let screen = LockScreen::new(app, tr.clone(), None);
+             screen.add_screen(None);
++            screen.watch_charger(&charge);
+             // Nothing else keeps it here: the real lock holds it in the signals of SessionLock
+             std::mem::forget(screen);
+         } else {
+@@ -106,6 +110,7 @@ fn lock(app: &gtk::Application, tr: &Rc<Translations>) {
+     lock.connect_monitor(move |monitor| on_monitor.add_screen(Some(monitor)));
+     let on_locked = screen.clone();
+     lock.connect_locked(move || on_locked.locked());
++    screen.watch_charger(charge::FILE);
+     lock.connect_failed(|| {
+         // 컴포지터가 받지 않았다(다른 잠금 화면이 화면을 쥐고 있다). 화면은 컴포지터가 잠근 채로 둔다
+         eprintln!("bunt-lock: the compositor refused the lock");
+@@ -231,6 +236,9 @@ mod tests {
+                 "lock-media-pause",
+                 "lock-media-next",
+                 "lock-media-previous",
++                "lock-charge-charging",
++                "lock-charge-slow",
++                "lock-charge-full",
+             ] {
+                 assert_ne!(tr.get(id), id, "{language} has no {id}");
+             }
+diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
+index fcaf66c..8ca8c45 100644
+--- a/greeter/src/lock/screen.rs
++++ b/greeter/src/lock/screen.rs
+@@ -25,6 +25,7 @@ use crate::{
+     WINDOW_TITLE,
+     accounts::account_details,
+     avatar, background,
++    charge::{self, Ring, Show},
+     clock::clock,
+     face::{self, Face},
+     fingerprint::{self, Fingerprint},
+@@ -104,6 +105,8 @@ pub struct LockScreen {
+     fingerprint: RefCell<Option<Rc<Fingerprint>>>,
+     /// What plays, with its buttons (media.rs)
+     media: Rc<Media>,
++    /// Tells when a charger was plugged in during a sleep (charge.rs)
++    charger: RefCell<Option<gio::FileMonitor>>,
+ }
+ 
+ /// 화면 하나의 창
+@@ -111,6 +114,8 @@ struct Screen {
+     monitor: Option<gdk::Monitor>,
+     window: gtk::ApplicationWindow,
+     overlay: gtk::Overlay,
++    /// The battery level, while it is shown
++    ring: RefCell<Option<Ring>>,
+ }
+ 
+ /// 암호 칸이 있는 화면의 위젯
+@@ -158,6 +163,7 @@ impl LockScreen {
+             face: Face::new(tr_for_face),
+             fingerprint: RefCell::default(),
+             media,
++            charger: RefCell::default(),
+         });
+         let weak = Rc::downgrade(&screen);
+         screen.face.on_match(move || {
+@@ -233,6 +239,7 @@ impl LockScreen {
+             monitor: monitor.cloned(),
+             window: window.clone(),
+             overlay: overlay.clone(),
++            ring: RefCell::default(),
+         });
+         if self.main.borrow().is_none() {
+             self.build_main(&window, &overlay);
+@@ -247,6 +254,58 @@ impl LockScreen {
+         }
+     }
+ 
++    /// Shows the battery level while the suspend job asks for it (charge.rs)
++    pub fn watch_charger(self: &Rc<Self>, file: &str) {
++        let weak = Rc::downgrade(self);
++        let monitor = charge::watch(file, move |show| {
++            if let Some(screen) = weak.upgrade() {
++                screen.show_charge(show);
++            }
++        });
++        self.charger.replace(monitor);
++    }
++
++    /// On all screens: only the built-in one is on, and which one that is only the compositor knows
++    fn show_charge(self: &Rc<Self>, show: Show) {
++        for screen in self.screens.borrow().iter() {
++            let mut ring = screen.ring.borrow_mut();
++            match (show, ring.as_ref()) {
++                (Show::Level(charge), Some(ring)) => ring.set(&self.tr, charge),
++                (Show::Level(charge), None) => {
++                    let new = Ring::new();
++                    new.set(&self.tr, charge);
++                    // Over all that is there, also over the screen keyboard
++                    screen.overlay.add_overlay(&new);
++                    new.fill();
++                    ring.replace(new);
++                }
++                (Show::Dark, Some(ring)) => ring.darken(),
++                (Show::Lock, Some(_)) => {
++                    if let Some(old) = ring.take() {
++                        screen.overlay.remove_overlay(&old);
++                    }
++                }
++                (Show::Dark | Show::Lock, None) => {}
++            }
++        }
++        if show == Show::Dark {
++            let weak = Rc::downgrade(self);
++            glib::timeout_add_local_once(charge::DARK, move || {
++                if let Some(screen) = weak.upgrade() {
++                    // Not if a new charger shows its level meanwhile
++                    let dark = screen
++                        .screens
++                        .borrow()
++                        .iter()
++                        .any(|screen| screen.ring.borrow().as_ref().is_some_and(Ring::is_dark));
++                    if dark {
++                        screen.show_charge(Show::Lock);
++                    }
++                }
++            });
++        }
++    }
++
+     /// 컴포지터가 잠겼다고 알렸다
+     pub fn locked(self: &Rc<Self>) {
+         self.locked.set(true);
+diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
+index 72d4673..914a91d 100644
+--- a/i18n/en/bunt-greeter.ftl
++++ b/i18n/en/bunt-greeter.ftl
+@@ -101,3 +101,7 @@ lock-media-play = Play
+ lock-media-pause = Pause
+ lock-media-next = Next
+ lock-media-previous = Previous
++# The battery level after a charger was plugged in during a sleep
++lock-charge-charging = Charging
++lock-charge-slow = Charging slowly
++lock-charge-full = Fully charged
+diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
+index ce77f8a..263313b 100644
+--- a/i18n/ko/bunt-greeter.ftl
++++ b/i18n/ko/bunt-greeter.ftl
+@@ -95,3 +95,7 @@ lock-media-play = 재생
+ lock-media-pause = 일시 정지
+ lock-media-next = 다음
+ lock-media-previous = 이전
++# The battery level after a charger was plugged in during a sleep
++lock-charge-charging = 충전 중
++lock-charge-slow = 저속 충전 중
++lock-charge-full = 충전 완료됨
+diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
+index f27b46a..c2b2e2d 100644
+--- a/i18n/zh-Hans/bunt-greeter.ftl
++++ b/i18n/zh-Hans/bunt-greeter.ftl
+@@ -95,3 +95,7 @@ lock-media-play = 播放
+ lock-media-pause = 暂停
+ lock-media-next = 下一首
+ lock-media-previous = 上一首
++# The battery level after a charger was plugged in during a sleep
++lock-charge-charging = 正在充电
++lock-charge-slow = 正在慢速充电
++lock-charge-full = 已充满电
+diff --git a/tests/unit/charge-sleep-test.py b/tests/unit/charge-sleep-test.py
+index e5984e8..1e27cab 100755
+--- a/tests/unit/charge-sleep-test.py
++++ b/tests/unit/charge-sleep-test.py
+@@ -29,7 +29,8 @@ RESUME_S = 0.3
+ class Tablet:
+     top = None
+ 
+-    def __init__(self, charger=False, dock=False, lid=False, pump=False, mouse=False):
++    def __init__(self, charger=False, dock=False, lid=False, pump=False, mouse=False,
++                 panel=False):
+         self.root = pathlib.Path(tempfile.mkdtemp(dir=self.top))
+         self.now = 1000.0
+         self.asleep = 0.0
+@@ -68,6 +69,18 @@ class Tablet:
+         if mouse:
+             self.input("event7", "Mouse", "0003")
+         self.input("event3", "Cover keyboard", "0019")
++        # The compositor and the lock screen, as far as this job sees them
++        self.panel = panel
++        self.panel_at = None
++        self.panel_stuck = False
++        self.views = []
++        self.lit = 0.0
++        if panel:
++            self.input("event5", "Touchscreen", "0018")
++            self.file("sys/class/input/event5/device/capabilities/abs", "2658000 0")
++            self.file("sys/class/power_supply/mm8013/capacity", 63)
++            self.file("sys/class/power_supply/mt6375-charger/input_current_limit", 2000000)
++            self.screen(False)
+         if dock:
+             self.dock()
+         self.interrupts()
+@@ -78,6 +91,29 @@ class Tablet:
+         path.parent.mkdir(parents=True, exist_ok=True)
+         path.write_text(f"{value}\n")
+ 
++    def screen(self, on):
++        self.screen_on = on
++        self.file("sys/class/drm/card1-DSI-1/enabled", "enabled" if on else "disabled")
++        self.file("sys/class/drm/card1-DSI-1/dpms", "On" if on else "Off")
++
++    def compositor(self, seconds):
++        """Turns the screen on or off 0.3 seconds after the file asks for it"""
++        if not self.panel:
++            return
++        path = self.root / "run/buntos/charge-view"
++        view = path.read_text().strip() if path.exists() else None
++        if view and view not in self.views:
++            self.views.append(view)
++        if self.screen_on:
++            self.lit += seconds
++        want = view is not None and (self.screen_on or view.startswith("show"))
++        if want == self.screen_on or self.panel_stuck:
++            self.panel_at = None
++        elif self.panel_at is None:
++            self.panel_at = self.now + 0.3
++        elif self.now >= self.panel_at:
++            self.screen(want)
++
+     def text(self, path):
+         return (self.root / path).read_text().strip()
+ 
+@@ -196,6 +232,7 @@ class Tablet:
+     def suspend(self):
+         self.sleeps += 1
+         assert self.sleeps < 5000, "a fast loop"
++        assert not self.panel or not self.screen_on, "a sleep with the screen on"
+         if self.fail:
+             code = self.fail()
+             self.interrupts()
+@@ -227,9 +264,14 @@ class Tablet:
+         code = re.sub('"(/(?:sys|proc|run|dev|var)/)', lambda m: f'"{self.root}{m[1]}', code)
+         job = types.ModuleType("charge_sleep")
+         exec(compile(code, str(JOB), "exec"), job.__dict__)
++
++        def awake(seconds):
++            self.run_until(self.now + seconds)
++            self.compositor(seconds)
++
+         clock = types.SimpleNamespace(
+             CLOCK_BOOTTIME=0, time=lambda: self.now, monotonic=lambda: self.now,
+-            clock_gettime=lambda which: self.now, sleep=lambda s: self.run_until(self.now + s),
++            clock_gettime=lambda which: self.now, sleep=awake,
+             strftime=lambda form: f"{self.now - 1000:9.2f}")
+         job.time = clock
+ 
+@@ -505,6 +547,134 @@ def a_charger_that_comes_is_watched_and_one_that_goes_is_not():
+     assert 15 <= t.sleeps <= 24, t.sleeps
+ 
+ 
++@test
++def a_charger_shows_the_battery_for_5_seconds_and_the_tablet_sleeps_on():
++    t = Tablet(panel=True)
++    t.at(1000, t.charger, True)
++    t.at(1060, t.key)
++    same(t.run(), ("power key", "person", 0))
++    same(t.views, ["show 63 charging"])
++    assert 5.4 <= t.lit <= 6.2, t.lit
++    assert not t.screen_on and t.asleep > 1040, t.asleep
++
++
++@test
++def each_new_plug_shows_it_and_a_check_does_not():
++    t = Tablet(panel=True)
++    t.at(100, t.charger, True)
++    t.at(700, t.charger, False)
++    t.at(800, t.charger, True)
++    t.at(1000, t.key)
++    t.run()
++    same(t.log.count("view: show"), 2)
++
++
++@test
++def a_charger_from_the_start_and_an_unplug_show_nothing():
++    t = Tablet(panel=True, charger=True)
++    t.at(100, t.charger, False)
++    t.at(200, t.key)
++    t.run()
++    same(t.views, [])
++
++
++@test
++def a_closed_lid_keeps_the_screen_off_for_a_charger():
++    t = Tablet(panel=True, lid=True)
++    t.at(100, t.charger, True)
++    t.at(200, t.key)
++    same(t.run(), ("power key", "person", 0))
++    same((t.views, t.lit), ([], 0.0))
++
++
++@test
++def a_lid_that_closes_ends_the_view():
++    t = Tablet(panel=True)
++    t.at(100, t.charger, True)
++    t.at(103, t.lid_to, True)
++    t.at(200, t.key)
++    t.run()
++    assert 1 < t.lit < 4, t.lit
++
++
++@test
++def a_touch_a_key_or_the_cover_in_the_view_ends_the_job_with_the_screen_on():
++    for what, args, end in (("move", (3, 0x39, 7, "event5"), "input"),
++                            ("move", (1, 0x14a, 1, "event5"), "input"),
++                            ("move", (1, 30, 1, "event3"), "input"),
++                            ("key", (), "key")):
++        t = Tablet(panel=True)
++        t.at(100, t.charger, True)
++        t.at(103, getattr(t, what), *args)
++        why, who, code = t.run()
++        assert why.startswith(end) and (who, code) == ("person", 0), why
++        same((t.text("run/buntos/charge-view"), t.screen_on), ("end", True))
++
++
++@test
++def a_finger_that_goes_or_moves_on_the_way_does_not():
++    t = Tablet(panel=True)
++    t.at(100, t.charger, True)
++    t.at(103, t.move, 3, 0x39, -1, "event5")
++    t.at(103, t.move, 3, 0x35, 900, "event5")
++    t.at(200, t.key)
++    same(t.run(), ("power key", "person", 0))
++
++
++@test
++def a_charger_that_goes_in_the_view_ends_it():
++    t = Tablet(panel=True)
++    t.at(100, t.charger, True)
++    t.at(103, t.charger, False)
++    t.at(300, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert t.lit < 4 and "unplugged: plain suspend" in t.log, t.lit
++
++
++@test
++def a_loose_plug_does_not_light_the_screen_again_and_again():
++    t = Tablet(panel=True)
++    for i in range(20):
++        t.at(100 + i, t.charger, i % 2 == 0)
++    t.at(400, t.key)
++    t.run()
++    assert t.log.count("view: show") <= 2, t.log.count("view: show")
++
++
++@test
++def without_a_compositor_that_shows_it_the_tablet_sleeps_on():
++    t = Tablet(panel=True)
++    t.panel_stuck = True
++    t.at(100, t.charger, True)
++    t.at(200, t.key)
++    same(t.run(), ("power key", "person", 0))
++    assert "the screen did not come on" in t.log
++
++
++@test
++def a_screen_that_stays_on_ends_the_job_and_nothing_sleeps():
++    t = Tablet(panel=True)
++    t.at(100, t.charger, True)
++    t.at(105, setattr, t, "panel_stuck", True)
++    same(t.run(), ("the screen stays on", "other", 0))
++
++
++@test
++def a_slow_charger_and_a_full_battery_are_told():
++    t = Tablet(panel=True)
++    t.file("sys/class/power_supply/mt6375-charger/input_current_limit", 500000)
++    t.at(100, t.charger, True)
++    t.at(200, t.key)
++    t.run()
++    same(t.views, ["show 63 charging", "show 63 slow"])
++    t = Tablet(panel=True)
++    t.file("sys/class/power_supply/mm8013/capacity", 100)
++    t.at(100, t.charger, True)
++    t.at(200, t.key)
++    t.run()
++    same(t.views, ["show 100 full"])
++
++
+ @test
+ def the_dock_pulled_out_and_plugged_in_stays_dark():
+     t = Tablet(dock=True)
+-- 
+2.54.0 (Apple Git-157)
+

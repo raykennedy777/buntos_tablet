@@ -1,0 +1,2163 @@
+From d969f68ed37874b80d5b99efcdf8c45f825e3174 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 12:25:10 +1100
+Subject: [PATCH 110/146] feat: an agent terminal that drops from the top of
+ the screen
+
+The terminal (foot) with the coding agent of the person comes down over the
+other windows, as the Quake console of Omarchy does. The compositor places the
+window, slides it, darkens the windows behind it and hides it again; the agent
+keeps running. It is not in the Dock and not in the app switcher.
+
+It opens with a swipe down from the middle third of the menu bar, or with a
+swipe of three fingers. The left part of the menu bar has no swipe any more:
+the menus of the app are there, and GTK opens them at the press. A menu that
+reaches into a part with a swipe now opens when the finger lifts.
+
+System Settings > Menu Bar has the command, the folder and the panel of the
+middle and the right.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/agent_terminal.rs              | 674 ++++++++++++++++++++++++
+ comp/src/dbus.rs                        |  57 +-
+ comp/src/gestures.rs                    |  17 +-
+ comp/src/input.rs                       |   6 +
+ comp/src/main.rs                        |   1 +
+ comp/src/panels.rs                      |   9 +
+ comp/src/prefs.rs                       |  36 +-
+ comp/src/shortcuts.rs                   |   1 +
+ comp/src/state.rs                       |  74 ++-
+ comp/src/toplevels.rs                   |   4 +
+ comp/src/touch.rs                       |  21 +-
+ comp/src/udev.rs                        |  18 +
+ comp/src/windows.rs                     |  39 +-
+ docs/design/DESIGN-SPEC.md              |  22 +-
+ i18n/en/bunt-settings.ftl               |  15 +-
+ i18n/ko/bunt-settings.ftl               |  15 +-
+ i18n/zh-Hans/bunt-settings.ftl          |  15 +-
+ settings/src/pages/menu_bar.rs          | 144 ++++-
+ settings/src/pages/trackpad.rs          |   6 +-
+ shell/data/org.buntos.shell.gschema.xml |  10 +-
+ shell/src/bar_swipe.rs                  | 142 ++++-
+ 21 files changed, 1233 insertions(+), 93 deletions(-)
+ create mode 100644 comp/src/agent_terminal.rs
+
+diff --git a/comp/src/agent_terminal.rs b/comp/src/agent_terminal.rs
+new file mode 100644
+index 0000000..e4edeec
+--- /dev/null
++++ b/comp/src/agent_terminal.rs
+@@ -0,0 +1,674 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The agent terminal: the terminal of the person (foot) with the coding agent of their choice, in a window that drops
++//! from the top of the screen over the other windows. Omarchy has the same as its "Quake console".
++//!
++//! - It opens with a swipe down from the middle of the menu bar (ShowAgentTerminal, shell/src/bar_swipe.rs) or with a
++//!   swipe of three fingers (gestures.rs). The first time starts the agent. After that the window only hides, so the
++//!   agent keeps working. When the agent ends, the window closes and the next swipe starts a new one.
++//! - A press outside hides it, and so do a swipe up from the handle at its lower edge, ⌘M, ⌘H, and any other window that
++//!   gets the keyboard. Escape stays free: agents use it.
++//! - The window is in the space like the others, so input, menus and the scale work as usual. It is not in the Dock, not
++//!   in ⌘⇥ and does not count for hiding the bars. Its place is fixed: no move, no resize, no full screen.
++//! - The window is known by the process that this file started, not by its app ID: any app can pick an app ID.
++
++use std::{
++    path::PathBuf,
++    process::Child,
++    time::{Duration, Instant},
++};
++
++use smithay::{
++    backend::{
++        allocator::Fourcc,
++        renderer::{
++            element::{
++                Element, Kind,
++                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
++                solid::{SolidColorBuffer, SolidColorRenderElement},
++            },
++            gles::GlesRenderer,
++        },
++    },
++    desktop::Window,
++    output::Output,
++    reexports::wayland_protocols::xdg::shell::server::xdg_toplevel,
++    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Scale, Size, Transform},
++    wayland::shell::xdg::ToplevelSurface,
++};
++
++use crate::{
++    panels::{Fill, Reveal},
++    prefs::AgentTerminalPrefs,
++    render::OutputRenderElements,
++    screenshot,
++    state::BuntState,
++    windows::Hidden,
++};
++
++/// Shortcuts treat the window as a terminal by this ID (shortcuts.rs)
++pub const APP_ID: &str = "org.buntos.AgentTerminal";
++const WIDTH: i32 = 980;
++/// The strip at the lower edge with the handle. foot keeps it free of text (the padding in `command_line`)
++const HANDLE_STRIP: i32 = 28;
++/// Width and height of the handle
++const HANDLE: (i32, i32) = (40, 4);
++/// How far up a finger goes from the handle until the window hides
++const SWIPE: f64 = 24.0;
++/// How dark the desktop behind the window gets
++const DIM: f32 = 0.4;
++/// Without a window after this time, a swipe starts the terminal again
++const START_WAIT: Duration = Duration::from_secs(10);
++
++/// `$1` is the command, run by a login shell, because that one knows the folder ~/.local/bin. A command that fails at
++/// once (a wrong name, for example) leaves a shell, so the person can read the message and try another
++const SCRIPT: &str = r#"SHELL=${SHELL:-/bin/sh}
++[ -n "$1" ] || exec "$SHELL" -l
++started=$(date +%s)
++"$SHELL" -lc "$1"
++code=$?
++if [ "$code" -ne 0 ] && [ $(($(date +%s) - started)) -lt 5 ]; then
++    exec "$SHELL" -l
++fi"#;
++
++/// State of the agent terminal (BuntState::agent_terminal)
++pub struct AgentTerminal {
++    process: Option<(Child, Instant)>,
++    window: Option<Window>,
++    /// The window has drawn itself once. Before that there is nothing to slide in
++    drawn: bool,
++    slide: Reveal,
++    /// The mouse button that hid the window. Its release goes to no app
++    swallowed: Option<u32>,
++    dim: SolidColorBuffer,
++    handle: Option<(Size<i32, Logical>, MemoryRenderBuffer)>,
++}
++
++impl Default for AgentTerminal {
++    fn default() -> Self {
++        Self {
++            process: None,
++            window: None,
++            drawn: false,
++            slide: Reveal::hidden(),
++            swallowed: None,
++            dim: SolidColorBuffer::new((0, 0), [0.0; 4]),
++            handle: None,
++        }
++    }
++}
++
++/// Where a finger or the pointer presses while the window is there
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Press {
++    Handle,
++    Outside,
++}
++
++/// The place of the window: under the menu bar, in the middle, half of what is left of the screen. `area` is where windows
++/// go. It ends above the on-screen keyboard, and the window does too
++fn place(
++    screen: Rectangle<i32, Logical>,
++    area: Rectangle<i32, Logical>,
++) -> Rectangle<i32, Logical> {
++    let width = WIDTH.min(area.size.w);
++    let below = screen.loc.y + screen.size.h - area.loc.y;
++    let height = (below / 2).min(area.size.h).max(1);
++    let x = area.loc.x + (area.size.w - width) / 2;
++    Rectangle::new((x, area.loc.y).into(), (width, height).into())
++}
++
++/// The place while the window slides: `shown` goes from 0 (above its place) to 1
++fn slid(place: Rectangle<i32, Logical>, shown: f64) -> Point<i32, Logical> {
++    let up = f64::from(place.size.h - 1) * (1.0 - shown);
++    place.loc - Point::from((0, up.round() as i32))
++}
++
++/// Whether a finger that started on the handle went up far enough
++pub fn pushed_up(start: Point<f64, Logical>, now: Point<f64, Logical>) -> bool {
++    start.y - now.y >= SWIPE
++}
++
++/// The folder of the settings. `~` is the home folder, and a folder that does not exist becomes the home folder
++fn folder(name: &str) -> PathBuf {
++    let home = std::env::var_os("HOME").map_or_else(|| PathBuf::from("/"), PathBuf::from);
++    let path = match name.strip_prefix('~') {
++        Some(rest) => home.join(rest.trim_start_matches('/')),
++        None => PathBuf::from(name),
++    };
++    if path.is_absolute() && path.is_dir() {
++        path
++    } else {
++        tracing::warn!("agent terminal: no folder {name:?}; starting in the home folder");
++        home
++    }
++}
++
++fn command_line(command: &str, folder: &str) -> Vec<String> {
++    let padding = format!("pad=16x12x16x{HANDLE_STRIP}");
++    [
++        "foot",
++        "--app-id",
++        APP_ID,
++        "--working-directory",
++        folder,
++        "-o",
++        "csd.preferred=none",
++        "-o",
++        &padding,
++        "sh",
++        "-c",
++        SCRIPT,
++        "agent-terminal",
++        command,
++    ]
++    .map(str::to_owned)
++    .to_vec()
++}
++
++/// Waits for the end of a process, so that no zombie stays
++fn reap(mut child: Child) {
++    std::thread::spawn(move || {
++        let _ = child.wait();
++    });
++}
++
++/// A gray pill with smooth ends, readable on a light and a dark terminal (premultiplied, B G R A)
++fn pill(size: (i32, i32)) -> Vec<u8> {
++    const GRAY: f32 = 0.55;
++    const ALPHA: f32 = 0.8;
++    let (width, height) = size;
++    let radius = height as f32 / 2.0;
++    let mut pixels = Vec::with_capacity((width * height * 4) as usize);
++    for y in 0..height {
++        for x in 0..width {
++            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
++            let dx = (radius - x).max(x - (width as f32 - radius)).max(0.0);
++            let inside = (radius - dx.hypot(y - radius) + 0.5).clamp(0.0, 1.0);
++            let alpha = inside * ALPHA;
++            let gray = (alpha * GRAY * 255.0).round() as u8;
++            pixels.extend([gray, gray, gray, (alpha * 255.0).round() as u8]);
++        }
++    }
++    pixels
++}
++
++impl AgentTerminal {
++    pub fn is(&self, window: &Window) -> bool {
++        self.window.as_ref() == Some(window)
++    }
++
++    fn owns(&self, toplevel: &ToplevelSurface) -> bool {
++        self.window
++            .as_ref()
++            .and_then(Window::toplevel)
++            .is_some_and(|own| own == toplevel)
++    }
++
++    /// Puts the dark layer under the window and the handle over it. `elements` go from front to back; the windows start at
++    /// `first`
++    pub fn draw(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        elements: &mut Vec<OutputRenderElements>,
++        first: usize,
++        window: Rectangle<i32, Logical>,
++        output: Rectangle<i32, Logical>,
++        scale: Scale<f64>,
++    ) {
++        let Some(toplevel) = self.window.as_ref().and_then(Window::toplevel) else {
++            return;
++        };
++        let ids = screenshot::surface_ids(toplevel.wl_surface());
++        let ours = |element: &OutputRenderElements| ids.contains(element.id());
++        let Some(front) = elements[first..].iter().position(ours) else {
++            return;
++        };
++        let front = first + front;
++        let back = elements.iter().rposition(ours).unwrap_or(front);
++
++        let shown = self.slide.value(Instant::now()) as f32;
++        self.dim.update(output.size, [0.0, 0.0, 0.0, DIM * shown]);
++        let dim =
++            SolidColorRenderElement::from_buffer(&self.dim, (0, 0), scale, 1.0, Kind::Unspecified);
++        elements.insert(back + 1, OutputRenderElements::Solid(dim));
++
++        let handle = Size::<i32, Logical>::from(HANDLE);
++        let pixels = handle.to_f64().to_physical(scale).to_i32_round::<i32>();
++        let pixels = Size::<i32, Logical>::from((pixels.w.max(1), pixels.h.max(1)));
++        if self.handle.as_ref().is_none_or(|(size, _)| *size != pixels) {
++            let buffer = MemoryRenderBuffer::from_slice(
++                &pill((pixels.w, pixels.h)),
++                Fourcc::Argb8888,
++                (pixels.w, pixels.h),
++                1,
++                Transform::Normal,
++                None,
++            );
++            self.handle = Some((pixels, buffer));
++        }
++        let Some((_, buffer)) = &self.handle else {
++            return;
++        };
++        let place = window.loc - output.loc
++            + Point::from((
++                (window.size.w - handle.w) / 2,
++                window.size.h - (HANDLE_STRIP + handle.h) / 2,
++            ));
++        match MemoryRenderBufferRenderElement::from_buffer(
++            renderer,
++            place.to_f64().to_physical(scale),
++            buffer,
++            None,
++            None,
++            Some(handle),
++            Kind::Unspecified,
++        ) {
++            Ok(handle) => elements.insert(front, OutputRenderElements::Memory(handle)),
++            Err(err) => tracing::warn!("failed to draw the handle of the agent terminal: {err}"),
++        }
++    }
++}
++
++impl BuntState {
++    pub fn agent_terminal_prefs(&self) -> AgentTerminalPrefs {
++        self.prefs.agent_terminal.clone().unwrap_or_default()
++    }
++
++    /// The new command and folder count from the next start of the agent
++    pub fn set_agent_terminal_prefs(&mut self, prefs: AgentTerminalPrefs) {
++        self.prefs.agent_terminal = Some(prefs.clone());
++        self.prefs.save();
++        self.dbus.update(|snapshot| snapshot.agent_terminal = prefs);
++    }
++
++    /// The window is there and not on its way out
++    pub fn agent_terminal_shown(&self) -> bool {
++        self.agent_terminal.window.is_some() && self.agent_terminal.slide.shown()
++    }
++
++    pub fn toggle_agent_terminal(&mut self) {
++        if self.agent_terminal_shown() {
++            self.hide_agent_terminal();
++        } else {
++            self.show_agent_terminal();
++        }
++    }
++
++    pub fn show_agent_terminal(&mut self) {
++        if !self.swipes_work() {
++            return;
++        }
++        let Some(window) = self.agent_terminal.window.clone() else {
++            self.start_agent_terminal();
++            return;
++        };
++        if self.agent_terminal.drawn {
++            self.agent_terminal.slide.set(true, Instant::now());
++        }
++        self.focus_window(&window, SERIAL_COUNTER.next_serial());
++        // The screen or the keyboard may have changed while the window was hidden
++        self.fit_agent_terminal();
++        self.queue_redraw_all();
++    }
++
++    pub fn hide_agent_terminal(&mut self) {
++        self.agent_terminal_leaves();
++        self.focus_next_shown(None);
++    }
++
++    /// The window starts to slide out. The caller gives the keyboard to another window
++    pub(crate) fn agent_terminal_leaves(&mut self) {
++        if self.agent_terminal_shown() {
++            self.agent_terminal.slide.set(false, Instant::now());
++            self.queue_redraw_all();
++        }
++    }
++
++    fn start_agent_terminal(&mut self) {
++        if let Some((mut child, started)) = self.agent_terminal.process.take() {
++            let running = matches!(child.try_wait(), Ok(None));
++            if running && started.elapsed() < START_WAIT {
++                self.agent_terminal.process = Some((child, started));
++                return;
++            }
++            if running {
++                let _ = child.kill();
++            }
++            reap(child);
++        }
++        let prefs = self.agent_terminal_prefs();
++        let folder = folder(&prefs.folder);
++        let line = command_line(&prefs.command, &folder.to_string_lossy());
++        match self.client_command(&line[0]).args(&line[1..]).spawn() {
++            Ok(child) => self.agent_terminal.process = Some((child, Instant::now())),
++            Err(err) => tracing::warn!("failed to start the agent terminal: {err}"),
++        }
++    }
++
++    /// A new window. True if it is the one of the terminal that this file started; then it has its place
++    pub(crate) fn agent_terminal_opened(&mut self, surface: &ToplevelSurface) -> bool {
++        let ours = self.agent_terminal.window.is_none()
++            && self
++                .agent_terminal
++                .process
++                .as_ref()
++                .is_some_and(|(child, _)| child.id() == self.surface_pid(surface.wl_surface()));
++        let place = self.agent_terminal_place();
++        let (true, Some(place)) = (ours, place) else {
++            return false;
++        };
++        surface.with_pending_state(|state| {
++            state.size = Some(place.size);
++            // foot then fills the size to the pixel and not to a whole letter. Not the left or the right edge: these mean
++            // half of the screen here (windows.rs, Side)
++            state.states.set(xdg_toplevel::State::TiledTop);
++            state.states.set(xdg_toplevel::State::TiledBottom);
++        });
++        let window = Window::new_wayland_window(surface.clone());
++        self.agent_terminal.window = Some(window.clone());
++        self.agent_terminal.drawn = false;
++        self.agent_terminal.slide = Reveal::hidden();
++        self.space.map_element(window.clone(), place.loc, false);
++        self.focus_window(&window, SERIAL_COUNTER.next_serial());
++        true
++    }
++
++    /// The window drew something. The first picture starts the slide
++    pub(crate) fn agent_terminal_drew(&mut self, window: &Window) {
++        if self.agent_terminal.is(window)
++            && !self.agent_terminal.drawn
++            && !window.geometry().size.is_empty()
++        {
++            self.agent_terminal.drawn = true;
++            self.agent_terminal.slide.set(true, Instant::now());
++            self.move_agent_terminal();
++            // Another window may have taken the keyboard while the terminal started
++            if self.active_window().as_ref() != Some(window) {
++                self.focus_window(window, SERIAL_COUNTER.next_serial());
++            }
++        }
++    }
++
++    /// The window is gone: the agent ended or the person closed it
++    pub(crate) fn agent_terminal_closed(&mut self, window: &Window) {
++        if !self.agent_terminal.is(window) {
++            return;
++        }
++        self.agent_terminal.window = None;
++        self.agent_terminal.drawn = false;
++        self.agent_terminal.slide = Reveal::hidden();
++        if let Some((child, _)) = self.agent_terminal.process.take() {
++            reap(child);
++        }
++        self.queue_redraw_all();
++    }
++
++    /// The place of the window when it does not slide
++    fn agent_terminal_place(&self) -> Option<Rectangle<i32, Logical>> {
++        let output = self.space.outputs().next()?;
++        let screen = self.space.output_geometry(output)?;
++        // As the window in front: over a full screen window there is no menu bar
++        let fill = match self.front_window_fills_on(output) {
++            (_, true) => Fill::Fullscreen,
++            (true, _) => Fill::Maximized,
++            _ => Fill::Normal,
++        };
++        Some(place(screen, self.window_area_on(output, fill)?))
++    }
++
++    /// For state.rs (filled_area): the size of the window and its place now, also while it slides
++    pub(crate) fn agent_terminal_area(
++        &self,
++        toplevel: &ToplevelSurface,
++    ) -> Option<Rectangle<i32, Logical>> {
++        if !self.agent_terminal.owns(toplevel) {
++            return None;
++        }
++        let place = self.agent_terminal_place()?;
++        let shown = if self.agent_terminal.drawn {
++            self.agent_terminal.slide.value(Instant::now())
++        } else {
++            1.0
++        };
++        Some(Rectangle::new(slid(place, shown), place.size))
++    }
++
++    /// Where the window is, if it is on this screen and to be drawn
++    pub(crate) fn agent_terminal_on(&self, output: &Output) -> Option<Rectangle<i32, Logical>> {
++        let window = self.agent_terminal.window.as_ref()?;
++        let rect = self.space.element_geometry(window)?;
++        let screen = self.space.output_geometry(output)?;
++        (self.agent_terminal.drawn && screen.overlaps(rect)).then_some(rect)
++    }
++
++    fn fit_agent_terminal(&mut self) {
++        let Some(toplevel) = self
++            .agent_terminal
++            .window
++            .as_ref()
++            .and_then(|window| window.toplevel().cloned())
++        else {
++            return;
++        };
++        if let Some(area) = self.agent_terminal_area(&toplevel) {
++            toplevel.with_pending_state(|state| state.size = Some(area.size));
++            toplevel.send_pending_configure();
++        }
++        self.move_agent_terminal();
++    }
++
++    /// Moves the window along its slide and keeps it over the others
++    fn move_agent_terminal(&mut self) {
++        let Some(window) = self.agent_terminal.window.clone() else {
++            return;
++        };
++        let Some(at) = self.space.element_location(&window) else {
++            return;
++        };
++        let Some(area) = window
++            .toplevel()
++            .and_then(|toplevel| self.agent_terminal_area(toplevel))
++        else {
++            return;
++        };
++        if at != area.loc || self.space.elements().last() != Some(&window) {
++            self.space.map_element(window, area.loc, false);
++        }
++    }
++
++    /// Before each frame (udev.rs)
++    pub(crate) fn update_agent_terminal(&mut self) {
++        let terminal = &self.agent_terminal;
++        let out =
++            terminal.drawn && !terminal.slide.shown() && !terminal.slide.sliding(Instant::now());
++        if out && let Some(window) = terminal.window.clone() {
++            self.hide_window(&window, Hidden::AgentTerminal);
++        }
++        self.move_agent_terminal();
++    }
++
++    /// The window is not yet where it goes, so another frame has to come (udev.rs, is_animating)
++    pub(crate) fn agent_terminal_slides(&self) -> bool {
++        let terminal = &self.agent_terminal;
++        let Some(window) = terminal.window.as_ref().filter(|_| terminal.drawn) else {
++            return false;
++        };
++        let Some(at) = self.space.element_location(window) else {
++            return false;
++        };
++        !terminal.slide.shown()
++            || terminal.slide.sliding(Instant::now())
++            || window
++                .toplevel()
++                .and_then(|toplevel| self.agent_terminal_area(toplevel))
++                .is_some_and(|area| area.loc != at)
++    }
++
++    /// What a press at `pos` means for the window. None: the press goes on as usual, to the terminal, a bar or a panel
++    pub(crate) fn agent_terminal_press(&self, pos: Point<f64, Logical>) -> Option<Press> {
++        if !self.agent_terminal_shown()
++            || !self.agent_terminal.drawn
++            || self.session_lock.is_locked()
++            || self.is_over_top_layer(pos)
++        {
++            return None;
++        }
++        let window = self.agent_terminal.window.as_ref()?;
++        let rect = self.space.element_geometry(window)?.to_f64();
++        if rect.contains(pos) {
++            let strip = rect.loc.y + rect.size.h - f64::from(HANDLE_STRIP);
++            return (pos.y >= strip).then_some(Press::Handle);
++        }
++        // A menu of the terminal (candidates of an input method) may reach out of the window
++        let own = self.surface_under(pos).is_some_and(|(surface, _)| {
++            self.window_for_surface(&self.root_surface(&surface))
++                .as_ref()
++                == Some(window)
++        });
++        (!own).then_some(Press::Outside)
++    }
++
++    /// The pointer pressed outside or on the handle, or lets go after that. True: no app gets the event
++    pub(crate) fn agent_terminal_button(
++        &mut self,
++        button: u32,
++        pressed: bool,
++        pos: Point<f64, Logical>,
++    ) -> bool {
++        if !pressed {
++            return self
++                .agent_terminal
++                .swallowed
++                .take_if(|swallowed| *swallowed == button)
++                .is_some();
++        }
++        if self.agent_terminal_press(pos).is_none() {
++            return false;
++        }
++        self.agent_terminal.swallowed = Some(button);
++        self.hide_agent_terminal();
++        true
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn rect(x: i32, y: i32, w: i32, h: i32) -> Rectangle<i32, Logical> {
++        Rectangle::new((x, y).into(), (w, h).into())
++    }
++
++    #[test]
++    fn half_of_the_screen_under_the_menu_bar() {
++        let screen = rect(0, 0, 1309, 818);
++        // The Dock takes a part of the area, not of the half
++        assert_eq!(
++            place(screen, rect(0, 28, 1309, 700)),
++            rect(164, 28, 980, 395)
++        );
++        // The on-screen keyboard leaves enough
++        assert_eq!(
++            place(screen, rect(0, 28, 1309, 454)),
++            rect(164, 28, 980, 395)
++        );
++        assert_eq!(
++            place(screen, rect(0, 28, 1309, 300)),
++            rect(164, 28, 980, 300)
++        );
++        // Portrait: the whole width
++        assert_eq!(
++            place(rect(0, 0, 818, 1309), rect(0, 28, 818, 1200)),
++            rect(0, 28, 818, 640)
++        );
++        // Over a full screen window, on a screen that is not at the origin
++        assert_eq!(
++            place(rect(100, 50, 1309, 818), rect(100, 50, 1309, 818)),
++            rect(264, 50, 980, 409)
++        );
++    }
++
++    #[test]
++    fn slides_from_above_and_always_touches_the_screen() {
++        let place = rect(164, 0, 980, 395);
++        assert_eq!(slid(place, 1.0), place.loc);
++        assert_eq!(slid(place, 0.0), Point::from((164, -394)));
++        assert_eq!(slid(place, 0.5), Point::from((164, -197)));
++    }
++
++    #[test]
++    fn the_handle_needs_a_swipe_up() {
++        let at = |x: f64, y: f64| Point::<f64, Logical>::from((x, y));
++        assert!(pushed_up(at(600.0, 410.0), at(600.0, 386.0)));
++        assert!(!pushed_up(at(600.0, 410.0), at(600.0, 387.0)));
++        assert!(!pushed_up(at(600.0, 410.0), at(700.0, 450.0)));
++    }
++
++    #[test]
++    fn the_command_is_one_argument_after_the_options_of_foot() {
++        let line = command_line("claude --continue; echo 'x y'", "/home/a b");
++        assert_eq!(line[0], "foot");
++        let sh = line.iter().position(|part| part == "sh").unwrap();
++        assert!(line[..sh].contains(&"/home/a b".to_owned()));
++        assert_eq!(
++            line[sh..],
++            [
++                "sh",
++                "-c",
++                SCRIPT,
++                "agent-terminal",
++                "claude --continue; echo 'x y'"
++            ]
++        );
++        assert!(crate::shortcuts::is_terminal(APP_ID));
++    }
++
++    /// The script itself, with a shell that only says how it was called
++    #[test]
++    fn a_command_that_fails_at_once_leaves_a_shell() {
++        use std::os::unix::fs::PermissionsExt;
++        let dir = std::env::temp_dir().join(format!("bunt-agent-terminal-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let shell = dir.join("shell");
++        std::fs::write(
++            &shell,
++            "#!/bin/sh\necho \"shell $1\"\n[ $# -lt 2 ] || exec sh -c \"$2\"\n",
++        )
++        .unwrap();
++        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
++        let run = |command: &str| {
++            let output = std::process::Command::new("sh")
++                .args(["-c", SCRIPT, "agent-terminal", command])
++                .env("SHELL", &shell)
++                .output()
++                .unwrap();
++            String::from_utf8(output.stdout).unwrap()
++        };
++        assert_eq!(run("echo done"), "shell -lc\ndone\n");
++        assert_eq!(run("exit 3"), "shell -lc\nshell -l\n");
++        assert_eq!(run(""), "shell -l\n");
++        std::fs::remove_dir_all(&dir).unwrap();
++    }
++
++    #[test]
++    fn a_folder_that_does_not_exist_becomes_the_home_folder() {
++        let home = PathBuf::from(std::env::var_os("HOME").unwrap());
++        assert_eq!(folder("~"), home);
++        assert_eq!(folder("~/no such folder here"), home);
++        assert_eq!(folder("relative"), home);
++        assert_eq!(folder("/usr"), PathBuf::from("/usr"));
++    }
++
++    #[test]
++    fn the_pill_has_round_ends() {
++        let pixels = pill((90, 9));
++        assert_eq!(pixels.len(), 90 * 9 * 4);
++        let alpha = |x: usize, y: usize| pixels[(y * 90 + x) * 4 + 3];
++        assert_eq!(alpha(0, 0), 0);
++        assert_eq!(alpha(45, 4), 204);
++        assert_eq!(alpha(45, 0), 204);
++        assert_eq!(alpha(0, 4), alpha(89, 4));
++    }
++}
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index f96a777..a0e8a3e 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -33,7 +33,8 @@ use crate::{
+     minimize::{self, Effect},
+     panels::{Autohide, Panels},
+     prefs::{
+-        GesturePrefs, PointerPrefs, SecondaryClick, SidewaysAction, TouchpadPrefs, VerticalAction,
++        AgentTerminalPrefs, GesturePrefs, PointerPrefs, SecondaryClick, SidewaysAction,
++        TouchpadPrefs, VerticalAction,
+     },
+     recording,
+     session::SessionRequest,
+@@ -192,6 +193,8 @@ pub struct Snapshot {
+     pub touchpad: TouchpadPrefs,
+     /// Pinch and the swipes with three fingers (gestures.rs)
+     pub gestures: GesturePrefs,
++    /// The command and the folder of the agent terminal (agent_terminal.rs)
++    pub agent_terminal: AgentTerminalPrefs,
+     pub pointer_devices: Vec<PointerDevice>,
+     pub focus: Option<Focus>,
+     pub shortcuts: Vec<ShortcutInfo>,
+@@ -617,6 +620,9 @@ pub enum Request {
+     },
+     /// Pinch and the swipes with three fingers (gestures.rs)
+     Gestures(GesturePrefs),
++    /// The agent terminal comes down (agent_terminal.rs)
++    ShowAgentTerminal,
++    AgentTerminal(AgentTerminalPrefs),
+     /// 단축키 하나를 바꾼다 (가속기는 확인해 바르게 썼다. 비면 키가 없다)
+     Shortcut {
+         id: String,
+@@ -1977,7 +1983,7 @@ impl Api {
+     }
+ 
+     /// Change the gestures. They stay for the next login. Left and right: "switch-apps", "halves" or "off". Up and down:
+-    /// "all-apps", "maximize", "minimize" or "off"
++    /// "all-apps", "maximize", "minimize", "agent-terminal" or "off"
+     fn set_gestures(
+         &self,
+         pinch: bool,
+@@ -1994,7 +2000,7 @@ impl Api {
+         let vertical = |name: &str| {
+             VerticalAction::from_name(name).ok_or_else(|| {
+                 fdo::Error::InvalidArgs(format!(
+-                    "up and down must be all-apps, maximize, minimize or off (got {name})"
++                    "up and down must be all-apps, maximize, minimize, agent-terminal or off (got {name})"
+                 ))
+             })
+         };
+@@ -2007,6 +2013,27 @@ impl Api {
+         }))
+     }
+ 
++    /// Bring down the agent terminal. The first time starts the agent
++    fn show_agent_terminal(&self) -> fdo::Result<()> {
++        self.request(Request::ShowAgentTerminal)
++    }
++
++    /// The agent terminal: (command, folder)
++    fn get_agent_terminal(&self) -> (String, String) {
++        let prefs = self.snapshot.lock().unwrap().agent_terminal.clone();
++        (prefs.command, prefs.folder)
++    }
++
++    /// Change the agent terminal. It counts from the next start of the agent, and stays for the next login. An empty
++    /// command starts only the shell, an empty folder is the home folder
++    fn set_agent_terminal(&self, command: &str, folder: &str) -> fdo::Result<()> {
++        let folder = folder.trim();
++        self.request(Request::AgentTerminal(AgentTerminalPrefs {
++            command: command.trim().to_owned(),
++            folder: if folder.is_empty() { "~" } else { folder }.to_owned(),
++        }))
++    }
++
+     /// 연결된 포인터 장치. 물리 장치마다 하나이고, name(s), vendor(u), product(u), bus(s: usb, bluetooth 등.
+     /// 모르면 빈 문자열), touchpad(b)
+     fn get_pointer_devices(&self) -> Vec<HashMap<String, Value<'static>>> {
+@@ -3087,6 +3114,30 @@ mod tests {
+         ));
+         assert!(set("halves", "halves").is_err());
+         assert!(set("minimize", "off").is_err());
++        set("off", "agent-terminal").unwrap();
++        assert!(matches!(
++            next(),
++            Request::Gestures(GesturePrefs {
++                up: VerticalAction::AgentTerminal,
++                ..
++            })
++        ));
++
++        // The agent terminal: the defaults, a change, and the swipe from the menu bar
++        let (command, folder) = proxy
++            .call::<_, _, (String, String)>("GetAgentTerminal", &())
++            .unwrap();
++        assert_eq!([command, folder], ["claude", "~/Projects"]);
++        proxy
++            .call::<_, _, ()>("SetAgentTerminal", &(" agy --yes ", " "))
++            .unwrap();
++        assert!(matches!(
++            next(),
++            Request::AgentTerminal(AgentTerminalPrefs { command, folder })
++                if command == "agy --yes" && folder == "~"
++        ));
++        proxy.call::<_, _, ()>("ShowAgentTerminal", &()).unwrap();
++        assert!(matches!(next(), Request::ShowAgentTerminal));
+ 
+         // The automatic rotation: the copy, the signal, and the switch
+         let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
+diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
+index 28f2e78..64f86ad 100644
+--- a/comp/src/gestures.rs
++++ b/comp/src/gestures.rs
+@@ -158,15 +158,6 @@ impl GesturePrefs {
+     }
+ }
+ 
+-fn vertical(action: VerticalAction) -> Option<Builtin> {
+-    match action {
+-        VerticalAction::AllApps => Some(Builtin::ShowLauncher),
+-        VerticalAction::Maximize => Some(Builtin::ToggleMaximized),
+-        VerticalAction::Minimize => Some(Builtin::Minimize),
+-        VerticalAction::Off => None,
+-    }
+-}
+-
+ impl BuntState {
+     pub fn gesture_prefs(&self) -> GesturePrefs {
+         self.prefs.gestures.unwrap_or_default()
+@@ -219,8 +210,12 @@ impl BuntState {
+     }
+ 
+     fn run_vertical(&mut self, action: VerticalAction) {
+-        if let Some(builtin) = vertical(action) {
+-            self.run(builtin);
++        match action {
++            VerticalAction::AllApps => self.run(Builtin::ShowLauncher),
++            VerticalAction::Maximize => self.run(Builtin::ToggleMaximized),
++            VerticalAction::Minimize => self.run(Builtin::Minimize),
++            VerticalAction::AgentTerminal => self.toggle_agent_terminal(),
++            VerticalAction::Off => {}
+         }
+     }
+ 
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 994e7d2..295b944 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -866,6 +866,12 @@ impl BuntState {
+             self.focus_lock_surface_at(location);
+         }
+ 
++        if !pointer.is_grabbed()
++            && self.agent_terminal_button(button, state == ButtonState::Pressed, location)
++        {
++            return None;
++        }
++
+         if state == ButtonState::Pressed && !pointer.is_grabbed() {
+             self.focus_at(location, serial);
+         }
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index e9c447f..8ce19e6 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -8,6 +8,7 @@ mod agent;
+ mod agent_guard;
+ // AI 대상 강조 테두리
+ mod agent_target;
++mod agent_terminal;
+ // The built-in screen turns with the device (iio-sensor-proxy)
+ mod auto_rotate;
+ mod background_effect;
+diff --git a/comp/src/panels.rs b/comp/src/panels.rs
+index 21f2ed8..6b72fda 100644
+--- a/comp/src/panels.rs
++++ b/comp/src/panels.rs
+@@ -150,6 +150,15 @@ impl Reveal {
+         }
+     }
+ 
++    /// Out of sight, and not moving
++    pub fn hidden() -> Self {
++        Self {
++            from: 0.0,
++            shown: false,
++            ..Self::default()
++        }
++    }
++
+     pub fn shown(&self) -> bool {
+         self.shown
+     }
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 9db3821..7ee1144 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -50,6 +50,8 @@ pub struct Prefs {
+     pub touchpad: Option<TouchpadPrefs>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub gestures: Option<GesturePrefs>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub agent_terminal: Option<AgentTerminalPrefs>,
+     #[serde(default, rename = "output", skip_serializing_if = "Vec::is_empty")]
+     pub outputs: Vec<OutputPrefs>,
+     /// 기본값과 다르게 바꾼 단축키 (단축키 ID → 값)
+@@ -182,6 +184,25 @@ impl Default for GesturePrefs {
+     }
+ }
+ 
++/// The agent terminal (agent_terminal.rs). A missing field has its default
++#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct AgentTerminalPrefs {
++    /// What a login shell runs. Empty: only the shell
++    pub command: String,
++    /// Where it starts. `~` is the home folder
++    pub folder: String,
++}
++
++impl Default for AgentTerminalPrefs {
++    fn default() -> Self {
++        Self {
++            command: "claude".into(),
++            folder: "~/Projects".into(),
++        }
++    }
++}
++
+ /// What a swipe to the left or right does. A name that this version does not know (saved by a newer one) is Off, so the
+ /// other settings in the file still count
+ #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+@@ -218,6 +239,8 @@ pub enum VerticalAction {
+     AllApps,
+     Maximize,
+     Minimize,
++    /// The agent terminal comes down or goes away
++    AgentTerminal,
+     #[serde(other)]
+     Off,
+ }
+@@ -228,14 +251,21 @@ impl VerticalAction {
+             Self::AllApps => "all-apps",
+             Self::Maximize => "maximize",
+             Self::Minimize => "minimize",
++            Self::AgentTerminal => "agent-terminal",
+             Self::Off => "off",
+         }
+     }
+ 
+     pub fn from_name(name: &str) -> Option<Self> {
+-        [Self::AllApps, Self::Maximize, Self::Minimize, Self::Off]
+-            .into_iter()
+-            .find(|choice| choice.name() == name)
++        [
++            Self::AllApps,
++            Self::Maximize,
++            Self::Minimize,
++            Self::AgentTerminal,
++            Self::Off,
++        ]
++        .into_iter()
++        .find(|choice| choice.name() == name)
+     }
+ }
+ 
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index 19a91c2..e78fb47 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -898,6 +898,7 @@ pub const DEFS: &[Def] = &[
+ const TERMINALS: &[&str] = &[
+     "foot",
+     "footclient",
++    crate::agent_terminal::APP_ID,
+     "org.codeberg.dnkl.foot",
+     "kitty",
+     "Alacritty",
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index cdb1d63..d0e6e4d 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -111,6 +111,7 @@ use smithay::{
+ };
+ 
+ use crate::{
++    agent_terminal::AgentTerminal,
+     clipboard::ClipboardAccess,
+     config::Config,
+     cursor,
+@@ -256,6 +257,7 @@ pub struct BuntState {
+     pub touch: crate::touch::Touch,
+     /// Swipes, pinch and hold (gestures.rs)
+     pub gestures: crate::gestures::Gestures,
++    pub agent_terminal: AgentTerminal,
+     /// The active pen (pen.rs)
+     pub pen: crate::pen::Pen,
+     /// 붙은 입력 장치와 입력 모드 (input_mode.rs)
+@@ -359,6 +361,7 @@ impl BuntState {
+             snapshot.repeat_rate = repeat.rate;
+             snapshot.back_is_escape = back_is_escape;
+             snapshot.gestures = prefs.gestures.unwrap_or_default();
++            snapshot.agent_terminal = prefs.agent_terminal.clone().unwrap_or_default();
+             snapshot.shortcuts = shortcuts.info();
+         });
+         let (input_method_exited, exited_channel) = channel::channel();
+@@ -468,6 +471,7 @@ impl BuntState {
+             session,
+             touch: crate::touch::Touch::default(),
+             gestures: crate::gestures::Gestures::default(),
++            agent_terminal: AgentTerminal::default(),
+             pen: crate::pen::Pen::default(),
+             input_devices,
+             osk,
+@@ -556,6 +560,15 @@ impl BuntState {
+         }
+     }
+ 
++    /// A program that connects to this compositor. 앱의 그리기 방식(gpu.rs)도 준다
++    pub(crate) fn client_command(&self, program: &str) -> std::process::Command {
++        let mut command = std::process::Command::new(program);
++        command
++            .env("WAYLAND_DISPLAY", &self.socket_name)
++            .envs(self.backend.client_env().iter().copied());
++        command
++    }
++
+     /// 이 컴포지터에 붙는 프로그램을 실행한다.
+     pub fn spawn(&self, command: &[String]) {
+         let _ = self.try_spawn(command);
+@@ -566,13 +579,7 @@ impl BuntState {
+         let Some((program, args)) = command.split_first() else {
+             return false;
+         };
+-        // 앱의 그리기 방식(gpu.rs)도 준다
+-        match std::process::Command::new(program)
+-            .args(args)
+-            .env("WAYLAND_DISPLAY", &self.socket_name)
+-            .envs(self.backend.client_env().iter().copied())
+-            .spawn()
+-        {
++        match self.client_command(program).args(args).spawn() {
+             Ok(mut child) => {
+                 // 끝난 자식 프로세스를 거둔다
+                 std::thread::spawn(move || {
+@@ -652,6 +659,9 @@ impl BuntState {
+         if self.session_lock.is_locked() {
+             return;
+         }
++        if !self.agent_terminal.is(window) {
++            self.agent_terminal_leaves();
++        }
+         self.restore_hidden(window);
+         let target = self.raise_with_dialogs(window);
+         for focused in [window, &target] {
+@@ -790,6 +800,7 @@ impl BuntState {
+         if self.session_lock.is_locked() {
+             return;
+         }
++        self.agent_terminal_leaves();
+         self.space.elements().for_each(|window| {
+             window.set_activated(false);
+             if let Some(toplevel) = window.toplevel() {
+@@ -1049,7 +1060,11 @@ impl BuntState {
+ 
+     /// 창이 놓일 영역 (전역 좌표). 출력 전체에서 그 창이 덮지 않는 레이어의 독점 영역을 뺀다.
+     /// 메뉴 막대와 Dock은 자동 가리기 설정(panels)을 따르고, 다른 레이어는 전체 화면 창만 덮는다
+-    fn window_area_on(&self, output: &Output, fill: Fill) -> Option<Rectangle<i32, Logical>> {
++    pub(crate) fn window_area_on(
++        &self,
++        output: &Output,
++        fill: Fill,
++    ) -> Option<Rectangle<i32, Logical>> {
+         let mut area = self.space.output_geometry(output)?;
+         // 화면 키보드(osk.rs)의 위쪽 끝. keyboard_top도 레이어 맵을 잠그므로 맵을 잠그기 전에 읽는다
+         let keyboard_top = self.keyboard_top(output);
+@@ -1106,11 +1121,11 @@ impl BuntState {
+ 
+     /// 그 화면의 앞 창이 (최대화, 전체 화면)인지. 키보드를 받는 창이 그 화면에 있으면 그 창이고, 아니면
+     /// 그 화면에서 맨 위에 쌓인 창이다 (화면마다 막대가 있다)
+-    fn front_window_fills_on(&self, output: &Output) -> (bool, bool) {
++    pub(crate) fn front_window_fills_on(&self, output: &Output) -> (bool, bool) {
+         let on_output: Vec<&Window> = self
+             .space
+             .elements()
+-            .filter(|window| !windows::is_hidden(window))
++            .filter(|window| !windows::is_hidden(window) && !self.agent_terminal.is(window))
+             .filter(|window| self.window_screen(window).as_ref() == Some(output))
+             .collect();
+         let activated = on_output.iter().copied().find(|window| {
+@@ -1507,6 +1522,9 @@ impl BuntState {
+         output: &Output,
+         toplevel: &ToplevelSurface,
+     ) -> Option<Rectangle<i32, Logical>> {
++        if let Some(area) = self.agent_terminal_area(toplevel) {
++            return Some(area);
++        }
+         match Self::fill_of(toplevel) {
+             Fill::Normal => {
+                 let side = Side::of(toplevel)?;
+@@ -1561,6 +1579,10 @@ impl BuntState {
+         let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+             return;
+         };
++        // The agent terminal has a fixed place
++        if self.agent_terminal.is(&window) {
++            return;
++        }
+         // 내린 창의 크기를 바꾸면(앱이 스스로 최대화를 청하면) 다시 놓고 바꾼다
+         if windows::is_hidden(&window) {
+             self.restore_hidden(&window);
+@@ -1616,6 +1638,9 @@ impl BuntState {
+         window: &Window,
+         grab_x: f64,
+     ) -> Option<Point<i32, Logical>> {
++        if self.agent_terminal.is(window) {
++            return None;
++        }
+         let mut initial_window_location = self.space.element_location(window)?;
+         if Self::has_state(surface, xdg_toplevel::State::Maximized) || Side::of(surface).is_some() {
+             let maximized_width = window.geometry().size.w.max(1);
+@@ -1806,6 +1831,7 @@ impl CompositorHandler for BuntState {
+             if let Some(window) = self.window_for_surface(&root) {
+                 window.on_commit();
+                 self.place_new_window(&window);
++                self.agent_terminal_drew(&window);
+                 self.announce_window(&window);
+             }
+         }
+@@ -1846,6 +1872,9 @@ impl XdgShellHandler for BuntState {
+     }
+ 
+     fn new_toplevel(&mut self, surface: ToplevelSurface) {
++        if self.agent_terminal_opened(&surface) {
++            return;
++        }
+         // 앱이 화면에 맞는 기본 크기를 고르도록 쓸 수 있는 영역의 크기를 알린다 (configure_bounds)
+         let area = self.usable_area();
+         if let Some(area) = area {
+@@ -1935,6 +1964,12 @@ impl XdgShellHandler for BuntState {
+         let Some(seat) = Seat::<Self>::from_resource(&seat) else {
+             return;
+         };
++        if self
++            .window_for_surface(surface.wl_surface())
++            .is_some_and(|window| self.agent_terminal.is(&window))
++        {
++            return;
++        }
+         // 손가락으로 누른 serial이면 그 손가락으로 크기를 바꾼다 (touch.rs)
+         if self.touch_resize_request(&surface, serial, edges.into()) {
+             return;
+@@ -2019,9 +2054,10 @@ impl XdgShellHandler for BuntState {
+         self.forget_window(&window);
+         self.forget_recent(&window);
+         self.space.unmap_elem(&window);
++        self.agent_terminal_closed(&window);
+         if self.active_window().is_none() {
+             let serial = smithay::utils::SERIAL_COUNTER.next_serial();
+-            match self.space.elements().last().cloned() {
++            match self.top_window() {
+                 Some(next) => self.focus_window(&next, serial),
+                 None => self.clear_focus(serial),
+             }
+@@ -2293,6 +2329,15 @@ impl BuntState {
+         })
+     }
+ 
++    /// The window on top, without the agent terminal: that one is on its way out if the keyboard needs a new place
++    pub(crate) fn top_window(&self) -> Option<Window> {
++        self.space
++            .elements()
++            .rev()
++            .find(|window| !self.agent_terminal.is(window))
++            .cloned()
++    }
++
+     /// 활성 상태인 창
+     pub(crate) fn active_window(&self) -> Option<Window> {
+         self.space
+@@ -2421,10 +2466,7 @@ impl BuntState {
+                 keyboard.set_focus(self, Some(root), serial);
+                 return;
+             }
+-            match self
+-                .active_window()
+-                .or_else(|| self.space.elements().last().cloned())
+-            {
++            match self.active_window().or_else(|| self.top_window()) {
+                 Some(window) => self.focus_window(&window, serial),
+                 None => self.clear_focus(serial),
+             }
+@@ -2649,6 +2691,8 @@ impl BuntState {
+                 natural_scroll,
+             } => self.set_touchpad_prefs(prefs, natural_scroll),
+             Request::Gestures(prefs) => self.set_gesture_prefs(prefs),
++            Request::ShowAgentTerminal => self.show_agent_terminal(),
++            Request::AgentTerminal(prefs) => self.set_agent_terminal_prefs(prefs),
+             Request::Shortcut {
+                 id,
+                 accelerator,
+diff --git a/comp/src/toplevels.rs b/comp/src/toplevels.rs
+index ffc9003..2b88821 100644
+--- a/comp/src/toplevels.rs
++++ b/comp/src/toplevels.rs
+@@ -110,6 +110,10 @@ impl BuntState {
+         if window.user_data().get::<Announced>().is_some() || window.geometry().size.is_empty() {
+             return;
+         }
++        // The agent terminal has no place in the Dock
++        if self.agent_terminal.is(window) {
++            return;
++        }
+         let (title, app_id) = title_and_app_id(window);
+         window.user_data().get_or_insert(|| {
+             Announced(RefCell::new(AnnouncedInner {
+diff --git a/comp/src/touch.rs b/comp/src/touch.rs
+index 1831882..e69de65 100644
+--- a/comp/src/touch.rs
++++ b/comp/src/touch.rs
+@@ -40,6 +40,7 @@ use smithay::{
+ };
+ 
+ use crate::{
++    agent_terminal::{self, Press},
+     gestures::{Moved, TOUCH_SCREEN, Tracker},
+     grabs::{ResizeEdges, TouchMoveSurfaceGrab, TouchResizeSurfaceGrab},
+     panels::Bar,
+@@ -270,6 +271,8 @@ enum Route {
+     Client,
+     /// ⇧⌘4·⇧⌘5의 고르기가 받는다 (screenshot.rs)
+     Screenshot,
++    /// Landed on the handle of the agent terminal: a swipe up hides the window (agent_terminal.rs)
++    AgentTerminal,
+     /// 가장자리 스와이프로 잡았다. 뗄 때까지 아무에게도 보내지 않는다
+     Gesture,
+     /// 받던 앱에서 거뒀다(wl_touch.cancel). 뗄 때까지 아무에게도 보내지 않는다
+@@ -968,7 +971,14 @@ impl BuntState {
+             if self.screenshot_touch_down(pos) {
+                 finger.route = Route::Screenshot;
+             } else {
+-                self.finger_pressed(&mut finger, time);
++                match self.agent_terminal_press(pos) {
++                    Some(Press::Handle) => finger.route = Route::AgentTerminal,
++                    Some(Press::Outside) => {
++                        finger.route = Route::Cancelled;
++                        self.hide_agent_terminal();
++                    }
++                    None => self.finger_pressed(&mut finger, time),
++                }
+             }
+         }
+         if finger.route == Route::Client {
+@@ -1119,6 +1129,13 @@ impl BuntState {
+                 self.screenshot_touch_motion(pos);
+                 return;
+             }
++            Route::AgentTerminal => {
++                if agent_terminal::pushed_up(self.touch.fingers[index].start, pos) {
++                    self.touch.fingers[index].route = Route::Cancelled;
++                    self.hide_agent_terminal();
++                }
++                return;
++            }
+             Route::Gesture | Route::Cancelled | Route::Ignored => return,
+         }
+         let verdict = self
+@@ -1173,7 +1190,7 @@ impl BuntState {
+         match finger.route {
+             Route::Screenshot => self.screenshot_touch_up(finger.position),
+             Route::Client => self.note_release(finger.position),
+-            Route::Gesture | Route::Cancelled | Route::Ignored => {}
++            Route::AgentTerminal | Route::Gesture | Route::Cancelled | Route::Ignored => {}
+         }
+         self.end_finger(&finger, time);
+     }
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 2a6cf7a..5a0a5e6 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -3540,11 +3540,18 @@ impl BuntState {
+         // 숨기고 꺼낼 때의 미끄러짐은 이 렌더 루프가 프레임마다 그린다. 최소화 효과는 칸의 자리를 새로 본다
+         self.update_bars(None);
+         self.update_minimize_effects();
++        self.update_agent_terminal();
+         self.check_recording();
+         let bar_places = match self.backend.outputs.get(&crtc) {
+             Some(surface) => self.bar_places(&surface.output),
+             None => Vec::new(),
+         };
++        let agent_terminal = match self.backend.outputs.get(&crtc) {
++            Some(surface) if !self.session_lock.is_locked() => {
++                self.agent_terminal_on(&surface.output)
++            }
++            _ => None,
++        };
+         // AI 대상 강조 (agent_target.rs): 창의 지금 자리를 따르고, 그 창의 쌓인 자리에 그린다. 잠긴 동안에는 그리지 않는다
+         let agent_target = if self.session_lock.is_locked() {
+             None
+@@ -3719,6 +3726,16 @@ impl BuntState {
+             }
+             Err(err) => tracing::warn!("failed to collect windows: {err:?}"),
+         }
++        if let Some(window) = agent_terminal.filter(|_| !locked) {
++            self.agent_terminal.draw(
++                renderer,
++                &mut elements,
++                space_start,
++                window,
++                output_geo,
++                scale,
++            );
++        }
+         if !locked {
+             screenshot::place_overlay(&mut elements, space_start, selection, &output);
+         }
+@@ -4397,6 +4414,7 @@ impl BuntState {
+     pub fn is_animating(&self) -> bool {
+         self.bars_sliding()
+             || self.minimize_effects.is_running()
++            || self.agent_terminal_slides()
+             || self
+                 .recording
+                 .as_ref()
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index 8ae444f..5272ba4 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -53,6 +53,8 @@ pub enum Hidden {
+     Minimized,
+     /// ⌘H, ⌥⌘H: 앱의 창을 모두 내렸다. 그중 하나를 활성화하면 함께 돌아온다
+     App,
++    /// The agent terminal went away (agent_terminal.rs)
++    AgentTerminal,
+ }
+ 
+ /// 공간에서 내린 창과 돌아올 자리
+@@ -203,7 +205,7 @@ impl BuntState {
+ 
+     /// 포커스를 받은 창을 최근 순서 맨 앞에 둔다. 앱·윈도우를 전환하는 중에는 ⌘를 뗄 때 한다
+     pub fn note_focus(&mut self, window: &Window) {
+-        if self.switching.is_some() {
++        if self.switching.is_some() || self.agent_terminal.is(window) {
+             return;
+         }
+         self.recent.retain(|other| other != window);
+@@ -250,7 +252,7 @@ impl BuntState {
+             std::mem::take(&mut self.hidden)
+                 .into_iter()
+                 .partition(|hidden| match kind {
+-                    Hidden::Minimized => hidden.window == *window,
++                    Hidden::Minimized | Hidden::AgentTerminal => hidden.window == *window,
+                     Hidden::App => {
+                         hidden.kind == Hidden::App && client_of(&hidden.window) == client
+                     }
+@@ -321,7 +323,7 @@ impl BuntState {
+     }
+ 
+     /// 창을 공간에서 내린다. 그 창의 팝업 메뉴는 닫는다
+-    fn hide_window(&mut self, window: &Window, kind: Hidden) {
++    pub(crate) fn hide_window(&mut self, window: &Window, kind: Hidden) {
+         let Some(location) = self.space.element_location(window) else {
+             return;
+         };
+@@ -361,7 +363,7 @@ impl BuntState {
+     }
+ 
+     /// 창을 내린 뒤 포커스를 줄 창: 최근 순서로 보이는 창 (`prefer` 앱의 창이 먼저)
+-    fn focus_next_shown(&mut self, prefer: Option<ClientId>) {
++    pub(crate) fn focus_next_shown(&mut self, prefer: Option<ClientId>) {
+         let shown: Vec<Window> = self
+             .recent
+             .iter()
+@@ -376,7 +378,7 @@ impl BuntState {
+             })
+             .or(shown.first())
+             .cloned()
+-            .or_else(|| self.space.elements().last().cloned());
++            .or_else(|| self.top_window());
+         let serial = SERIAL_COUNTER.next_serial();
+         match next {
+             Some(window) => self.focus_window(&window, serial),
+@@ -389,6 +391,10 @@ impl BuntState {
+         if !self.is_shown(window) {
+             return;
+         }
++        if self.agent_terminal.is(window) {
++            self.hide_agent_terminal();
++            return;
++        }
+         self.hide_window(window, Hidden::Minimized);
+         self.focus_next_shown(client_of(window));
+     }
+@@ -404,6 +410,10 @@ impl BuntState {
+         let Some(active) = self.active_window() else {
+             return;
+         };
++        if self.agent_terminal.is(&active) {
++            self.hide_agent_terminal();
++            return;
++        }
+         let client = client_of(&active);
+         let windows: Vec<Window> = self
+             .space
+@@ -419,14 +429,18 @@ impl BuntState {
+ 
+     /// ⌥⌘H: 활성 앱이 아닌 앱의 창을 모두 가린다
+     pub fn hide_other_apps(&mut self) {
+-        let Some(active) = self.active_window() else {
++        // The agent terminal is no app in front of others: it goes away by itself
++        let Some(active) = self
++            .active_window()
++            .filter(|active| !self.agent_terminal.is(active))
++        else {
+             return;
+         };
+         let client = client_of(&active);
+         let windows: Vec<Window> = self
+             .space
+             .elements()
+-            .filter(|window| client_of(window) != client)
++            .filter(|window| client_of(window) != client && !self.agent_terminal.is(window))
+             .cloned()
+             .collect();
+         for window in &windows {
+@@ -510,18 +524,25 @@ impl BuntState {
+                     order.push(window.clone());
+                 }
+             }
++            // Over the agent terminal the first app is the one behind it, not the next one
++            let over_terminal = self.agent_terminal_shown();
+             // 앱이 하나뿐이면 그 앱이 가려져 있을 때만 할 일이 있다
+-            if order.len() == 1 && !self.is_shown(&order[0]) {
++            if order.len() == 1 && (over_terminal || !self.is_shown(&order[0])) {
+                 self.focus_window(&order[0].clone(), SERIAL_COUNTER.next_serial());
+                 return;
+             }
+             if order.len() < 2 {
+                 return;
+             }
++            let index = if over_terminal && step > 0 {
++                order.len() - 1
++            } else {
++                0
++            };
+             self.switching = Some(Switching {
+                 windows: false,
+                 order,
+-                index: 0,
++                index,
+             });
+         }
+         self.step_switching(step);
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 2b05804..e147209 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.46
++# buntOS 디자인 스펙 v0.6.52
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -56,6 +56,7 @@
+   - v0.6.45 (2026-12-23): 제어 센터를 macOS 26 모양으로 바꾸고(6장) 제어 항목 편집을 더했다: 항목 추가·제거·옮기기·크기(6.1절). 깨어 있기는 김이 나는 잔 기호의 항목이 되고 켠 동안 메뉴 막대에도 보인다(4장, 5.2절). 제어 센터 토큰(2.1절), 막대와 누를 영역(11장), 용어(12장), 아이콘(13장), macOS와 다른 점(15장). 기준은 macOS 26 이상이다
+   - v0.6.46 (2026-12-23): 중국어(간체) 입력. 입력 소스에 병음을 더했다(5.2절, 8장의 처음 켜기, 9장의 입력 소스 추가, 12장). 화면 키보드의 단축 줄에 입력기의 후보를 보이고 글자판 자리에 펼친다(2.6절, 8장, 11장, 13장, 15장). 병음일 때 구두점 키에 전각 글자(，。 등), 글자 쪽으로 가는 키 "拼音". 입력 소스가 둘 이상이면 스페이스 막대에 지금 입력 소스 이름. 한글일 때 단축 줄에 한자 키(8장)
+   - v0.6.51 (2026-12-27): Swipes with three fingers on the trackpad and the touch screen (section 11), a swipe down from the menu bar (section 4), and their settings (section 9). Differences from macOS (section 15)
++  - v0.6.52 (2026-12-27): The agent terminal (section 11). It takes the middle of the menu bar for the swipe down, Control Center keeps the right third, and the left has no swipe (sections 4, 9)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -275,9 +276,9 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **아이콘.** 16px 기호(symbolic) 아이콘이다. 메뉴 막대에서는 흰색과 그림자로 그린다.
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
+-**Swipe down.** One finger that starts on the menu bar and goes 44px down opens a panel, as on an iPad: Notification Center from the left half, Control Center from the right half. System Settings picks the panel of each half (section 9).
+-- The panel opens under its item in the menu bar, so both are at the right. It opens while the finger is down and stays when it lifts. It does not slide with the finger.
+-- A tap opens the item under the finger, as before. The mouse does not swipe. While the menu bar is hidden, the first swipe shows it (section 3.2) and a second one opens the panel.
++**Swipe down.** One finger that starts on the menu bar and goes 44px down opens a panel: the agent terminal from the middle third (section 11), Control Center from the right third, as on an iPad. The left third has no swipe, because the menus of the app are there. System Settings picks the panel of the middle and the right (section 9).
++- Control Center and Notification Center open under their item in the menu bar, so at the right. A panel opens while the finger is down and stays when it lifts. It does not slide with the finger.
++- A tap opens the item under the finger, as before. A menu of the app that reaches into a part with a swipe opens when the finger lifts, not when it lands. The mouse does not swipe. While the menu bar is hidden, the first swipe shows it (section 3.2) and a second one opens the panel.
+ 
+ ## 5. 메뉴와 메뉴 막대 항목
+ 
+@@ -846,7 +847,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ **메뉴 막대 페이지.** macOS 26의 메뉴 막대를 따른다.
+ - 맨 위 묶음: "자동으로 메뉴 막대 가리기 및 보기"(항상, 최대화하거나 전체 화면일 때, 전체 화면일 때, 안 함)와 "메뉴 막대 배경 보기".
+-- "Swipe Down from the Menu Bar": one menu for the left half (default Notification Center) and one for the right half (default Control Center), each with Notification Center, Control Center and Off (section 4).
++- "Swipe Down from the Menu Bar": one menu for the middle (default Agent Terminal) and one for the right (default Control Center), each with Notification Center, Control Center, Agent Terminal and Off (section 4).
++- "Agent Terminal": the command (default `claude`) and the folder (default `~/Projects`). They count from the next start of the agent (section 11).
+ - 그 아래 메뉴 막대 컨트롤과 앱의 메뉴 막대 항목.
+ 
+ **데스크탑 및 Dock 페이지.** macOS 26의 이름과 순서를 따른다. 자동 가리기만 다르다(3.2절).
+@@ -900,7 +902,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+   - 탭하여 클릭하기는 기본으로 켠다. macOS와 iPadOS는 꺼 두지만, 키보드 덮개의 트랙패드를 두고 사용자가 골랐다(2026-11-11). 두 손가락 탭은 보조 클릭, 세 손가락 탭은 가운데 클릭이다.
+   - 누르는 트랙패드(clickpad)는 두 손가락으로 누르면 보조 클릭이다. "오른쪽 아래 모서리 클릭"을 고르면 오른쪽 아래를 눌러야 보조 클릭이다(두 손가락 탭은 그대로 보조 클릭이다).
+ - 스크롤 및 확대/축소: 자연스러운 스크롤("손가락 움직임에 따라 콘텐츠 이동"). macOS처럼 마우스 페이지와 같은 값이다. "Zoom in or out" (pinch with two fingers) sends the pinch to the app; on by default.
+-- More Gestures: a menu for each swipe with three fingers. Left or right: Switch Apps (default), Move Window to Half of Screen, Off. Up: Show Apps (default). Down: Minimize Window (default). Up and down offer Show Apps, Maximize Window, Minimize Window and Off. A switch lets the same swipes work on the touch screen; on by default. The swipes themselves are in section 11.
++- More Gestures: a menu for each swipe with three fingers. Left or right: Switch Apps (default), Move Window to Half of Screen, Off. Up: Show Apps (default). Down: Minimize Window (default). Up and down offer Show Apps, Maximize Window, Minimize Window, Show or Hide Agent Terminal and Off. A switch lets the same swipes work on the touch screen; on by default. The swipes themselves are in section 11.
+ - 연결된 트랙패드가 없으면 맨 위에 "연결된 트랙패드가 없습니다. 연결하면 이 설정을 씁니다."를 보인다. 설정은 그대로 바꿀 수 있다.
+ - 컴포지터가 연결된 트랙패드(libinput에서 탭을 아는 장치)에 쓰고 다음 로그인에도 남는다(`comp-state.toml`의 `[touchpad]`). 마우스 페이지의 보조 클릭(왼쪽 클릭)은 트랙패드에 쓰지 않는다.
+ 
+@@ -988,6 +990,13 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - On the touch screen the fingers must land within 0.3 s and move together for about 1 cm. Until then the app gets them, then it gets a cancel. A pinch or a tap with three fingers, and fingers that start on the on-screen keyboard, stay with the app. A direction that is off stays with the app too.
+ - No swipes on the lock screen, on the login screen, or while a person picks the area of a screenshot.
+ 
++**Agent terminal.** A terminal with the coding agent of the person drops from the top over the other windows (`comp/src/agent_terminal.rs`), as the Quake console of Omarchy does. It is the normal terminal (foot) in a window that the compositor places.
++- Place: under the menu bar, in the middle, 980px wide or the whole width of a smaller screen, half of the height under the menu bar. It stays above the on-screen keyboard. Over a full screen window it starts at the top of the screen.
++- It slides in and out in 0.2 s, as the bars do. The windows behind it get 40% darker; the bars do not.
++- A press outside hides it, and that press does nothing else. A swipe up from the handle at the lower edge, a click on the handle, ⌘M, ⌘H, and another window that gets the keyboard hide it too. Escape does not: agents use it.
++- The first opening after the login starts the agent. After that it runs until it ends by itself, also while the window is hidden. The next opening then starts a new one. A command that fails at once leaves a shell, so that the message stays readable.
++- The window has no title bar, is not in the Dock and not in ⌘⇥, and cannot be moved, resized or maximized. Its app menus are not in the menu bar.
++
+ **포인터.** 포인터 장치가 없으면 커서를 그리지 않는다. 터치스크린이 있는 기계에서는 iPadOS처럼 포인터 장치를 쓴 뒤에만 그리고, 화면을 손가락으로 누르면 다시 숨긴다. 터치스크린이 없으면 macOS처럼 늘 그린다. 컴포지터가 모든 커서를 커서 테마(Adwaita)로, 마우스 페이지의 포인터 크기로 그린다. 앱은 커서 모양(wp_cursor_shape_v1: 기본 화살표, 글자 입력, 손가락 등)만 알린다. 커서는 하드웨어 커서 평면에 올려 화면을 다시 합성하지 않고 움직인다.
+ 
+ **키보드.**
+@@ -1186,6 +1195,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ | 스크린샷 | 마우스 포인터 보기(스크린샷은 늘 빼고 화면 기록은 늘 넣는다), Mail·메시지·미리보기로 보내기가 없다. 창 찍기에 그림자를 넣지 않고(macOS는 넣는다), 가리킨 창을 덮는 파랑의 모서리가 둥글지 않다. 미리 보기에 단축 메뉴와 밀어서 치우기가 없다. 선택 영역은 놓인 화면 안에서만 옮기고(다른 화면은 새로 드래그해 고른다), 마지막 선택 영역은 로그아웃하면 잊는다. 화면 기록에 ⌃⌘⎋(기록 중단)와 기록 중 ⇧⌘5의 중단 단추, 마이크·마우스 클릭 보기 옵션이 없고, 화면 하나만 기록한다 | |
+ | 키보드 단축키 시트 | 같은 키를 쓰면 받지 않고 안내한다(macOS는 노란 경고 표시). Mission Control·서비스·손쉬운 사용·기능 키·보조 키 분류와 앱별 메뉴 단축키(+/−)가 없다. 줄마다 Tab이 멈춘다(GTK ListBox) | |
+ | 트랙패드 페이지 | 탭하여 클릭하기가 기본으로 켜져 있다(macOS는 꺼짐, 사용자 선택). 보조 클릭에 왼쪽 아래 모서리와 끔이 없다(libinput에 맞는 방식이 없다). 강제 클릭, 스마트 확대가 없다. Swipes use three fingers only, because the trackpads of keyboard covers are small. Left and right switch apps, because there are no spaces; up opens the apps, because there is no Mission Control | Spaces and Mission Control |
++| Agent terminal | Not in macOS. The middle of the menu bar is the place where a MacBook Pro with a Dynamic Island opens Spotlight | |
+ | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
+ | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
+ | 디스플레이의 Night Shift, True Tone, 색상 프로파일, 여러 화면 배치 | 없음 | 디스플레이 페이지 |
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 374b8ed..1f0a879 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = power charging low power mode energy
+ page-appearance = Appearance
+ page-appearance-keywords = light dark mode theme
+ page-menu-bar = Menu Bar
+-page-menu-bar-keywords = status icons control center top bar autohide hide background full screen maximize swipe down touch
++page-menu-bar-keywords = status icons control center top bar autohide hide background full screen maximize swipe down touch agent terminal claude command
+ page-desktop-dock = Desktop & Dock
+ page-desktop-dock-keywords = dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
+ page-launcher = Apps
+@@ -242,12 +242,18 @@ autohide-maximized = When Maximized or in Full Screen
+ autohide-fullscreen = In Full Screen Only
+ autohide-never = Never
+ menu-bar-swipe = Swipe Down from the Menu Bar
+-menu-bar-swipe-description = On the touch screen, swipe down with one finger from the left or right half of the menu bar. In full screen, the first swipe shows the menu bar.
+-menu-bar-swipe-left = Left half
+-menu-bar-swipe-right = Right half
++menu-bar-swipe-description = On the touch screen, swipe down with one finger from the middle or the right third of the menu bar. In full screen, the first swipe shows the menu bar.
++menu-bar-swipe-middle = Middle
++menu-bar-swipe-right = Right
+ menu-bar-swipe-notification-center = Notification Center
+ menu-bar-swipe-control-center = Control Center
++menu-bar-swipe-agent-terminal = Agent Terminal
+ menu-bar-swipe-off = Off
++agent-terminal = Agent Terminal
++agent-terminal-description = A terminal with your coding agent that drops down over the other windows. It starts the first time you open it and keeps running while it is hidden. Changes apply the next time the agent starts.
++agent-terminal-command = Command
++agent-terminal-folder = Folder
++agent-terminal-error = Couldn’t change the agent terminal: { $error }
+ menu-bar-controls = Menu Bar Controls
+ menu-bar-controls-description = Items you turn on appear as icons in the menu bar and open a menu of quick controls.
+ menu-bar-sound = Sound
+@@ -347,6 +353,7 @@ trackpad-swipe-halves = Move Window to Half of Screen
+ trackpad-swipe-all-apps = Show Apps
+ trackpad-swipe-maximize = Maximize Window
+ trackpad-swipe-minimize = Minimize Window
++trackpad-swipe-agent-terminal = Show or Hide Agent Terminal
+ trackpad-swipe-off = Off
+ trackpad-error = Couldn’t change trackpad settings: { $error }
+ 
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index c5459ce..a16294f 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = 전원 충전 저전력 모드 에너지 power battery
+ page-appearance = 화면 모드
+ page-appearance-keywords = 모양 밝게 어둡게 다크 모드 테마 appearance dark light
+ page-menu-bar = 메뉴 막대
+-page-menu-bar-keywords = 상단바 메뉴바 아이콘 제어 센터 자동 가리기 숨기기 배경 전체 화면 최대화 menu bar autohide 쓸어내리기 swipe
++page-menu-bar-keywords = 상단바 메뉴바 아이콘 제어 센터 자동 가리기 숨기기 배경 전체 화면 최대화 menu bar autohide 쓸어내리기 swipe 에이전트 터미널 명령어 agent terminal claude
+ page-desktop-dock = 데스크탑 및 Dock
+ page-desktop-dock-keywords = 독 데스크탑 항목 보기 크기 투명도 투명 최소화 윈도우 애니메이션 효과 지니 크기 조절 자동 가리기 숨기기 전체 화면 표시기 기본 웹 브라우저 desktop dock size transparency minimize genie scale hide
+ page-launcher = 모든 앱
+@@ -236,12 +236,18 @@ autohide-maximized = 최대화하거나 전체 화면일 때
+ autohide-fullscreen = 전체 화면일 때
+ autohide-never = 안 함
+ menu-bar-swipe = 메뉴 막대에서 쓸어내리기
+-menu-bar-swipe-description = 터치 화면에서 메뉴 막대의 왼쪽이나 오른쪽 절반을 한 손가락으로 쓸어내립니다. 전체 화면에서는 처음 쓸어내릴 때 메뉴 막대가 나타납니다.
+-menu-bar-swipe-left = 왼쪽 절반
+-menu-bar-swipe-right = 오른쪽 절반
++menu-bar-swipe-description = 터치 화면에서 메뉴 막대의 가운데나 오른쪽 3분의 1을 한 손가락으로 쓸어내립니다. 전체 화면에서는 처음 쓸어내릴 때 메뉴 막대가 나타납니다.
++menu-bar-swipe-middle = 가운데
++menu-bar-swipe-right = 오른쪽
+ menu-bar-swipe-notification-center = 알림 센터
+ menu-bar-swipe-control-center = 제어 센터
++menu-bar-swipe-agent-terminal = 에이전트 터미널
+ menu-bar-swipe-off = 끔
++agent-terminal = 에이전트 터미널
++agent-terminal-description = 코딩 에이전트를 실행하는 터미널이 다른 윈도우 위로 내려옵니다. 처음 열 때 시작하고, 가려진 동안에도 계속 실행됩니다. 변경 사항은 에이전트를 다음에 시작할 때 적용됩니다.
++agent-terminal-command = 명령어
++agent-terminal-folder = 폴더
++agent-terminal-error = 에이전트 터미널 설정을 바꾸지 못했습니다: { $error }
+ menu-bar-controls = 메뉴 막대 컨트롤
+ menu-bar-controls-description = 켠 항목은 메뉴 막대에 아이콘으로 보이고, 누르면 바로 바꿀 수 있는 메뉴가 열립니다.
+ menu-bar-sound = 사운드
+@@ -341,6 +347,7 @@ trackpad-swipe-halves = 윈도우를 화면 절반으로 이동
+ trackpad-swipe-all-apps = 모든 앱 보기
+ trackpad-swipe-maximize = 윈도우 최대화
+ trackpad-swipe-minimize = 윈도우 최소화
++trackpad-swipe-agent-terminal = 에이전트 터미널 보기 또는 가리기
+ trackpad-swipe-off = 끔
+ trackpad-error = 트랙패드 설정을 바꾸지 못했습니다: { $error }
+ 
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 882cc6c..46a0725 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -22,7 +22,7 @@ page-battery-keywords = 电池 电源 充电 低电量模式 能耗 power chargi
+ page-appearance = 外观
+ page-appearance-keywords = 外观 浅色 深色 模式 主题 light dark mode theme
+ page-menu-bar = 菜单栏
+-page-menu-bar-keywords = 菜单栏 状态 图标 控制中心 顶栏 自动隐藏 隐藏 背景 全屏 最大化 status icons control center top bar autohide hide background full screen maximize 向下轻扫 swipe
++page-menu-bar-keywords = 菜单栏 状态 图标 控制中心 顶栏 自动隐藏 隐藏 背景 全屏 最大化 status icons control center top bar autohide hide background full screen maximize 向下轻扫 swipe 智能体 终端 命令 agent terminal claude
+ page-desktop-dock = 桌面与程序坞
+ page-desktop-dock-keywords = 程序坞 桌面 显示项目 大小 透明度 透明 最小化 窗口 动画 效果 神奇效果 缩放效果 自动隐藏 隐藏 全屏 指示灯 默认 网页浏览器 dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
+ page-launcher = 应用
+@@ -236,12 +236,18 @@ autohide-maximized = 最大化或全屏时
+ autohide-fullscreen = 仅在全屏时
+ autohide-never = 永不
+ menu-bar-swipe = 从菜单栏向下轻扫
+-menu-bar-swipe-description = 在触摸屏上，用单指从菜单栏的左半边或右半边向下轻扫。全屏时，第一次轻扫会显示菜单栏。
+-menu-bar-swipe-left = 左半边
+-menu-bar-swipe-right = 右半边
++menu-bar-swipe-description = 在触摸屏上，用单指从菜单栏中间或右侧的三分之一处向下轻扫。全屏时，第一次轻扫会显示菜单栏。
++menu-bar-swipe-middle = 中间
++menu-bar-swipe-right = 右侧
+ menu-bar-swipe-notification-center = 通知中心
+ menu-bar-swipe-control-center = 控制中心
++menu-bar-swipe-agent-terminal = 智能体终端
+ menu-bar-swipe-off = 关闭
++agent-terminal = 智能体终端
++agent-terminal-description = 运行编程智能体的终端会下拉显示在其他窗口上方。首次打开时启动，隐藏后继续运行。更改会在智能体下次启动时生效。
++agent-terminal-command = 命令
++agent-terminal-folder = 文件夹
++agent-terminal-error = 无法更改智能体终端设置：{ $error }
+ menu-bar-controls = 菜单栏控制项
+ menu-bar-controls-description = 打开的项目会以图标形式显示在菜单栏中，点按可打开快捷控制菜单。
+ menu-bar-sound = 声音
+@@ -341,6 +347,7 @@ trackpad-swipe-halves = 将窗口移到半边屏幕
+ trackpad-swipe-all-apps = 显示应用
+ trackpad-swipe-maximize = 最大化窗口
+ trackpad-swipe-minimize = 最小化窗口
++trackpad-swipe-agent-terminal = 显示或隐藏智能体终端
+ trackpad-swipe-off = 关闭
+ trackpad-error = 无法更改触控板设置：{ $error }
+ 
+diff --git a/settings/src/pages/menu_bar.rs b/settings/src/pages/menu_bar.rs
+index dd2fb94..5c6be02 100644
+--- a/settings/src/pages/menu_bar.rs
++++ b/settings/src/pages/menu_bar.rs
+@@ -5,13 +5,29 @@
+ //! 항목(macOS의 메뉴 막대 컨트롤)과 앱이 넣는 메뉴 막대 항목(StatusNotifierItem) 허용.
+ //! bunt-shell이 같은 설정(org.buntos.shell)을 바로 따른다. "최대화하거나 전체 화면일 때"는
+ //! macOS의 "데스크탑에서만" 대신 buntOS가 둔 값이다
++//!
++//! The command and the folder of the agent terminal are settings of the compositor (GetAgentTerminal and
++//! SetAgentTerminal, comp/src/agent_terminal.rs)
+ 
+-use std::rc::Rc;
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++    time::Duration,
++};
+ 
+-use gtk4::{self as gtk, prelude::*};
++use gtk4::{self as gtk, glib, prelude::*};
+ 
+ use super::{Context, bind_choice, bind_switch, shell_settings};
+-use crate::widgets::{self, BadgeSize, Tint, badge};
++use crate::{
++    dbus::{self, Debounce, Remote},
++    widgets::{self, BadgeSize, Tint, badge},
++};
++
++const COMPOSITOR: &str = "org.buntos.Compositor";
++const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
++const COMPOSITOR_INTERFACE: &str = "org.buntos.Compositor1";
++/// After the last letter, so that not every letter is written to the disk
++const APPLY_DELAY: Duration = Duration::from_millis(500);
+ 
+ /// 드롭다운 항목 순서대로의 menu-bar-autohide 값 (macOS와 같은 순서)
+ const AUTOHIDE: [&str; 4] = ["always", "maximized", "fullscreen", "never"];
+@@ -23,10 +39,16 @@ const AUTOHIDE_LABELS: [&str; 4] = [
+ ];
+ 
+ /// The values of the menu-bar-swipe keys in the order of the menu (shell/src/bar_swipe.rs)
+-const SWIPE: [&str; 3] = ["notification-center", "control-center", "off"];
+-const SWIPE_LABELS: [&str; 3] = [
++const SWIPE: [&str; 4] = [
++    "notification-center",
++    "control-center",
++    "agent-terminal",
++    "off",
++];
++const SWIPE_LABELS: [&str; 4] = [
+     "menu-bar-swipe-notification-center",
+     "menu-bar-swipe-control-center",
++    "menu-bar-swipe-agent-terminal",
+     "menu-bar-swipe-off",
+ ];
+ 
+@@ -105,7 +127,7 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         Some(&tr.get("menu-bar-swipe-description")),
+     );
+     // The keys and their Fluent messages have the same names
+-    for key in ["menu-bar-swipe-left", "menu-bar-swipe-right"] {
++    for key in ["menu-bar-swipe-middle", "menu-bar-swipe-right"] {
+         let labels = SWIPE_LABELS.map(|id| tr.get(id));
+         let panel = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
+         panel.set_valign(gtk::Align::Center);
+@@ -113,6 +135,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         swipe.append(&widgets::row(&tr.get(key), &panel));
+     }
+ 
++    agent_terminal(context, &scroller, &column);
++
+     let controls = widgets::group(
+         &column,
+         Some(&tr.get("menu-bar-controls")),
+@@ -149,3 +173,111 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     apps.append(&row);
+     scroller.upcast()
+ }
++
++/// The group "Agent Terminal"
++struct AgentTerminal {
++    context: Rc<Context>,
++    compositor: RefCell<Option<Remote>>,
++    command: gtk::Entry,
++    folder: gtk::Entry,
++    /// While the values of the compositor go into the entries, they are not sent back
++    loading: Cell<bool>,
++    debounce: Debounce,
++}
++
++fn agent_terminal(context: &Rc<Context>, page: &gtk::ScrolledWindow, column: &gtk::Box) {
++    let tr = &context.tr;
++    let group = widgets::group(
++        column,
++        Some(&tr.get("agent-terminal")),
++        Some(&tr.get("agent-terminal-description")),
++    );
++    let entry = |title: &str| {
++        let entry = gtk::Entry::builder()
++            .width_chars(24)
++            .valign(gtk::Align::Center)
++            // The compositor may be older than this program
++            .sensitive(false)
++            .build();
++        group.append(&widgets::row(&tr.get(title), &entry));
++        entry
++    };
++    let terminal = Rc::new(AgentTerminal {
++        context: context.clone(),
++        compositor: RefCell::new(None),
++        command: entry("agent-terminal-command"),
++        folder: entry("agent-terminal-folder"),
++        loading: Cell::new(false),
++        debounce: Debounce::default(),
++    });
++    for entry in [&terminal.command, &terminal.folder] {
++        let weak = Rc::downgrade(&terminal);
++        entry.connect_changed(move |_| {
++            if let Some(terminal) = weak.upgrade() {
++                terminal.schedule_apply();
++            }
++        });
++    }
++    let weak = Rc::downgrade(&terminal);
++    widgets::while_mapped(
++        page,
++        move || {
++            if let Some(terminal) = weak.upgrade() {
++                glib::spawn_future_local(async move { terminal.refresh().await });
++            }
++        },
++        || {},
++    );
++    widgets::keep_alive(page, terminal);
++}
++
++impl AgentTerminal {
++    async fn refresh(&self) {
++        let Ok(bus) = dbus::session().await else {
++            return;
++        };
++        let compositor = Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH);
++        let reply = compositor
++            .call(COMPOSITOR_INTERFACE, "GetAgentTerminal", None)
++            .await;
++        let values = reply.ok().and_then(|reply| reply.get::<(String, String)>());
++        for entry in [&self.command, &self.folder] {
++            entry.set_sensitive(values.is_some());
++        }
++        let Some((command, folder)) = values else {
++            return;
++        };
++        self.compositor.replace(Some(compositor));
++        self.loading.set(true);
++        self.command.set_text(&command);
++        self.folder.set_text(&folder);
++        self.loading.set(false);
++    }
++
++    fn schedule_apply(self: &Rc<Self>) {
++        if self.loading.get() {
++            return;
++        }
++        let weak = Rc::downgrade(self);
++        self.debounce.run(APPLY_DELAY, move || {
++            let Some(terminal) = weak.upgrade() else {
++                return;
++            };
++            let Some(compositor) = terminal.compositor.borrow().clone() else {
++                return;
++            };
++            let (command, folder) = (terminal.command.text(), terminal.folder.text());
++            let args = (command.as_str(), folder.as_str()).to_variant();
++            glib::spawn_future_local(async move {
++                if let Err(err) = compositor
++                    .call(COMPOSITOR_INTERFACE, "SetAgentTerminal", Some(args))
++                    .await
++                {
++                    terminal
++                        .context
++                        .notify_error("agent-terminal-error", dbus::message(&err));
++                }
++            });
++        });
++    }
++}
+diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
+index 1c0a8d4..ecbb17a 100644
+--- a/settings/src/pages/trackpad.rs
++++ b/settings/src/pages/trackpad.rs
+@@ -44,10 +44,11 @@ const SIDEWAYS: [(&str, &str); 3] = [
+     ("off", "trackpad-swipe-off"),
+ ];
+ /// The same for up and down
+-const VERTICAL: [(&str, &str); 4] = [
++const VERTICAL: [(&str, &str); 5] = [
+     ("all-apps", "trackpad-swipe-all-apps"),
+     ("maximize", "trackpad-swipe-maximize"),
+     ("minimize", "trackpad-swipe-minimize"),
++    ("agent-terminal", "trackpad-swipe-agent-terminal"),
+     ("off", "trackpad-swipe-off"),
+ ];
+ const APPLY_DELAY: Duration = Duration::from_millis(250);
+@@ -506,7 +507,8 @@ mod tests {
+     fn swipe_names_map_to_the_menus() {
+         assert_eq!(index_of(&SIDEWAYS, "halves"), Some(1));
+         assert_eq!(index_of(&VERTICAL, "all-apps"), Some(0));
+-        assert_eq!(index_of(&VERTICAL, "agent-terminal"), None);
++        assert_eq!(index_of(&VERTICAL, "agent-terminal"), Some(3));
++        assert_eq!(index_of(&VERTICAL, "mission-control"), None);
+         // What the page shows for a name that it does not know
+         assert_eq!(SIDEWAYS.last().unwrap().0, "off");
+         assert_eq!(VERTICAL.last().unwrap().0, "off");
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index ea5b61e..332f713 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -58,24 +58,26 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <default>false</default>
+       <summary>메뉴 막대 배경 보기 (흐린 유리 바탕)</summary>
+     </key>
+-    <key name="menu-bar-swipe-left" type="s">
++    <key name="menu-bar-swipe-middle" type="s">
+       <choices>
+         <choice value="notification-center"/>
+         <choice value="control-center"/>
++        <choice value="agent-terminal"/>
+         <choice value="off"/>
+       </choices>
+-      <default>'notification-center'</default>
+-      <summary>The panel that opens after a swipe down from the left half of the menu bar</summary>
++      <default>'agent-terminal'</default>
++      <summary>The panel that opens after a swipe down from the middle third of the menu bar</summary>
+       <description>For one finger on the touch screen. off: the swipe does nothing</description>
+     </key>
+     <key name="menu-bar-swipe-right" type="s">
+       <choices>
+         <choice value="notification-center"/>
+         <choice value="control-center"/>
++        <choice value="agent-terminal"/>
+         <choice value="off"/>
+       </choices>
+       <default>'control-center'</default>
+-      <summary>The panel that opens after a swipe down from the right half of the menu bar</summary>
++      <summary>The panel that opens after a swipe down from the right third of the menu bar</summary>
+       <description>For one finger on the touch screen. off: the swipe does nothing</description>
+     </key>
+     <key name="dock-autohide" type="s">
+diff --git a/shell/src/bar_swipe.rs b/shell/src/bar_swipe.rs
+index e7791c7..056702b 100644
+--- a/shell/src/bar_swipe.rs
++++ b/shell/src/bar_swipe.rs
+@@ -1,24 +1,37 @@
+ // SPDX-FileCopyrightText: 2026 buntOS contributors
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+-//! A swipe down from the menu bar with one finger opens a panel, as on an iPad: Notification Center from the left half,
+-//! Control Center from the right half. System Settings > Menu Bar picks the panel of each half.
++//! A swipe down from the menu bar with one finger opens a panel: the agent terminal from the middle third
++//! (comp/src/agent_terminal.rs), Control Center from the right third, as on an iPad. System Settings > Menu Bar picks the
++//! panel of each part. The left third has the menus of the app and no swipe.
+ //!
+ //! The finger starts on the menu bar and may leave it: the compositor sends the whole movement to the surface where it
+ //! started. The panel opens while the finger is still down. GTK ignores the lift of that finger (`check_autohide` in
+ //! gdksurface.c), so the panel stays. A tap still opens the item under the finger, and the mouse does not swipe.
++//!
++//! The menus of the app may reach into the middle. GTK opens them at the press, before a swipe can be known. So a finger
++//! on such a menu belongs to the swipe at first, and the menu opens when the finger lifts at the same place.
++
++use std::{cell::RefCell, rc::Rc};
+ 
+ use gtk4::{self as gtk, gio, prelude::*};
+ 
+-const LEFT_KEY: &str = "menu-bar-swipe-left";
++const MIDDLE_KEY: &str = "menu-bar-swipe-middle";
+ const RIGHT_KEY: &str = "menu-bar-swipe-right";
+ /// How far down the finger goes until the panel opens: about 1 cm on the TB375FC
+ const DISTANCE: f64 = 44.0;
++/// A finger that moved less than this in each direction did not swipe: it is a tap
++const TAP: f64 = 16.0;
++
++const COMPOSITOR: &str = "org.buntos.Compositor";
++const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
++const COMPOSITOR_INTERFACE: &str = "org.buntos.Compositor1";
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Panel {
+     NotificationCenter,
+     ControlCenter,
++    AgentTerminal,
+ }
+ 
+ impl Panel {
+@@ -27,6 +40,7 @@ impl Panel {
+         match name {
+             "notification-center" => Some(Self::NotificationCenter),
+             "control-center" => Some(Self::ControlCenter),
++            "agent-terminal" => Some(Self::AgentTerminal),
+             _ => None,
+         }
+     }
+@@ -37,9 +51,56 @@ fn pulled(dx: f64, dy: f64) -> bool {
+     dy >= DISTANCE && dy > dx.abs()
+ }
+ 
+-/// The setting of the half in which the finger started
+-fn key(x: f64, width: f64) -> &'static str {
+-    if x < width / 2.0 { LEFT_KEY } else { RIGHT_KEY }
++/// The setting of the third in which the finger started
++fn key(x: f64, width: f64) -> Option<&'static str> {
++    if x < width / 3.0 {
++        None
++    } else if x < width * 2.0 / 3.0 {
++        Some(MIDDLE_KEY)
++    } else {
++        Some(RIGHT_KEY)
++    }
++}
++
++fn tapped(dx: f64, dy: f64) -> bool {
++    dx.abs() < TAP && dy.abs() < TAP
++}
++
++/// The item of a GtkPopoverMenuBar at this place
++fn menu_at(bar: &gtk::Widget, x: f64, y: f64) -> Option<gtk::Widget> {
++    let mut widget = bar.pick(x, y, gtk::PickFlags::DEFAULT)?;
++    loop {
++        let parent = widget.parent()?;
++        if parent.is::<gtk::PopoverMenuBar>() {
++            return Some(widget);
++        }
++        widget = parent;
++    }
++}
++
++fn show_agent_terminal() {
++    gio::bus_get(gio::BusType::Session, gio::Cancellable::NONE, |bus| {
++        let bus = match bus {
++            Ok(bus) => bus,
++            Err(err) => return eprintln!("bunt-shell: ShowAgentTerminal: {err}"),
++        };
++        bus.call(
++            Some(COMPOSITOR),
++            COMPOSITOR_PATH,
++            COMPOSITOR_INTERFACE,
++            "ShowAgentTerminal",
++            None,
++            None,
++            gio::DBusCallFlags::NONE,
++            -1,
++            gio::Cancellable::NONE,
++            |result| {
++                if let Err(err) = result {
++                    eprintln!("bunt-shell: ShowAgentTerminal: {err}");
++                }
++            },
++        );
++    });
+ }
+ 
+ /// Lets a swipe down from `bar` open the panels of these two buttons
+@@ -51,7 +112,7 @@ pub fn attach(
+ ) {
+     let known = settings
+         .settings_schema()
+-        .is_some_and(|schema| schema.has_key(LEFT_KEY) && schema.has_key(RIGHT_KEY));
++        .is_some_and(|schema| schema.has_key(MIDDLE_KEY) && schema.has_key(RIGHT_KEY));
+     if !known {
+         // The program is newer than the installed schema
+         return;
+@@ -61,28 +122,58 @@ pub fn attach(
+         .touch_only(true)
+         .propagation_phase(gtk::PropagationPhase::Capture)
+         .build();
+-    let (settings, notifications, controls) =
+-        (settings.clone(), notifications.clone(), controls.clone());
++    let settings = settings.clone();
++    let panel_at = move |bar: &gtk::Widget, x: f64| {
++        let key = key(x, f64::from(bar.width()))?;
++        Panel::named(&settings.string(key))
++    };
++    // The panel of this swipe, until it opens, and the menu under the finger
++    let panel: Rc<RefCell<Option<Panel>>> = Rc::default();
++    let menu: Rc<RefCell<Option<gtk::Widget>>> = Rc::default();
++
++    let (pending, held) = (panel.clone(), menu.clone());
++    drag.connect_drag_begin(move |drag, x, y| {
++        let bar = drag.widget();
++        let panel = bar.as_ref().and_then(|bar| panel_at(bar, x));
++        let item = bar
++            .filter(|_| panel.is_some())
++            .and_then(|bar| menu_at(&bar, x, y));
++        if item.is_some() {
++            drag.set_state(gtk::EventSequenceState::Claimed);
++        }
++        pending.replace(panel);
++        held.replace(item);
++    });
++
++    let (pending, held) = (panel.clone(), menu.clone());
++    let (notifications, controls) = (notifications.clone(), controls.clone());
+     drag.connect_drag_update(move |drag, dx, dy| {
+         if !pulled(dx, dy) {
+             return;
+         }
+-        let (Some((x, _)), Some(bar)) = (drag.start_point(), drag.widget()) else {
+-            return;
+-        };
+-        let name = settings.string(key(x, f64::from(bar.width())));
+-        let Some(panel) = Panel::named(&name) else {
++        let Some(panel) = pending.take() else {
+             return;
+         };
++        held.take();
++        drag.set_state(gtk::EventSequenceState::Claimed);
+         let button = match panel {
+             Panel::NotificationCenter => &notifications,
+             Panel::ControlCenter => &controls,
++            Panel::AgentTerminal => return show_agent_terminal(),
+         };
+-        drag.set_state(gtk::EventSequenceState::Claimed);
+         if !button.is_active() {
+             button.popup();
+         }
+     });
++
++    drag.connect_drag_end(move |_, dx, dy| {
++        panel.take();
++        if let Some(item) = menu.take()
++            && tapped(dx, dy)
++        {
++            item.activate();
++        }
++    });
+     bar.add_controller(drag);
+ }
+ 
+@@ -100,10 +191,20 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn each_half_has_its_setting() {
+-        assert_eq!(key(0.0, 1309.0), LEFT_KEY);
+-        assert_eq!(key(654.0, 1309.0), LEFT_KEY);
+-        assert_eq!(key(655.0, 1309.0), RIGHT_KEY);
++    fn the_middle_and_the_right_have_a_setting() {
++        assert_eq!(key(0.0, 1309.0), None);
++        assert_eq!(key(436.0, 1309.0), None);
++        assert_eq!(key(437.0, 1309.0), Some(MIDDLE_KEY));
++        assert_eq!(key(872.0, 1309.0), Some(MIDDLE_KEY));
++        assert_eq!(key(873.0, 1309.0), Some(RIGHT_KEY));
++    }
++
++    #[test]
++    fn a_finger_that_shakes_still_taps() {
++        assert!(tapped(0.0, 0.0));
++        assert!(tapped(-15.0, 15.0));
++        assert!(!tapped(0.0, 16.0));
++        assert!(!tapped(-16.0, 0.0));
+     }
+ 
+     /// The names here, the choices in the schema and the list in System Settings (settings/src/pages/menu_bar.rs) are
+@@ -112,7 +213,7 @@ mod tests {
+     fn the_schema_offers_the_panels() {
+         let schema = include_str!("../data/org.buntos.shell.gschema.xml");
+         for (key, default) in [
+-            (LEFT_KEY, "notification-center"),
++            (MIDDLE_KEY, "agent-terminal"),
+             (RIGHT_KEY, "control-center"),
+         ] {
+             let (_, entry) = schema.split_once(&format!("name=\"{key}\"")).unwrap();
+@@ -128,6 +229,7 @@ mod tests {
+                 [
+                     Some(Panel::NotificationCenter),
+                     Some(Panel::ControlCenter),
++                    Some(Panel::AgentTerminal),
+                     None
+                 ]
+             );
+-- 
+2.54.0 (Apple Git-157)
+

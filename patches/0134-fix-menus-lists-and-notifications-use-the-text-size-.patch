@@ -1,0 +1,326 @@
+From ffd51c2b331da73ecff007f9de33b2e1d0e90eb0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 19:36:28 +0000
+Subject: [PATCH 134/146] fix: menus, lists and notifications use the text size
+ of the system
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Text in menus, in the lists of System Settings, in notifications, in the
+calendar and in the screenshot toolbar was 11pt (14.67px), the default of
+GTK, next to 13px everywhere else. The GTK theme sets `font: initial` on
+popovers, so they do not take the size of their window, and some windows
+of the shell set no size at all.
+
+theme/tokens.css now sets the font and the size for all windows and
+popovers of the shell, System Settings, the package manager and the
+login and lock screens. The same kinds of text now also have the same
+weight in all of them:
+
+- Titles of the package manager and of the clipboard message are 700.
+  Names in the list of the package manager are 400.
+- The question of "Restart…" and "Shut Down…" is 13px, 700, like the other
+  dialogs. Headings of groups in a menu are 11px, 600.
+- The clock and the battery percentage in the menu bar, and the clock in
+  Date & Time, have digits of one width, so they do not move the text
+  beside them.
+- Menus in the first setup are 15px, like the card around them.
+
+The design spec had one line about weights. It now has a table.
+
+Tested with the real programs on a headless sway: the font that GTK
+resolved for each label before and after, in English, Korean and Chinese.
+No text is cut that was not cut before. The tests of the four crates pass.
+Not tested on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: Claude <noreply@anthropic.com>
+---
+ docs/design/DESIGN-SPEC.md | 21 +++++++++++++++------
+ greeter/data/style.css     |  7 +++++--
+ packages/data/style.css    | 14 ++++----------
+ settings/data/style.css    |  7 +++++--
+ shell/data/style.css       | 27 +++++++++++++++++++++------
+ theme/tokens.css           | 12 ++++++++++++
+ 6 files changed, 62 insertions(+), 26 deletions(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 2fdde08..f69b232 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -163,19 +163,28 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
+ 
+ ### 2.4 글자
+ 
+-글꼴은 Pretendard다(ADR-005 잠정안). 크기는 macOS 텍스트 스타일을 따른다.
++글꼴은 Pretendard다(ADR-005 잠정안). 크기는 macOS 텍스트 스타일을 따른다. 글꼴과 기본 크기(`--text-body`)는 `theme/tokens.css`의 `window`와 `popover.background`에서 한 번만 정하고, 앱 CSS에는 기본과 다른 크기만 쓴다. GTK 테마는 팝오버의 글꼴을 처음 값으로 되돌리므로(`font: initial`) 팝오버에도 정하지 않으면 메뉴와 고르기 목록이 GTK 기본값 11pt(14.67px)로 나온다.
+ 
+ | 변수 | 크기 | 쓰임 |
+ |---|---|---|
+ | `--text-large-title` | 26px | 정보 페이지의 큰 제목 |
+ | `--text-title1` | 22px | 페이지 제목 |
+ | `--text-title2` | 17px | 모든 앱 검색 칸 |
+-| `--text-title3` | 15px | 알림 센터 제목, 빈 상태 |
+-| `--text-body` | 13px | 본문, 메뉴 막대, 메뉴 (기본) |
++| `--text-title3` | 15px | 페이지 머리의 제목, 알림 센터 제목, 빈 상태 |
++| `--text-body` | 13px | 본문, 메뉴 막대, 메뉴, 고르기 목록, 확인 창의 제목, 알림의 제목과 내용 (기본) |
+ | `--text-callout` | 12px | 칩, 보조 글, 앱 이름 |
+ | `--text-footnote` | 11px | 묶음 머리글, 설명, 입력 소스 글자 |
+ 
+-굵기: 제목과 앞에 있는 앱 이름은 700, 묶음 머리글은 600, 나머지는 400.
++굵기: 앱마다 같은 종류의 글은 같은 굵기를 쓴다. 이미지의 `fonts-pretendard`에는 100~900이 모두 있다.
++
++| 굵기 | 쓰임 |
++|---|---|
++| 700 | 제목(창, 페이지, 시트, 확인 창, 메뉴 막대 항목 메뉴, 알림, 빈 상태), 앞에 있는 앱 이름, 시스템 설정의 13px 묶음 머리글 |
++| 600 | 메뉴와 목록의 작은 묶음 머리글(보조 글자색), 아래에 설명이 붙는 이름(계정, 카드 첫 줄, 알림을 보낸 앱), 큰 단추(44px)와 찍기 단추의 글, 기호나 그림에 붙는 한 줄 |
++| 500 | 배경화면 위에 바로 놓이는 작은 글(메뉴 막대의 시계, 데스크탑 항목 이름), "제어 항목 편집" |
++| 400 | 나머지: 본문, 메뉴 항목, 목록의 이름, 단추, 설명 |
++
++예외는 둘이다: 알림 센터의 머리 줄은 창 위에 바로 놓여 800, 달력 위젯의 큰 날짜(40px)는 300이다. 바뀌는 숫자(메뉴 막대의 시계와 배터리 퍼센트, 날짜 및 시간의 시각, 잠금 화면의 시각)는 너비가 같은 숫자(`tnum`)로 써서 옆의 글이 움직이지 않게 한다.
+ 
+ ### 2.5 움직임
+ 
+@@ -1259,12 +1268,12 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ 앱 이름과 창 이름은 "패키지 매니저"(`bunt-packages`, 영어 Package Manager)다. 받은 설치 파일을 두 번 누르면 설치 창이, 앱을 그냥 열면 목록 창이 뜬다. 코드는 `packages/src/installer.rs`(설치 창), `manager.rs`(목록 창), `ui.rs`(제목 막대, 시트), `data/style.css`. 구조는 [설계안 5.5절](ARCHITECTURE.md#55-앱-설치-패키지-매니저와-앱-스토어).
+ 
+-**창.** 시스템 설정처럼 GTK4와 자체 CSS다. 제목 막대는 왼쪽 창 단추(신호등), 가운데 제목(600 굵기), 아래 구분선이다. 모서리는 `--radius-lg`이고, 칠한 막대(제목 막대, 왼쪽 단계)도 같은 모서리를 깎는다.
++**창.** 시스템 설정처럼 GTK4와 자체 CSS다. 제목 막대는 왼쪽 창 단추(신호등), 가운데 제목(700 굵기), 아래 구분선이다. 모서리는 `--radius-lg`이고, 칠한 막대(제목 막대, 왼쪽 단계)도 같은 모서리를 깎는다.
+ 
+ **설치 창** (macOS 설치 프로그램).
+ - 640×460, 크기 고정이라 창 단추는 닫기와 최소화뿐이다. 파일마다 창이 하나다.
+ - 왼쪽 132px(`--sidebar-bg`): 단계 소개, 설치, 요약. 지금 단계는 굵은 글자와 강조색 점, 지난 단계는 `--label-secondary` 점, 앞 단계는 `--label-tertiary` 점이다.
+-- 오른쪽: 머리글(`--text-title3`, 600), 테두리 있는 상자(`--group-bg`, `--radius-md`, 안쪽 1px `--separator`), 아래에 단추. 왼쪽 끝에 [제거…](이미 설치된 때만, 빨간 글자), 오른쪽 끝에 취소와 주 단추(강조색, Return)다.
++- 오른쪽: 머리글(`--text-title3`, 700), 테두리 있는 상자(`--group-bg`, `--radius-md`, 안쪽 1px `--separator`), 아래에 단추. 왼쪽 끝에 [제거…](이미 설치된 때만, 빨간 글자), 오른쪽 끝에 취소와 주 단추(강조색, Return)다.
+ 
+ | 단계 | 상자 안 | 주 단추 |
+ |---|---|---|
+diff --git a/greeter/data/style.css b/greeter/data/style.css
+index 5568bbd..ae135b2 100644
+--- a/greeter/data/style.css
++++ b/greeter/data/style.css
+@@ -19,8 +19,6 @@ window.greeter.background {
+   /* 배경화면을 읽지 못했을 때의 바탕 */
+   background: var(--menubar-solid);
+   color: var(--on-wallpaper);
+-  font-family: var(--font-family);
+-  font-size: var(--text-body);
+ }
+ 
+ .greeter-dim {
+@@ -227,6 +225,11 @@ button.greeter-power:hover {
+   background-image: linear-gradient(to bottom, color-mix(in srgb, var(--blue) 75%, white), var(--blue));
+ }
+ 
++/* The menus of the card have the size of its text */
++.setup-card popover.background {
++  font-size: var(--text-title3);
++}
++
+ .setup-title {
+   margin-top: 4px;
+   font-size: var(--text-large-title);
+diff --git a/packages/data/style.css b/packages/data/style.css
+index d3a333e..1104338 100644
+--- a/packages/data/style.css
++++ b/packages/data/style.css
+@@ -13,8 +13,6 @@ window.pm-sheet,
+ window.pm-sheet.background {
+   background: var(--content-bg);
+   color: var(--label);
+-  font-family: var(--font-family);
+-  font-size: var(--text-body);
+ }
+ 
+ /* 창 모서리: macOS처럼 둥글다. 안의 칠한 막대도 같은 모서리를 깎는다 */
+@@ -36,7 +34,7 @@ window.pm-sheet > decoration {
+ }
+ 
+ .pm-window-title {
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ .pm-window:backdrop .pm-window-title {
+@@ -169,7 +167,7 @@ window.pm-sheet > decoration {
+ 
+ .pm-heading {
+   font-size: var(--text-title3);
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ .pm-card {
+@@ -247,7 +245,7 @@ progressbar > trough > progress {
+ 
+ .pm-result-title {
+   font-size: var(--text-title3);
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ /* 시트 */
+@@ -257,7 +255,7 @@ progressbar > trough > progress {
+ 
+ .pm-sheet-title {
+   font-size: var(--text-body);
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ /* 목록 창 */
+@@ -299,10 +297,6 @@ list.pm-group > row:not(:last-child) {
+   padding: var(--space-2) var(--space-3);
+ }
+ 
+-.pm-row-title {
+-  font-weight: 500;
+-}
+-
+ .pm-row-subtitle {
+   color: var(--label-secondary);
+   font-size: var(--text-footnote);
+diff --git a/settings/data/style.css b/settings/data/style.css
+index 024cd5e..7f73fc4 100644
+--- a/settings/data/style.css
++++ b/settings/data/style.css
+@@ -13,8 +13,6 @@ window.sheet,
+ window.sheet.background {
+   background: var(--content-bg);
+   color: var(--label);
+-  font-family: var(--font-family);
+-  font-size: var(--text-body);
+ }
+ 
+ /* 사이드바 */
+@@ -189,6 +187,11 @@ list.settings-group > row.activatable:active {
+   caret-color: transparent;
+ }
+ 
++/* GTK has no rule of its own for this class (libadwaita has): digits of one width for the running clock */
++.numeric {
++  font-feature-settings: "tnum";
++}
++
+ .row-symbol {
+   color: var(--label-secondary);
+   -gtk-icon-size: 14px;
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 1660ac6..e39fb46 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -33,7 +33,6 @@ window.bunt-agent-control.background {
+   background: none;
+   background-color: transparent;
+   box-shadow: none;
+-  font-family: var(--font-family);
+ }
+ 
+ /* 메뉴바: macOS처럼 투명한 배경에 흰 글씨. 앞의 창이 화면을 채우면(최대화, 전체 화면) 검은 배경 */
+@@ -320,6 +319,12 @@ window.bunt-agent-control.background {
+   font-weight: 700;
+ }
+ 
++/* Digits of one width: the items beside these do not move when the number changes */
++.status-percent,
++.bar .clock {
++  font-feature-settings: "tnum";
++}
++
+ .status-percent {
+   font-size: var(--text-callout);
+ }
+@@ -806,7 +811,7 @@ button.clipboard-clear:hover {
+ 
+ .clipboard-message-title {
+   font-size: var(--text-title3);
+-  font-weight: 600;
++  font-weight: 700;
+ }
+ 
+ .clipboard-message-description {
+@@ -871,6 +876,12 @@ popover.menu modelbutton:hover accelerator {
+   color: var(--accent-fg);
+ }
+ 
++/* The heading of a group in a menu, like .extra-section. The GTK theme already dims it */
++popover.menu label.title {
++  font-size: var(--text-footnote);
++  font-weight: 600;
++}
++
+ popover.menu separator {
+   min-height: 1px;
+   margin: 4px 10px;
+@@ -1493,7 +1504,7 @@ popover.notification-center-popover > contents {
+ 
+ .center-title {
+   margin-left: 4px;
+-  font-size: 15px;
++  font-size: var(--text-title3);
+   font-weight: 800;
+ }
+ 
+@@ -1557,7 +1568,7 @@ button.card-expand {
+ 
+ .widget-weekday {
+   color: var(--red);
+-  font-size: 13px;
++  font-size: var(--text-body);
+   font-weight: 600;
+ }
+ 
+@@ -1573,7 +1584,6 @@ window.bunt-polkit-agent.background {
+   background: none;
+   background-color: transparent;
+   box-shadow: none;
+-  font-family: var(--font-family);
+ }
+ 
+ /* 그림자(--shadow-menu, 아래로 10px + 28px)가 창 가장자리에서 잘리지 않을 만큼 둘레를 비운다 */
+@@ -1660,6 +1670,12 @@ window.bunt-polkit-agent.background {
+   font-weight: 700;
+ }
+ 
++/* The question of a GtkAlertDialog (Restart…, Shut Down…) is a title too */
++window.dialog.message box.horizontal > box.vertical > label:first-child {
++  font-size: var(--text-body);
++  font-weight: 700;
++}
++
+ .auth-message {
+   margin-top: var(--space-1);
+   font-size: var(--text-footnote);
+@@ -1915,7 +1931,6 @@ window.bunt-desktop.background {
+   background: none;
+   background-color: transparent;
+   box-shadow: none;
+-  font-family: var(--font-family);
+ }
+ 
+ .desktop-item {
+diff --git a/theme/tokens.css b/theme/tokens.css
+index 1c621c5..8b7d6d4 100644
+--- a/theme/tokens.css
++++ b/theme/tokens.css
+@@ -205,3 +205,15 @@
+   --osk-key-shadow: 0 1px 0 rgba(0, 0, 0, 0.6);
+   --osk-preview-bg: rgb(99, 99, 102);
+ }
++
++/* The font of every window, in one place. GTK itself falls back to 11pt (14.67px), between body and title */
++window {
++  font-family: var(--font-family);
++  font-size: var(--text-body);
++}
++
++/* The GTK theme sets `font: initial` here, so menus and lists do not take the size from the window */
++popover.background {
++  font-family: inherit;
++  font-size: var(--text-body);
++}
+-- 
+2.54.0 (Apple Git-157)
+

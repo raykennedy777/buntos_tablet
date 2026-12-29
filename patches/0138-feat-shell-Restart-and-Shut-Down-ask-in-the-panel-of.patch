@@ -1,0 +1,419 @@
+From 39864bda1ac3debdf73aad7fbc1a9331a95e0af2 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 00:41:07 +0000
+Subject: [PATCH 138/146] feat(shell): Restart and Shut Down ask in the panel
+ of the log-out question
+
+They were the stock alert of GTK, the last one in the shell: an ordinary window
+with square buttons that went grey without the focus. Now both questions use the
+panel of the log-out question, with the same answers as before (Enter, Esc).
+
+Also in the logo menu and behind it:
+
+- The logo menu was the only one with GTK's arrow, and it touched the edge of
+  the screen. It has no arrow now and starts at the left edge of its button.
+- The log-out question no longer leaves "seconds." alone on a line, and its text
+  does not move while the seconds count down.
+- These panels, the power menu and Force Quit fade in, as quick as a menu.
+- A menu with one row (File > Close) had an empty strip below it. GTK puts a
+  menu in a scroller, whose hidden scroll bar is 40px high at least.
+
+Not tested on the tablet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01MxitZYy6HYp2WRyowjELbF
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md  |  10 ++-
+ i18n/en/bunt-shell.ftl      |   6 +-
+ i18n/ko/bunt-shell.ftl      |   2 +
+ i18n/zh-Hans/bunt-shell.ftl |   2 +
+ shell/data/style.css        |  30 ++++++++-
+ shell/src/menubar.rs        |  38 ++++++------
+ shell/src/session.rs        | 119 ++++++++++++++++++++++++++++++------
+ 7 files changed, 165 insertions(+), 42 deletions(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index eed1354..95f73b4 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -279,6 +279,8 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+   - 잠자기는 logind에 바로 잠들기를 요청하고, 잠들기 직전에 컴포지터가 화면을 잠근다. 강제 종료…와 로그아웃…은 8장의 창을 띄운다.
+   - 잠들기 시작하면 컴포지터가 백라이트부터 끄고 깨어나면 원래 밝기로 돌린다. 앱이 잠금 화면으로 바뀌는 모습이 보이지 않아 macOS처럼 화면이 바로 꺼진 것으로 보인다.
+   - logind가 잠자기를 받지 않으면(CanSuspend가 yes나 challenge가 아니다) 잠자기를 흐리게 둔다. 지금 고를 수 없는 메뉴 항목은 흐리게 두는 HIG의 규칙이다. 가상 기기에서는 잠든 VM을 깨울 수 없어 이미지가 잠자기를 끈다([설계안 5.4절](ARCHITECTURE.md#54-세션-화면-잠금-로그아웃-강제-종료)).
++  - Restart… and Shut Down… ask in the panel of the log-out question (section 8).
++  - Like the other menus of the bar it has no arrow and starts at the left edge of its button. A menu with one row is as high as that row.
+ - **앱 메뉴.** 앱이 D-Bus로 내보낸 동작(GAction)과 창 조작으로 만든다. 순서는 HIG를 따른다: 앱 이름, 파일, 편집, 보기, 창, 도움말.
+   - An app that exports its whole menu (com.canonical.dbusmenu: Chromium browsers, Electron and Qt apps) has that menu here. The menu with the name of the app stays ours. File, Window and Help of the app replace ours, and its Window menu gets our items for windows below its own. Our Window menu comes before Help if the app has none.
+ - **오른쪽.** 순서는 macOS를 따른다. 앱 항목이 왼쪽 끝이다.
+@@ -745,12 +747,18 @@ macOS 26 Spotlight의 클립보드 기록을 따른다. buntOS에는 Spotlight
+ - 위에서부터:
+   - 그래파이트 타일(64px)에 로고(인증 창의 자물쇠 타일과 같은 모양)
+   - 굵은 제목 "모든 응용 프로그램을 종료하고 지금 로그아웃하겠습니까?"
+-  - "아무것도 하지 않으면 60초 후에 자동으로 로그아웃됩니다." 1초마다 센다.
++  - "아무것도 하지 않으면 60초 후에 자동으로 로그아웃됩니다." 1초마다 센다. The digits have one width, so the text does not move.
+   - 취소·로그아웃 캡슐 단추(같은 너비, 로그아웃이 기본)
+ - Enter는 로그아웃, Esc는 취소다. 60초를 다 세면 스스로 로그아웃한다. ⌥⇧⌘Q는 이 창 없이 바로 로그아웃한다.
+ - 로그아웃하면 앱 창에 닫기를 요청한다. 10초 안에 닫히지 않는 창(저장할지 묻는 앱)이 있으면 그만두고 "로그아웃 취소됨" 알림으로 그 창을 알린다.
+ - 창이 다 닫히면 창 없는 데스크탑이 로그인 화면이 첫 화면을 낼 때까지 남는다. 패널을 끄지 않고 로그인 화면으로 바로 바뀐다. 창이 남은 채 세션을 끝내면(Ctrl+Alt+Backspace) 앱의 내용을 남기지 않고 그동안 검게 둔다.
+ 
++**Restart and Shut Down questions** (`ask` in `shell/src/session.rs`). They come from Restart… and Shut Down… in the logo menu.
++- The panel of the log-out question (overlay layer `bunt-question`): the power or restart symbol on the graphite tile, the question in bold, "All open apps will close." and two capsule buttons. The second one is the default and has the accent color, also for Shut Down.
++- Enter confirms, Esc cancels. There is no countdown: a touch by mistake never restarts the device.
++- Until 2026-12-28 they were the stock alert of GTK, an ordinary window with square buttons that went grey without the focus.
++- **Appearing.** These panels, the power menu and the Force Quit window fade in and grow from 96 % in `--duration`. They go at once. Without animations in the system settings they are there at once.
++
+ **전원 메뉴** (`shell/src/session.rs`). 휴대폰처럼 전원 키를 0.8초 누르고 있으면 뜬다(컴포지터가 `session.power-menu`로 청한다, `comp/src/idle.rs`).
+ - 창은 overlay 레이어 `bunt-power-menu`이고 패널은 로그아웃 확인 창과 같다(인증 창 재질, 최소 너비 300px). macOS의 전원 키 창을 따른다.
+ - 위에서부터:
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 5148c13..e1fc4f2 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -11,6 +11,8 @@ menu-restart = Restart…
+ menu-power-off = Shut Down…
+ restart-confirm = Restart now?
+ power-off-confirm = Shut down now?
++# Below both questions in the logo menu
++power-confirm-message = All open apps will close.
+ dialog-cancel = Cancel
+ # 전원 키를 길게 눌렀을 때의 메뉴는 제목으로 power-off-confirm을 쓴다(macOS의 전원 키 창)
+ dialog-restart = Restart
+@@ -278,8 +280,8 @@ menu-log-out = Log Out { $name }…
+ logout-title = Are you sure you want to quit all applications and log out now?
+ # $seconds: seconds left before logging out by itself
+ logout-countdown = { $seconds ->
+-    [one] If you do nothing, the system will log out automatically in 1 second.
+-   *[other] If you do nothing, the system will log out automatically in { $seconds } seconds.
++    [one] If you do nothing, you will be logged out in 1 second.
++   *[other] If you do nothing, you will be logged out in { $seconds } seconds.
+ }
+ logout-confirm = Log Out
+ ## Force Quit Applications window (⌥⌘⎋)
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index eed5e88..c0e0e3f 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -11,6 +11,8 @@ menu-restart = 다시 시작…
+ menu-power-off = 시스템 종료…
+ restart-confirm = 지금 다시 시작할까요?
+ power-off-confirm = 지금 시스템을 종료할까요?
++# Below both questions in the logo menu
++power-confirm-message = 열려 있는 모든 응용 프로그램이 종료됩니다.
+ dialog-cancel = 취소
+ # 전원 키를 길게 눌렀을 때의 메뉴는 제목으로 power-off-confirm을 쓴다(macOS의 전원 키 창)
+ dialog-restart = 다시 시작
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index f129b53..87b3d0d 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -11,6 +11,8 @@ menu-restart = 重新启动…
+ menu-power-off = 关机…
+ restart-confirm = 要立即重新启动吗？
+ power-off-confirm = 要立即关机吗？
++# Below both questions in the logo menu
++power-confirm-message = 所有打开的应用都将关闭。
+ dialog-cancel = 取消
+ # 长按电源键时弹出的菜单以 power-off-confirm 作为标题（macOS 的电源键窗口）
+ dialog-restart = 重新启动
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 99ddd6e..805ef3d 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -888,6 +888,12 @@ popover.menu separator {
+   background: var(--separator);
+ }
+ 
++/* GTK puts each menu in a scroller. The slider of its hidden scroll bar is 40px high at least, so a menu with one row
++ * (File › Close) had an empty strip below it. It may not be higher than a row */
++popover.menu scrollbar.vertical slider {
++  min-height: 12px;
++}
++
+ .extra-menu {
+   min-width: 270px;
+ }
+@@ -1782,9 +1788,29 @@ passwordentry.auth-field:disabled {
+ 
+ /* 어둡게: 창에 dark 클래스가 붙으면 theme/tokens.css의 변수가 바뀐다. 메뉴바 글자는 늘 흰색이다 */
+ 
+-/* 로그아웃 확인 창(session.rs): 인증 창과 같은 패널. 그림은 그래파이트 타일 위의 로고다 */
+-.logout-panel {
++/* 로그아웃·다시 시작·시스템 종료 확인 창(session.rs): 인증 창과 같은 패널. 그림은 그래파이트 타일 위의 로고나 전원
++ * 기호다. 숫자 너비를 맞춰, 초를 세는 동안 글이 움직이지 않는다 */
++.question-panel {
+   min-width: 300px;
++  font-feature-settings: "tnum";
++}
++
++/* 로고 메뉴와 전원 키의 창은 제자리에서 나타난다. 메뉴(menu-drop-in)와 같은 시간이다 */
++@keyframes panel-appear {
++  from {
++    opacity: 0;
++    transform: scale(0.96);
++  }
++  to {
++    opacity: 1;
++    transform: none;
++  }
++}
++
++.question-panel,
++.power-menu-panel,
++.force-quit-panel {
++  animation: panel-appear var(--duration) ease-out;
+ }
+ 
+ /* 전원 메뉴(session.rs, macOS의 전원 키 창): 로그아웃 확인 창과 같은 패널과 그래파이트 타일. 단추는 패널 너비의
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index bb103be..c194471 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -685,6 +685,9 @@ fn logo_menu(tr: &Rc<Translations>) -> gtk::MenuButton {
+     // 항목이 접근성 트리에 이름 없이 menuitem으로만 나와 에이전트가 순서로만 골랐다(GTK 4.24의 GtkModelButton)
+     if let Some(popover) = button.popover().and_downcast::<gtk::PopoverMenu>() {
+         menu_names::follow(&popover);
++        // 메뉴 막대의 다른 메뉴처럼 화살표 없이 단추의 왼쪽 끝에 맞춘다
++        popover.set_has_arrow(false);
++        popover.set_halign(gtk::Align::Start);
+     }
+     // 메뉴를 열 때마다 "<별칭> 로그아웃…"의 별칭을 다시 읽는다 (시스템 설정의 사용자 및 그룹에서 바뀐다)
+     let tr = tr.clone();
+@@ -710,13 +713,13 @@ fn add_actions(app: &gtk::Application, tr: &Rc<Translations>) {
+     let settings = gio::ActionEntry::builder("settings")
+         .activate(|_, _, _| open_settings(None))
+         .build();
+-    let restart_tr = tr.clone();
++    let (restart_app, restart_tr) = (app.clone(), tr.clone());
+     let restart = gio::ActionEntry::builder("restart")
+-        .activate(move |_, _, _| confirm_power(&restart_tr, Power::Restart))
++        .activate(move |_, _, _| confirm_power(&restart_app, &restart_tr, Power::Restart))
+         .build();
+-    let power_off_tr = tr.clone();
++    let (power_off_app, power_off_tr) = (app.clone(), tr.clone());
+     let power_off = gio::ActionEntry::builder("power-off")
+-        .activate(move |_, _, _| confirm_power(&power_off_tr, Power::PowerOff))
++        .activate(move |_, _, _| confirm_power(&power_off_app, &power_off_tr, Power::PowerOff))
+         .build();
+     app.add_action_entries([about, settings, restart, power_off]);
+ }
+@@ -769,26 +772,23 @@ impl Power {
+     }
+ 
+     /// 확인 질문과 확인 버튼의 Fluent 메시지 ID
+-    fn messages(self) -> (&'static str, &'static str) {
++    /// The last one is the picture on the tile
++    fn messages(self) -> (&'static str, &'static str, &'static str) {
+         match self {
+-            Self::Restart => ("restart-confirm", "dialog-restart"),
+-            Self::PowerOff => ("power-off-confirm", "dialog-power-off"),
++            Self::Restart => ("restart-confirm", "dialog-restart", session::RESTART_ICON),
++            Self::PowerOff => ("power-off-confirm", "dialog-power-off", session::POWER_ICON),
+         }
+     }
+ }
+ 
+-fn confirm_power(tr: &Translations, power: Power) {
+-    let (question, button) = power.messages();
+-    let dialog = gtk::AlertDialog::builder()
+-        .modal(true)
+-        .message(tr.get(question))
+-        .buttons(vec![tr.get("dialog-cancel"), tr.get(button)])
+-        .cancel_button(0)
+-        .default_button(1)
+-        .build();
+-    dialog.choose(
+-        None::<&gtk::Window>,
+-        gio::Cancellable::NONE,
++fn confirm_power(app: &gtk::Application, tr: &Translations, power: Power) {
++    let (question, button, icon) = power.messages();
++    session::ask(
++        app,
++        icon,
++        &tr.get(question),
++        &tr.get("power-confirm-message"),
++        [&tr.get("dialog-cancel"), &tr.get(button)],
+         move |choice| {
+             if choice == Ok(1) {
+                 session::request_power(power);
+diff --git a/shell/src/session.rs b/shell/src/session.rs
+index f5ad768..6bd011c 100644
+--- a/shell/src/session.rs
++++ b/shell/src/session.rs
+@@ -6,6 +6,7 @@
+ //! - 로그아웃 확인 창(⇧⌘Q, "<별칭> 로그아웃…"): "모든 응용 프로그램을 종료하고 지금 로그아웃하겠습니까?" 60초를
+ //!   세다가 스스로 로그아웃한다. 로그아웃은 컴포지터가 한다(LogOut): 앱 창에 닫기를 요청하고 다 닫히면 세션을
+ //!   끝낸다. ⌥⇧⌘Q는 묻지 않고 컴포지터가 바로 한다.
++//! - Restart… and Shut Down… ask in the same panel (`ask`); the logo menu (menubar.rs) does the rest.
+ //! - 응용 프로그램 강제 종료 창(⌥⌘⎋, "강제 종료…"): 창을 가진 앱과 응답 여부(GetApps)를 보이고, 고른 앱을 확인한
+ //!   뒤 끝낸다(ForceQuit, SIGKILL). 열려 있는 동안 목록을 다시 읽어 응답 없는 앱을 빨간 글로 알린다.
+ //! - 화면 잠금은 컴포지터(Lock), 잠자기는 logind(Suspend)에 맡긴다. 잠자기 직전에는 컴포지터가 화면을 잠근다.
+@@ -44,9 +45,12 @@ const FALLBACK_APP_ICON: &str = "application-x-executable";
+ /// 로그아웃 확인 창의 그림 (로고 메뉴의 아이콘)
+ const LOGO_ICON: &str = "org.buntos.Logo-symbolic";
+ /// 전원 메뉴의 타일 그림 (로그인 화면의 시스템 종료 단추와 같은 기호)
+-const POWER_ICON: &str = "system-shutdown-symbolic";
++pub const POWER_ICON: &str = "system-shutdown-symbolic";
++pub const RESTART_ICON: &str = "system-reboot-symbolic";
+ /// 레이어 이름이자 창의 접근성 이름
+ const LOGOUT_NAMESPACE: &str = "bunt-logout";
++/// The question before Restart and Shut Down of the logo menu
++const QUESTION_NAMESPACE: &str = "bunt-question";
+ const FORCE_QUIT_NAMESPACE: &str = "bunt-force-quit";
+ /// 전원 키를 길게 눌렀을 때의 전원 메뉴 (휴대폰처럼)
+ const POWER_MENU_NAMESPACE: &str = "bunt-power-menu";
+@@ -333,46 +337,127 @@ fn close_on_escape(window: &gtk::ApplicationWindow, close: impl Fn() + 'static)
+     window.add_controller(keys);
+ }
+ 
+-/// 로그아웃 확인 창 (macOS): 그림, 질문, 남은 시간, [취소] [로그아웃]
+-fn logout_dialog(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
+-    let tr = &inner.tr;
+-    let window = dialog_window(&inner.app, LOGOUT_NAMESPACE);
++/// The panel of a question (macOS): a picture on the graphite tile, the question in bold, a line below it, and two
++/// buttons of the same width. The second button is the default one
++struct Question {
++    window: gtk::ApplicationWindow,
++    message: gtk::Label,
++    cancel: gtk::Button,
++    confirm: gtk::Button,
++}
++
++fn question(
++    app: &gtk::Application,
++    namespace: &str,
++    icon: &str,
++    title: &str,
++    message: &str,
++    [cancel, confirm]: [&str; 2],
++) -> Question {
++    let window = dialog_window(app, namespace);
+     let panel = gtk::Box::builder()
+         .orientation(gtk::Orientation::Vertical)
+-        .css_classes(["auth-panel", "logout-panel"])
++        .css_classes(["auth-panel", "question-panel"])
+         .build();
+     let icon = gtk::Image::builder()
+-        .icon_name(LOGO_ICON)
++        .icon_name(icon)
+         .pixel_size(36)
+         .width_request(64)
+         .height_request(64)
+         .halign(gtk::Align::Center)
+-        .css_classes(["auth-icon", "auth-lock-tile", "logout-tile"])
++        .css_classes(["auth-icon", "auth-lock-tile"])
+         .build();
+     panel.append(&icon);
+     panel.append(&wrapped_label(
+-        &tr.get("logout-title"),
++        title,
+         30,
+         gtk::Justification::Center,
+         &["auth-title"],
+     ));
+-    let countdown = wrapped_label("", 34, gtk::Justification::Center, &["auth-message"]);
+-    panel.append(&countdown);
++    let message = wrapped_label(message, 34, gtk::Justification::Center, &["auth-message"]);
++    panel.append(&message);
+     let buttons = gtk::Box::builder()
+         .spacing(8)
+         .homogeneous(true)
+         .css_classes(["auth-buttons"])
+         .build();
+-    let cancel = gtk::Button::with_label(&tr.get("dialog-cancel"));
+-    let log_out = gtk::Button::builder()
+-        .label(tr.get("logout-confirm"))
++    let cancel = gtk::Button::with_label(cancel);
++    let confirm = gtk::Button::builder()
++        .label(confirm)
+         .css_classes(["suggested-action"])
+         .build();
+     buttons.append(&cancel);
+-    buttons.append(&log_out);
++    buttons.append(&confirm);
+     panel.append(&buttons);
+     window.set_child(Some(&panel));
+-    window.set_default_widget(Some(&log_out));
++    window.set_default_widget(Some(&confirm));
++    // 창을 띄우기 전에 포커스를 정한다: Enter는 확인, Esc는 취소다
++    GtkWindowExt::set_focus(&window, Some(&confirm));
++    Question {
++        window,
++        message,
++        cancel,
++        confirm,
++    }
++}
++
++/// Asks before Restart and Shut Down, in the panel of the log-out question. `done` gets the answer as from
++/// [`gtk::AlertDialog::choose`]: the number of the button, 0 for Cancel and for Esc. A second question takes the place
++/// of the first
++pub fn ask(
++    app: &gtk::Application,
++    icon: &str,
++    title: &str,
++    message: &str,
++    buttons: [&str; 2],
++    done: impl FnOnce(Result<i32, glib::Error>) + 'static,
++) {
++    thread_local! {
++        static SHOWN: glib::WeakRef<gtk::ApplicationWindow> = glib::WeakRef::new();
++    }
++    let question = question(app, QUESTION_NAMESPACE, icon, title, message, buttons);
++    let window = question.window;
++    if let Some(old) = SHOWN.with(|shown| {
++        let old = shown.upgrade();
++        shown.set(Some(&window));
++        old
++    }) {
++        old.destroy();
++    }
++    let done = Cell::new(Some(done));
++    let weak = window.downgrade();
++    let answer = Rc::new(move |button: i32| {
++        if let Some(window) = weak.upgrade() {
++            window.destroy();
++        }
++        if let Some(done) = done.take() {
++            done(Ok(button));
++        }
++    });
++    let on_cancel = answer.clone();
++    question.cancel.connect_clicked(move |_| on_cancel(0));
++    let on_confirm = answer.clone();
++    question.confirm.connect_clicked(move |_| on_confirm(1));
++    close_on_escape(&window, move || answer(0));
++    window.present();
++}
++
++/// 로그아웃 확인 창 (macOS): 그림, 질문, 남은 시간, [취소] [로그아웃]
++fn logout_dialog(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
++    let tr = &inner.tr;
++    let Question {
++        window,
++        message: countdown,
++        cancel,
++        confirm: log_out,
++    } = question(
++        &inner.app,
++        LOGOUT_NAMESPACE,
++        LOGO_ICON,
++        &tr.get("logout-title"),
++        "",
++        [&tr.get("dialog-cancel"), &tr.get("logout-confirm")],
++    );
+ 
+     let remaining = Rc::new(Cell::new(LOGOUT_COUNTDOWN));
+     let show_remaining = {
+@@ -423,8 +508,6 @@ fn logout_dialog(inner: &Rc<Inner>) -> gtk::ApplicationWindow {
+         show_remaining(left);
+         glib::ControlFlow::Continue
+     });
+-    // 창을 띄우기 전에 포커스를 정한다: Enter는 로그아웃, Esc는 취소다
+-    GtkWindowExt::set_focus(&window, Some(&log_out));
+     window.present();
+     window
+ }
+-- 
+2.54.0 (Apple Git-157)
+

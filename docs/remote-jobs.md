@@ -49,6 +49,7 @@ and results are in the linked issue file.
 Since 2026-12-23 all of these are commits on branch `tablet`, on upstream `aa0831c`, and `patches/` is the export of it.
 The jobs below use the old numbers of `to-apply/`. Numbers there → `patches/`: 0001, 0002 stay; 0003 → 0024;
 0004 to 0007 → 0003 to 0006; 0008 → 0025; 0009 to 0024 → 0007 to 0022.
+The second set (45 patches, exported on 2026-12-29): 0001 to 0024 → 0101 to 0124; 0028 to 0033 → 0125 to 0130; 0035 to 0049 → 0131 to 0145.
 
 ---
 

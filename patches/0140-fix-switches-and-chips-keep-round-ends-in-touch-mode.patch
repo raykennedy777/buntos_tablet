@@ -1,0 +1,106 @@
+From 7ff21006034e77eaec7ca770c5bfbba8a9ae4e64 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:38 +0000
+Subject: [PATCH 140/146] fix: switches and chips keep round ends in touch mode
+
+Touch mode gives small controls a transparent border, so that a finger finds
+them. Where the border is wider at the top than at the side, the round ends
+became points: GTK (seen in 4.22) takes the widths off the radius with the
+two axes mixed up (gtk_css_boxes_shrink_corners).
+
+Switches now have the same border on all sides, which does not meet the
+fault. Slider grooves, the categories in the app drawer and Clear in the
+notification center have none at the side, so their radius is written for it.
+If GTK repairs the fault, the two values of these radii change places; a
+comment says so.
+
+Tested: the unit tests of bunt-shell and bunt-settings, and before and after
+in a headless session with GTK 4.22. Not tested on the tablet yet: it has
+another GTK version, so look at the ends there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ settings/data/style.css |  8 ++++----
+ shell/data/style.css    | 13 ++++++++++---
+ 2 files changed, 14 insertions(+), 7 deletions(-)
+
+diff --git a/settings/data/style.css b/settings/data/style.css
+index 7f73fc4..c4b6238 100644
+--- a/settings/data/style.css
++++ b/settings/data/style.css
+@@ -744,13 +744,13 @@ window.touch list.settings-group > row {
+   min-height: 28px;
+ }
+ 
+-/* 스위치: 그림은 그대로, 위아래 11px·좌우 3px의 투명한 테두리로 누를 영역 44px 이상. 음수 여백으로 자리는 그대로라
++/* 스위치: 그림은 그대로, 사방 11px의 투명한 테두리로 누를 영역 44px 이상. 음수 여백으로 자리는 그대로라
+  * 줄의 높이가 바뀌지 않고, 위아래로 넓힌 영역은 44px 줄의 남는 자리와 안쪽 여백에 들어간다 */
++/* All four borders are equal: GTK (seen in 4.22) mixes up the axes when it takes unequal borders off the radius, and
++ * draws the ends as points */
+ window.touch switch {
+-  margin: -11px -3px;
++  margin: -11px;
+   border: 11px solid transparent;
+-  border-left-width: 3px;
+-  border-right-width: 3px;
+   background-clip: padding-box;
+ }
+ 
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 88388ce..052d053 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -2059,11 +2059,14 @@ window.touch .extra-title {
+   padding-bottom: 0;
+ }
+ 
+-/* 스위치: 그림(높이 18px)은 그대로, 위아래 9px·좌우 7px의 투명한 테두리로 누를 영역 36px */
++/* 투명한 테두리의 폭이 위아래와 좌우에서 다르면 GTK(4.22에서 봄)가 모서리 반지름에서 두 축을 바꿔 빼
++ * (gtk_css_boxes_shrink_corners) 캡슐 끝이 뾰족해진다. 그래서 스위치는 네 테두리를 같게 하고, 좌우 테두리가 없는
++ * 것은 반지름을 "그림 높이의 반 + 위 테두리 / 그림 높이의 반"으로 적는다. GTK가 고치면 두 값의 차례를 바꾼다 */
++
++/* 스위치: 그림(높이 18px)은 그대로, 사방 9px의 투명한 테두리로 누를 영역 36px. 좌우 2px는 음수 여백으로 뺀다 */
+ window.touch .extra-menu switch {
++  margin: 0 -2px;
+   border: 9px solid transparent;
+-  border-left-width: 7px;
+-  border-right-width: 7px;
+   background-clip: padding-box;
+ }
+ 
+@@ -2073,6 +2076,7 @@ window.touch .slider-row scale > trough {
+   border: 7px solid transparent;
+   border-left-width: 0;
+   border-right-width: 0;
++  border-radius: 18px / 11px;
+   background-clip: padding-box;
+ }
+ 
+@@ -2093,6 +2097,7 @@ window.touch .cc-control.wide button.slider-icon {
+ window.touch .cc-control.wide .slider-row scale > trough {
+   border-top-width: 15px;
+   border-bottom-width: 15px;
++  border-radius: 18px / 3px;
+ }
+ 
+ /* 제어 항목 편집 단추와 편집 화면의 줄. 항목은 이미 44px보다 크다 */
+@@ -2134,6 +2139,7 @@ window.touch button.center-clear {
+   border: 7px solid transparent;
+   border-left-width: 0;
+   border-right-width: 0;
++  border-radius: 22px / 15px;
+   background-clip: padding-box;
+ }
+ 
+@@ -2153,6 +2159,7 @@ window.touch button.launcher-chip {
+   border: 11px solid transparent;
+   border-left-width: 0;
+   border-right-width: 0;
++  border-radius: 22px / 11px;
+   background-clip: padding-box;
+ }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

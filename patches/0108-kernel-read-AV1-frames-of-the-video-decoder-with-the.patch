@@ -1,0 +1,109 @@
+From f856f99f5099162c402866013e6bb029d36eb48d Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 08:11:44 +1100
+Subject: [PATCH 108/146] kernel: read AV1 frames of the video decoder with
+ their real width
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...ead-AV1-frames-with-their-real-width.patch | 76 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 78 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
+
+diff --git a/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch b/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
+new file mode 100644
+index 0000000..74a7af6
+--- /dev/null
++++ b/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
+@@ -0,0 +1,76 @@
++From: buntOS contributors
++Subject: [PATCH] media: mediatek: mt6897-vdec - read AV1 frames with their real width
++
++For AV1 the firmware lays its 16x32 blocks out in rows of the frame width
++rounded up to 16, but reports a buffer width rounded up to 64. The copy to
++NV12 used the reported width. At 720x1280 it took 768 pixels for each row of
++blocks where the memory holds 720, so each band of 32 lines moved 48 pixels
++further to the left, with unwritten memory (green) at the bottom.
++
++Read the rows with the width of the crop rectangle rounded up to 16. The
++lines that go out keep the reported width, which the GPU needs. VP9, HEVC and
++H.264 are right as they are.
++
++The formula was checked on frames that came out wrong at 360, 480, 608, 720
++and 854 pixels: each block that can be compared is right with it. The changed
++driver itself has not run on the tablet yet.
++
++Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
++---
++--- a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
+++++ b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++@@ -192,6 +192,7 @@
++ 	bool header, fbs_ready, draining, drained, last_sent;
++ 	struct v4l2_pix_format_mplane out_fmt, cap_fmt;
++ 	struct v4l2_rect crop;
+++	u32 block_w;		/* width of a row of blocks in the frame buffers of the firmware */
++ 	unsigned int dpb;
++ 	u32 cap_sequence, out_sequence;
++ 
++@@ -1039,6 +1040,16 @@
++ 		ctx->crop.width = min(ctx->crop.width, w);
++ 		ctx->crop.height = min(ctx->crop.height, h);
++ 	}
+++	/*
+++	 * For AV1 the rows of blocks are shorter than the reported buffer: the
+++	 * frame width goes up to a multiple of 16 there, and buf_w to one of 64.
+++	 */
+++	ctx->block_w = w;
+++	if (ctx->codec->fourcc == V4L2_PIX_FMT_AV1)
+++		ctx->block_w = min(ALIGN(ctx->crop.left + ctx->crop.width, 16), w);
+++	dev_dbg(ctx->vdec->dev, "picture %ux%u in %ux%u, crop %ux%u, blocks over %u\n",
+++		vsi->pic.pic_w, vsi->pic.pic_h, w, h, ctx->crop.width, ctx->crop.height,
+++		ctx->block_w);
++ 	ctx->dpb = vsi->dec.dpb_sz;
++ 	ctx->fb_luma = PAGE_ALIGN(vsi->pic.fb_sz[0]);
++ 	ctx->fb_size = ctx->fb_luma + PAGE_ALIGN(vsi->pic.fb_sz[1]);
++@@ -1092,12 +1103,13 @@
++ /* Frames out */
++ 
++ /*
++- * Blocks of 16 pixels by @block lines, in raster order, to lines. A block at a
++- * time: each block is read in the order of its memory.
+++ * Blocks of 16 pixels by @block lines, in raster order with @width pixels in a
+++ * row, to lines of @stride. A block at a time: each block is read in the order
+++ * of its memory.
++  */
++-static void vdec_detile(u8 *dst, const u8 *src, u32 stride, u32 lines, u32 block)
+++static void vdec_detile(u8 *dst, const u8 *src, u32 width, u32 stride, u32 lines, u32 block)
++ {
++-	u32 cols = stride / 16, x, y, i;
+++	u32 cols = width / 16, x, y, i;
++ 
++ 	for (y = 0; y < lines; y += block) {
++ 		for (x = 0; x < cols; x++) {
++@@ -1159,8 +1171,9 @@
++ 			 */
++ 			if (fb->mem.sgt)
++ 				dma_sync_sgtable_for_cpu(fb->mem.dev, fb->mem.sgt, DMA_FROM_DEVICE);
++-			vdec_detile(out, fb->mem.cpu, w, h, 32);
++-			vdec_detile(out + w * h, fb->mem.cpu + ctx->fb_luma, w, h / 2, 16);
+++			vdec_detile(out, fb->mem.cpu, ctx->block_w, w, h, 32);
+++			vdec_detile(out + w * h, fb->mem.cpu + ctx->fb_luma, ctx->block_w, w,
+++				    h / 2, 16);
++ 			/*
++ 			 * The frame is in the cache of this CPU. Whoever takes the
++ 			 * buffer as a dma-buf, the GPU for one, reads the pages.
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 83a308f..7c7446c 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -487,3 +487,5 @@
+ 0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
+ # 0431: MT6897 GNSS data-link driver (v051 / MT6637) using mtk-connsys and TF-A SMCs; stays powered off until /dev/gpsdl* is opened, and goes off before a system sleep
+ 0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
++# 0440: AV1 videos whose width is no multiple of 64 (YouTube Shorts at 720x1280) came out as shifted bands. Not tested on the tablet. With it, revert "vaapi: decode AV1 in software where the kernel driver reads the width wrongly"
++0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
+-- 
+2.54.0 (Apple Git-157)
+

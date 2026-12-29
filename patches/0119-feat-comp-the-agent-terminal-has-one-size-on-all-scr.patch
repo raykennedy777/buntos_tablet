@@ -1,0 +1,159 @@
+From 4bcf6f888e0115468be0d68db99462a110bbf918 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 16:12:04 +1100
+Subject: [PATCH 119/146] feat(comp): the agent terminal has one size on all
+ screens
+
+It was 980 px wide and half of the screen high. Now it is 762 x 545 logical
+px on each screen and in portrait, so it shows more lines and the text does
+not wrap again after a rotation. It gets shorter where the on-screen keyboard
+needs the room.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/agent_terminal.rs | 66 ++++++++++++++++----------------------
+ docs/design/DESIGN-SPEC.md |  5 +--
+ 2 files changed, 30 insertions(+), 41 deletions(-)
+
+diff --git a/comp/src/agent_terminal.rs b/comp/src/agent_terminal.rs
+index e4edeec..a1ca125 100644
+--- a/comp/src/agent_terminal.rs
++++ b/comp/src/agent_terminal.rs
+@@ -49,7 +49,9 @@ use crate::{
+ 
+ /// Shortcuts treat the window as a terminal by this ID (shortcuts.rs)
+ pub const APP_ID: &str = "org.buntos.AgentTerminal";
+-const WIDTH: i32 = 980;
++/// Width and height, the same on each screen and in portrait, so the text does not wrap again after a rotation. The width
++/// is halfway between a square and the 980 px of the first version, the height two thirds of the built-in screen
++const SIZE: (i32, i32) = (762, 545);
+ /// The strip at the lower edge with the handle. foot keeps it free of text (the padding in `command_line`)
+ const HANDLE_STRIP: i32 = 28;
+ /// Width and height of the handle
+@@ -106,15 +108,11 @@ pub enum Press {
+     Outside,
+ }
+ 
+-/// The place of the window: under the menu bar, in the middle, half of what is left of the screen. `area` is where windows
+-/// go. It ends above the on-screen keyboard, and the window does too
+-fn place(
+-    screen: Rectangle<i32, Logical>,
+-    area: Rectangle<i32, Logical>,
+-) -> Rectangle<i32, Logical> {
+-    let width = WIDTH.min(area.size.w);
+-    let below = screen.loc.y + screen.size.h - area.loc.y;
+-    let height = (below / 2).min(area.size.h).max(1);
++/// The place of the window: under the menu bar, in the middle. `area` is where windows go. It ends above the on-screen
++/// keyboard, so the window gets shorter if the keyboard needs the room
++fn place(area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
++    let width = SIZE.0.min(area.size.w).max(1);
++    let height = SIZE.1.min(area.size.h).max(1);
+     let x = area.loc.x + (area.size.w - width) / 2;
+     Rectangle::new((x, area.loc.y).into(), (width, height).into())
+ }
+@@ -408,14 +406,13 @@ impl BuntState {
+     /// The place of the window when it does not slide
+     fn agent_terminal_place(&self) -> Option<Rectangle<i32, Logical>> {
+         let output = self.space.outputs().next()?;
+-        let screen = self.space.output_geometry(output)?;
+         // As the window in front: over a full screen window there is no menu bar
+         let fill = match self.front_window_fills_on(output) {
+             (_, true) => Fill::Fullscreen,
+             (true, _) => Fill::Maximized,
+             _ => Fill::Normal,
+         };
+-        Some(place(screen, self.window_area_on(output, fill)?))
++        Some(place(self.window_area_on(output, fill)?))
+     }
+ 
+     /// For state.rs (filled_area): the size of the window and its place now, also while it slides
+@@ -562,40 +559,31 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn half_of_the_screen_under_the_menu_bar() {
+-        let screen = rect(0, 0, 1309, 818);
+-        // The Dock takes a part of the area, not of the half
+-        assert_eq!(
+-            place(screen, rect(0, 28, 1309, 700)),
+-            rect(164, 28, 980, 395)
+-        );
+-        // The on-screen keyboard leaves enough
+-        assert_eq!(
+-            place(screen, rect(0, 28, 1309, 454)),
+-            rect(164, 28, 980, 395)
+-        );
+-        assert_eq!(
+-            place(screen, rect(0, 28, 1309, 300)),
+-            rect(164, 28, 980, 300)
+-        );
+-        // Portrait: the whole width
+-        assert_eq!(
+-            place(rect(0, 0, 818, 1309), rect(0, 28, 818, 1200)),
+-            rect(0, 28, 818, 640)
+-        );
+-        // Over a full screen window, on a screen that is not at the origin
++    fn the_same_size_on_each_screen_under_the_menu_bar() {
++        // The built-in screen, with the Dock
++        assert_eq!(place(rect(0, 28, 1308, 700)), rect(273, 28, 762, 545));
++        // Portrait, with the on-screen keyboard
++        assert_eq!(place(rect(0, 28, 818, 904)), rect(28, 28, 762, 545));
++        // A 4K monitor at 1.5, not at the origin
+         assert_eq!(
+-            place(rect(100, 50, 1309, 818), rect(100, 50, 1309, 818)),
+-            rect(264, 50, 980, 409)
++            place(rect(-482, -1412, 2560, 1320)),
++            rect(417, -1412, 762, 545)
+         );
+     }
+ 
++    #[test]
++    fn shorter_or_narrower_where_there_is_less_room() {
++        // The on-screen keyboard in landscape
++        assert_eq!(place(rect(0, 28, 1308, 454)), rect(273, 28, 762, 454));
++        assert_eq!(place(rect(0, 28, 600, 900)), rect(0, 28, 600, 545));
++    }
++
+     #[test]
+     fn slides_from_above_and_always_touches_the_screen() {
+-        let place = rect(164, 0, 980, 395);
++        let place = rect(273, 0, 762, 545);
+         assert_eq!(slid(place, 1.0), place.loc);
+-        assert_eq!(slid(place, 0.0), Point::from((164, -394)));
+-        assert_eq!(slid(place, 0.5), Point::from((164, -197)));
++        assert_eq!(slid(place, 0.0), Point::from((273, -544)));
++        assert_eq!(slid(place, 0.5), Point::from((273, -272)));
+     }
+ 
+     #[test]
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 3eced7c..a55f677 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.54
++# buntOS 디자인 스펙 v0.6.55
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -59,6 +59,7 @@
+   - v0.6.52 (2026-12-27): The agent terminal (section 11). It takes the middle of the menu bar for the swipe down, Control Center keeps the right third, and the left has no swipe (sections 4, 9)
+   - v0.6.53 (2026-12-27): Workspaces (section 11), their dots or numbers in the menu bar (section 4), the Window menu, and their settings (section 9). Differences from macOS (section 15). The trackpad has its own scroll speed (section 9)
+   - v0.6.54 (2026-12-27): The overview of all windows (section 11), its choice for the swipes up and down (section 9). Differences from macOS (section 15)
++  - v0.6.55 (2026-12-27): The agent terminal has one size on all screens (section 11)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -1018,7 +1019,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - The windows are live, with their real places kept: only the picture moves. Apps get no input while it is open, and the on-screen keyboard goes away.
+ 
+ **Agent terminal.** A terminal with the coding agent of the person drops from the top over the other windows (`comp/src/agent_terminal.rs`), as the Quake console of Omarchy does. It is the normal terminal (foot) in a window that the compositor places.
+-- Place: under the menu bar, in the middle, 980px wide or the whole width of a smaller screen, half of the height under the menu bar. It stays above the on-screen keyboard. Over a full screen window it starts at the top of the screen.
++- Place: under the menu bar, in the middle, 762 × 545px on each screen and in portrait, so the text does not wrap again after a rotation. It stays above the on-screen keyboard and gets shorter where that needs the room (landscape on the TB375FC: 454px). Over a full screen window it starts at the top of the screen.
+ - It slides in and out in 0.2 s, as the bars do. The windows behind it get 40% darker; the bars do not.
+ - A press outside hides it, and that press does nothing else. A swipe up from the handle at the lower edge, a click on the handle, ⌘M, ⌘H, and another window that gets the keyboard hide it too. Escape does not: agents use it.
+ - The first opening after the login starts the agent. After that it runs until it ends by itself, also while the window is hidden. The next opening then starts a new one. A command that fails at once leaves a shell, so that the message stays readable.
+-- 
+2.54.0 (Apple Git-157)
+

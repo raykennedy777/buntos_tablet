@@ -1,0 +1,333 @@
+From 38c0e8b30a7010f98315c4157b4f3571f2159ab1 Mon Sep 17 00:00:00 2001
+From: x <x@example.invalid>
+Date: Sun, 27 Dec 2026 09:36:39 +0000
+Subject: [PATCH 142/146] perf(shell): the window list and typing news arrive
+ without a timer
+
+GTK reads the Wayland socket, but does not say when events wait for another
+client of its connection. So the shell looked at its window list every 50 ms,
+and at the text input state every 20 to 50 ms in touch mode. That was up to
+50 ms late, and 20 or more wake-ups a second with nothing to do.
+
+A GLib source (keyboard/src/events.rs) now looks at the shared event queue
+each time the main loop wakes anyway, and calls both clients. A look every 5 s
+stays as a safety net.
+
+Measured in a headless session in touch mode, over 10 s without input: 235 ->
+37 wake-ups of the main thread. Over 15 window changes the app name in the
+menu bar follows the window after 29 -> 2 ms on average, 50 -> 8 ms at most
+(video with 120 frames a second).
+
+Tested: the unit tests of bunt-shell and bunt-keyboard. The path for the
+on-screen keyboard needs bunt-comp and was not run. Not tested on the tablet
+yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: x <x@example.invalid>
+---
+ keyboard/src/compositor.rs |   5 ++
+ keyboard/src/events.rs     | 115 +++++++++++++++++++++++++++++++++++++
+ keyboard/src/lib.rs        |   2 +
+ shell/src/osk.rs           |  38 +++---------
+ shell/src/toplevels.rs     |  13 ++---
+ 5 files changed, 135 insertions(+), 38 deletions(-)
+ create mode 100644 keyboard/src/events.rs
+
+diff --git a/keyboard/src/compositor.rs b/keyboard/src/compositor.rs
+index b425322..24a4d37 100644
+--- a/keyboard/src/compositor.rs
++++ b/keyboard/src/compositor.rs
+@@ -115,6 +115,11 @@ impl CompositorKeyboard {
+         self.flush();
+     }
+ 
++    /// Calls `listener` when text input news may wait for [`Self::take_text_input`]. false ends it (events.rs)
++    pub fn connect_events(&self, listener: impl Fn() -> bool + 'static) {
++        crate::events::watch(&self.0.connection, listener);
++    }
++
+     /// GTK가 소켓에서 읽어 둔 이벤트를 처리하고, 그사이 받은 글 입력 소식을 받은 차례로 돌려준다
+     pub fn take_text_input(&self) -> Vec<TextInputEvent> {
+         let mut events = self.0.events.borrow_mut();
+diff --git a/keyboard/src/events.rs b/keyboard/src/events.rs
+new file mode 100644
+index 0000000..81319f7
+--- /dev/null
++++ b/keyboard/src/events.rs
+@@ -0,0 +1,115 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Tells a client of GTK's Wayland connection at once when events wait for it.
++//!
++//! GTK reads the socket. Events for objects that are not GTK's go to a queue of the wayland-client crate, and GTK does not
++//! say that something is there. A timer looked every 50 ms: up to 50 ms late, and 20 wake-ups a second with nothing to
++//! do. This GLib source looks at the queue each time the main loop is about to sleep and each time it wakes, which costs no
++//! wake-up of its own. To watch the socket is not enough: GTK or the graphics driver can empty it first.
++//!
++//! All objects of a connection share that one queue, and the first `dispatch_pending` empties it for all of them into queues
++//! of their own. So there is one source for the thread, and it calls every listener.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++    time::Duration,
++};
++
++use gtk4::glib::{self, ffi};
++use wayland_client::Connection;
++
++/// Something else can also empty the shared queue (a roundtrip when a client starts). This slow look finds what is left
++const SAFETY_NET: Duration = Duration::from_secs(5);
++
++/// Handles the events of one client. false: the client is gone
++type Listener = Rc<dyn Fn() -> bool>;
++
++thread_local! {
++    static CONNECTION: RefCell<Option<Connection>> = const { RefCell::new(None) };
++    static LISTENERS: RefCell<Vec<Listener>> = const { RefCell::new(Vec::new()) };
++    static WATCHING: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Calls `listener` on this thread each time events may wait for it. It has to call `dispatch_pending` on its queue and
++/// return false when it is not needed any more. All callers use GTK's own connection
++pub fn watch(connection: &Connection, listener: impl Fn() -> bool + 'static) {
++    LISTENERS.with_borrow_mut(|listeners| listeners.push(Rc::new(listener)));
++    if WATCHING.replace(true) {
++        return;
++    }
++    CONNECTION.set(Some(connection.clone()));
++    // Safe: the functions match the types of GSourceFuncs and live as long as the program, and the source has no data.
++    // GLib keeps the source after the unref
++    unsafe {
++        let source = ffi::g_source_new(
++            (&raw const FUNCTIONS).cast_mut(),
++            size_of::<ffi::GSource>() as u32,
++        );
++        ffi::g_source_set_name(source, c"bunt-wayland-events".as_ptr());
++        ffi::g_source_attach(source, ffi::g_main_context_get_thread_default());
++        ffi::g_source_unref(source);
++    }
++    glib::timeout_add_local(SAFETY_NET, || {
++        call_listeners();
++        glib::ControlFlow::Continue
++    });
++}
++
++static FUNCTIONS: ffi::GSourceFuncs = ffi::GSourceFuncs {
++    prepare: Some(prepare),
++    check: Some(check),
++    dispatch: Some(dispatch),
++    finalize: None,
++    closure_callback: None,
++    closure_marshal: None,
++};
++
++/// Whether events wait in the shared queue. `prepare_read` gives nothing exactly then. The guard is dropped at once: GTK
++/// reads the socket. Without a listener nothing would empty the queue, and the source would never rest
++fn waiting() -> bool {
++    if LISTENERS.with_borrow(Vec::is_empty) {
++        return false;
++    }
++    CONNECTION.with_borrow(|connection| {
++        connection
++            .as_ref()
++            .is_some_and(|connection| connection.prepare_read().is_none())
++    })
++}
++
++/// Before the main loop sleeps
++unsafe extern "C" fn prepare(_source: *mut ffi::GSource, timeout: *mut i32) -> ffi::gboolean {
++    // Safe: GLib passes a place for the timeout. -1: this source needs no wake-up
++    unsafe { *timeout = -1 };
++    waiting().into()
++}
++
++/// After it woke
++unsafe extern "C" fn check(_source: *mut ffi::GSource) -> ffi::gboolean {
++    waiting().into()
++}
++
++unsafe extern "C" fn dispatch(
++    _source: *mut ffi::GSource,
++    _callback: ffi::GSourceFunc,
++    _data: ffi::gpointer,
++) -> ffi::gboolean {
++    call_listeners();
++    ffi::G_SOURCE_CONTINUE
++}
++
++fn call_listeners() {
++    // A listener may add another one
++    let listeners = LISTENERS.with_borrow(Clone::clone);
++    let gone: Vec<Listener> = listeners
++        .into_iter()
++        .filter(|listener| !listener())
++        .collect();
++    if !gone.is_empty() {
++        LISTENERS.with_borrow_mut(|listeners| {
++            listeners.retain(|listener| !gone.iter().any(|gone| Rc::ptr_eq(listener, gone)));
++        });
++    }
++}
+diff --git a/keyboard/src/lib.rs b/keyboard/src/lib.rs
+index 89c3ef3..e7aa9db 100644
+--- a/keyboard/src/lib.rs
++++ b/keyboard/src/lib.rs
+@@ -11,6 +11,7 @@
+ //! - [`Candidates`]: 입력기의 후보(병음, 한자)를 단축 줄의 빈 곳과 글자판 자리에 보인다 (셸의 창에만)
+ //! - [`KeySink`]: 누른 키를 보내는 곳. 컴포지터([`CompositorKeyboard`]: 셸 전용 Wayland 프로토콜, 입력기를 거쳐 한글
+ //!   조합)나 창 안의 글 칸([`EditableKeys`]: 잠금 화면)
++//! - [`events`]: says at once when events of GTK's Wayland connection wait for one of our clients
+ //! - [`mode`]: 컴포지터의 입력 모드(포인터·터치). 키보드는 터치 모드에서만 뜬다
+ //! - [`rules`]: 뜨고 숨는 규칙 (터치 모드이고 글 칸을 눌렀을 때 뜬다)
+ //! - [`embed`]: 잠금·로그인 화면의 창 안에 키보드를 넣는다. [`focus`], [`fcitx`]로 창 안의 글 칸과 입력 소스를 따라간다
+@@ -19,6 +20,7 @@ pub mod board;
+ mod candidates;
+ mod compositor;
+ mod embed;
++pub mod events;
+ pub mod fcitx;
+ pub mod focus;
+ pub mod layout;
+diff --git a/shell/src/osk.rs b/shell/src/osk.rs
+index e8a1ff6..ff924cc 100644
+--- a/shell/src/osk.rs
++++ b/shell/src/osk.rs
+@@ -39,12 +39,6 @@ use crate::input_source::InputSources;
+ 
+ /// 레이어 이름이자 창의 접근성 이름 (comp/src/osk.rs의 KEYBOARD_NAMESPACE, agent/src/atspi.rs의 KEYBOARD_WINDOW)
+ const NAMESPACE: &str = "bunt-osk";
+-/// 컴포지터가 알린 글 입력 상태를 처리하는 간격. GTK가 소켓에서 읽어 둔 이벤트를 이 간격으로 처리한다
+-/// (toplevels.rs와 같은 방법). 포인터 모드에서는 키보드가 뜨지 않으므로 쌓인 것만 가끔 비운다
+-const READ_TOUCH: Duration = Duration::from_millis(50);
+-const READ_POINTER: Duration = Duration::from_secs(1);
+-/// 키보드가 떠 있는 동안의 간격. 친 글자의 후보가 바로 따라 나와야 한다
+-const READ_TYPING: Duration = Duration::from_millis(20);
+ /// 글 입력이 꺼진 뒤 숨기까지 기다리는 시간. 다른 칸으로 옮기면 꺼졌다가 바로 켜진다
+ const HIDE_DELAY: Duration = Duration::from_millis(250);
+ /// 키보드 위로 비킨 창과 키보드 사이의 틈
+@@ -58,8 +52,6 @@ struct Inner {
+     sources: InputSources,
+     rules: Cell<Rules>,
+     hide_timer: RefCell<Option<glib::SourceId>>,
+-    /// 글 입력 상태를 처리하는 타이머 (입력 모드마다 간격이 다르다)
+-    reader: RefCell<Option<glib::SourceId>>,
+ }
+ 
+ #[derive(Clone)]
+@@ -94,13 +86,19 @@ impl Osk {
+             sources: sources.clone(),
+             rules: Cell::default(),
+             hide_timer: RefCell::default(),
+-            reader: RefCell::default(),
+         }));
+         osk.follow_sources();
+         osk.connect_keyboard();
+         osk.clip_input();
+         osk.0.compositor.watch_text_input();
+-        osk.read_every(READ_POINTER);
++        let weak = Rc::downgrade(&osk.0);
++        osk.0.compositor.connect_events(move || {
++            let Some(inner) = weak.upgrade() else {
++                return false;
++            };
++            Osk(inner).read_text_input();
++            true
++        });
+         // 입력 모드 구독이 화면 키보드를 셸이 끝날 때까지 붙든다(main은 Osk를 들고 있지 않는다)
+         let on_mode = osk.clone();
+         mode::watch(move |mode| on_mode.mode_changed(mode));
+@@ -207,10 +205,6 @@ impl Osk {
+     fn mode_changed(&self, mode: InputMode) {
+         self.read_text_input();
+         self.decide(|rules| rules.mode(mode));
+-        self.read_every(match mode {
+-            InputMode::Touch => READ_TOUCH,
+-            InputMode::Pointer => READ_POINTER,
+-        });
+     }
+ 
+     /// 컴포지터가 알린 글 입력 소식을 받은 차례로 규칙에 넣는다 (꺼졌다 바로 켜지면 숨기려던 것을 그만둔다)
+@@ -232,19 +226,6 @@ impl Osk {
+         }
+     }
+ 
+-    fn read_every(&self, interval: Duration) {
+-        let weak = Rc::downgrade(&self.0);
+-        let timer = glib::timeout_add_local(interval, move || {
+-            let Some(inner) = weak.upgrade() else {
+-                return glib::ControlFlow::Break;
+-            };
+-            Osk(inner).read_text_input();
+-            glib::ControlFlow::Continue
+-        });
+-        cancel(&self.0.reader);
+-        self.0.reader.replace(Some(timer));
+-    }
+-
+     /// 규칙에 따라 띄우거나 숨긴다
+     fn decide(&self, rule: impl FnOnce(&mut Rules) -> Decision) {
+         let mut rules = self.0.rules.get();
+@@ -272,7 +253,6 @@ impl Osk {
+         if !inner.keyboard.is_revealed() {
+             inner.keyboard.reveal();
+             inner.compositor.show_candidates(true);
+-            self.read_every(READ_TYPING);
+         }
+         self.apply_input_region();
+         set_inset(inner.keyboard.heights().1);
+@@ -301,8 +281,6 @@ impl Osk {
+         }
+         inner.keyboard.conceal();
+         inner.compositor.show_candidates(false);
+-        // 포인터 모드가 되어 숨은 것이면 바로 뒤에 mode_changed가 더 늦춘다
+-        self.read_every(READ_TOUCH);
+         self.apply_input_region();
+         set_inset(0);
+     }
+diff --git a/shell/src/toplevels.rs b/shell/src/toplevels.rs
+index 576a869..cf0e71e 100644
+--- a/shell/src/toplevels.rs
++++ b/shell/src/toplevels.rs
+@@ -4,9 +4,9 @@
+ //! 창 목록 (wlr-foreign-toplevel-management). 컴포지터가 셸에게만 여는 프로토콜로, 실행 중인 앱,
+ //! 앞에 있는 창, 최대화·전체 화면 상태를 받고 창을 앞으로 가져오거나 닫는다.
+ 
+-use std::{cell::RefCell, rc::Rc, time::Duration};
++use std::{cell::RefCell, rc::Rc};
+ 
+-use gtk4::{gdk, glib, prelude::*};
++use gtk4::{gdk, prelude::*};
+ use wayland_client::{
+     Connection, Dispatch, EventQueue, Proxy, QueueHandle, event_created_child,
+     protocol::{wl_registry, wl_seat::WlSeat},
+@@ -44,9 +44,6 @@ mod protocol {
+     const _: &str = include_str!("../../comp/protocols/bunt-appmenu-v1.xml");
+ }
+ 
+-/// GTK가 소켓에서 읽어 둔 이 목록의 이벤트를 처리하는 간격
+-const DISPATCH_INTERVAL: Duration = Duration::from_millis(50);
+-
+ /// 창 하나
+ #[derive(Clone, Debug)]
+ pub struct Toplevel {
+@@ -134,12 +131,12 @@ impl Toplevels {
+             listeners: RefCell::default(),
+         }));
+         let weak = Rc::downgrade(&toplevels.0);
+-        glib::timeout_add_local(DISPATCH_INTERVAL, move || {
++        bunt_keyboard::events::watch(&toplevels.0.connection, move || {
+             let Some(inner) = weak.upgrade() else {
+-                return glib::ControlFlow::Break;
++                return false;
+             };
+             Toplevels(inner).dispatch();
+-            glib::ControlFlow::Continue
++            true
+         });
+         Some(toplevels)
+     }
+-- 
+2.54.0 (Apple Git-157)
+

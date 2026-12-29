@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Step 3: the question, the switch and the icon are built and tested in a hidden session (`patches/to-apply/0049`), and **installed on 2026-12-29 with kernel `-22`,** which has the GPS driver. The Settings page is open. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** **It gave Firefox a real position outdoors.** Step 3: the question, the switch and the icon are built and tested in a hidden session (`patches/0145`), and **installed on 2026-12-29 with kernel `-22`,** which has the GPS driver. The Settings page is open. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 

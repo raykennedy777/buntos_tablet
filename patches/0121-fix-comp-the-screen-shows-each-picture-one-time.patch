@@ -1,0 +1,916 @@
+From 725d69f16f0e42e461484bcb91737d2d38d2c87f Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 07:36:25 +1100
+Subject: [PATCH 121/146] fix(comp): the screen shows each picture one time
+
+With a variable refresh rate, a window that changes 30 times a second gave
+60 refreshes, 8 and 25 ms apart. After each flip the compositor renders
+again. Nothing changed, but the next buffer is older, so the damage tracker
+of smithay repaints it, and DrmCompositor shows that same picture in a
+second flip. A fixed rate hides this, a variable one shows it as flicker.
+
+DrmCompositor now skips a frame without new damage if the screen shows the
+buffer of the last render. The older buffer gets its repair with the next
+change. A refused flip or a frame that nobody queued resets the buffer
+ages, so the next frame is drawn as a whole.
+
+The session lock counts only frames that were queued. It now forces the
+frames that it waits for, also when the picture is the same.
+
+On the TB375FC: a video with 30 pictures a second gives 30 flips (was 60),
+one with 60 pictures gives 59 refreshes (was 102).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/main.rs                              |   2 +
+ comp/src/session_lock.rs                      |  39 ++
+ comp/src/spare_buffer.rs                      | 368 ++++++++++++++++++
+ comp/src/udev.rs                              |  11 +-
+ third_party/README.md                         |  12 +-
+ third_party/smithay-one-flip-per-change.patch | 173 ++++++++
+ .../src/backend/allocator/swapchain.rs        |   7 +
+ .../smithay/src/backend/drm/compositor/mod.rs |  34 +-
+ .../src/backend/renderer/damage/mod.rs        |  62 ++-
+ 9 files changed, 702 insertions(+), 6 deletions(-)
+ create mode 100644 comp/src/spare_buffer.rs
+ create mode 100644 third_party/smithay-one-flip-per-change.patch
+
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 90bbc51..3ec2304 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -48,6 +48,8 @@ mod render;
+ mod screenshot;
+ mod shmdiff;
+ mod shortcuts;
++#[cfg(test)]
++mod spare_buffer;
+ mod state;
+ #[cfg(test)]
+ mod testing;
+diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
+index 228a2bd..4ac8267 100644
+--- a/comp/src/session_lock.rs
++++ b/comp/src/session_lock.rs
+@@ -121,6 +121,10 @@ struct Locked {
+ }
+ 
+ impl Locked {
++    fn waits_for_frame(&self, output: &str, with_lock_screen: bool) -> bool {
++        !self.blanked.contains(output) || (with_lock_screen && !self.shown.contains(output))
++    }
++
+     /// 그 화면의 살아 있는 잠금 표면
+     fn surface_on(&self, output: &Output) -> Option<&LockSurface> {
+         self.surfaces
+@@ -234,6 +238,18 @@ impl SessionLock {
+         self.locked.as_ref()?.drawing.get(&output.name()).copied()
+     }
+ 
++    /// The lock still waits for a frame of this locked scene on that output: the first one, or the first one with the
++    /// lock screen. The scene can be the same as the picture on the screen (locked again right after an unlock), and
++    /// a frame without a change is not queued, so the caller has to force this one. `with_lock_screen` is what
++    /// `drawing_lock_screen` gives
++    pub fn needs_frame(&self, output: &Output, with_lock_screen: Option<bool>) -> bool {
++        let (Some(locked), Some(with_lock_screen)) = (self.locked.as_ref(), with_lock_screen)
++        else {
++            return false;
++        };
++        locked.waits_for_frame(&output.name(), with_lock_screen)
++    }
++
+     /// 그 화면의 잠금 표면에 프레임 알림을 보낸다 (udev.rs의 render_output)
+     pub fn send_frames(&self, output: &Output, time: Duration) {
+         let Some(surface) = self
+@@ -868,6 +884,29 @@ mod tests {
+         }
+     }
+ 
++    /// A frame without a change is not queued, so the lock forces the frames that it counts, and only those
++    #[test]
++    fn a_lock_waits_for_the_first_blank_and_the_first_lock_screen_frame() {
++        let mut locked = Locked {
++            since: Instant::now(),
++            lock: None,
++            confirmed: false,
++            pending: None,
++            surfaces: Vec::new(),
++            blanked: HashSet::new(),
++            shown: HashSet::new(),
++            drawing: HashMap::new(),
++            previous_focus: None,
++        };
++        assert!(locked.waits_for_frame("DSI-1", false));
++        locked.blanked.insert("DSI-1".into());
++        assert!(!locked.waits_for_frame("DSI-1", false));
++        assert!(locked.waits_for_frame("DSI-1", true));
++        locked.shown.insert("DSI-1".into());
++        assert!(!locked.waits_for_frame("DSI-1", true));
++        assert!(locked.waits_for_frame("HDMI-A-1", false));
++    }
++
+     #[test]
+     fn lock_surfaces_cover_the_logical_screen() {
+         assert_eq!(lock_size(Size::from((1024, 640))), Size::from((1024, 640)));
+diff --git a/comp/src/spare_buffer.rs b/comp/src/spare_buffer.rs
+new file mode 100644
+index 0000000..5db7380
+--- /dev/null
++++ b/comp/src/spare_buffer.rs
+@@ -0,0 +1,368 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Tests of a fix in our copy of smithay (third_party/smithay-one-flip-per-change.patch): the screen shows each picture
++//! one time. A second flip that only brings the spare buffer up to date gives the variable refresh rate an uneven pace
++
++use smithay::{
++    backend::{
++        allocator::{Allocator, Buffer, Format, Fourcc, Modifier, Swapchain},
++        renderer::{
++            Bind, ExportMem, Offscreen,
++            damage::OutputDamageTracker,
++            element::{
++                Kind,
++                memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
++            },
++            gles::{GlesRenderer, GlesTexture},
++        },
++    },
++    utils::{Buffer as BufferCoords, Physical, Rectangle, Size, Transform},
++};
++
++use crate::{
++    render::OutputRenderElements,
++    testing::{self, Frames},
++    texture_shader,
++};
++
++const SIZE: (i32, i32) = (96, 64);
++
++/// A screen with some buffers, with the age rules of smithay's swapchain
++struct Screen {
++    tracker: OutputDamageTracker,
++    buffers: Vec<(GlesTexture, usize)>,
++    shown: Option<usize>,
++    flips: usize,
++    /// The way of `DrmCompositor` with the fix
++    only_if_changed: bool,
++}
++
++impl Screen {
++    fn new(renderer: &mut GlesRenderer, buffers: usize, only_if_changed: bool) -> Self {
++        let size: Size<i32, Physical> = SIZE.into();
++        let buffers = (0..buffers)
++            .map(|_| {
++                let size = size.to_logical(1).to_buffer(1, Transform::Normal);
++                (
++                    renderer
++                        .create_buffer(Fourcc::Abgr8888, size)
++                        .expect("buffer"),
++                    0,
++                )
++            })
++            .collect();
++        Self {
++            tracker: OutputDamageTracker::new(size, 1.0, Transform::Normal),
++            buffers,
++            shown: None,
++            flips: 0,
++            only_if_changed,
++        }
++    }
++
++    /// Renders into a buffer that is not on the screen (`pick` chooses it) and shows it if there was damage. With
++    /// `flip_works` off, the kernel refuses the flip. Returns whether the screen shows another buffer
++    fn frame(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        elements: &[OutputRenderElements],
++        pick: usize,
++        flip_works: bool,
++    ) -> bool {
++        let free: Vec<usize> = (0..self.buffers.len())
++            .filter(|index| Some(*index) != self.shown)
++            .collect();
++        let index = free[pick % free.len()];
++        let elements = texture_shader::precise(renderer, elements);
++        let (buffer, age) = &mut self.buffers[index];
++        let mut framebuffer = renderer.bind(buffer).expect("bind");
++        let clear = [0.0, 0.0, 0.0, 1.0];
++        let result = if self.only_if_changed && self.shown.is_some() {
++            self.tracker.render_output_if_changed(
++                renderer,
++                &mut framebuffer,
++                *age,
++                &elements,
++                clear,
++            )
++        } else {
++            self.tracker
++                .render_output(renderer, &mut framebuffer, *age, &elements, clear)
++        };
++        let changed = result.expect("render").damage.is_some();
++        drop(framebuffer);
++        if !changed {
++            return false;
++        }
++        if !flip_works {
++            self.buffers.iter_mut().for_each(|(_, age)| *age = 0);
++            return false;
++        }
++        for (other, (_, age)) in self.buffers.iter_mut().enumerate() {
++            if other == index {
++                *age = 1;
++            } else if *age > 0 {
++                *age += 1;
++            }
++        }
++        self.shown = Some(index);
++        self.flips += 1;
++        true
++    }
++
++    fn pixels(&mut self, renderer: &mut GlesRenderer) -> Vec<u8> {
++        let index = self.shown.expect("a shown buffer");
++        let framebuffer = renderer.bind(&mut self.buffers[index].0).expect("bind");
++        let region = Rectangle::from_size(SIZE.into());
++        let mapping = renderer
++            .copy_framebuffer(&framebuffer, region, Fourcc::Abgr8888)
++            .expect("read back");
++        renderer.map_texture(&mapping).expect("map").to_vec()
++    }
++}
++
++struct Random(u32);
++
++impl Random {
++    fn below(&mut self, limit: i32) -> i32 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 17;
++        self.0 ^= self.0 << 5;
++        (self.0 % limit as u32) as i32
++    }
++}
++
++/// A wallpaper, and a small window on it that can move and go away
++struct Scene {
++    wallpaper: MemoryRenderBuffer,
++    window: MemoryRenderBuffer,
++    place: Option<(i32, i32)>,
++}
++
++impl Scene {
++    fn new() -> Self {
++        let buffer = |(w, h): (i32, i32), value| {
++            let pixels = vec![value; (w * h * 4) as usize];
++            MemoryRenderBuffer::from_slice(
++                &pixels,
++                Fourcc::Xrgb8888,
++                (w, h),
++                1,
++                Transform::Normal,
++                None,
++            )
++        };
++        Self {
++            wallpaper: buffer(SIZE, 40),
++            window: buffer((24, 16), 200),
++            place: Some((8, 8)),
++        }
++    }
++
++    fn paint(&mut self, random: &mut Random, on_window: bool) {
++        let (buffer, (width, height)) = if on_window {
++            (&mut self.window, (24, 16))
++        } else {
++            (&mut self.wallpaper, SIZE)
++        };
++        let (x, y) = (random.below(width - 1), random.below(height - 1));
++        let (w, h) = (1 + random.below(width - x), 1 + random.below(height - y));
++        let color = [0; 4].map(|_: u8| random.below(256) as u8);
++        buffer
++            .render()
++            .draw(|memory| {
++                for row in y..y + h {
++                    let start = ((row * width + x) * 4) as usize;
++                    memory[start..start + (w * 4) as usize]
++                        .as_chunks_mut::<4>()
++                        .0
++                        .fill(color);
++                }
++                Ok::<_, std::convert::Infallible>(vec![Rectangle::new(
++                    (x, y).into(),
++                    (w, h).into(),
++                )])
++            })
++            .expect("paint");
++    }
++
++    fn elements(&self, renderer: &mut GlesRenderer) -> Vec<OutputRenderElements> {
++        let mut element = |buffer, (x, y): (i32, i32)| {
++            OutputRenderElements::Memory(
++                MemoryRenderBufferRenderElement::from_buffer(
++                    renderer,
++                    (f64::from(x), f64::from(y)),
++                    buffer,
++                    None,
++                    None,
++                    None,
++                    Kind::Unspecified,
++                )
++                .expect("element"),
++            )
++        };
++        let mut elements: Vec<_> = self
++            .place
++            .map(|place| element(&self.window, place))
++            .into_iter()
++            .collect();
++        elements.push(element(&self.wallpaper, (0, 0)));
++        elements
++    }
++
++    /// The scene drawn as a whole into a new buffer
++    fn expected(&self, renderer: &mut GlesRenderer) -> Vec<u8> {
++        let elements = self.elements(renderer);
++        Frames::new(renderer, SIZE.into(), 1.0).render(renderer, &elements)
++    }
++}
++
++/// Changes, each followed by some renders without a change, as after each flip in udev.rs
++fn flips_for_changes(
++    renderer: &mut GlesRenderer,
++    buffers: usize,
++    only_if_changed: bool,
++) -> (usize, usize) {
++    let mut screen = Screen::new(renderer, buffers, only_if_changed);
++    let (mut scene, mut random) = (Scene::new(), Random(7));
++    // Each buffer is used one time first: a new one is always drawn
++    for pick in 0..12 {
++        scene.paint(&mut random, false);
++        let elements = scene.elements(renderer);
++        screen.frame(renderer, &elements, pick / 2, true);
++    }
++    assert!(screen.buffers.iter().all(|(_, age)| *age > 0));
++    screen.flips = 0;
++    let changes = 20;
++    for _ in 0..changes {
++        scene.paint(&mut random, false);
++        for pick in 0..4 {
++            let elements = scene.elements(renderer);
++            screen.frame(renderer, &elements, pick, true);
++        }
++    }
++    (changes, screen.flips)
++}
++
++#[test]
++fn a_change_is_shown_one_time() {
++    let _gl = testing::gl_lock();
++    let Some(mut renderer) = testing::software_renderer() else {
++        eprintln!("no software EGL device; skipping");
++        return;
++    };
++    let (changes, flips) = flips_for_changes(&mut renderer, 2, true);
++    assert_eq!(flips, changes, "with two buffers");
++    let (changes, flips) = flips_for_changes(&mut renderer, 3, true);
++    assert_eq!(flips, changes, "with three buffers");
++    // The way before the fix. If this fails, smithay changed and the patch can go
++    let (changes, flips) = flips_for_changes(&mut renderer, 2, false);
++    assert_eq!(flips, 2 * changes, "render_output repairs the spare buffer");
++}
++
++#[test]
++fn no_old_pixels_stay_after_skipped_frames() {
++    let _gl = testing::gl_lock();
++    let Some(mut renderer) = testing::software_renderer() else {
++        eprintln!("no software EGL device; skipping");
++        return;
++    };
++    for (buffers, seed) in [(2, 1), (2, 99), (3, 5), (3, 1234), (4, 77)] {
++        let mut screen = Screen::new(&mut renderer, buffers, true);
++        let (mut scene, mut random) = (Scene::new(), Random(seed));
++        for step in 0..150 {
++            match random.below(6) {
++                0 | 1 => scene.paint(&mut random, false),
++                2 => scene.paint(&mut random, true),
++                3 => scene.place = Some((random.below(110) - 12, random.below(76) - 8)),
++                4 => scene.place = None,
++                _ => {}
++            }
++            let elements = scene.elements(&mut renderer);
++            let works = random.below(8) != 0 || screen.shown.is_none();
++            let pick = random.below(4) as usize;
++            screen.frame(&mut renderer, &elements, pick, works);
++            if !works {
++                // A refused flip: the next render has to bring the picture, without a new change
++                screen.frame(&mut renderer, &elements, pick + 1, true);
++            }
++            assert!(
++                screen.pixels(&mut renderer) == scene.expected(&mut renderer),
++                "{buffers} buffers, seed {seed}, step {step}: old pixels on the screen"
++            );
++        }
++    }
++}
++
++/// The session lock counts only frames that were queued, so it resets the ages to force one (session_lock.rs)
++#[test]
++fn a_reset_of_the_ages_shows_an_unchanged_picture_again() {
++    let _gl = testing::gl_lock();
++    let Some(mut renderer) = testing::software_renderer() else {
++        eprintln!("no software EGL device; skipping");
++        return;
++    };
++    let mut screen = Screen::new(&mut renderer, 3, true);
++    let scene = Scene::new();
++    let elements = scene.elements(&mut renderer);
++    for pick in 0..12 {
++        screen.frame(&mut renderer, &elements, pick, true);
++    }
++    assert!(screen.buffers.iter().all(|(_, age)| *age > 0));
++    assert!(!screen.frame(&mut renderer, &elements, 0, true));
++    screen.buffers.iter_mut().for_each(|(_, age)| *age = 0);
++    assert!(screen.frame(&mut renderer, &elements, 0, true));
++}
++
++struct FakeBuffer;
++
++impl Buffer for FakeBuffer {
++    fn size(&self) -> Size<i32, BufferCoords> {
++        SIZE.into()
++    }
++
++    fn format(&self) -> Format {
++        Format {
++            code: Fourcc::Xrgb8888,
++            modifier: Modifier::Linear,
++        }
++    }
++}
++
++struct FakeAllocator;
++
++impl Allocator for FakeAllocator {
++    type Buffer = FakeBuffer;
++    type Error = std::convert::Infallible;
++
++    fn create_buffer(
++        &mut self,
++        _width: u32,
++        _height: u32,
++        _fourcc: Fourcc,
++        _modifiers: &[Modifier],
++    ) -> Result<FakeBuffer, Self::Error> {
++        Ok(FakeBuffer)
++    }
++}
++
++/// `DrmCompositor` skips a frame only if the screen shows the last render
++#[test]
++fn only_the_last_submitted_buffer_is_the_latest() {
++    let mut chain = Swapchain::new(FakeAllocator, 96, 64, Fourcc::Xrgb8888, vec![]);
++    let acquire = |chain: &mut Swapchain<FakeAllocator>| {
++        chain.acquire().expect("allocate").expect("a free slot")
++    };
++    let first = acquire(&mut chain);
++    assert!(!chain.is_latest(&first), "not submitted yet");
++    chain.submitted(&first);
++    assert!(chain.is_latest(&first));
++    let second = acquire(&mut chain);
++    chain.submitted(&second);
++    assert!(chain.is_latest(&second) && !chain.is_latest(&first));
++    // The screen still holds the buffer, but the damage history is no longer valid
++    chain.reset_buffer_ages();
++    assert!(!chain.is_latest(&second));
++    assert_eq!(acquire(&mut chain).age(), 0);
++}
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 54ab34d..5dc951a 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -3116,6 +3116,10 @@ impl BuntState {
+         surface.first_frame_deadline = None;
+         let output = surface.output.clone();
+         let interval = surface.frame_interval(rendering.cpu_composited);
++        // As in render_output: the lock counts only frames that were queued
++        if self.session_lock.needs_frame(&output, locked) {
++            surface.compositor.reset_buffer_ages();
++        }
+         let elements = [Elements::Mirror(element)];
+         // 원본과 같은 셰이더로 그린다 (texture_shader.rs: Panfrost에서 큰 텍스처 좌표의 정밀도)
+         let elements = texture_shader::precise(renderer, &elements);
+@@ -3805,6 +3809,11 @@ impl BuntState {
+         let locked = lock_scene.is_some();
+         // 미러 텍스처가 어떤 장면을 담는지 (잠금 확인이 복제본까지 세게 한다, session_lock.rs)
+         let mirror_lock = self.session_lock.drawing_lock_screen(&output);
++        // Buffers without an age are always drawn and queued (third_party/smithay-one-flip-per-change.patch)
++        let force_lock_frame = self.session_lock.needs_frame(&output, mirror_lock);
++        if force_lock_frame {
++            surface.compositor.reset_buffer_ages();
++        }
+         elements.extend(lock_scene.into_iter().flatten());
+         // 최소화 효과 (minimize.rs): 창과 막대 위. 잠긴 동안에는 그리지 않는다
+         if !locked {
+@@ -3943,7 +3952,7 @@ impl BuntState {
+             if let Some(capture) = &mut surface.mirror {
+                 let scene: Vec<&Elements> = elements.iter().collect();
+                 match capture.draw(renderer, &scene, CLEAR_COLOR, mirror_lock) {
+-                    Ok(changed) => mirrored = changed,
++                    Ok(changed) => mirrored = changed || force_lock_frame,
+                     Err(err) => {
+                         // 다음 프레임에 텍스처를 새로 만든다
+                         tracing::warn!("failed to draw the mirrored scene: {err}");
+diff --git a/third_party/README.md b/third_party/README.md
+index 88a674a..bfcef33 100644
+--- a/third_party/README.md
++++ b/third_party/README.md
+@@ -10,7 +10,7 @@
+ ## smithay 0.7.0
+ 
+ - 사본: `smithay/`는 crates.io의 smithay 0.7.0 그대로다(업스트림 커밋 a166cf4c94b5, `smithay/.cargo_vcs_info.json`). 레지스트리 표시 파일 `.cargo-ok`는 뺐고, 저장소의 무시 규칙에 걸리는 `Cargo.toml.orig`(`*.orig`)와 `Cargo.lock`(smithay의 `.gitignore`)은 커밋되지 않는다. 둘 다 빌드에 쓰이지 않는다. 라이선스는 MIT(`smithay/LICENSE.txt`)다.
+-- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch`, `smithay-fence-shared-only.patch` 넷이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
++- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch`, `smithay-fence-shared-only.patch`, `smithay-one-flip-per-change.patch` 다섯이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
+ - 까닭: layer-shell 표면을 놓는 `LayerMap`은 출력의 논리 크기를 반올림하고, 창을 놓는 `Space::output_geometry`는 올림한다. 물리 너비를 배율로 나눈 값이 정수가 아니면 layer 표면이 마지막 물리 픽셀 한 줄을 덮지 못한다. 업스트림 이슈 [Smithay/smithay#1650](https://github.com/Smithay/smithay/issues/1650)(2025-01-27, 고침 없음)과 같다.
+   - 2026-11-30 TB375FC(2944×1840, 225%): 2944 ÷ 2.25 = 1308.4다. 배경화면과 메뉴 막대가 논리 1308(물리 2943)로 놓여, 오른쪽 끝 한 줄에 컴포지터의 그라데이션(위쪽이 파랑)이 보였다. 최대화한 창은 1309로 놓여 덮었다. 시험 VM(2944×1840, 225%, 그림 배경화면)에서 같게 재현했다.
+ - 고친 뒤: `LayerMap`도 올림해 1309로 놓는다. 출력 밖으로 넘치는 1.25 물리 픽셀(1309 × 2.25 = 2945.25)은 잘려 보이지 않는다.
+@@ -36,6 +36,16 @@
+ - 고친 뒤: `EGLContext::is_shared()`일 때만 펜스를 둔다. 컴포지터는 컨텍스트를 하나만 만든다. 나누는 컨텍스트에서는 전과 같다.
+ - 업그레이드: smithay를 올릴 때 업스트림의 `gles/mod.rs`가 펜스를 늘 두는지 보고, 그렇다면 다시 얹는다.
+ 
++### 바뀐 그림은 한 번만 내기 (`smithay-one-flip-per-change.patch`)
++
++- 까닭: 바뀐 것이 없어도 `OutputDamageTracker`는 나이가 2 이상인 버퍼에 지난 프레임의 손상을 다시 그린다. `DrmCompositor`는 그것을 새 프레임으로 보고, 화면에 있는 것과 같은 그림을 다른 버퍼로 한 번 더 낸다. 고정 주사율에서는 보이지 않지만, 가변 주사율에서는 그림 하나에 화면이 두 번 갱신된다.
++  - 2026-12-28 TB375FC: 초당 30번 바뀌는 창에서 화면이 60번 갱신되고, 간격이 8ms와 25ms로 번갈았다.
++- 고친 뒤: `DrmCompositor`는 마지막에 그린 버퍼가 화면에 떠 있으면(`Swapchain::is_latest`) `render_output_if_changed`로 그린다. 새 손상이 없으면 그리지도 내지도 않는다. 오래된 버퍼는 다음에 바뀔 때 함께 고친다. 직접 스캔아웃 뒤, 전체 갱신, 나이 0에서는 전과 같다. 다른 곳이 쓰는 `render_output`도 그대로다.
++- 플립이 실패하거나 그린 프레임을 내지 않고 버리면 버퍼 나이를 모두 0으로 돌려 다음에 전체를 그린다. 전에는 두 번째 그리기가 잃은 그림을 메울 때가 있었다.
++- 세션 잠금은 낸 프레임만 센다. 그래서 잠금이 기다리는 첫 프레임은 `comp/src/udev.rs`가 버퍼 나이를 0으로 돌려 꼭 내게 한다(`SessionLock::needs_frame`).
++- 시험: `comp/src/spare_buffer.rs`.
++- 업그레이드: 2026-12-28의 smithay master도 같다. 시험의 마지막 확인(고치기 전의 길은 두 번 낸다)이 깨지면 업스트림이 고친 것이므로 이 패치를 지운다.
++
+ ## EVDI (DisplayLink 화면의 커널 모듈)
+ 
+ - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
+diff --git a/third_party/smithay-one-flip-per-change.patch b/third_party/smithay-one-flip-per-change.patch
+new file mode 100644
+index 0000000..9d46350
+--- /dev/null
++++ b/third_party/smithay-one-flip-per-change.patch
+@@ -0,0 +1,173 @@
++--- a/src/backend/allocator/swapchain.rs
+++++ b/src/backend/allocator/swapchain.rs
++@@ -221,6 +221,13 @@ where
++         }
++     }
++ 
+++    /// Whether the given buffer is the last one that was marked as [`submitted`](Self::submitted).
+++    ///
+++    /// Returns `false` after a reset of the buffers or of their ages.
+++    pub fn is_latest(&self, slot: &Slot<A::Buffer>) -> bool {
+++        slot.age() == 1 && self.slots.iter().any(|other| Arc::ptr_eq(&slot.0, other))
+++    }
+++
++     /// Change the dimensions of newly returned buffers.
++     ///
++     /// Already obtained buffers are unaffected and will be cleaned up on drop.
++--- a/src/backend/drm/compositor/mod.rs
+++++ b/src/backend/drm/compositor/mod.rs
++@@ -1703,7 +1703,10 @@ where
++ 
++         // Just reset any next state, this will put
++         // any already acquired slot back to the swapchain
++-        std::mem::drop(self.next_frame.take());
+++        if self.next_frame.take().is_some() {
+++            // The damage tracker takes that frame as shown, but nobody queued it
+++            self.swapchain.reset_buffer_ages();
+++        }
++ 
++         // If a commit is pending we may still be able to just use a previous
++         // state, but we want to queue a frame so we just fake the damage to
++@@ -2239,9 +2242,28 @@ where
++             let mut framebuffer = renderer
++                 .bind(&mut dmabuf)
++                 .map_err(|err| RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)))?;
++-            let render_res =
+++            // If the screen shows the buffer of the last render, it has everything that did not change
+++            // since. A frame that only brings an older buffer up to date would show the same picture
+++            // again: a second refresh for each picture, which a variable refresh rate shows as an
+++            // uneven pace
+++            let shows_last_render = previous_state
+++                .plane_buffer(self.surface.plane())
+++                .is_some_and(|config| match &config.buffer {
+++                    ScanoutBuffer::Swapchain(slot) => self.swapchain.is_latest(slot),
+++                    _ => false,
+++                });
+++            let render_res = if allow_partial_update && shows_last_render {
+++                self.damage_tracker.render_output_if_changed(
+++                    renderer,
+++                    &mut framebuffer,
+++                    age,
+++                    &elements,
+++                    clear_color,
+++                )
+++            } else {
++                 self.damage_tracker
++-                    .render_output(renderer, &mut framebuffer, age, &elements, clear_color);
+++                    .render_output(renderer, &mut framebuffer, age, &elements, clear_color)
+++            };
++ 
++             // restore the renderer debug flags
++             renderer.set_debug_flags(renderer_debug_flags);
++@@ -2559,6 +2581,12 @@ where
++         user_data: Option<U>,
++         flip: Result<(), crate::backend::drm::error::Error>,
++     ) -> FrameResult<(), A, F> {
+++        // The damage tracker takes the frame as shown, but the screen keeps the old one. Without this,
+++        // the next call would find nothing new, and the lost picture would not come before the next change
+++        if flip.is_err() {
+++            self.swapchain.reset_buffer_ages();
+++        }
+++
++         match flip {
++             Ok(_) => {
++                 if prepared_frame.kind == PreparedFrameKind::Full {
++--- a/src/backend/renderer/damage/mod.rs
+++++ b/src/backend/renderer/damage/mod.rs
++@@ -326,7 +326,50 @@ impl OutputDamageTracker {
++         R: Renderer,
++         R::TextureId: Texture,
++     {
++-        let clear_color = clear_color.into();
+++        self.render_output_inner(renderer, framebuffer, age, elements, clear_color.into(), false)
+++    }
+++
+++    /// Render this output like [`render_output`](OutputDamageTracker::render_output), but only if
+++    /// something changed since the last time
+++    ///
+++    /// A buffer that is older than one frame lacks what changed since then, and
+++    /// [`render_output`](OutputDamageTracker::render_output) repairs it also if nothing else changed. A caller that
+++    /// shows the buffer of the last call would then show the same picture again from another buffer. This does not
+++    /// touch `framebuffer` in that case and reports no damage. The next change repairs the older buffer too.
+++    ///
+++    /// Only for a caller that keeps showing the buffer of the last call. An `age` of `0` always renders.
+++    #[instrument(level = "trace", parent = &self.span, skip(renderer, framebuffer, elements, clear_color))]
+++    #[profiling::function]
+++    pub fn render_output_if_changed<E, R>(
+++        &mut self,
+++        renderer: &mut R,
+++        framebuffer: &mut R::Framebuffer<'_>,
+++        age: usize,
+++        elements: &[E],
+++        clear_color: impl Into<Color32F>,
+++    ) -> Result<RenderOutputResult<'_>, Error<R::Error>>
+++    where
+++        E: RenderElement<R>,
+++        R: Renderer,
+++        R::TextureId: Texture,
+++    {
+++        self.render_output_inner(renderer, framebuffer, age, elements, clear_color.into(), true)
+++    }
+++
+++    fn render_output_inner<E, R>(
+++        &mut self,
+++        renderer: &mut R,
+++        framebuffer: &mut R::Framebuffer<'_>,
+++        age: usize,
+++        elements: &[E],
+++        clear_color: Color32F,
+++        only_if_changed: bool,
+++    ) -> Result<RenderOutputResult<'_>, Error<R::Error>>
+++    where
+++        E: RenderElement<R>,
+++        R: Renderer,
+++        R::TextureId: Texture,
+++    {
++         let (output_size, output_scale, output_transform) =
++             std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(&self.mode)?;
++ 
++@@ -349,6 +392,7 @@ impl OutputDamageTracker {
++             output_geo,
++             Some(clear_color),
++             &mut render_elements,
+++            only_if_changed,
++         );
++ 
++         if self.damage.is_empty() {
++@@ -489,6 +533,7 @@ impl OutputDamageTracker {
++             output_geo,
++             self.last_state.clear_color,
++             &mut render_elements,
+++            false,
++         );
++ 
++         if self.damage.is_empty() {
++@@ -509,6 +554,7 @@ impl OutputDamageTracker {
++         output_geo: Rectangle<i32, Physical>,
++         clear_color: Option<Color32F>,
++         render_elements: &mut Vec<&'a E>,
+++        only_if_changed: bool,
++     ) -> RenderElementStates
++     where
++         E: Element,
++@@ -685,6 +731,20 @@ impl OutputDamageTracker {
++             self.damage.push(output_geo);
++         }
++ 
+++        // Without new damage the buffer of the last call has this picture already. The state stays as it is, so the
+++        // ages of the buffers still fit to the old damage: a buffer that is not rendered is not submitted either
+++        if only_if_changed
+++            && age > 0
+++            && !self
+++                .damage
+++                .iter()
+++                .any(|rect| rect.intersection(output_geo).is_some())
+++        {
+++            trace!("nothing changed, leaving the older buffer as it is");
+++            self.damage.clear();
+++            return element_render_states;
+++        }
+++
++         // That is all completely new damage, which we need to store for subsequent renders
++         let mut new_damage = self.damage.clone();
++         new_damage.shrink_to_fit();
+diff --git a/third_party/smithay/src/backend/allocator/swapchain.rs b/third_party/smithay/src/backend/allocator/swapchain.rs
+index 364a64b..462f859 100644
+--- a/third_party/smithay/src/backend/allocator/swapchain.rs
++++ b/third_party/smithay/src/backend/allocator/swapchain.rs
+@@ -221,6 +221,13 @@ where
+         }
+     }
+ 
++    /// Whether the given buffer is the last one that was marked as [`submitted`](Self::submitted).
++    ///
++    /// Returns `false` after a reset of the buffers or of their ages.
++    pub fn is_latest(&self, slot: &Slot<A::Buffer>) -> bool {
++        slot.age() == 1 && self.slots.iter().any(|other| Arc::ptr_eq(&slot.0, other))
++    }
++
+     /// Change the dimensions of newly returned buffers.
+     ///
+     /// Already obtained buffers are unaffected and will be cleaned up on drop.
+diff --git a/third_party/smithay/src/backend/drm/compositor/mod.rs b/third_party/smithay/src/backend/drm/compositor/mod.rs
+index ac5ed5e..0383450 100644
+--- a/third_party/smithay/src/backend/drm/compositor/mod.rs
++++ b/third_party/smithay/src/backend/drm/compositor/mod.rs
+@@ -1703,7 +1703,10 @@ where
+ 
+         // Just reset any next state, this will put
+         // any already acquired slot back to the swapchain
+-        std::mem::drop(self.next_frame.take());
++        if self.next_frame.take().is_some() {
++            // The damage tracker takes that frame as shown, but nobody queued it
++            self.swapchain.reset_buffer_ages();
++        }
+ 
+         // If a commit is pending we may still be able to just use a previous
+         // state, but we want to queue a frame so we just fake the damage to
+@@ -2239,9 +2242,28 @@ where
+             let mut framebuffer = renderer
+                 .bind(&mut dmabuf)
+                 .map_err(|err| RenderFrameError::RenderFrame(OutputDamageTrackerError::Rendering(err)))?;
+-            let render_res =
++            // If the screen shows the buffer of the last render, it has everything that did not change
++            // since. A frame that only brings an older buffer up to date would show the same picture
++            // again: a second refresh for each picture, which a variable refresh rate shows as an
++            // uneven pace
++            let shows_last_render = previous_state
++                .plane_buffer(self.surface.plane())
++                .is_some_and(|config| match &config.buffer {
++                    ScanoutBuffer::Swapchain(slot) => self.swapchain.is_latest(slot),
++                    _ => false,
++                });
++            let render_res = if allow_partial_update && shows_last_render {
++                self.damage_tracker.render_output_if_changed(
++                    renderer,
++                    &mut framebuffer,
++                    age,
++                    &elements,
++                    clear_color,
++                )
++            } else {
+                 self.damage_tracker
+-                    .render_output(renderer, &mut framebuffer, age, &elements, clear_color);
++                    .render_output(renderer, &mut framebuffer, age, &elements, clear_color)
++            };
+ 
+             // restore the renderer debug flags
+             renderer.set_debug_flags(renderer_debug_flags);
+@@ -2559,6 +2581,12 @@ where
+         user_data: Option<U>,
+         flip: Result<(), crate::backend::drm::error::Error>,
+     ) -> FrameResult<(), A, F> {
++        // The damage tracker takes the frame as shown, but the screen keeps the old one. Without this,
++        // the next call would find nothing new, and the lost picture would not come before the next change
++        if flip.is_err() {
++            self.swapchain.reset_buffer_ages();
++        }
++
+         match flip {
+             Ok(_) => {
+                 if prepared_frame.kind == PreparedFrameKind::Full {
+diff --git a/third_party/smithay/src/backend/renderer/damage/mod.rs b/third_party/smithay/src/backend/renderer/damage/mod.rs
+index 5e9f454..723c6cf 100644
+--- a/third_party/smithay/src/backend/renderer/damage/mod.rs
++++ b/third_party/smithay/src/backend/renderer/damage/mod.rs
+@@ -326,7 +326,50 @@ impl OutputDamageTracker {
+         R: Renderer,
+         R::TextureId: Texture,
+     {
+-        let clear_color = clear_color.into();
++        self.render_output_inner(renderer, framebuffer, age, elements, clear_color.into(), false)
++    }
++
++    /// Render this output like [`render_output`](OutputDamageTracker::render_output), but only if
++    /// something changed since the last time
++    ///
++    /// A buffer that is older than one frame lacks what changed since then, and
++    /// [`render_output`](OutputDamageTracker::render_output) repairs it also if nothing else changed. A caller that
++    /// shows the buffer of the last call would then show the same picture again from another buffer. This does not
++    /// touch `framebuffer` in that case and reports no damage. The next change repairs the older buffer too.
++    ///
++    /// Only for a caller that keeps showing the buffer of the last call. An `age` of `0` always renders.
++    #[instrument(level = "trace", parent = &self.span, skip(renderer, framebuffer, elements, clear_color))]
++    #[profiling::function]
++    pub fn render_output_if_changed<E, R>(
++        &mut self,
++        renderer: &mut R,
++        framebuffer: &mut R::Framebuffer<'_>,
++        age: usize,
++        elements: &[E],
++        clear_color: impl Into<Color32F>,
++    ) -> Result<RenderOutputResult<'_>, Error<R::Error>>
++    where
++        E: RenderElement<R>,
++        R: Renderer,
++        R::TextureId: Texture,
++    {
++        self.render_output_inner(renderer, framebuffer, age, elements, clear_color.into(), true)
++    }
++
++    fn render_output_inner<E, R>(
++        &mut self,
++        renderer: &mut R,
++        framebuffer: &mut R::Framebuffer<'_>,
++        age: usize,
++        elements: &[E],
++        clear_color: Color32F,
++        only_if_changed: bool,
++    ) -> Result<RenderOutputResult<'_>, Error<R::Error>>
++    where
++        E: RenderElement<R>,
++        R: Renderer,
++        R::TextureId: Texture,
++    {
+         let (output_size, output_scale, output_transform) =
+             std::convert::TryInto::<(Size<i32, Physical>, Scale<f64>, Transform)>::try_into(&self.mode)?;
+ 
+@@ -349,6 +392,7 @@ impl OutputDamageTracker {
+             output_geo,
+             Some(clear_color),
+             &mut render_elements,
++            only_if_changed,
+         );
+ 
+         if self.damage.is_empty() {
+@@ -489,6 +533,7 @@ impl OutputDamageTracker {
+             output_geo,
+             self.last_state.clear_color,
+             &mut render_elements,
++            false,
+         );
+ 
+         if self.damage.is_empty() {
+@@ -509,6 +554,7 @@ impl OutputDamageTracker {
+         output_geo: Rectangle<i32, Physical>,
+         clear_color: Option<Color32F>,
+         render_elements: &mut Vec<&'a E>,
++        only_if_changed: bool,
+     ) -> RenderElementStates
+     where
+         E: Element,
+@@ -685,6 +731,20 @@ impl OutputDamageTracker {
+             self.damage.push(output_geo);
+         }
+ 
++        // Without new damage the buffer of the last call has this picture already. The state stays as it is, so the
++        // ages of the buffers still fit to the old damage: a buffer that is not rendered is not submitted either
++        if only_if_changed
++            && age > 0
++            && !self
++                .damage
++                .iter()
++                .any(|rect| rect.intersection(output_geo).is_some())
++        {
++            trace!("nothing changed, leaving the older buffer as it is");
++            self.damage.clear();
++            return element_render_states;
++        }
++
+         // That is all completely new damage, which we need to store for subsequent renders
+         let mut new_damage = self.damage.clone();
+         new_damage.shrink_to_fit();
+-- 
+2.54.0 (Apple Git-157)
+

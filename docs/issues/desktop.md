@@ -54,7 +54,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Restart and Shut Down ask in a window that looks foreign
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0042`, on top of `0020`. A real restart from it works. **Not tried:** a shutdown.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0138`, on top of `0120`. A real restart from it works. **Not tried:** a shutdown.
 - **Seen:** in the logo menu, Restart… and Shut Down… open a small box with square buttons, next to the glass panel of Log Out…. While it is open, the menu bar shows "bunt-shell", File and Window. The logo menu has an arrow and touches the edge of the screen. "seconds." stands alone on a line of the log-out question. File › Close has an empty strip below it.
 - **Cause:** the two questions were `gtk::AlertDialog`, the last one in the shell, which is an ordinary window. The logo menu never turned GTK's arrow off, as all other menus do. GTK puts each menu in a scroller, and the slider of its hidden scroll bar is 40 px high at least.
 - **Fix:** both questions use the panel of the log-out question (`ask` in `shell/src/session.rs`), with a blue button for Shut Down too and no countdown. The logo menu has no arrow and starts at the left edge of its button. The log-out text is shorter in English, and its digits have one width. These panels, the power menu and Force Quit fade in within 0.2 s.
@@ -64,7 +64,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Control Center cuts "Rotate Automatically"
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0040`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0136`, on top of `0120`.
 - **Seen:** the tile shows "Rotate Automati…". In portrait the editor of Control Center is wider than the screen, so its right column of tiles is cut off. The notice at 5 % battery ends in "…" before "connect the charger".
 - **Cause:** the tile leaves 67 px for its text and the word "Automatically" needs 77 px. The editor always puts four controls in a row. The text of the battery notice is longer than the two lines of its card.
 - **Fix:** the control is called "Auto Rotate" now, also in System Settings › Displays; this alone makes it fit. The text of a tile gets 76 px, from smaller empty edges; tile, circle and letters keep their size. Names in Control Center have weight 500 instead of 600. So "Lock Screen" fits on one line too. The editor puts two controls in a row in portrait. The battery notice is shorter in all three languages.
@@ -138,7 +138,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## Enter in the app drawer opens the wrong app
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0024`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0124`, on top of `0120`.
 - **Seen:** type "vlc" quickly and press Enter: Calculator starts, the first app of the list. The clipboard panel has the same fault and pastes the wrong entry.
 - **Cause:** the search entry of GTK reports a change 150 ms after the last letter. Enter within that time used the old list.
 - **Fix:** both entries report each letter at once, and Enter reads the text again before it chooses.
@@ -274,7 +274,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The shell wakes up 20 times a second for nothing
 
-- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patch `patches/to-apply/0046`, on top of `0045`: it needs the menus of `0041`.
+- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patch `patches/0142`, on top of `0141`: it needs the menus of `0137`.
 - **Seen:** the shell looks at its window list every 50 ms, and at the text input state every 20 to 50 ms in touch mode. That is up to 50 ms late, and it wakes the processor while nothing happens.
 - **Cause:** GTK reads the Wayland socket, but does not say when events wait for another client of its connection.
 - **Fix:** a GLib source (`keyboard/src/events.rs`) looks at the shared event queue each time the main loop wakes anyway. A look every 5 s stays as a safety net.
@@ -284,7 +284,7 @@ first start of Files (both below). To take it back: `sudo speed/install.sh undo-
 
 ## The compositor waits for the GPU in each frame
 
-- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patches `patches/to-apply/0033` (fence) and `0035` (comparison of CPU pictures).
+- **State:** fixed, installed on 2026-12-28 15:38, the user is content. Patches `patches/0130` (fence) and `0131` (comparison of CPU pictures).
 - **Cause of 0033:** smithay gives the kernel the fence of a frame only if the display driver has `SYNCOBJ`. `mediatek` has `IN_FENCE_FD` on all planes, but `SYNCOBJ` = 0 (read with ioctls), so `bunt-comp` waited on its only thread. The kernel waits for the fence itself, in `commit_tail`, before it writes the planes.
 - **Measured** on console 3 with the shell, one build with a switch for each change, 2 runs each. The waiting time of `bunt-comp` per frame:
 
@@ -449,7 +449,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The brightness keys did nothing
 
-- **State:** installed on 2026-12-26 at 22:25 with `scripts/install-keys.sh`, in use since the logout at 22:27. The user tested by hand and says that all seems to work. Tests before that: 165 of `bunt-shell`, 406 of `bunt-comp`. The patch waits in `patches/to-apply/` (0004) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-26 at 22:25 with `scripts/install-keys.sh`, in use since the logout at 22:27. The user tested by hand and says that all seems to work. Tests before that: 165 of `bunt-shell`, 406 of `bunt-comp`. Patch `patches/0104`.
 - **Cause:** nothing in the desktop took the keys, with automatic brightness on or off.
 - **Decision of the user:** the keys work as the slider, as in KDE. Automatic brightness stays on, and a level that holds still for 1 s becomes a point of its curve.
 - **Fix:** `BrightnessKey` in `comp/src/shortcuts.rs` tells the shell, as for the volume keys. `Bar` in `shell/src/backlight.rs` moves the screen in 16 steps, not below 1 %,
@@ -461,7 +461,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The volume and brightness bars do not line up
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0043`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0139`, on top of `0120`.
 - **Seen:** the brightness bar in the panel of the keys starts 20 px further left than the volume bar (10 px in pointer mode) and is longer. It jumps when one follows the other.
 - **Cause:** the volume icon is a button of 36 px (26 px in pointer mode), the brightness icon a plain image of 16 px.
 - **Fix:** the image takes the same room as the button. The two bars in Control Center also stay in place when the input mode changes, and the volume bar in the sound menu keeps the distance to the edge that its title has.
@@ -470,7 +470,7 @@ Move the slider one time, or let the automatic do it.
 
 ## The on-screen keyboard does not come up in Chromium and Electron apps
 
-- **State:** installed on 2026-12-26 at 22:34 and confirmed by the user in T3 Code and Helium. The patch waits in `patches/to-apply/` (0005) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-26 at 22:34 and confirmed by the user in T3 Code and Helium. Patch `patches/0105`.
 - **Seen by the user:** T3 Code, with the keyboard case off: a tap on a text field brings no keyboard.
 - **Cause:** the compositor learns of a tapped field from what the app sends after the tap (`comp/src/osk.rs`). Chromium gives it too little:
   - The field has the focus already (T3 Code gives it to its message field): Chromium sends nothing at all.
@@ -494,7 +494,7 @@ Move the slider one time, or let the automatic do it.
 
 ## Buttons show nothing when a finger presses them
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0028`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0125`, on top of `0120`.
 - **Seen:** Dock icons, Control Center tiles, menu rows and the chips in the app drawer do not change when a finger presses them.
 - **Cause:** they had a color for the pointer above them, but none for a press.
 - **Fix:** they change their color at once when pressed and fade back. Only the color changes, not the size: a new size makes GTK draw icons and shadows again (see "The app drawer opens slowly").
@@ -637,7 +637,7 @@ hardware bring-up and sleep are done:
 
 ## A deleted user stays in Settings › Users & Groups
 
-- **State:** fixed in the source, not installed. Patch `patches/to-apply/0001`. It comes with the next desktop packages.
+- **State:** fixed, installed on 2026-12-29 with the desktop packages r1149. Patch `patches/0101`.
 - **Cause:** the page read `/etc/passwd` only when it was made. After `userdel`, the user stayed in the list until Settings started again.
 - **Fix:** the page watches the file and fills the list again 1 s after a change (`settings/src/pages/users.rs`).
 - **Tested** on 2026-12-26: the 98 tests of `bunt-settings` pass. One is new and replaces a file two times by a rename, as `userdel` does it.
@@ -646,7 +646,7 @@ hardware bring-up and sleep are done:
 
 ## The chosen tab is a white box in dark mode
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0045`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0141`, on top of `0120`.
 - **Seen:** in dark mode the name of the chosen tab (Settings › Trackpad, and the same control in Sound) cannot be read: white text on white.
 - **Cause:** the chosen part had the color of the switch knob, which is white in both themes.
 - **Fix:** a color of its own, `--segment-on`: white in light mode, gray in dark mode.
@@ -655,7 +655,7 @@ hardware bring-up and sleep are done:
 
 ## Gestures on the trackpad and the touch screen
 
-- **State:** installed on 2026-12-27 at 09:15, after a yes from the user; in use since the login after that. The user: "works reasonably well". The patch waits in `patches/to-apply/` (0006) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-27 at 09:15, after a yes from the user; in use since the login after that. The user: "works reasonably well". Patch `patches/0106`.
 - **Cause:** `bunt-comp` dropped each gesture that libinput reported, so a pinch on the trackpad reached no app. The trackpad reports up to 4 fingers. On the touch screen the apps already got their fingers, so a pinch worked there.
 - **Pinch:** `bunt-comp` offers the protocol `zwp_pointer_gestures_v1`. Firefox, Chromium, Helium, T3 Code and GTK 4 contain the client side.
 - **Swipes with three fingers**, on both: left or right switches apps, up shows all apps, down minimizes the window. Settings › Trackpad › More Gestures has a menu for each, and a switch for the touch screen. Three fingers only, because the trackpad is small (`comp/src/gestures.rs`, `comp/src/touch.rs`).
@@ -669,7 +669,7 @@ hardware bring-up and sleep are done:
 
 ## Workspaces
 
-- **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/to-apply/0012`, on top of 0011, so the programs in `~/buntos-build/gestures/ready-step3` contain the trackpad scroll speed too.
+- **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/0112`, on top of 0111, so the programs in `~/buntos-build/gestures/ready-step3` contain the trackpad scroll speed too.
 - **What it is:** a fixed number (1 at first, Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
 - **Nothing changes by default,** because there is one workspace. With 2 or 3 (Settings › Desktop & Dock) the menu bar shows dots, or numbers. The swipe (Settings › Trackpad › More Gestures) and the shortcuts (Settings › Keyboard) are separate choices. With one workspace their fingers and keys go to the app. The user chose this on 2026-12-27.
 - **Three at most:** Super+Shift+4 and 5 take a screenshot, so more workspaces would clash.
@@ -682,7 +682,7 @@ hardware bring-up and sleep are done:
 
 ## Workspaces jump when the fingers lift
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0029`, on top of `0021`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0126`, on top of `0121`.
 - **Seen:** after a slow swipe the windows jump when the fingers lift.
 - **Cause:** a fixed movement of 280 ms (300 ms for the overview) took over, and it always starts at its top speed. The speed of the fingers only decided which way to go.
 - **Fix:** a spring (`comp/src/spring.rs`) starts at the speed that the fingers had and gets slower without a swing.
@@ -691,7 +691,7 @@ hardware bring-up and sleep are done:
 
 ## Trackpad scrolls too fast
 
-- **State:** done. Installed on 2026-12-27 13:58 together with the workspaces, in use at 0.5; the user says that it works as expected. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/to-apply/0011`, on top of 0010. Each later build of `bunt-comp` or `bunt-settings` must contain it.
+- **State:** done. Installed on 2026-12-27 13:58 together with the workspaces, in use at 0.5; the user says that it works as expected. The programs are in `~/buntos-build/gestures/ready`. Patch `patches/0111`, on top of 0110. Each later build of `bunt-comp` or `bunt-settings` must contain it.
 - **Cause:** the trackpad used the scroll speed of the mouse wheel (1.0, Settings › Mouse). It had no value of its own.
 - **Fix:** its own value from 0.1 to 1.0, default 0.5. 1.0 is the old speed, and the user wants that as the fastest one. The mouse wheel does not change.
 - **Setting:** Settings › Trackpad › Scroll & Zoom › Scrolling speed. The value is `scroll_speed` in `[touchpad]` of `comp-state.toml`, over D-Bus `GetTouchpadScrollSpeed` and `SetTouchpadScrollSpeed`.
@@ -700,7 +700,7 @@ hardware bring-up and sleep are done:
 
 ## Switches have pointed ends in touch mode
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0044`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0140`, on top of `0120`.
 - **Seen:** in touch mode the ends of switches, of the category chips in the app drawer, of slider grooves and of Clear in the notification center are pointed.
 - **Cause:** touch mode gives them a transparent border so that a finger finds them. Where it is wider at the top than at the side, GTK mixes up the two axes when it works out the round corner (`gtk_css_boxes_shrink_corners`, seen in GTK 4.22).
 - **Fix:** switches have the same border on all sides, which avoids the fault. The others have a radius written for it. The areas that take a touch keep their size.
@@ -709,10 +709,10 @@ hardware bring-up and sleep are done:
 
 ## Agent terminal
 
-- **State:** installed on 2026-12-27 at 12:33, after a yes from the user; in use since the login after that. The user: "all good", "looks great". Patch `patches/to-apply/0010`, on top of 0006.
+- **State:** installed on 2026-12-27 at 12:33, after a yes from the user; in use since the login after that. The user: "all good", "looks great". Patch `patches/0110`, on top of 0106.
 - **What it is:** `foot` with the agent of the user, in a window that `bunt-comp` drops from the top (`comp/src/agent_terminal.rs`). The user wants it as in Omarchy (`default/hypr/qconsole.lua`), so no program of its own.
 - **Open:** a swipe down from the middle third of the menu bar, or the choice "Show or Hide Agent Terminal" for three fingers up or down (Settings › Trackpad). **Hide:** a tap outside, a swipe up from the handle, ⌘M, ⌘H, or another window that gets the keyboard. Escape stays free for the agent.
-- **New size: installed on 2026-12-27 at 16:15**, counts from the login after that. 762 × 545 logical px in landscape and portrait and on a monitor, shorter only when the on-screen keyboard needs the room. That is 117 columns × 38 rows, or 31 rows in landscape with the keyboard; before it was 152 × 27. Patch `patches/to-apply/0019`, on top of 0018, branch `window-buttons` in `~/buntos-build/window-buttons/src`. All 447 tests of `bunt-comp` pass. Nobody has seen it on the screen yet. Undo: `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step6`, then log out.
+- **New size: installed on 2026-12-27 at 16:15**, counts from the login after that. 762 × 545 logical px in landscape and portrait and on a monitor, shorter only when the on-screen keyboard needs the room. That is 117 columns × 38 rows, or 31 rows in landscape with the keyboard; before it was 152 × 27. Patch `patches/0119`, on top of 0118, branch `window-buttons` in `~/buntos-build/window-buttons/src`. All 447 tests of `bunt-comp` pass. Nobody has seen it on the screen yet. Undo: `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step6`, then log out.
 - **Open, not decided: which screen.** The terminal always opens on the main display (`agent_terminal_place` takes the first output), also after a swipe on the tablet while a monitor is the main display (read in the code, not tested). The user leans to "always the main display", but finds it odd that a swipe on one screen opens it on the other. The other way: open it on the screen of the swipe.
 - **Start:** at the first opening after the login, then it stays in memory. An agent that ends closes the window. A command that fails within 5 s leaves a shell.
 - **Values:** command (`claude`) and folder (`~/Projects`) in `[agent_terminal]` of `comp-state.toml`, over D-Bus `GetAgentTerminal` and `SetAgentTerminal`; Settings › Menu Bar. `ShowAgentTerminal` opens it. The GSettings key `menu-bar-swipe-left` is gone, `menu-bar-swipe-middle` is new.
@@ -729,7 +729,7 @@ hardware bring-up and sleep are done:
 
 ## The keyboard cover has no Escape
 
-- **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, in use since the logout at 22:27. The user says that all seems to work. The patch waits in `patches/to-apply/` (0003) for the branches `tablet` and `up105b`.
+- **State:** installed on 2026-12-26 at 22:25 together with the brightness keys, in use since the logout at 22:27. The user says that all seems to work. Patch `patches/0103`.
 - **Cause:** the key in the Escape position sends `KEY_BACK` (158), one press and one release. The keyboard has no Fn key, and no other Escape is known.
 - **Fix:** Settings › Keyboard has the switch "Use Back Key as Escape", off at first. The compositor changes the code before the keyboard state
   (`comp/src/keyboard_kind.rs`), as it does for the globe key. It counts for the Back key of each keyboard, from the next press on.
@@ -743,7 +743,7 @@ hardware bring-up and sleep are done:
 
 ## No touch mode with the cover folded behind the screen
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0030`, on top of `0020`. The log shows touch mode for the folded cover and no change for a closed lid.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0127`, on top of `0120`. The log shows touch mode for the folded cover and no change for a closed lid.
 - **Seen:** with the cover folded back its keys are off, but the shell stays in pointer mode: small targets and no on-screen keyboard.
 - **Cause:** only the automatic rotation read the switch of the cover. The input mode counted the keyboard and the trackpad, because they stay attached.
 - **Fix:** the keyboard and trackpad of the cover do not count while it is behind the screen. A Bluetooth keyboard or a mouse still does. Touch mode comes after 0.7 s, because the switch also goes on about 0.5 s before the lid closes. Back in front, pointer mode comes at once.
@@ -855,7 +855,7 @@ hardware bring-up and sleep are done:
   - **Third test (09:09), second version, by hand on `scripts/pen-test/draw.html`:** the user says that it seems better, and wants it in the next kernel. Handwriting is readable. The page counted 11 short breaks, most at the start of a
     new stroke (probably quick lifts, which look 21 ms shorter now), none inside a long, hard line. Two at the light ends of a zigzag can be real.
     - **Left:** in one stroke the pressure fell from about 80 % to 30 % and came back, both in one step: a wrong level for a moment. No proven repair. A recording with the raw words (`pen_decode` = 0) of such strokes can help the table.
-  - **Next:** the kernel with patch 0421 (`patches/to-apply/0009`). After its installation: draw on `draw.html` once, then test without the fallback in `local-overrides.quirks`.
+  - **Installed on 2026-12-29:** kernel `-22` with patch 0421 (`patches/0109`), "seems fine" to the user. **Next:** test without the fallback in `local-overrides.quirks`.
   - The counter goes back to 0 at each accepted word. Always 0 or low: the words are accepted. It climbs without a stop: they are rejected.
   - The words come in two alternating streams. In some steady lines one of them changes little (mean step 4 to 5 of 64 in bits 11 to 6, chance 16), so the values are not pure noise. In most
     tasks both streams are near chance. (Too coarse: it mixes the two words. In word 1 the low 6 bits are clean, see the end of this section.)
@@ -867,7 +867,7 @@ hardware bring-up and sleep are done:
 
 ## Text in menus and notifications is larger than elsewhere
 
-- **State:** fixed, installed on 2026-12-28 in the shell, System Settings and the package manager, the user is content. The login screen (`bunt-greeter`, `bunt-lock`, `buntd-setup`) follows with the next desktop packages. Patch `patches/to-apply/0038`, on top of `0020`.
+- **State:** fixed, installed on 2026-12-28 in the shell, System Settings and the package manager, the user is content. The login screen (`bunt-greeter`, `bunt-lock`, `buntd-setup`) has it since 2026-12-29, with the desktop packages r1149. Patch `patches/0134`, on top of `0120`.
 - **Seen:** text in menus, in the lists of System Settings, in notifications, in the calendar and in the screenshot toolbar is 14.7 px, next to 13 px everywhere else. Titles of the same kind are 600 in one program and 700 in another.
 - **Cause:** the GTK theme resets the font of every popover (`font: initial`), so they fall back to the default of GTK, 11pt. Some windows of the shell set no size at all.
 - **Fix:** the font and the base size are set in one place, `theme/tokens.css`, for all windows and popovers. Titles of the package manager and of the clipboard message are 700, names in the list of the package manager 400. The clock and the battery percentage have digits of one width, so the items beside them do not move. The line about weights in the design spec is now a table.
@@ -876,19 +876,19 @@ hardware bring-up and sleep are done:
 
 ## Overview of all windows
 
-- **State:** done. Installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/to-apply/0013`, on top of 0012. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
+- **State:** done. Installed on 2026-12-27 14:29, after a yes from the user; in use. The user: "works, but it's not always the easiest to trigger from the trackpad", see [below](#quick-swipes-on-the-trackpad-fail). Patch `patches/0113`, on top of 0112. Programs in `~/buntos-build/gestures/ready-step4`, the ones before them in `ready-step3`.
 - **What it is:** a new choice "Overview" for the swipes up and down (Settings › Trackpad › More Gestures). The windows of the workspace come next to each other and follow the fingers; a row at the top shows the workspaces, from two on. A tap opens a window or a workspace. A window dragged onto a workspace goes there and the overview stays open, as the user chose. Escape, a swipe up or down, or an empty place close it. The rules are in `docs/design/DESIGN-SPEC.md`, section 11, of the source.
 - **Default:** the swipe up shows the apps, as before. `~/buntos-build/gestures/for-user-overview.sh` sets it to Overview for this user, `back` undoes that.
 - **How it works:** the windows keep their places, only the picture is smaller (`comp/src/overview.rs`, `overview_scene.rs`). The shell writes the names in a click-through window under them (`shell/src/overview.rs`), at the places that the D-Bus signal `OverviewChanged` gives.
 - **Trap: an older compositor drops all its saved settings** (scale, screens, shortcuts) if `~/.config/buntos/comp-state.toml` holds a value that it does not know, such as `overview` or `workspaces`. Run `for-user-overview.sh back` before an older one goes in. The script keeps a copy of the file, `comp-state-before-overview.toml`.
 - **Tested:** 444 tests of `bunt-comp` (one draws a real client window with the GPU code), 175 of `bunt-shell`, 114 of `bunt-settings`. In a screenless `sway` with a stand-in for the compositor: the names, and the choice in Settings (`headless/rig/run-overview.sh`, `run-trackpad.sh`).
 - **Not checked one by one:** the pen, a second screen, the Dock and the menu bar while it is open. The distance on the touch screen is a guess (`TOUCH_LIFT` in `comp/src/gestures.rs`).
-- **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use. The user: "all working perfect". Before it, only the swipe opposite to the opening one closed it. Patch `patches/to-apply/0015`, on top of 0014; `bunt-comp` in `~/buntos-build/gestures/ready`.
+- **Swipe up closes it too** (wish of the user, 2026-12-27): installed on 2026-12-27 14:52 after a yes from the user, in use. The user: "all working perfect". Before it, only the swipe opposite to the opening one closed it. Patch `patches/0115`, on top of 0114; `bunt-comp` in `~/buntos-build/gestures/ready`.
 - **Limits:** a window cannot move to another screen in it. Minimized windows stay in the Dock.
 
 ## Control Center pops up instead of coming down with the finger
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0039`, on top of `0020`. Speed not measured.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0135`, on top of `0120`. Speed not measured.
 - **Seen:** a swipe down from the right of the menu bar makes Control Center pop up at its place once the finger is 44 px down. A short pull cannot take it back, and a push up does nothing.
 - **Cause:** the swipe only opened the panel, as a tap does. Nothing moved it.
 - **Fix:** the panel follows the finger from 16 px on. When the finger lifts, it goes on at the speed of the finger: open after 88 px (about 2 cm) or a quick flick, back up otherwise. A finger that pushes up on the open panel, or from just below it, closes it the same way, and a finger that lands on it while it moves catches it. Sliders and lists that scroll keep their finger. Notification Center does the same if the settings give it a part of the menu bar. With animations off the panel jumps to its end.
@@ -897,7 +897,7 @@ hardware bring-up and sleep are done:
 
 ## Quick swipes on the trackpad fail
 
-- **State:** fixed, tested with recorded swipes, and installed on 2026-12-27 14:42 after a yes from the user; in use. The user: "generally very good (still not getting 100% of swipes but it's pretty close)". Patch `patches/to-apply/0014`, on top of 0013. Only `bunt-comp` changed; it is in `~/buntos-build/gestures/ready-step5`.
+- **State:** fixed, tested with recorded swipes, and installed on 2026-12-27 14:42 after a yes from the user; in use. The user: "generally very good (still not getting 100% of swipes but it's pretty close)". Patch `patches/0114`, on top of 0113. Only `bunt-comp` changed; it is in `~/buntos-build/gestures/ready-step5`.
 - **Measured** (12 quick swipes up of the user): the fingers are good each time, three of them, 14 to 35 mm in 0.1 to 0.3 s. By calculation the version before the fix misses 5 of them; the user counted about 3.
 - **Cause 1 (3 of 5):** the trackpad reports each 17 ms, and libinput needs up to 110 ms to call it a swipe. One or two reports are left. With one report the speed was 0, and the way was too short to count.
 - **Cause 2 (2 of 5):** a finger lands about 50 ms after the others. libinput takes the first ones for resting fingers (40 ms) and waits 100 ms more for a new number of fingers. Not fixed: libinput has no public switch for it. Way out: put the three fingers down together.
@@ -907,7 +907,7 @@ hardware bring-up and sleep are done:
 
 ## Helium and T3 Code show only File and Window in the menu bar
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0041`, on top of `0021`.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0137`, on top of `0121`.
 - **Cause:** these apps export their whole menu over D-Bus, but only if the desktop asks for it. Chromium, Helium and Electron look for the Wayland protocol `org_kde_kwin_appmenu_manager` and for an owner of the D-Bus name `com.canonical.AppMenu.Registrar`. buntOS had neither, so the shell showed its simple menu: File › Close and Window.
 - **Fix:** `bunt-comp` offers the protocol and tells the shell the menu and the process of each window (`comp/src/appmenu.rs`, private protocol `bunt_appmenu_v1`, only for the shell). `bunt-shell` owns the D-Bus name (`shell/src/menu_registrar.rs`) and shows the menu (`shell/src/dbus_menu.rs`, `shell/src/appmenu.rs`). Helium gives an address for each window. T3 Code gives it with its process only, so the process leads to the window.
 - **The menu bar then:** the menu with the name of the app stays ours (Quit). File, Edit, View and the others come from the app. Zoom, Full Screen and the workspaces are below the items of the app in its Window menu, or in our own Window menu before Help. All other apps keep the menu that they have now.
@@ -920,7 +920,7 @@ hardware bring-up and sleep are done:
 
 ## Restart does not ask about unsaved work
 
-- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/to-apply/0031`, on top of `0020`. A restart asked all windows and went on after the last one closed. **Not seen yet:** the notice after 10 s for an app that stays open, and the restart in Software Update.
+- **State:** fixed, installed on 2026-12-28, the user is content. Patch `patches/0128`, on top of `0120`. A restart asked all windows and went on after the last one closed. **Not seen yet:** the notice after 10 s for an app that stays open, and the restart in Software Update.
 - **Seen:** Restart and Shut Down in the logo menu and the power menu, and the restart in Software Update, end everything at once. Log Out asks the apps first.
 - **Cause:** they called `logind` directly.
 - **Fix:** the compositor has a D-Bus method `EndSession`, which goes the way of Log Out: ask every window to close, wait up to 10 s, and stop with a notice that names the window which stays open. If the method fails (older compositor, locked screen), the callers ask `logind` as before.
@@ -929,7 +929,7 @@ hardware bring-up and sleep are done:
 
 ## Some apps have grey window buttons
 
-- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code and Foot: installed on 2026-12-27 at 15:32, after a yes from the user. The user on the result: "heaps better, that's perfect". Patches in `patches/to-apply/`: `0016` Helium, `0017` Foot, `0018` Electron, each on top of the one before, `0016` on `0015`.
+- **State:** Helium: done. CSS installed for the user on 2026-12-27, "Use GTK" is on; the user: "working nicely". T3 Code and Foot: installed on 2026-12-27 at 15:32, after a yes from the user. The user on the result: "heaps better, that's perfect". Patches in `patches/`: `0116` Helium, `0117` Foot, `0118` Electron, each on top of the one before, `0116` on `0115`.
 - **Cause:** buntOS colours the buttons only through the user CSS of GTK 3 and 4. The compositor draws no buttons (no `xdg-decoration`). Chromium, Electron and foot draw their own.
 - **Helium and Chromium:** Settings › Appearance › "Use GTK" (`extensions.theme.system_theme: 1`) takes the buttons from GTK. Plain, it gives circles of 20 px and a beige frame. Rules for the class `.chromium`, which only Chromium puts on its nodes, make them 14 px and neutral. They replace the colour theme chosen in Helium.
 - **T3 Code and other Electron apps:** `titleBarOverlay` has one symbol colour, `#1f2937` in light mode, and the nightly sidebar has a dark sky below it. Since Electron 44 (pull request 52461) the symbols come from the icon theme through GTK 3: `window-close-symbolic` and three more, 16 px. A PNG with that name is not recoloured, an SVG is.
@@ -939,7 +939,7 @@ hardware bring-up and sleep are done:
 - **Tested for `0018`:** the Rust module in a copy of T3 Code, light and dark, and in Firefox; icons with the same pixels as the installed ones; unit tests; `tools/package/test.sh` in the build chroot (93 passed, 0 failed; run it with `bwrap --unshare-user --uid 0 --gid 0`, else `dpkg` cannot set owners and the install checks fail). Not tested: `clippy`, the real `cargo-about` step and a full package build, because the tablet does not have them. Do these on the Mac.
 - **Limits:** no symbol on a pointed-at button, colours stay in a background window, a faint ring in dark mode. Not for Electron before 44, Flatpak apps, or apps that draw buttons in their page.
 - **Helium for each user:** patch `0016` has the CSS. Open: "Use GTK" as the default, see the section below.
-- **Foot:** draws its own title bar with the buttons fixed on the right; no setting for the side. Patch `patches/to-apply/0017` (two patches in `image/foot/`): left, circles, the symbol on pointing, grey in the background. It is the built-in default, because `foot.ini` comes only with an image and not with a package. Built with the profile-guided optimisation (`foot/build-pgo.sh`); a text test took 4.3 to 4.8 s, the version before it 4.5 to 4.8 s.
+- **Foot:** draws its own title bar with the buttons fixed on the right; no setting for the side. Patch `patches/0117` (two patches in `image/foot/`): left, circles, the symbol on pointing, grey in the background. It is the built-in default, because `foot.ini` comes only with an image and not with a package. Built with the profile-guided optimisation (`foot/build-pgo.sh`); a text test took 4.3 to 4.8 s, the version before it 4.5 to 4.8 s.
 - **Not chosen for T3 Code:** CSS in a T3 theme. It works for one user only and replaces the sky with a text pill.
 - **Not chosen:** buttons drawn by the compositor. It does not know where an app has its own ones, so an app would show two sets, or circles at a wrong place after an update of the app.
 - **Tested:** Helium 0.23.4.1 and T3 Code nightly 20261227 with empty profiles on a sway without a screen; Helium in light and dark, normal, pointed at and in the background. Not tested: a pressed button, a window that fills the screen. Foot: clicks on the three places with minimise and maximise forced on, because sway does not offer them; not yet on `bunt-comp`.
@@ -957,7 +957,7 @@ hardware bring-up and sleep are done:
 
 ## Selected text has no colour in Helium
 
-- **State:** fixed and installed on 2026-12-29, confirmed by the user. Patch `0047` in `patches/to-apply/`.
+- **State:** fixed and installed on 2026-12-29, confirmed by the user. Patch `patches/0143`.
 - **Seen:** no blue behind selected text in pages, fields and the address bar. Other apps are good.
 - **Cause:** our CSS for "Use GTK" (patch `0016`). Chromium puts the class `chromium` on each node that it asks GTK about, also on `selection`. So the white of the window background became the colour of a selection.
 - **Fix:** `.chromium:not(selection)`, above the rules of the frame because `:not()` raises its rank.
@@ -966,7 +966,7 @@ hardware bring-up and sleep are done:
 ## Google Maps flickers in Helium while the map is dragged
 
 - **State (2026-12-29, evening):** fixed for all apps with `buntos-mesa` 26.3.0~rc3-2, installed at 18:02: 0 of 240 bad, 36 of 236 before, and 43 to 45 map pictures per second, as with the private driver (42 to 45). Helium uses it again; its own driver is deleted. The user confirms after a new login: the desktop and Maps look good.
-- **Before that:** fixed for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirms: no flicker and fast, with the second driver (2026-12-29, 08:40). The first one was very slow. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
+- **Before that:** fixed for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirms: no flicker and fast, with the second driver (2026-12-29, 08:40). The first one was very slow. For all apps: `patches/0144`, in `buntos-mesa` 26.3.0~rc3-2. Upstream Mesa has the fault in its main branch; not reported there.
 - **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
 - **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
   and the second one is not submitted yet, its submit clears the stencil. All later stencil tests fail.

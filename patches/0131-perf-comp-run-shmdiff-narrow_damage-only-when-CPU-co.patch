@@ -1,0 +1,60 @@
+From f05eb233ad7e9e93e295528c9c35f4834bd2e308 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 11:43:20 +0000
+Subject: [PATCH 131/146] perf(comp): run shmdiff::narrow_damage only when
+ CPU-composited
+
+shmdiff::narrow_damage() keeps a full-resolution CPU shadow copy of
+every wl_shm surface with >=90% damage, diffs every 64x32 tile on CPU,
+and memcpy's the entire buffer on every commit. That is a win on
+llvmpipe, but on hardware GPU (Mali panthor) it adds pure main-thread
+CPU and memory-bandwidth overhead for wl_shm clients such as foot
+(including the drop-down agent terminal) and fuzzel.
+
+Expose UdevData::cpu_composited() and gate shmdiff::narrow_damage() on
+it so software renderers keep the optimization while hardware GPU skips
+the shadow copy and full-buffer CPU diff.
+
+Signed-off-by: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
+---
+ comp/src/state.rs | 7 +++++--
+ comp/src/udev.rs  | 5 +++++
+ 2 files changed, 10 insertions(+), 2 deletions(-)
+
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index d937f7f..983a0f1 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -1846,8 +1846,11 @@ impl CompositorHandler for BuntState {
+     }
+ 
+     fn commit(&mut self, surface: &WlSurface) {
+-        // 버퍼 전체를 손상으로 알리는 앱(GTK의 cairo 렌더러)은 실제로 바뀐 곳만 다시 그린다
+-        shmdiff::narrow_damage(surface);
++        // 버퍼 전체를 손상으로 알리는 앱(GTK의 cairo 렌더러)은 실제로 바뀐 곳만 다시 그린다.
++        // 소프트웨어 합성(llvmpipe)에서만 전체 합성보다 싸므로, GPU 합성에서는 건너뛴다
++        if self.backend.cpu_composited() {
++            shmdiff::narrow_damage(surface);
++        }
+         on_commit_buffer_handler::<Self>(surface);
+         cursor::commit(surface);
+         // 끌기 아이콘: 앱이 옮긴 만큼 자리를 고치고 다시 그린다 (space 밖의 표면이라 따로 본다)
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 7807daf..4bd9c8b 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -252,6 +252,11 @@ impl UdevData {
+         &self.client_env
+     }
+ 
++    /// 소프트웨어 렌더러(llvmpipe 등)로 합성 중인지
++    pub fn cpu_composited(&self) -> bool {
++        self.rendering.cpu_composited
++    }
++
+     /// 출력 하나를 만든다. 화면에는 아직 아무것도 올리지 않는다: 첫 프레임을 그릴 때까지 앞 세션이 남긴 화면이
+     /// 그대로 있다. 형식과 모드는 커널에 시험해 보므로 쓸 수 없는 조합이면 여기서 실패한다
+     fn new_compositor(
+-- 
+2.54.0 (Apple Git-157)
+

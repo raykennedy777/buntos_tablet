@@ -166,7 +166,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 ## A video holds the memory at its top level
 
 - **State:** **installed** on 2026-12-28 as two modules of kernel `-21`, by `scripts/video-power/install.sh install` (`undo` goes back). For the next kernel: patch 0441
-  (`patches/to-apply/0022`). Left: some days of use.
+  (`patches/0122`). Left: some days of use.
 - **Seen:** with `mtk_dvfsrc.scale` on, the level stays at core 5, memory 8 during each video.
 - **Cause:** `mt6897_vcp_start()` takes `mtk_dvfsrc_hold()` for the decoder and the camera (0375). The decoder also asks for a CPU wake-up time of
   100 us at most, so all CPUs stay in the lightest idle state (82 % of the time in WFI).
