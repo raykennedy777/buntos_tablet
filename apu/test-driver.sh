@@ -5,7 +5,7 @@
 #   run ARGUMENTS OF npu       one program (user/npu.c), then wait until the NPU is off and the memory level is back
 #   first                      the first test: session, an empty start, our own small model, stock models. Stops at the first error
 #   recover | unload
-# RISK: a fault of the NPU can reset the tablet. Before "load": the yes of the user, all work saved, no GPS module, and as ray:
+# RISK: a fault of the NPU can reset the tablet. Before "load": the yes of the user, all work saved, GPS not in use, and as ray:
 #   scripts/tablet-lock.sh take npu 30
 # The log goes to /var/lib/apu-test and is written to the disk line by line, so it survives a reset.
 set -uo pipefail
@@ -22,7 +22,9 @@ level() { cat /sys/module/mtk_dvfsrc/parameters/level 2>/dev/null; }
 load() {
 	loaded && { echo "it is loaded"; exit 1; }
 	[ "$(cat /sys/module/apuboot/parameters/result 2>/dev/null)" = 0 ] || { echo "apuboot is not loaded, or its cold start was not good"; exit 1; }
-	! grep -qE '^(apuwarm|mtk_gps_dl|tb375fc_gps_hw) ' /proc/modules || { echo "a test module is loaded: apuwarm or GPS"; exit 1; }
+	! grep -qE '^(apuwarm|tb375fc_gps_hw) ' /proc/modules || { echo "a test module is loaded: apuwarm or GPS"; exit 1; }
+	# Since -22 mtk_gps_dl is a part of the kernel and always loaded. A program that uses GPS holds it
+	! awk '$1 == "mtk_gps_dl" && $3 > 0 { f = 1 } END { exit !f }' /proc/modules || { echo "GPS is in use"; exit 1; }
 	[ "$(modinfo -F vermagic "$KO" | cut -d' ' -f1)" = "$(uname -r)" ] || { echo "$KO is for another kernel"; exit 1; }
 	[ ! -f "$log" ] || mv "$log" "$L/driver-$(date -r "$log" +%Y%m%d-%H%M%S).log"
 	say "$(date) $(uname -r) $(sha256sum "$KO" | cut -c1-12)"

@@ -39,9 +39,14 @@
   - **Against suspect 1:** before the sleep both radios and all their rails went off (`radios 0x0`), and awake `VAPU` (`0-08 vbuck1`) is off and `vsram-apu` is in the mode
     `idle`. Not excluded: a register that is always on.
   - **First deep sleep on `-22` is good (2026-12-29 18:21 to 18:30, 523 s, cover closed):** `released 0x1f`, 26 MHz and VCORE off for 522.6 s, 0 failures, Wi-Fi and Bluetooth back, memory scaling on 5 s later. GPS had run before it in this start.
-  - **Not on `-21` any more** (skipped by the user on 2026-12-29 for the install of `-22`). On `-22` first one normal night without the NPU, and `mtk_apu.ko` built again.
-  - **Next test:** the same night after an NPU run, in a start without GPS, with `gps/gauge-log.py` for the voltage. More than about 18 mA: the NPU leaves a part on; compare with
+  - **Normal night on `-22`, no NPU in that start (2026-12-29 22:24 to 2026-12-30 06:57, 30794 s in one piece): 96 mAh by the gauge, 11 mA.** `released 0x1f`, VCORE off for 30792 s, 0 repairs.
+    GPS had run before it. Rested battery after it: 4306 mV. Before it 4303 mV at 230 mA, so about 4309 mV without load (27 mOhm from two loads), not fully rested. A full battery
+    rests at 4322 mV, so the drop was 16 mV at most: at most 16 mA with 0.12 mV per mAh. This is the comparison for the NPU night.
+  - **Next test:** the same night on `-22` after an NPU run, in a start without GPS, with `mtk_apu` still loaded, with `gps/gauge-log.py` for the voltage. More than about 18 mA: the NPU leaves a part on; compare with
     `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet.
+  - **Warnings of the USB gadget in the light sleep on a charger (seen 2026-12-30, from 2026-12-29 evening on `-22`):** `WARNING: drivers/usb/gadget/composite.c:1575 at composite_setup_complete`,
+    `unknown request`, 31 times. Each brief wake-up (each 10 s) makes `buntos-usb-gadg` turn the gadget off and on, and `mtu3_gadget_stop()` gives back a request that the
+    composite driver no longer knows. No crash, none in a sleep on battery. Not examined; whether `-21` had it is not known. A `grep` for faults must not be hidden by the `[TZ_LOG]` lines.
   - **`sleep/gauge-series.sh` does not fit this kernel and service:** it looks for `take back ok` in `dmesg`, which is gone after some hours, and the hook of
     `tb375fc-deep-sleep` loads the radios again after each sleep. 5 sleeps of 600 s are also too short: 12 and 30 mA differ by only 15 mAh.
 - The rest of this section is the way to that result.
