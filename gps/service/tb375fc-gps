@@ -69,8 +69,9 @@ def nmea(fields):
 
 
 def hdop(metres):
-    """GeoClue knows only steps, and takes them from the HDOP: 4 is 3 m, 8 is 50 m, 15 is 100 m, 25 is 300 m."""
-    return "4.0" if metres <= 15 else "8.0" if metres <= 75 else "15.0" if metres <= 200 else "25.0"
+    """GeoClue knows only steps, and takes them from the HDOP: 4 is 3 m, 8 is 50 m, 15 is 100 m, 25 is 300 m.
+    The first positions are worse than the receiver says: 19 m off at about 10 m, so they get the 50 m."""
+    return "4.0" if metres <= 7 else "8.0" if metres <= 75 else "15.0" if metres <= 200 else "25.0"
 
 
 class Service:

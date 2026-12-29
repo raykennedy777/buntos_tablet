@@ -9,7 +9,8 @@ BusName=org.buntos.Location1
 ExecStart=/usr/libexec/buntos/tb375fc-gps
 # 3: location went off after GeoClue got a position. GeoClue keeps the last one while it runs, so it starts again
 SuccessExitStatus=3
-ExecStopPost=+/bin/sh -c '[ "$EXIT_STATUS" != 3 ] || systemctl --no-block try-restart geoclue.service'
+# (over the bus: systemctl does nothing in the small root folder below)
+ExecStopPost=+/bin/sh -c '[ "$EXIT_STATUS" != 3 ] || busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager TryRestartUnit ss geoclue.service replace'
 User=tb375fc-gps
 Group=tb375fc-gps
 # The satellite data in it holds the last position
