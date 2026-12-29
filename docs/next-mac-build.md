@@ -56,7 +56,7 @@ first for comparison, and `mtk_apu.ko` built again for `-22`.
 0. Location for apps: **installed, with the tile.** `/dev/gpsdl0` is there after the start and GPS has no power. Indoors an app brings `asking`, "once" starts GPS, and it goes off about 30 s after the app (35 s in all). Left: Firefox outdoors gets a
    position through the question.
 
-1. Test a YouTube Short. If AV1 is good with kernel patch 0440, take the software way (`0007`) out of the video driver. Keep `0032`.
+1. Test a YouTube Short. AV1 is exact with kernel patch 0440, and the driver without the software way (`0007`) is installed on the tablet. If a Short looks right, revert the commit of `0007` on both branches. Keep `0032`.
 2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
 3. With the new `buntos-mesa`, take the Helium driver out ([tablet-state.md](tablet-state.md)), then run `scripts/maps-flicker/run.sh installed`: it must say `BAD 0`.
 4. Export `patches/` again, delete the patches in `patches/to-apply/`, and make `source-backup/` again.

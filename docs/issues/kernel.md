@@ -403,8 +403,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## AV1 pictures are cut into shifted bands at some widths
 
-- **State (2026-12-29):** the kernel fix is in the running kernel `-22` and is right. The installed VA-API driver still takes the software way for these widths. **A driver without `0007` (and with `0032`) is built and tested in `~/buntos-build/av1-k22/`, not installed:**
-  48 of 48 frames are the same as in software at 360×640, 480×854, 608×1080, 720×1280, 854×480, and at 1080×1920, 1280×720 and 1920×1080 (`test.sh`), with no software way and no kernel message. Install: `sudo ~/buntos-build/av1-k22/install.sh`, back with `undo`. After it: a Short in Helium.
+- **State (2026-12-29):** the kernel fix is in the running kernel `-22` and is right. **The VA-API driver without `0007` (and with `0032`) is installed since 17:58,** from `~/buntos-build/av1-k22/`:
+  48 of 48 frames are the same as in software at 360×640, 480×854, 608×1080, 720×1280, 854×480, and at 1080×1920, 1280×720 and 1920×1080 (`test.sh`), with no software way and no kernel message. Back: `sudo ~/buntos-build/av1-k22/install.sh undo`, also before a return to `-21`. Left: a Short in Helium, looked at by the user, and the revert of `0007` in `source/`.
   1. **VA-API driver** (`patches/to-apply/0007`): decodes AV1 of these widths in software. Installed (md5 `cdb62f7e`).
      Way back: `sudo ~/buntos-build/vaapi-av1/install.sh undo`, then close and open the browsers.
   2. **Kernel** (`patches/to-apply/0008`, kernel patch 0440): the real fix. In kernel `-22`, tested on the tablet.

@@ -16,7 +16,7 @@ Start here after a break. Details are in the linked files.
 | Battery level on the screen for 5 s when a charger is plugged in during a sleep | Works, since 2026-12-27 ([power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in)) |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
 | Fingerprints, also for several users, and face unlock with the front camera | Work |
-| Video decode in Firefox, Chromium and Helium | Works in hardware. AV1 at some widths, as in YouTube Shorts, in software until the next kernel ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
+| Video decode in Firefox, Chromium and Helium | Works in hardware, since kernel `-22` also AV1 as in YouTube Shorts ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
 | Automatic brightness, variable refresh rate (30 to 120 Hz) | On |
 | Slower memory while little happens (`mtk_dvfsrc.scale`), about 57 mA less with the screen on | **On since 2026-12-26 06:17, as a test over a holiday.** 36 of 36 deep sleeps with it are good. Left: a day of use with a video, the camera and a monitor. It starts after the first deep sleep of each start (2026-12-28). After a restart by itself it stays off: `systemctl status tb375fc-memory-scale` says so. Read `buntos.lk_bootreason` in `/proc/cmdline` before the next restart ([screen-on-power.md](issues/screen-on-power.md)) |
 | Slower memory during a video too, up to 2560x1600: 54 to 118 mA less | Installed on 2026-12-28 as two modules ([screen-on-power.md](issues/screen-on-power.md#a-video-holds-the-memory-at-its-top-level)). 4K as before |
@@ -34,7 +34,7 @@ Each one needs the user's yes.
 
 1. **Wi-Fi chip sleeps between packets** (`mt7921soc.runtime_pm`): 70 mA at most. Never ran on the tablet, a fault can stop it. [Test plan](research/tb375fc-wifi-runtime-pm.md)
 2. **Compressed pictures** (`mediatek_drm.afbc`): gain not known, never ran on the tablet. [frames.md](issues/frames.md)
-3. **Kernel fix for AV1 in YouTube Shorts** (kernel patch 0440): brings these videos back to the hardware. Comes with the next kernel from the Mac; then take the software way out of the VA-API driver. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
+3. **AV1 in YouTube Shorts:** the kernel fix (0440) and a VA-API driver without the software way are installed (2026-12-29), the frames are exact. Left: a look at a Short, and the revert of `patches/to-apply/0007` in `source/` before the next export. [kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)
 
 ## Open
 
