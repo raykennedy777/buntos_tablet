@@ -2,7 +2,7 @@
 
 What the Mac takes over from the tablet. Delete this file when all of it is done.
 
-**Tried on the tablet on 2026-12-28**, on the branches in `source-backup/` (`up105b` = `4ef59f3`, `tablet` = `b8074bf`), with the 42 patches that waited then. If the
+**Tried on the tablet on 2026-12-28**, on the branches in `source-backup/` (`up105b` = `4ef59f3`, `tablet` = `b8074bf`), with the 42 patches that waited then. **Tried again on 2026-12-29 with all 45** (`0001` to `0049`, some numbers are free): no conflict on `up105b`. If the
 Mac has newer commits on them, or `patches/to-apply/` has more patches, a new conflict is possible.
 
 ## 1. Apply the patches
@@ -12,7 +12,7 @@ git -C source switch up105b
 git -C source am -3 "$PWD"/patches/to-apply/0*.patch
 ```
 
-- **`up105b`: all 42 apply without a conflict,** in the order of their numbers. The result is the source that the tablet runs, plus `0001`, the kernel patches and the video driver.
+- **`up105b`: all 45 apply without a conflict,** in the order of their numbers. The result is the source that the tablet runs, plus `0001`, the kernel patches and the video driver.
 - **Build the kernel and the desktop packages from `up105b`.** Its `kernel/` folder is the same as that of `tablet` after the patches. The commands in `build.md` name `tablet`: use `up105b` in their place.
 - **`tablet`: 4 patches stop,** because this older base lacks the update page and `packagekit`. The build does not need this branch, only the export to `patches/` does. In each case keep our new part and leave
   out what belongs to updates:
@@ -25,10 +25,11 @@ git -C source am -3 "$PWD"/patches/to-apply/0*.patch
 | `0031` | `comp/src/dbus.rs`, `settings/src/pages/update.rs` | Not solved on the tablet. Compile and test after it |
 
 - **New since then:** `0047` (selection colour in Helium) and `0048` (Mesa). `0048` needs a new `buntos-mesa` package from `bsp/lenovo-tb375fc/mesa/build.sh`. The patched 26.3.0-rc3 runs in Helium on the tablet; the package is not built yet.
+- **Also new:** `0049` (location for apps: question, switch, icon). It changes the shell, the compositor and the agent, so install all four desktop packages.
 
 ## 2. Before the kernel build
 
-- **Pull request 17** (GPU speed steps, kernel patch 0450) is open and has never run on a tablet. Merge it first if it goes into this kernel.
+- **Pull request 17** (GPU speed steps, kernel patch 0450) is open and has never run on a tablet. **It stays out of this kernel (`-22`)**, unless the user decides otherwise: this build has enough that is new.
 - New kernel patches: 0430 and 0431 (GPS), 0440 (AV1), 0441 (memory during a video), 0421 (pen). On the tablet, 0441 and 0421 ran as modules. 0440 only compiled.
 - The modules that are built outside the kernel need a build for the new number: `scripts/modules-vm.sh <n>`.
 
@@ -41,7 +42,13 @@ Follow [build.md, section 5](build.md#5-rebuild-after-a-change), for the kernel 
   login screen part of `0038` (pull request 21).
 - `buntos-upower` and the video driver are already on the tablet ([tablet-state.md](tablet-state.md)). Do not put older ones over them.
 
+**Install only after the NPU night** (one long sleep on `-21`, started in the evening of 2026-12-29), and after a yes from the user for the restart. A new kernel or compositor before it would spoil the comparison.
+The build itself, the QEMU tests and the copy of the files to `~/buntos-build/k22/` can come before.
+
 ## 4. After the installation
+
+0. Location for apps, on the tablet: `sudo gps/service/install.sh install` (new files since the first install), and the tile "Location" in the Control Center layout. Then GPS without test modules: `/dev/gpsdl0` is
+   there after the start, GPS has no power, and Firefox outdoors gets a position through the question.
 
 1. Test a YouTube Short. If AV1 is good with kernel patch 0440, take the software way (`0007`) out of the video driver. Keep `0032`.
 2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
