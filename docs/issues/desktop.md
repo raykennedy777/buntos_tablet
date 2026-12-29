@@ -964,7 +964,8 @@ hardware bring-up and sleep are done:
 
 ## Google Maps flickers in Helium while the map is dragged
 
-- **State:** fixed on 2026-12-29 for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirms: no flicker and fast, with the second driver (2026-12-29, 08:40). The first one was very slow. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
+- **State (2026-12-29, evening):** fixed for all apps with `buntos-mesa` 26.3.0~rc3-2, installed at 18:02: 0 of 240 bad, 36 of 236 before, and 43 to 45 map pictures per second, as with the private driver (42 to 45). Helium uses it again in the place of its own driver. Left: a new login and a look by the user.
+- **Before that:** fixed for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirms: no flicker and fast, with the second driver (2026-12-29, 08:40). The first one was very slow. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
 - **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
 - **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
   and the second one is not submitted yet, its submit clears the stencil. All later stencil tests fail.

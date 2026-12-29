@@ -43,8 +43,7 @@ Follow [build.md, section 5](build.md#5-rebuild-after-a-change), for the kernel 
 - `buntos-upower` and the video driver are already on the tablet ([tablet-state.md](tablet-state.md)). Do not put older ones over them.
 
 **Built on 2026-12-29:** `up105b` = `334ec43` (only on the Mac), kernel `-22`, desktop packages `0.1.0+r1149.g334ec4301e29` and `buntos-mesa` 26.3.0~rc3-2, all in `~/buntos-build/k22/` on the tablet. Kernel package: `PASS` for `dev`
-and `release`. Desktop: 848 + 470 workspace tests and 93 package tests good. `apt-get -s` for the kernel and the desktop packages removes nothing. `buntos-mesa` is on hold in apt and has not run on the GPU: install it apart
-from the rest. On `tablet`, `0008` probably needs `git apply --index -C1`, as it did on `up105b` (a comment in `series` differs).
+and `release`. Desktop: 848 + 470 workspace tests and 93 package tests good. `apt-get -s` for the kernel and the desktop packages removes nothing. `buntos-mesa` was installed apart from the rest. On `tablet`, `0008` probably needs `git apply --index -C1`, as it did on `up105b` (a comment in `series` differs).
 
 **Installed on 2026-12-29 at 17:47** with `scripts/install-22.sh`, without `buntos-mesa`; it runs from the next restart. The user decided to skip the NPU night on `-21`. A long sleep after NPU use stays open: on `-22` it needs one normal night
 first for comparison, and `mtk_apu.ko` built again for `-22`.
@@ -58,5 +57,5 @@ first for comparison, and `mtk_apu.ko` built again for `-22`.
 
 1. Test a YouTube Short. AV1 is exact with kernel patch 0440, and the driver without the software way (`0007`) is installed on the tablet. If a Short looks right, revert the commit of `0007` on both branches. Keep `0032`.
 2. Draw with the pen, then remove its fallback ([desktop.md](issues/desktop.md)).
-3. With the new `buntos-mesa`, take the Helium driver out ([tablet-state.md](tablet-state.md)), then run `scripts/maps-flicker/run.sh installed`: it must say `BAD 0`.
+3. **`buntos-mesa` 26.3.0~rc3-2 is installed** (2026-12-29 18:02). `scripts/maps-flicker/run.sh installed`: `BAD 36 of 236` before, `BAD 0` with it. Helium uses the normal driver again. Left: a new login, a look at Maps, then delete `~/.local/lib/helium-mesa`.
 4. Export `patches/` again, delete the patches in `patches/to-apply/`, and make `source-backup/` again.
