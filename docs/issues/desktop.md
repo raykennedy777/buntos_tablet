@@ -752,7 +752,8 @@ hardware bring-up and sleep are done:
 
 ## Fast pen lines have gaps
 
-- **State:** open (2026-12-25). The gaps are gone with the fallback, which is installed. The pressure is random with the installed driver: the pen sends it in a format that the touch firmware does not know. A driver that decodes it works on the pen and waits for the next kernel (2026-12-27).
+- **State (2026-12-29):** kernel `-22` decodes the pressure (`novatek_nvt_spi.pen_decode` = Y), and the pen "seems fine" to the user. The fallback `AttrPressureRange=1:0` is still installed. Left: a test without it, then its removal.
+- **Before `-22`:** the gaps were gone with the fallback. The pressure was random: the pen sends it in a format that the touch firmware does not know.
   The RAM scan is done (2026-12-27) and gives no answer; a paired pen changes nothing. The next step is a way to read the second chip. Patch 0420 is in the kernel since `-20`. There is no flicker with the variable refresh rate.
 - **Seen by the user:** jumps in fast lines. Recorded at 18:37: 18 real strokes in 30 s, and the browser got 119 contacts.
 - **Cause of the gaps:** the pressure is random over the whole range (3441, 27, 3117), with a new value every 8.3 ms. libinput ignores `BTN_TOUCH`: a pressure of 1 % or
@@ -964,7 +965,7 @@ hardware bring-up and sleep are done:
 
 ## Google Maps flickers in Helium while the map is dragged
 
-- **State (2026-12-29, evening):** fixed for all apps with `buntos-mesa` 26.3.0~rc3-2, installed at 18:02: 0 of 240 bad, 36 of 236 before, and 43 to 45 map pictures per second, as with the private driver (42 to 45). Helium uses it again in the place of its own driver. Left: a new login and a look by the user.
+- **State (2026-12-29, evening):** fixed for all apps with `buntos-mesa` 26.3.0~rc3-2, installed at 18:02: 0 of 240 bad, 36 of 236 before, and 43 to 45 map pictures per second, as with the private driver (42 to 45). Helium uses it again; its own driver is deleted. The user confirms after a new login: the desktop and Maps look good.
 - **Before that:** fixed for Helium only, with a driver of its own in `~/.local/lib/helium-mesa`. The user confirms: no flicker and fast, with the second driver (2026-12-29, 08:40). The first one was very slow. For all apps: patch `0048` in `patches/to-apply/`, comes with the next `buntos-mesa`. Upstream Mesa has the fault in its main branch; not reported there.
 - **Seen:** single pictures have no water and no roads, 10 to 20 % of them.
 - **Cause:** the Mesa driver `panfrost`. Maps draws with stencil tests and calls `invalidateFramebuffer` at the end of a frame. `panfrost_invalidate_resource()` then marks the stencil as constant at once. If the frame was split into two batches
