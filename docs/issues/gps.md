@@ -161,6 +161,8 @@ All tests ran on Lenovo TB375FC running `7.2.12-tb375fc-21` with `wlan0` and `hc
 - Idle performance, efficiency, and sleep safety are preserved by design: when no client has `/dev/gpsdl*` open, GPS holds zero power rails, zero EMI requests, zero IRQs, zero kernel threads/timers, and returns `mtk_connsys` to `radios 0x9`.
 - **Proven on 2026-12-28:** the tablet has a working GNSS antenna ([outdoor run](#outdoor-run)).
 
+**Trap:** reading `/sys/kernel/debug/mtk_gps_dl/probe_test` switches GPS on for 0.15 s (2026-12-30). To look without an effect, read `status` in the same folder.
+
 ## What is not tested
 
 - **A connected Bluetooth device while GPS is on:** skipped for now by the user (2026-12-28, no device there). Test: `gps/start-test.sh run 60` while it plays sound.
