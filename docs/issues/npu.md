@@ -2,8 +2,8 @@
 
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
-State on 2026-12-28, 18:06: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
-the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** the 10 deep sleeps of step 6 and the current of step 5 are open, and one stock model (`tcut`)
+State on 2026-12-29, 13:10: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
+the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** the sleeps of step 6 are open, and one stock model (`tcut`)
 gives wrong results at times. The driver is not installed and not loaded. Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
@@ -14,7 +14,7 @@ The study with the parts and the order of work is in `docs/research/mt6897-npu.m
 | 2. Questions to the firmware | **Good.** Command format 4. Units: MDLA 1, MVPU 1, EDMA 2, controller 1, sample 2 |
 | 3. IOMMU and driver | **Good.** Builds without warnings as a module for `-21`, so no new kernel is needed. `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back, 0 IOMMU faults. Start in 0.57 to 0.65 ms |
 | 4. Chroot and a stock model | **Good, with one open point.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **Open: `tcut`, see below** |
-| 5. A model of our own | **The result is good:** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Open: the current of both** |
+| 5. A model of our own | **Good.** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Current of the same work, 10 runs per second, screen off (2026-12-29): NPU +66 mA (±10), CPU +162 mA (±8).** The NPU works for only 0.3 % of that time, so nearly all of its 66 mA is probably the cost of being on: with 10 runs per second it never goes off |
 | 6. Robustness | **Good, but the sleeps are open.** On the tablet: 159 checks with wrong requests, 8 commands with a wrong content, 60 killed programs, 5 hangs next to a second program, 10 minutes of full load. No wrong result in the other programs, no IOMMU fault, all memory back. See below. **Open: 10 deep sleeps with a run before and after, and one long sleep** |
 | 7. A service and a real use | Not part of the all clear |
 

@@ -2,6 +2,7 @@
 # test-sleep.sh [sleeps]: deep sleeps of 20 s (10), each with a run of our own model before and after. From the third-last on, a program works on the NPU
 # while the tablet goes to sleep. THE TABLET CAN RESTART: only with the yes of the user and all work saved, on battery, as root, with the driver loaded
 # (test-driver.sh load), the service tb375fc-deep-sleep as always, and the lock. The first sleep that is not good ends the test. Log: /var/lib/apu-test/sleep.log
+# It waits while a program blocks the sleep, such as T3 Code with an agent at work: start it with systemd-run and end the turn.
 # The alarm rings after 20 s, and the watchdog starts a tablet that hangs again after 31 s. About 00:00:45 for each sleep.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd) N=${1:-10} REST=${REST:-8} L=/var/lib/apu-test/sleep.log P=/sys/module/mtk_apu/parameters D=/sys/kernel/debug/mtk_apu
@@ -19,7 +20,12 @@ model() {	# 20 runs, right against the CPU
 	timeout 30 "$here/user/run.sh" model 20 128 >"$t/run" 2>&1 && grep -q '^0 of 20 runs differ' "$t/run" && grep -q 'largest [01]$' "$t/run" || { cat "$t/run" >>"$L"; stop "$1: the run is wrong"; }
 }
 off() { for _ in $(seq 40); do [ "$(value on)" = 0 ] && return; sleep 0.1; done; stop "$1: the NPU stays on"; }
+blocked() { systemd-inhibit --list --no-legend --no-pager | awk '$NF == "block" { for (i = 1; i < NF; i++) if ($i ~ /(^|:)sleep(:|$)/) print }'; }
+free() {	# T3 Code blocks a sleep while an agent works: wait up to 10 minutes, never override it
+	for _ in $(seq 300); do [ -n "$(blocked)" ] || return 0; sleep 2; done; stop "$1: a program blocks the sleep: $(blocked)"
+}
 nap() {
+	free "$1"
 	n=$(cat $C/success) f=$(cat $C/fail)
 	rtcwake -m no -s 20 >/dev/null || stop "$1: no alarm"
 	echo 31 >$W
