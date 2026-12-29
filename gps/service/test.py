@@ -68,7 +68,7 @@ class Run:
 
     def launch(self):
         env = dict(os.environ, LISTEN_FDS="1", GPS_DEVICE=f"{self.d}/device", GPS_RECEIVER=f"{sys.executable} {self.d}/fake.py {self.d}",
-                   STATE_DIRECTORY=self.d, GPS_SEAT=f"{self.d}/seat", GPS_SECOND=str(SECOND))
+                   STATE_DIRECTORY=f"{self.d}:{self.d}/data", GPS_SEAT=f"{self.d}/seat", GPS_SECOND=str(SECOND))
         fd = self.listener.fileno()
         self.err = open(f"{self.d}/err", "a")
         self.p = subprocess.Popen([sys.executable, "-c", "import os,sys; os.dup2(int(sys.argv[1]), 3); os.execv(sys.argv[2], sys.argv[2:])", str(fd), f"{HERE}/tb375fc-gps"],

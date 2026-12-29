@@ -1,6 +1,6 @@
 # Location for apps, with the user's permission: design
 
-State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and tested with an invented receiver (2026-12-29).** On the tablet there is only `geoclue-2.0`, without a source of positions. The reader never ran with the real GPS. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
+State: **step 1 (browsers) is tested, step 2 (GPS reader) is built and installed, with location off (2026-12-29).** It ran with the real receiver indoors. Left: a real position in Firefox, outdoors. The receiver itself has the all clear ([gps.md](../issues/gps.md)).
 
 ## Decided by the user
 
@@ -104,14 +104,14 @@ Tested on 2026-12-29 with `gps/location-test/` (GeoClue 2.8.2, an invented posit
 - A normal app gets the position without a question while the master switch is on. A malicious one could also turn the switch on itself.
 - A permission that is withdrawn from a running Flatpak app counts from its next request.
 - No approximate position: GeoClue does not start GPS for such a request.
-- Indoors GPS is slow or finds nothing. The first position took 201 s outdoors from a cold start.
+- Indoors GPS finds nothing: no satellite in 360 s right at a window (2026-12-29, one window). Outdoors the first satellite came after 28 s and the first position after 201 s, from a cold start.
 
 ## Order of work
 
 | Step | Result | Needs |
 |---|---|---|
 | 1 | **Done (2026-12-29):** Firefox works with one setting, Helium not before a newer Chromium ([results](#browsers)) | - |
-| 2 | GPS reader with the switch. **Built, 17 tests with an invented receiver are good** (`gps/service/test.py`), the vendor library loads in the sandbox. Left: a run with the test modules and Firefox | A yes for the load of the modules and for `gps/service/install.sh` |
+| 2 | GPS reader with the switch. **Built, 17 tests with an invented receiver are good** (`gps/service/test.py`), the vendor library loads in the sandbox. Installed on 2026-12-29. With the real receiver indoors: "once" starts GPS, off about 30 s after the app, back by itself after a kill, off with the switch. Firefox brings the state `asking`, and still waits after 5 s. Left: a position outdoors, `gps/location-test/outdoor.sh` | A yes for the load of the modules |
 | 3 | Agent, question, icon, tile and Settings page, tested in a hidden test session | The desktop build |
 | 4 | Installed, a real map in Helium and Firefox outdoors | The kernel with patch `0002` from the Mac, a yes for the install and the restart |
 

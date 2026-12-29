@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>GPS test</title>
+<style>body{font:28px/1.5 sans-serif;margin:2em;color-scheme:light dark}button{font:inherit;padding:.4em 1em}#s{font-size:44px;font-weight:bold}</style>
+<p>Put the tablet flat under open sky, screen up.<p><button id="b">Start</button><p id="s">Not started<p id="l">
+<script>
+// Shows and reports only times, accuracy and spread, never the position
+let id, t0, n = 0, first, a, far = 0
+const s = document.getElementById('s'), l = document.getElementById('l')
+const say = m => fetch('/r?n=outdoor&m=' + encodeURIComponent(m)).catch(() => {})
+const sec = () => Math.round((Date.now() - t0) / 1000)
+setInterval(() => { if (id !== undefined && !n) s.textContent = 'Searching, ' + sec() + ' s' }, 1000)
+document.getElementById('b').onclick = () => {
+  if (id !== undefined) navigator.geolocation.clearWatch(id)
+  n = 0; far = 0; t0 = Date.now(); say('start')
+  id = navigator.geolocation.watchPosition(p => {
+    const c = p.coords
+    if (!n++) { first = sec(); a = c; say('first position after ' + first + ' s') }
+    const y = (c.latitude - a.latitude) * 111320, x = (c.longitude - a.longitude) * 111320 * Math.cos(a.latitude * Math.PI / 180)
+    far = Math.max(far, Math.hypot(x, y))
+    s.textContent = 'It works'
+    l.textContent = 'First position after ' + first + ' s. ' + n + ' updates, accuracy ' + Math.round(c.accuracy) + ' m, at most ' + far.toFixed(1) + ' m from the first one.'
+    if (n % 20 == 0) say(l.textContent)
+  }, e => { s.textContent = 'Error ' + e.code + ' after ' + sec() + ' s: ' + e.message; say(s.textContent) }, { enableHighAccuracy: true, maximumAge: 0 })
+}
+</script>
