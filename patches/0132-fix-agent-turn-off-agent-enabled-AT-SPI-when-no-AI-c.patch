@@ -1,7 +1,7 @@
 From cba65f8acf37ca900e58b61f2b0f8176ff8ce0a8 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:45:07 +0000
-Subject: [PATCH 132/154] fix(agent): turn off agent-enabled AT-SPI when no AI
+Subject: [PATCH 132/155] fix(agent): turn off agent-enabled AT-SPI when no AI
  clients are enabled
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

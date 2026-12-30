@@ -1,7 +1,7 @@
 From 38c0e8b30a7010f98315c4157b4f3571f2159ab1 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:39 +0000
-Subject: [PATCH 142/154] perf(shell): the window list and typing news arrive
+Subject: [PATCH 142/155] perf(shell): the window list and typing news arrive
  without a timer
 
 GTK reads the Wayland socket, but does not say when events wait for another

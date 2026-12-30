@@ -1,7 +1,7 @@
 From 196d6c32684e72495f13d01e7147f81ead29d1d8 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 07:25:37 +1100
-Subject: [PATCH 143/154] fix: selected text is visible again in Chromium
+Subject: [PATCH 143/155] fix: selected text is visible again in Chromium
  browsers with "Use GTK"
 
 Chromium puts the class `chromium` on each GTK node that it asks for a color,

@@ -808,17 +808,17 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### The desktop stands still for 32 s after the dock is plugged in with a closed cover
 
-- **State (2026-12-30 23:50):** open. The monitor stays **black**, and the desktop stands still when the dock comes out. The fault is in the kernel. A fix (0444) is built as kernel `-24`, not installed: `~/buntos-build/k24` on the tablet.
-  `scripts/dock-dark/intmerge-test.py` waits on the tablet to prove the cause on `-23`.
+- **State (2026-12-31 00:00):** cause proven. The monitor stayed **black**, and the desktop stood still when the dock came out. The kernel fix (0444, `patches/0155`) is installed as `-24` and runs from the next restart. Then do the hand test below.
 - It looks like a crash: all screens dark, no answer to cover, finger or power key. No restart, no program ended.
-- **Seen:** each start of DP-1 while the tablet's own screen is off gives no vblank (`[CRTC:65:crtc-1] vblank wait timed out`), 7 of 7 times: on `-22` at 23:07:26, 23:15:28, 23:19:36 and 23:21:59, on `-23` at 23:30:07, 23:39:42 and before 23:42:14.
+- **Seen:** each start of DP-1 while the tablet's own screen is off gives no vblank (`[CRTC:65:crtc-1] vblank wait timed out`), 8 of 8 times: on `-22` at 23:07:26, 23:15:28, 23:19:36 and 23:21:59, on `-23` at 23:30:07, 23:39:42, 23:40:42 and 23:57:11.
   So `-23` is not the cause.
   - On `-22` the panel came on 1 s later each time. That cured it, so nobody saw it.
   - The monitor works when the panel starts first, and goes on when the panel is turned off later.
   - When a black DP-1 is removed, the kernel waits for its frames: 3 x 10 s (`flip_done timed out` for CRTC, connector and plane) and 1 s. The compositor has one thread for this and for input.
   - After the stop the old events run: "lid closed" sent the tablet to sleep again although the cover was open.
-- **Cause, not proven yet:** `INTMERGE` (`0x008` of `dispsys0` and `ovlsys0`) must be 0, or the overlays have no interrupt line of their own. Only the panel path wrote it, and the value is lost when the display domains go off.
+- **Cause:** `INTMERGE` (`0x008` of `dispsys0` and `ovlsys0`) must be 0, or the overlays have no interrupt line of their own. Only the panel path wrote it, and it goes back to 1 when the display domains go off.
   The driver writes the layers in the interrupt of the overlay, so without it there is no picture and no vblank. The vendor driver writes it for each display.
+- **Proof (23:57:11, on `-23`, `scripts/dock-dark/intmerge-test.py`):** monitor black, `INTMERGE` 1 in both controllers, 0 interrupts in 1 s. After the write of 0 in `ovlsys0`: 60 interrupts in 1 s, and the user saw the picture.
 - **Fix, kernel (0444):** the DisplayPort path writes `INTMERGE` and `EMI_REQ_CTL` too.
 - **Change in the compositor, installed since 23:39 (`patches/0154`):** a DisplayPort monitor without an EDID stays off for up to 5 s (`edid_step` in `udev.rs`), so it no longer starts with 640x480. After a stop of the loop the idle clock skips one look.
   **It does not cure this fault:** at 23:39:41 the monitor got 3440x1440 and stayed black. 472 compositor tests pass, 2 are new. A monitor that answers after more than 5 s still starts with 640x480.

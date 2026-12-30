@@ -1,7 +1,7 @@
 From f05eb233ad7e9e93e295528c9c35f4834bd2e308 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:43:20 +0000
-Subject: [PATCH 131/154] perf(comp): run shmdiff::narrow_damage only when
+Subject: [PATCH 131/155] perf(comp): run shmdiff::narrow_damage only when
  CPU-composited
 
 shmdiff::narrow_damage() keeps a full-resolution CPU shadow copy of

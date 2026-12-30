@@ -1,7 +1,7 @@
 From bed7aab196433630e9e0e7e51e8ec9c93b8e73df Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:41:22 +0000
-Subject: [PATCH 135/154] feat(shell): Control Center comes down with the
+Subject: [PATCH 135/155] feat(shell): Control Center comes down with the
  finger and goes up with it
 
 A swipe down from the right of the menu bar opened Control Center once the

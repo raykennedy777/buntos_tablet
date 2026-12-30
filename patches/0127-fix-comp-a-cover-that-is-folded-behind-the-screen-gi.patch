@@ -1,7 +1,7 @@
 From 480cce9d16a9a27e49c106ce77f736c791ec09f7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:21:50 +0000
-Subject: [PATCH 127/154] fix(comp): a cover that is folded behind the screen
+Subject: [PATCH 127/155] fix(comp): a cover that is folded behind the screen
  gives touch mode
 
 With the keyboard cover folded back the picture turned with the tablet, but

@@ -1,7 +1,7 @@
 From d54021912b87925738fbeda9a5f8cf22c2600077 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 17:06:42 +1100
-Subject: [PATCH 120/154] feat: the battery level shows when a charger is
+Subject: [PATCH 120/155] feat: the battery level shows when a charger is
  plugged in during a sleep
 
 As on a phone: a ring with the percentage on the built-in screen for 5

@@ -1,7 +1,7 @@
 From 2d522f891d16a177921f6b96f4dc4b64f7705b02 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 13:34:04 +1100
-Subject: [PATCH 111/154] feat: the trackpad has its own scroll speed, half as
+Subject: [PATCH 111/155] feat: the trackpad has its own scroll speed, half as
  fast at first
 
 Scrolling with two fingers used the speed of the mouse wheel, 1.0, and that is

@@ -1,7 +1,7 @@
 From 93fca311c850b5f195ed65c215280bb4bb3045f7 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:47:20 +1100
-Subject: [PATCH 115/154] feat: a swipe up or down with three fingers closes
+Subject: [PATCH 115/155] feat: a swipe up or down with three fingers closes
  the overview
 
 Only the swipe opposite to the one that opened it closed the overview. Now both

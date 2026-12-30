@@ -1,0 +1,114 @@
+From 5e1595ec9389fcb0ac4a76313288c92161efe884 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 23:58:03 +1100
+Subject: [PATCH 155/155] kernel: let the monitor start while the panel is off
+
+A monitor on a USB-C dock stayed black when it came on with a closed cover, and
+the desktop stood still for 32 seconds when the dock came out. The overlay of the
+monitor gave no interrupt: INTMERGE goes back to 1 with the power domain, and only
+the panel path set it to 0. The DisplayPort path now sets it too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...splayPort-path-of-MT6897-start-alone.patch | 77 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 79 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch
+
+diff --git a/kernel/tb375fc/patches/0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch b/kernel/tb375fc/patches/0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch
+new file mode 100644
+index 00000000..02c45f1f
+--- /dev/null
++++ b/kernel/tb375fc/patches/0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch
+@@ -0,0 +1,77 @@
++From: buntOS contributors
++Subject: [PATCH] soc: mediatek: mmsys: let the DisplayPort path of MT6897 start alone
++
++When the display domains were off and the monitor comes on before the panel,
++its overlay gives no interrupt (TB375FC, 8 of 8 times):
++
++  [CRTC:65:crtc-1] vblank wait timed out
++
++The driver writes the layers in that interrupt, so the monitor stays black,
++and turning it off then waits 31 s for frames that never end. Once the panel
++starts, the monitor works, and it keeps working when the panel goes off.
++
++The merge of the interrupts (INTMERGE) of dispsys0 and ovlsys0 has to be 0 to
++get the interrupts of the blocks on their own lines. Only the panel path wrote
++it, and it is back at 1 after the power domain was off. With 0 written by hand to
++ovlsys0 the interrupts came at once, and so did the picture. The vendor driver writes it,
++and EMI_REQ_CTL, each time the domains come on, for any display.
++
++Make them shared values, which the DisplayPort path sets as well.
++
++---
++diff --git a/drivers/soc/mediatek/mt6897-mmsys.h b/drivers/soc/mediatek/mt6897-mmsys.h
++--- a/drivers/soc/mediatek/mt6897-mmsys.h
+++++ b/drivers/soc/mediatek/mt6897-mmsys.h
++@@ -87,10 +87,10 @@
++ static const struct mtk_mmsys_routes mt6897_dispsys0_routing_table[] = {
++ 	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_DISP_BYPASS_MUX_SHADOW,
++ 			   MT6897_BYPASS_MUX_SHADOW, MT6897_BYPASS_MUX_SHADOW),
++-	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_DISP_INTMERGE, GENMASK(31, 0), 0),
+++	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_DISP_INTMERGE, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_DISP_SODI_REQ_MASK,
++ 			   GENMASK(31, 0), MT6897_SODI_REQ_VAL),
++-	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_DISP_EMI_REQ_CTL, GENMASK(31, 0), 0),
+++	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_DISP_EMI_REQ_CTL, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_DISP_PQ_PATH_SEL, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_PQ_IN_CROSSBAR0_MOUT_EN,
++ 		    GENMASK(31, 0), MT6897_DLI_RELAY0_TO_PQ_OUT_CROSSBAR3),
++@@ -117,15 +117,18 @@
++ 	/*
++ 	 * The DisplayPort path comes in on relay 2 and goes around the picture
++ 	 * quality and compression blocks to the DP_INTF. It only sets its own
++-	 * bits: the main path runs beside it. The bypass of the shadow registers
++-	 * and the low power requests belong to the whole controller: both paths
++-	 * set them and they go only with the last path, so that either display
++-	 * keeps going while the other is off.
+++	 * bits: the main path runs beside it. The bypass of the shadow registers,
+++	 * the low power requests and the merge of the interrupts belong to the
+++	 * whole controller: both paths set them and they go only with the last
+++	 * path, so that either display keeps going while the other is off, and
+++	 * can start first after the power domain was off.
++ 	 */
++ 	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_DISP_BYPASS_MUX_SHADOW,
++ 			   MT6897_BYPASS_MUX_SHADOW, MT6897_BYPASS_MUX_SHADOW),
+++	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_DISP_INTMERGE, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_DISP_SODI_REQ_MASK,
++ 			   GENMASK(31, 0), MT6897_SODI_REQ_VAL),
+++	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_DISP_EMI_REQ_CTL, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE(OVL_2L2, DP_INTF0, MT6897_PQ_IN_CROSSBAR2_MOUT_EN,
++ 		    MT6897_DLI_RELAY2_TO_PQ_OUT_CROSSBAR4,
++ 		    MT6897_DLI_RELAY2_TO_PQ_OUT_CROSSBAR4),
++@@ -174,7 +177,7 @@
++ static const struct mtk_mmsys_routes mt6897_ovlsys0_routing_table[] = {
++ 	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_OVLSYS_BYPASS_MUX_SHADOW,
++ 			   MT6897_BYPASS_MUX_SHADOW, MT6897_BYPASS_MUX_SHADOW),
++-	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_OVLSYS_INTMERGE, GENMASK(31, 0), 0),
+++	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_OVLSYS_INTMERGE, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE_SHARED(OVL_2L0, DSC0, MT6897_OVLSYS_MISC,
++ 			   MT6897_OVLSYS_MISC_SODI, MT6897_OVLSYS0_MISC_SODI_VAL),
++ 	MMSYS_ROUTE(OVL_2L0, DSC0, MT6897_OVLSYS_OVL_CON,
++@@ -199,6 +202,7 @@
++ 	 */
++ 	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_OVLSYS_BYPASS_MUX_SHADOW,
++ 			   MT6897_BYPASS_MUX_SHADOW, MT6897_BYPASS_MUX_SHADOW),
+++	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_OVLSYS_INTMERGE, GENMASK(31, 0), 0),
++ 	MMSYS_ROUTE_SHARED(OVL_2L2, DP_INTF0, MT6897_OVLSYS_MISC,
++ 			   MT6897_OVLSYS_MISC_SODI, MT6897_OVLSYS0_MISC_SODI_VAL),
++ 	MMSYS_ROUTE(OVL_2L2, DP_INTF0, MT6897_OVLSYS_OVL_CON,
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 0bc44b82..5ad6bc54 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -497,3 +497,5 @@
+ 0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
+ # 0443: 10-bit video (HEVC Main 10): takes the frames of the firmware in MT2T and hands out P010. Needs 0442. Tested on the tablet
+ 0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
++# 0444: a monitor that comes on while the panel is off stayed black and stopped the desktop for 32 s: its overlay gave no interrupt. The register write is tested on the tablet, the patch not yet
++0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch
+-- 
+2.54.0 (Apple Git-157)
+
