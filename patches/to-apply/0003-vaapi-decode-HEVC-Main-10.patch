@@ -1,7 +1,7 @@
-From 9371346313b1ea16eb3bbf64485d2117a00e9065 Mon Sep 17 00:00:00 2001
+From 3e4311451fdd62cc7b246aa74d9757c5fb6c1909 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:16:03 +1100
-Subject: [PATCH 3/3] vaapi: decode HEVC Main 10
+Subject: [PATCH 3/5] vaapi: decode HEVC Main 10
 
 Surfaces, images and exported frames can be P010 now, and the parameter sets carry
 the bit depth. Needs kernel patch 0443. The software decoder that takes over while

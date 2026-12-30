@@ -443,10 +443,10 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Not explained:** short test files sometimes lose their last 1 or 2 frames with `Failed to sync surface: invalid VASurfaceID`, with VP9 too. The frames that come out are right.
 - **Not possible in hardware:** 1440×2560, because the driver allows 2176 lines at most.
 
-## 10-bit video: HEVC works, VP9 and AV1 need the VA-API driver
+## 10-bit video: HEVC, VP9 and AV1 work
 
-- **State (2026-12-30):** **HEVC Main 10 fixed and installed** (module and VA-API driver, `scripts/video-10bit/install.sh`, undo there). `mpv`, Helium and Firefox play it in hardware. **Open:** 10-bit VP9 and AV1 in
-  the VA-API driver. The kernel driver does them already.
+- **State (2026-12-30):** **fixed and installed** (module and VA-API driver, `scripts/video-10bit/install.sh`, undo there). `mpv`, Helium and Firefox play 10-bit HEVC, VP9 and AV1 in hardware. **Open:** the
+  patches must go into the next kernel package and the package `buntos-tb375fc-vaapi`.
 - **Seen:** `mpv --hwdec=v4l2m2m-copy` with a 10-bit HEVC file (Main 10, 1080p50) shows no picture and has to be killed. 8-bit H.264 plays in hardware. Without `--hwdec`, `mpv` decodes on the CPU
   and plays both.
 - **Kernel log:**
@@ -460,15 +460,18 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Why it hangs:** only the buffer with the headers comes back as faulty. The next one goes to the firmware, which waits for frame buffers and does not answer. After 3 s the session is dead,
   `vdec_job_ready()` says no for ever, and `poll()` never returns.
 
-**What the three commits do**
+**What the five commits do**
 
 1. **0442, a clean refusal:** a stream that the driver cannot do (HEVC with 4:2:2, 4:4:4 or 12 bits, H.264 with 10 bits) puts both queues into the error state: `poll()` gives `EPOLLERR`, `QBUF` gives `EIO`. The same handle can start again.
 2. **0443, 10 bits in the kernel:** takes `MT2T` and writes `P010`, with NEON. The same code outside of the kernel is exact against the text of the format, and a 4K frame takes 2.0 ms on a fast core and 5.2 ms
    on a small one (the copy of 8 bits: 1.3 and 2.8 ms). At 1440p and more, 10-bit video counts as a large picture: the memory stays at its top level.
 3. **VA-API:** HEVC Main 10 with `P010`. The Mesa driver takes `P010`, `R16` and `GR32` as a dma-buf.
+4. **VA-API, VP9 and AV1:** VP9 profile 2, and `P010` for AV1 Main. The bit depth goes into the AV1 sequence header that the driver writes.
+5. **VA-API, the last frames:** a program that closes its context while another thread waits for a frame got `invalid VASurfaceID`, although the frame was ready. `ffmpeg` lost the last two AV1 frames in 14 of 20
+   runs under load, now in 0 of 20. 8-bit streams had it too.
 
 - **`mpv` needs `--hwdec=vaapi` for 10-bit:** the `v4l2m2m` wrapper of FFmpeg 9.1 does not know `P010`.
-- **Not done:** 10-bit VP9 and AV1 in the VA-API driver. They stay in software in `mpv` and the browsers.
+- **Software, on purpose:** VP9 and HEVC with 12 bits, H.264 with 10 bits, everything that is not 4:2:0.
 - **Tests without the decoder** (`mock/test.sh`): all ways give the frames of a software decoder. `dark` says FAIL for 10 of the 12 streams with 8 bits, with the installed driver too: the frames are right and no
   session begins in the dark, but those streams end before a second session begins, and the script asks for one.
 
@@ -477,11 +480,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 | Test | Result |
 | --- | --- |
 | Four HEVC Main 10 streams, 720p to 2160p, against software | 402 of 402 frames the same |
-| 8-bit HEVC, H.264, VP9 and AV1 | 200 of 200 frames the same |
+| Nine VP9 and AV1 streams with 10 bits, 360p to 2160p | 580 of 580 frames the same |
+| Seven streams with 8 bits: HEVC, H.264, VP9, AV1 | 340 of 340 frames the same |
+| 2160p VP9 and AV1, 60 frames | 0.58 s and 0.54 s, 0.1 s of CPU time |
 | 2160p, 120 frames | 0.69 s and 0.23 s of CPU time; software 1.58 s and 8.5 s |
 | `mpv --hwdec=vaapi` in a window, 1080p50 for 7 s with a seek | `p010`, 0 dropped frames, a screenshot is the same as with software |
 | 10-bit VP9 and AV1, 1080p, through GStreamer (`v4l2vp9dec`, `v4l2av1dec`) | 60 of 60 frames the same, each |
 | Helium, 10-bit HEVC | 1080p50: 1 of 305 frames dropped. 2160p60: 16 of 356 |
+| Helium, 10-bit VP9 and AV1, 1080p50 and 2160p50 | no dropped frame of about 300, each |
+| Firefox, the same four | VP9 18 and 1, AV1 3 and 7 of about 300 dropped |
 | Firefox, 10-bit HEVC | 1080p50: 27 of 300 dropped straight after its start, then 5 to 9 of 300 (8 bits: 0). 2160p60: 13 of 359 |
 | HEVC 4:2:2 | `poll()` and `QBUF` give an error at once, then H.264 works on the same handle |
 
@@ -489,8 +496,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **`mpv --hwdec=v4l2m2m-copy` still hangs** with 10 bits (FFmpeg takes the frames and calls them invalid), and now and then at the end of an 8-bit file, with the installed module too. Use `--hwdec=vaapi`.
 - **Not refused:** H.264 with 4:2:2. The firmware only asks for headers (`0x8`), as for a stream that starts in the middle.
 - **Interlaced H.264** goes to software in `mpv` with `hwdec=vaapi`, and its deinterlacer works.
-- **AV1, older than this work:** in about 1 of 30 runs of `ffmpeg` with VA-API, `av1-svt-720.mp4` loses its last frame (`Failed to sync surface: invalid VASurfaceID`). The installed module with the installed VA-API
-  driver does it too (2 of 60). Not looked into.
+- **Film grain of AV1:** the hardware leaves out the noise that such a stream asks for, with 8 bits too. The picture under it is exact.
 
 **Repeat the test** (screen on: hold it with `SetStayAwake`, because it goes off after 2 minutes; no video open in a browser). Files in `~/buntos-build/vdec-refuse/`:
 

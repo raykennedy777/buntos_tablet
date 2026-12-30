@@ -1,0 +1,284 @@
+From 84aaf042bc9e2cd370d1d45130b6c65d24fd5d5d Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 22:46:14 +1100
+Subject: [PATCH 4/5] vaapi: decode VP9 and AV1 with 10 bits
+
+VP9 profile 2 with P010 surfaces, and AV1 Main with P010 beside NV12: the bit depth
+goes into the sequence header that the driver writes. A stream and a surface with
+different bit depths are refused, and VP9 with 12 bits too. Needs kernel patch 0443.
+
+The mock decoder tests have five new streams. On the tablet, 580 frames of nine
+streams up to 3840x2160 are the same as from the software decoder, without the
+added grain of AV1, which the hardware leaves out for 8 bits too. Helium and
+Firefox play both.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/av1-test.c   |  9 ++--
+ bsp/lenovo-tb375fc/vaapi/mock/test.sh |  9 +++-
+ bsp/lenovo-tb375fc/vaapi/mt6897_av1.c |  6 +--
+ bsp/lenovo-tb375fc/vaapi/mt6897_va.c  | 60 ++++++++++++++++++++-------
+ 4 files changed, 59 insertions(+), 25 deletions(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/av1-test.c b/bsp/lenovo-tb375fc/vaapi/av1-test.c
+index 92cc7f1..59a99d5 100644
+--- a/bsp/lenovo-tb375fc/vaapi/av1-test.c
++++ b/bsp/lenovo-tb375fc/vaapi/av1-test.c
+@@ -141,7 +141,8 @@ static void read_sequence(const VADecPictureParameterBufferAV1 *va, const uint8_
+ 	SAME(f(&b, 1), 1);
+ 	SAME(f(&b, 1), SEQ(enable_cdef));
+ 	SAME(f(&b, 1), 1);
+-	SAME(f(&b, 3), 0);
++	SAME(f(&b, 1), va->bit_depth_idx);
++	SAME(f(&b, 2), 0);
+ 	SAME(f(&b, 1), SEQ(color_range));
+ 	SAME(f(&b, 2), 0);
+ 	SAME(f(&b, 1), 1);
+@@ -557,7 +558,7 @@ static void random_sequence(VADecPictureParameterBufferAV1 *va)
+ {
+ 	fill(va, sizeof(*va));
+ 	va->profile = 0;
+-	va->bit_depth_idx = 0;
++	va->bit_depth_idx = rnd(2);
+ 	SEQ(mono_chrome) = 0;
+ 	SEQ(subsampling_x) = SEQ(subsampling_y) = 1;
+ 	SEQ(enable_order_hint) = rnd(8) > 0;
+@@ -634,7 +635,7 @@ static void random_picture(VADecPictureParameterBufferAV1 *va, const VADecPictur
+ 
+ 	fill(va, sizeof(*va));
+ 	va->profile = 0;
+-	va->bit_depth_idx = 0;
++	va->bit_depth_idx = seq->bit_depth_idx;
+ 	va->seq_info_fields.value = seq->seq_info_fields.value;
+ 	va->order_hint_bits_minus_1 = seq->order_hint_bits_minus_1;
+ 	va->frame_width_minus1 = seq->frame_width_minus1;
+@@ -816,7 +817,7 @@ static void test_refused(void)
+ } while (0)
+ 	CHECK(av1_frame(&good, slots, 1, true, out, sizeof(out), &why));
+ 	REFUSED(a.va.profile = 1);
+-	REFUSED(a.va.bit_depth_idx = 1);
++	REFUSED(a.va.bit_depth_idx = 2);
+ 	REFUSED(a.va.seq_info_fields.fields.mono_chrome = 1);
+ 	REFUSED(a.va.seq_info_fields.fields.subsampling_y = 0);
+ 	REFUSED(a.va.pic_info_fields.bits.large_scale_tile = 1);
+diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+index 318315e..e0d4a11 100755
+--- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
++++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
+@@ -47,6 +47,11 @@ if [ -z "${REAL:-}" ]; then
+ 	make_stream hevc-long.mp4 320x192 600 -c:v libx265 -preset ultrafast -bf 4 -x265-params log-level=none:keyint=100:min-keyint=100:open-gop=1 &
+ 	pix=yuv420p10le make_stream hevc10-1080.mp4 1920x1080 40 -c:v libx265 -preset ultrafast -bf 3 -x265-params log-level=none &
+ 	pix=yuv420p10le make_stream hevc10-opengop.mp4 1280x720 40 -c:v libx265 -preset fast -x265-params log-level=none:open-gop=1:keyint=12:slices=2:weightb=1 &
++	pix=yuv420p10le make_stream vp9_10-720.webm 1280x720 60 -c:v libvpx-vp9 -profile:v 2 -deadline realtime -cpu-used 8 -b:v 2M &
++	pix=yuv420p10le make_stream vp9_10-hidden.webm 640x360 60 -c:v libvpx-vp9 -profile:v 2 -deadline good -cpu-used 5 -b:v 500k -auto-alt-ref 1 -lag-in-frames 16 &
++	pix=yuv420p10le make_stream av1_10-svt-720.mp4 1280x720 60 -c:v libsvtav1 -preset 11 -svtav1-params film-grain=0 &
++	pix=yuv420p10le make_stream av1_10-tiles.mp4 1280x720 40 -c:v libaom-av1 -cpu-used 8 -b:v 2M -tiles 2x2 &
++	pix=yuv420p10le make_stream av1_10-grain.mp4 640x360 40 -c:v libsvtav1 -preset 11 -svtav1-params film-grain=20 &
+ 	make_stream vp9-720.webm 1280x720 60 -c:v libvpx-vp9 -deadline realtime -cpu-used 8 -b:v 2M &
+ 	make_stream vp9-hidden.webm 640x360 60 -c:v libvpx-vp9 -deadline good -cpu-used 5 -b:v 500k -auto-alt-ref 1 -lag-in-frames 16 &
+ 	make_stream av1-svt-720.mp4 1280x720 60 -c:v libsvtav1 -preset 12 -svtav1-params film-grain=0 &
+@@ -58,7 +63,7 @@ fi
+ 
+ one() {	# <file> <way>
+ 	local f=$1 way=$2 pre=() env=() log="$t/$2-${1##*/}" hw=nv12 sw=yuv420p
+-	[[ ${f##*/} != hevc10-* ]] || { hw=p010le; sw=yuv420p10le; }
++	[[ ${f##*/} != *10-* ]] || { hw=p010le; sw=yuv420p10le; }
+ 	[ -z "${REAL:-}" ] && pre=("$here/mock-vdec.so")
+ 	case $way in plain|turns|soft|other|idle|dark|late) ;; *) pre+=("$here/export-first.so");; esac
+ 	case $way in turns|owntrn) pre+=("$here/take-turns.so");; soft|ownsft) pre+=("$here/take-turns.so"); env=(TURNS_KEEP=9);; other) pre+=("$here/take-turns.so"); env=(MOCK_OTHER=,3,4,6,8,9,);; idle|dark) pre+=("$here/take-turns.so"); echo enabled >"$log.panel"; env=(TURNS_IDLE=1 MT6897_VA_REST=0 MT6897_VA_IDLE=15 MT6897_VA_PANEL="$log.panel"); [ "$way" = idle ] || env+=(TURNS_KEEP=9);; late) pre+=("$here/take-turns.so"); env=(TURNS_FIRST=1 TURNS=100000);; esac
+@@ -86,7 +91,7 @@ one() {	# <file> <way>
+ for f in "$v"/*; do
+ 	case $f in *10bit*|*interlaced*|*.log|*/tmp-*) continue;; esac
+ 	[[ ${f##*/} == "${ONLY:-}"* ]] || continue
+-	sw=yuv420p; [[ ${f##*/} != hevc10-* ]] || sw=yuv420p10le
++	sw=yuv420p; [[ ${f##*/} != *10-* ]] || sw=yuv420p10le
+ 	ffmpeg -v error -nostdin -i "$f" -fps_mode passthrough -pix_fmt "$sw" -f framemd5 "$t/${f##*/}.sw" &
+ 	files+=("$f")
+ done
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
+index 1f760eb..0a4c5b1 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
+@@ -159,8 +159,8 @@ static bool taken(const VADecPictureParameterBufferAV1 *va, const char **why)
+ {
+ 	const char *no = NULL;
+ 
+-	if (va->profile || va->bit_depth_idx)
+-		no = "AV1 that is not 8-bit Main";
++	if (va->profile || va->bit_depth_idx > 1)
++		no = "AV1 that is not Main with 8 or 10 bits";
+ 	else if (va->seq_info_fields.fields.mono_chrome)
+ 		no = "AV1 without colour";
+ 	else if (!va->seq_info_fields.fields.subsampling_x || !va->seq_info_fields.fields.subsampling_y)
+@@ -220,7 +220,7 @@ size_t av1_sequence(const VADecPictureParameterBufferAV1 *va, uint8_t *out, size
+ 	put(&b, 1, 1);						/* enable_superres */
+ 	put(&b, va->seq_info_fields.fields.enable_cdef, 1);
+ 	put(&b, 1, 1);						/* enable_restoration */
+-	put(&b, 0, 1);						/* high_bitdepth */
++	put(&b, va->bit_depth_idx, 1);				/* high_bitdepth */
+ 	put(&b, 0, 1);						/* mono_chrome */
+ 	put(&b, 0, 1);						/* color_description_present_flag */
+ 	put(&b, va->seq_info_fields.fields.color_range, 1);
+diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+index b517040..f107c6a 100644
+--- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
++++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
+@@ -148,6 +148,7 @@ static const struct {
+ 	uint32_t fourcc;
+ } codecs[] = {
+ 	{ VAProfileVP9Profile0, V4L2_PIX_FMT_VP9 },
++	{ VAProfileVP9Profile2, V4L2_PIX_FMT_VP9 },
+ 	{ VAProfileH264ConstrainedBaseline, V4L2_PIX_FMT_H264 },
+ 	{ VAProfileH264Main, V4L2_PIX_FMT_H264 },
+ 	{ VAProfileH264High, V4L2_PIX_FMT_H264 },
+@@ -432,10 +433,18 @@ static uint32_t profile_fourcc(VAProfile profile)
+ 	return 0;
+ }
+ 
+-/* The profiles that can have 10 bits. They can also have 8 */
+-static bool profile_ten(VAProfile profile)
++/* The formats of surfaces for a profile: 8 bits, 10 bits or both */
++static unsigned int profile_formats(VAProfile profile)
+ {
+-	return profile == VAProfileHEVCMain10;
++	switch ((int)profile) {
++	case VAProfileVP9Profile2:
++		return VA_RT_FORMAT_YUV420_10;
++	case VAProfileHEVCMain10:
++	case VAProfileAV1Profile0:
++		return VA_RT_FORMAT_YUV420 | VA_RT_FORMAT_YUV420_10;
++	default:
++		return VA_RT_FORMAT_YUV420;
++	}
+ }
+ 
+ /* Codecs whose frames come in the order of decoding, whatever the stream says */
+@@ -1697,6 +1706,7 @@ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeo
+ /* The start of a VP9 frame: what the driver has to know about it */
+ struct vp9_head {
+ 	bool show_existing, show, key;
++	bool twelve;		/* 12 bits. Only a frame with a colour header says it */
+ 	uint8_t refresh;
+ 	int profile;
+ };
+@@ -1730,6 +1740,11 @@ static int vp9_parse(const uint8_t *p, size_t len, struct vp9_head *h)
+ 	error_res = BITS(1);
+ 	if (h->key) {
+ 		h->refresh = 0xff;
++		if (h->profile == 2) {
++			if (BITS(24) != 0x498342)
++				return -1;
++			h->twelve = BITS(1);
++		}
+ 		return 0;
+ 	}
+ 	if (!h->show)
+@@ -1739,8 +1754,14 @@ static int vp9_parse(const uint8_t *p, size_t len, struct vp9_head *h)
+ 	if (intra_only) {
+ 		if (BITS(24) != 0x498342)
+ 			return -1;
+-		if (h->profile > 0)
++		if (h->profile == 2) {
++			h->twelve = BITS(1);
++			if (BITS(3) == 7)	/* RGB, not in this profile */
++				return -1;
++			(void)BITS(1);
++		} else if (h->profile) {
+ 			return -1;	/* more bits here: not a stream this driver takes */
++		}
+ 	}
+ 	h->refresh = BITS(8);
+ 	return 0;
+@@ -1774,7 +1795,7 @@ static unsigned int config_attrib(VAProfile profile, VAConfigAttribType type)
+ {
+ 	switch (type) {
+ 	case VAConfigAttribRTFormat:
+-		return VA_RT_FORMAT_YUV420 | (profile_ten(profile) ? VA_RT_FORMAT_YUV420_10 : 0);
++		return profile_formats(profile);
+ 	case VAConfigAttribMaxPictureWidth:
+ 		return MAX_W;
+ 	case VAConfigAttribMaxPictureHeight:
+@@ -1880,7 +1901,7 @@ static VAStatus va_QuerySurfaceAttributes(VADriverContextP ctx, VAConfigID confi
+ 		int value;
+ 	} list[] = {
+ 		{ VASurfaceAttribPixelFormat, VA_SURFACE_ATTRIB_GETTABLE | VA_SURFACE_ATTRIB_SETTABLE,
+-		  VA_FOURCC_NV12 },
++		  VA_FOURCC_NV12 },	/* the first one: only for a profile with 8 bits */
+ 		{ VASurfaceAttribMinWidth, VA_SURFACE_ATTRIB_GETTABLE, MIN_W },
+ 		{ VASurfaceAttribMinHeight, VA_SURFACE_ATTRIB_GETTABLE, MIN_H },
+ 		{ VASurfaceAttribMaxWidth, VA_SURFACE_ATTRIB_GETTABLE, MAX_W },
+@@ -1891,14 +1912,17 @@ static VAStatus va_QuerySurfaceAttributes(VADriverContextP ctx, VAConfigID confi
+ 		  VA_FOURCC_P010 },	/* the last one: only for a profile with 10 bits */
+ 	};
+ 	struct driver *d = drv(ctx);
+-	unsigned int i, n = sizeof(list) / sizeof(list[0]);
++	unsigned int i, n = sizeof(list) / sizeof(list[0]), first, formats;
+ 	struct config *c;
+ 
+ 	pthread_mutex_lock(&d->lock);
+ 	c = get_config(d, config);
+-	if (!c || !profile_ten(c->profile))
+-		n--;
++	formats = c ? profile_formats(c->profile) : VA_RT_FORMAT_YUV420;
+ 	pthread_mutex_unlock(&d->lock);
++	if (!(formats & VA_RT_FORMAT_YUV420_10))
++		n--;
++	first = !(formats & VA_RT_FORMAT_YUV420);
++	n -= first;
+ 	if (!attribs) {
+ 		*num = n;
+ 		return VA_STATUS_SUCCESS;
+@@ -1908,10 +1932,10 @@ static VAStatus va_QuerySurfaceAttributes(VADriverContextP ctx, VAConfigID confi
+ 		return VA_STATUS_ERROR_MAX_NUM_EXCEEDED;
+ 	}
+ 	for (i = 0; i < n; i++) {
+-		attribs[i].type = list[i].type;
+-		attribs[i].flags = list[i].flags;
++		attribs[i].type = list[first + i].type;
++		attribs[i].flags = list[first + i].flags;
+ 		attribs[i].value.type = VAGenericValueTypeInteger;
+-		attribs[i].value.value.i = list[i].value;
++		attribs[i].value.value.i = list[first + i].value;
+ 	}
+ 	*num = n;
+ 	return VA_STATUS_SUCCESS;
+@@ -2468,12 +2492,13 @@ static VAStatus va_RenderPicture(VADriverContextP ctx, VAContextID context, VABu
+ 	return st;
+ }
+ 
+-static bool vp9_picture(struct context *c, struct picture *p)
++static bool vp9_picture(struct context *c, const struct surface *s, struct picture *p)
+ {
+ 	struct vp9_head h;
+ 
+-	if (vp9_parse(c->au, c->au_len, &h) < 0 || h.show_existing || h.profile != 0) {
+-		dbg("a picture of %zu bytes that is not a VP9 profile 0 frame", c->au_len);
++	/* Profile 0 has 8 bits. Profile 2 has 10 or 12 */
++	if (vp9_parse(c->au, c->au_len, &h) < 0 || h.show_existing || h.profile != (s->ten ? 2 : 0) || h.twelve) {
++		dbg("a picture of %zu bytes that is not a VP9 frame of %d bits", c->au_len, s->ten ? 10 : 8);
+ 		return false;
+ 	}
+ 	p->data = c->au;
+@@ -2723,6 +2748,9 @@ static bool av1_picture(struct driver *d, struct context *c, struct picture *p)
+ 	      get_surface(d, a->va.current_display_picture) : ref;
+ 	if (!ref || !out)
+ 		goto refuse;
++	why = "a picture and a surface with different bit depths";
++	if (out->ten != !!a->va.bit_depth_idx || ref->ten != out->ten)
++		goto refuse;
+ 	p->s = out;
+ 	if (out != ref) {
+ 		surface_release(d, out);
+@@ -2860,7 +2888,7 @@ static VAStatus va_EndPicture(VADriverContextP ctx, VAContextID context)
+ 	if (c->fourcc == V4L2_PIX_FMT_AV1)
+ 		ok = av1_picture(d, c, &p);
+ 	else
+-		ok = vp9 ? vp9_picture(c, &p) : nal_picture(c, s, &p);
++		ok = vp9 ? vp9_picture(c, s, &p) : nal_picture(c, s, &p);
+ 	if (p.s)
+ 		s = p.s;
+ 	if (!ok) {
+-- 
+2.53.0
+
