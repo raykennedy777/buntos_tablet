@@ -10,7 +10,7 @@ Start here after a break. Details are in the linked files.
 
 | Part | State |
 |---|---|
-| Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. A night after GPS runs took about 6 mA (2026-12-29). **Open: the gauge showed 30 mA in the night after the first GPS and NPU tests.** Radios go off in it: no messages ([power.md](issues/power.md)) |
+| Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. A night after GPS runs took about 6 mA (2026-12-29). On `-22`: 11 mA in a normal night, 10 mA after NPU use (2026-12-30). Radios go off in it: no messages ([power.md](issues/power.md)) |
 | Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution |
 | Cover, power key, music with a dark screen | Work |
 | Battery level on the screen for 5 s when a charger is plugged in during a sleep | Works, since 2026-12-27 ([power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in)) |
@@ -48,13 +48,12 @@ Each one needs the user's yes.
 - **4K AV1 at 60 fps drops 1.6 to 1.8 % of its frames** with the power settings of the new decoder modules. A rule keeps 4K at the old settings until the cause is known ([kernel.md](issues/kernel.md#4k-av1-at-60-fps-drops-frames-when-the-decoder-saves-power)).
 - **Only the first sleep after a start was deep, later ones took 110 mA:** solved on 2026-12-28 by a later start of memory scaling, two sleeps good. Left: one long sleep, and the fix in the kernel ([power.md](issues/power.md#only-the-first-sleep-after-a-start-is-deep)).
 - **A sleep with a video open takes about 60 mA, not 12:** cause found on 2026-12-28, a fix is installed and not tested yet (`patches/0123`). Without it the display hardware stays on for the whole sleep. Until the test is good, close pages with a video before the power key ([power.md](issues/power.md#a-sleep-with-a-video-open-keeps-the-display-hardware-on)).
-- **Deep sleep at 30 mA, not 12 mA** (one night, by the gauge): GPS is not the cause (2026-12-29). Left: a jump of the gauge, or the NPU. The test is one night after an NPU run, skipped for now: on `-22` it first needs one normal night ([power.md](issues/power.md)).
 - **GPS:** all clear since 2026-12-29: 42 satellites outdoors, a fix after 201 s (450 s in a second run). **Location is off by default, because a GPS lock is extremely slow;** GPS is the only source for now. Also good: clean power-off, deep sleep after it. The driver is in kernel `-22`, and the question, the switch and the icon are installed ([design](research/location-service.md)). Left: Firefox outdoors through the question, and a check with a Bluetooth device ([gps.md](issues/gps.md)).
 - **Helium, selected text and Google Maps:** both fixed on 2026-12-29, the user confirms. The fix for Maps is in the graphics driver; since 18:02 in `buntos-mesa` for all apps ([desktop.md](issues/desktop.md#google-maps-flickers-in-helium-while-the-map-is-dragged)). Left: the Dock keeps an old start command until the next login.
 - **"Use GTK" as the default in Helium:** not started, free to take ([desktop.md](issues/desktop.md#open-use-gtk-as-the-default-in-helium)).
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
-- **NPU (AI processor) for models:** models run with a driver that is loaded only for tests. A stock detector and our own model are right, 0.4 ms against 76 ms on the CPU, at less than half of the extra current. Wrong commands, killed programs, a long load and 10 deep sleeps are good. Open: one long sleep after NPU use, on `-22`. The stock model `tcut` gives wrong results at times and is not used ([npu.md](issues/npu.md)).
+- **NPU (AI processor) for models:** all clear since 2026-12-30. Models run with a driver that is loaded only for tests: right results, less than half of the extra current of the CPU, and sleeps after it take 10 mA. Not used: the stock model `tcut` (wrong results at times, cause not proven). Left: a service and a real use, step 7 ([npu.md](issues/npu.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)

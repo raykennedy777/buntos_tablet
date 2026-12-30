@@ -12,7 +12,7 @@
 - **Second night (2026-12-25 22:10 to 06:10, 28791 s in one piece, kernel `-21`, memory scaling on): 106 mAh with 2 minutes of screen, about 11 to 13 mA.**
   A measurement of 1 to 2 days is still necessary for the exact value.
 - **Longest sleep (2026-12-26 06:20 to 19:30, 47394 s in one piece, kernel `-21`, memory scaling on): 169 mAh, 12 to 13 mA.** VCORE was off for more than 99.99 % of the time.
-- **Open: third night (2026-12-26 22:37 to 2026-12-27 06:20, 27769 s in one piece, same start of the tablet): 232 mAh, 30 mA.** About 130 mAh more than expected.
+- **Third night, closed on 2026-12-30, probably a jump of the gauge (2026-12-26 22:37 to 2026-12-27 06:20, 27769 s in one piece, same start of the tablet): 232 mAh, 30 mA.** About 130 mAh more than expected.
   - VCORE was off for more than 99.99 % of the time, all registers of memory scaling were as before, 0 repairs. So memory scaling is probably not the cause.
   - **Suspect 1, not proven:** a part that the SPM counters do not show stayed on. Between the two sleeps, GPS (20:25 to 21:23) and the NPU (22:01 to 22:09) were
     tested for the first time. Both reported a clean power-off ([gps.md](gps.md), [npu.md](npu.md)). The compositor was also replaced and restarted (22:27, 22:34).
@@ -42,8 +42,10 @@
   - **Normal night on `-22`, no NPU in that start (2026-12-29 22:24 to 2026-12-30 06:57, 30794 s in one piece): 96 mAh by the gauge, 11 mA.** `released 0x1f`, VCORE off for 30792 s, 0 repairs.
     GPS had run before it. Rested battery after it: 4306 mV. Before it 4303 mV at 230 mA, so about 4309 mV without load (27 mOhm from two loads), not fully rested. A full battery
     rests at 4322 mV, so the drop was 16 mV at most: at most 16 mA with 0.12 mV per mAh. This is the comparison for the NPU night.
-  - **Next test:** the same night on `-22` after an NPU run, in a start without GPS, with `mtk_apu` still loaded, with `gps/gauge-log.py` for the voltage. More than about 18 mA: the NPU leaves a part on; compare with
-    `~/buntos-build/sleep-30ma/before-restart.txt` on the tablet.
+  - **The NPU is not the cause (2026-12-30).** Sleep of 07:12 to 14:05 (24788 s in one piece, `-22`, after 15 starts of the NPU, `mtk_apu` still loaded): **69 mAh by the gauge, 10 mA,** `released 0x1f`,
+    VCORE off for 24786 s, 0 repairs. By the voltage: about 4288 mV before it (4279 mV at 356 mA, 27 mOhm), 4287 mV rested after it. 30 mA would be 207 mAh and a drop of 25 mV or more.
+    GPS had power for 0.15 s in that start, by a mistake (the debug file `probe_test`).
+  - **So the 30 mA never came back,** not after GPS (6 mA), not on a normal night (11 mA), not after the NPU (10 mA). A jump of the gauge is the most probable cause. Not proven: that night cannot be repeated.
   - **Warnings of the USB gadget in the light sleep on a charger (seen 2026-12-30, from 2026-12-29 evening on `-22`):** `WARNING: drivers/usb/gadget/composite.c:1575 at composite_setup_complete`,
     `unknown request`, 31 times. Each brief wake-up (each 10 s) makes `buntos-usb-gadg` turn the gadget off and on, and `mtu3_gadget_stop()` gives back a request that the
     composite driver no longer knows. No crash, none in a sleep on battery. Not examined; whether `-21` had it is not known. A `grep` for faults must not be hidden by the `[TZ_LOG]` lines.

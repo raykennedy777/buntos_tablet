@@ -2,9 +2,9 @@
 
 **Name:** we call it the NPU. MediaTek and the code call it the APU, so names there stay: the folder `apu/`, `apuboot`, `apuwarm`, `/dev/apusys`, `VAPU`.
 
-State on 2026-12-29, 13:15: **the NPU calculates.** The driver runs on the tablet, the stock libraries work with it, a stock detector finds the dog, the bicycle and
-the car in a picture, and our own model gives the same result as the CPU. **Not all clear yet:** only the one long sleep of step 6 is open. The user skipped it on `-21` (2026-12-29); on `-22` the driver needs a new build and one normal night comes first. One stock model (`tcut`)
-gives wrong results at times and is not used (decision by the user). The driver is built for `-22` too (2026-12-30, the source is the same). It is not installed. Each load needs the user's yes: `apu/test-driver.sh`.
+State on 2026-12-30, 14:10: **ALL CLEAR.** Steps 1 to 6 are good, with one exception that the user decided: the stock model `tcut` gives wrong results at times and is not used.
+The cause of `tcut` is not proven, and our driver is not ruled out as it. The all clear means: the hardware, the driver, the stock libraries and the sleep work together. It does not mean that apps can use the NPU:
+the driver is not installed, and there is no service for it (step 7). Each load needs the user's yes: `apu/test-driver.sh`.
 The study with the parts and the order of work is in `docs/research/mt6897-npu.md`. Ideas for its use, for after step 4:
 [report by Neon](../research/mt6897-npu-uses-neon.md).
 
@@ -15,10 +15,10 @@ The study with the parts and the order of work is in `docs/research/mt6897-npu.m
 | 3. IOMMU and driver | **Good.** Builds without warnings as a module for `-21`, so no new kernel is needed. `apusysSession_createInstance()` works, 20 sessions with 1280 buffers, no error, all memory comes back, 0 IOMMU faults. Start in 0.57 to 0.65 ms |
 | 4. Chroot and a stock model | **Good, with one exception.** The detector `yxs` finds the right objects in `dog.jpg`, 1.1 ms on the unit, each run equal. `tiny` and `reid` also give equal runs. `project` and `filter` too, but our input makes no sense for them, so this shows only that they run. **`tcut` gives wrong results at times: not used, by a decision of the user (2026-12-29), see below** |
 | 5. A model of our own | **Good.** 97 % of the bytes equal to the CPU, the rest differs by 1. Size 128: 0.3 to 0.4 ms, on the CPU with 4 threads 76 ms. **Current of the same work, 10 runs per second, screen off (2026-12-29): NPU +66 mA (±10), CPU +162 mA (±8).** The NPU works for only 0.3 % of that time, so nearly all of its 66 mA is probably the cost of being on: with 10 runs per second it never goes off |
-| 6. Robustness | **Good, but the long sleep is open.** On the tablet: 159 checks with wrong requests, 8 commands with a wrong content, 60 killed programs, 5 hangs next to a second program, 10 minutes of full load. No wrong result in the other programs, no IOMMU fault, all memory back. See below. 10 of 10 deep sleeps are good. **Open: one long sleep after NPU use on `-22`, in a start of the tablet without GPS.** The night to compare with is there: 11 mA ([power.md](power.md)). On `-22` (2026-12-30 07:05): the first test is right, and 4 of 4 deep sleeps of 20 s, 3 of them with a program at work: 0 of 21,422 results wrong. All other results are from `-21` |
+| 6. Robustness | **Good.** On the tablet: 159 checks with wrong requests, 8 commands with a wrong content, 60 killed programs, 5 hangs next to a second program, 10 minutes of full load. No wrong result in the other programs, no IOMMU fault, all memory back. See below. Deep sleeps of 20 s: 10 of 10 on `-21`, 4 of 4 on `-22`. **The long sleep after NPU use is good too: 10 mA over 6.9 h** (2026-12-30, `-22`, driver loaded), against 11 mA in the night without the NPU ([power.md](power.md)). A run after it was right. Hangs, killed programs and the long load ran only on `-21` |
 | 7. A service and a real use | Not part of the all clear |
 
-Open: the first deep sleep after these tests used 30 mA, not 12 mA (2026-12-26, night). GPS was tested on the same evening, so the cause is not known: [power.md](power.md).
+The sleep at 30 mA after the first tests (2026-12-26, night) did not come back, not after GPS and not after the NPU: [power.md](power.md).
 
 ## Not used: `tcut` gives a wrong result at times
 
@@ -66,13 +66,16 @@ speed in steps, went over by 5 °C and is replaced. Without sensors the speed st
   frequent result: the first run can be the wrong one.
 - **The stock runtime wants `setOutput` before each run** (`SET=2`). Without it, it does not fill the buffer of the program from the second run on.
 - **Numbers without sense can hang a model:** `tiny` with 10^32 in its second input, `reid` with inverted bytes. The firmware ends it after 2 s (report of unit 9, `ret` -5).
-- **The NPU goes off about 1 s after the last work.** Our driver sends the question for the power status each time. Not tested: if a real command alone starts the timer.
+- **A real command alone starts the timer to go off** (2026-12-30, driver parameter `ask=0`, which leaves out the question for the power status): off 2.0 s after the last command, 3 of 3 times, and the
+  same with the question. Our driver still sends it, because other messages do not start the timer.
+- **A short run takes longer on an idle tablet:** the NPU works for 0.08 ms on our model (size 128), but a run took 0.8 to 1 ms on 2026-12-30, because the CPU cores wake from their idle state each time.
+  With all cores awake it took 0.25 ms. Heat control was not active.
 - **The firmware wants 192 MB** (32 parts of 6 MB) in place of the VLM. Stock gives it back 5 s after the last session, our driver only at the unload. To do before step 7.
 - **An answer of the MDLA firmware has 24 bytes** for a question of 16. Stock does not look at the length.
 
 - **A warm start needs only power:** new time values, power calls 0, 1 and 2, a flush of the translation cache. The IOMMUs keep their state: no fault in any start.
 - **The IOMMU table register shows `f9f10000`, not our table.** It is the same value as after the cold start, so the hypervisor puts its own copy there (inference).
-- **The firmware goes off only after a message that starts its timer of 1000 ms.** The question for the power status (message 6, command 4) starts it. The questions for
+- **The firmware goes off only after a message that starts its timer of 1000 ms.** The question for the power status (message 6, command 4) or a real command starts it. The questions for
   version, units and memory do not, and a start without a message does not. The NPU then stays on until such a message comes. After the cold start the timer is 6 s.
 - **The driver therefore** ends each work with a message that starts the timer.
 - **Memory areas of the firmware:** type 1 (VLM) `0x2000000`, 6 MB; type 2 (local) 3 MB; type 4 (system, ISP) 3 MB; type 5 (system, NPU) 1 MB.
@@ -105,7 +108,7 @@ off (2 of 2 times good). If that fails too, restart the tablet before a sleep.
 **On the tablet:**
 
 1. Build: `apu/build.sh driver` and `apu/user/make.sh`. The second makes the Android folder `~/buntos-build/apu/root`.
-2. Ask the user. No GPS module may be loaded. As `ray`: `scripts/tablet-lock.sh take npu 30`.
+2. Ask the user. GPS must not be in use. As `ray`: `scripts/tablet-lock.sh take npu 30`.
 3. As root: `apu/test-driver.sh load`, then `apu/test-driver.sh first`. Good is: "first test good", and the picture `dog.jpg` gives a dog, a bicycle and a truck.
    Then `~/buntos-build/apu/out/simtest real` (made by `apu/sim/run.sh`), and `apu/test-heat.sh` for the long load. It stops at 90 °C.
 4. As root: `apu/test-driver.sh run ARGUMENTS` for one program. The module parameter `times=1` logs each part and each buffer, `boost_max` limits the speed.

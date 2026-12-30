@@ -77,6 +77,8 @@ module_param(use_irq, bool, 0);
 MODULE_PARM_DESC(use_irq, "0: poll the mailbox only");
 static bool trace;
 module_param(trace, bool, 0644);
+static bool ask = true;		/* off only for a test: does a real command alone start the timer? */
+module_param(ask, bool, 0644);
 MODULE_PARM_DESC(trace, "log each message");
 
 struct device *apu_dev;
@@ -320,7 +322,7 @@ static void nudge_fn(struct work_struct *w)
 	const u32 status[5] = { PWR_CURR_STATUS };
 
 	mutex_lock(&gate);
-	if (on && !locked && !failed && !atomic_read(&pending)) {
+	if (on && ask && !locked && !failed && !atomic_read(&pending)) {
 		mmu_check();
 		if (!ask_off)
 			pr_info("mtk_apu: the APU is still on, asked again\n");
