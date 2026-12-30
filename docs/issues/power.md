@@ -808,7 +808,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### The desktop stands still for 32 s after the dock is plugged in with a closed cover
 
-- **State (2026-12-30):** the desktop part is built and tested, **not installed** (`patches/0154`, `up105b` `f41744fc`). The program is `~/buntos-build/edid/bunt-comp` on the tablet (sha256 `cb4cc549…`): install it with `sudo sh speed/install.sh comp <file>`, then log out. The kernel part is open.
+- **State (2026-12-30):** the desktop part is installed since 23:39 (`patches/0154`, `up105b` `f41744fc`). First hand test good: sleep, dock in at 23:39:37, "a monitor has no EDID yet" at 23:39:40, 3440x1440 at 23:39:41. The kernel part is open.
 - Seen once, on kernel `-23`. It looked like a crash: all screens dark, no answer to cover, finger or power key. No restart, no program ended.
 - **Seen (23:29:45 to 23:30:52):** cover closed with the dock in, dock pulled out, sleep, dock plugged in again 3 s into the sleep. `charge-sleep` ended the job (`end: dock`, as planned).
   1. 23:30:04: AUX fails about 670 times in 2 s, `Can't parse capabilities`. The EDID is missing, so the compositor sets DP-1 to 640x480, while the link is not trained.
