@@ -1,6 +1,6 @@
 # Which keyboard could replace the on-screen keyboard?
 
-**State (2026-12-28):** parked by the user after the research. Nothing is installed or changed. When it goes on, start with a trial of **Stevia** ([steps](#steps-of-the-trial)). **cosmic-osk** is the one to watch. Pull requests 5 and 6 repair the present keyboard and stay open until then.
+**State (2026-12-28):** parked by the user after the research. Nothing is installed or changed. When it goes on, start with a trial of **Stevia** ([steps](#steps-of-the-trial)). **cosmic-osk** is the one to watch. Pull requests 5 and 6 repair the present keyboard; closed on 2026-12-30.
 
 **Wish of the user:** a mature project, no own keyboard to maintain. The user types English (US) only: `fcitx5` has just `keyboard-us`.
 
