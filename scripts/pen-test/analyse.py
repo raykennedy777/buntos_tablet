@@ -14,7 +14,7 @@ def pressure(ps):  # one value per change; steps of 7/8 are the fade of the firm
     v = [p for i, p in enumerate(ps) if p and (not i or p != ps[i - 1]) and not (i and p == max(ps[i - 1] * 7 // 8, 1))]
     if len(set(filter(None, ps))) == 1: return '%d: constant' % v[0]
     if len(v) < 12: return 'too few values'
-    step, spread = statistics.median(abs(b - a) for a, b in zip(v, v[1:])), statistics.pstdev(v)
+    step = statistics.median(abs(b - a) for a, b in zip(v, v[1:]))
     text = '%d to %d, median step %d' % (min(v), max(v), step)
     if step < 100: return text + ': REAL'
     m = statistics.fmean(v); memory = sum((x - m) * (y - m) for x, y in zip(v, v[1:])) / sum((x - m) ** 2 for x in v)

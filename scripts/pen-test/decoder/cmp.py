@@ -1,4 +1,4 @@
-import sys,os,subprocess,collections,json,glob
+import sys,os,subprocess,collections,glob
 H=os.getcwd(); sys.argv=['x','none']; sys.path.insert(0,os.environ['SP']); os.chdir(os.environ['SP'])
 exec(open('fit.py').read().replace("OFF=int(sys.argv[1]); HOLD=sys.argv[2] if len(sys.argv)>2 else None","OFF=6; HOLD=None").split("if __name__")[0]); os.chdir(H)
 TR={}

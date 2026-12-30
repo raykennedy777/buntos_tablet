@@ -1,4 +1,3 @@
-import sys
 src=open('vit.py').read().split(chr(10)+"if __name__=='__main__'")[0]; exec(src)
 NIB=[0,5,10,15]
 def sparse():
