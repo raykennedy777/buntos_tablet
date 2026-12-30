@@ -1,7 +1,7 @@
 From 4974242600bb1e620ede6720deba9426f67c3725 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:19 +1100
-Subject: [PATCH 086/147] fix(tb375fc): a dock or a charger no longer ends a
+Subject: [PATCH 086/153] fix(tb375fc): a dock or a charger no longer ends a
  sleep
 
 The power key with a dock and a monitor: the tablet slept for 10 ms, then
@@ -34,7 +34,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100755 tests/unit/charge-sleep-test.py
 
 diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
-index 8682626..32d31a4 100644
+index 86826263..32d31a4d 100644
 --- a/bsp/lenovo-tb375fc/README.md
 +++ b/bsp/lenovo-tb375fc/README.md
 @@ -50,6 +50,8 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
@@ -47,7 +47,7 @@ index 8682626..32d31a4 100644
  
  LK의 덤프: 순정 LK는 패닉이나 워치독 뒤에 pstore 자리와 하드웨어 상태를 `expdb` 파티션 앞에 적고, 그 뒤의 모든 부팅에서 그 사본을 pstore 자리에 덮는다. 남겨 두면 직전 부팅의 커널 기록(`console-ramoops-0`)이 넘어오지 않으므로, `buntos-kedump-clear.service`(`libexec/buntos/kedump-clear`)가 부팅 때 덤프를 `/var/lib/buntos/kedump`에 gzip으로 보관하고(새것 둘, root만 읽는다) 머리를 0으로 한다. 덤프에는 장치 트리와 메모리 조각이 들어 있으니 밖에 올리지 않는다.
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
-index 547e7ac..75952cf 100755
+index 547e7acc..75952cf2 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 @@ -18,8 +18,20 @@ the ExecStart of systemd-suspend.service:
@@ -738,7 +738,7 @@ index 547e7ac..75952cf 100755
  if __name__ == "__main__":
 diff --git a/tests/unit/charge-sleep-test.py b/tests/unit/charge-sleep-test.py
 new file mode 100755
-index 0000000..e5984e8
+index 00000000..e5984e84
 --- /dev/null
 +++ b/tests/unit/charge-sleep-test.py
 @@ -0,0 +1,696 @@

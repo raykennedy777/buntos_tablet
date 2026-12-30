@@ -1,7 +1,7 @@
 From 4bcf6f888e0115468be0d68db99462a110bbf918 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 16:12:04 +1100
-Subject: [PATCH 119/147] feat(comp): the agent terminal has one size on all
+Subject: [PATCH 119/153] feat(comp): the agent terminal has one size on all
  screens
 
 It was 980 px wide and half of the screen high. Now it is 762 x 545 logical
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 30 insertions(+), 41 deletions(-)
 
 diff --git a/comp/src/agent_terminal.rs b/comp/src/agent_terminal.rs
-index e4edeec..a1ca125 100644
+index e4edeec3..a1ca125b 100644
 --- a/comp/src/agent_terminal.rs
 +++ b/comp/src/agent_terminal.rs
 @@ -49,7 +49,9 @@ use crate::{
@@ -128,7 +128,7 @@ index e4edeec..a1ca125 100644
  
      #[test]
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 3eced7c..a55f677 100644
+index 3eced7ce..a55f6777 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@

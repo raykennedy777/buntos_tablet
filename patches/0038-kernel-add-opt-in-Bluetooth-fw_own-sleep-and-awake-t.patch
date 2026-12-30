@@ -1,7 +1,7 @@
 From 0dd504f3138fa556684c0949dadc02b345b0c7a2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:41:23 +0000
-Subject: [PATCH 038/147] kernel: add opt-in Bluetooth fw_own sleep and awake
+Subject: [PATCH 038/153] kernel: add opt-in Bluetooth fw_own sleep and awake
  test switch
 
 Add kernel patch 0293 to btmtkbeif:
@@ -25,7 +25,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch b/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
 new file mode 100644
-index 0000000..c783c4c
+index 00000000..c783c4ca
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0293-Bluetooth-btmtkbeif-add-opt-in-fw_own-sleep-and-awake-debugfs-test.patch
 @@ -0,0 +1,436 @@
@@ -466,7 +466,7 @@ index 0000000..c783c4c
 + };
 + module_platform_driver(btmtkbeif_driver);
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index e6d4298..37ab568 100644
+index e6d4298d..37ab5687 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -410,3 +410,5 @@

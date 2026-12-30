@@ -1,7 +1,7 @@
 From b8074bfa0299fe0609d70ab8b7f232a6b2012b66 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 20:56:14 +1100
-Subject: [PATCH 100/147] fix(comp): a monitor that reports itself anew stays
+Subject: [PATCH 100/153] fix(comp): a monitor that reports itself anew stays
  dark at a closed lid
 
 With a closed lid and the screens off for no use, each monitor that was plugged
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 69 insertions(+), 13 deletions(-)
 
 diff --git a/comp/src/idle.rs b/comp/src/idle.rs
-index 344e3f2..e26cbdf 100644
+index 344e3f28..e26cbdf3 100644
 --- a/comp/src/idle.rs
 +++ b/comp/src/idle.rs
 @@ -34,7 +34,7 @@
@@ -138,7 +138,7 @@ index 344e3f2..e26cbdf 100644
  
      fn at(start: Instant, secs: u64) -> Instant {
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 61c3f00..595d8c0 100644
+index 61c3f00b..595d8c01 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -1157,10 +1157,19 @@ impl BuntState {

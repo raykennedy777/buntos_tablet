@@ -1,7 +1,7 @@
 From bf302290f2363590d67ed74ecfb75233fa3c3d0e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:13:34 +1100
-Subject: [PATCH 116/147] feat: Chromium browsers with "Use GTK" get the same
+Subject: [PATCH 116/153] feat: Chromium browsers with "Use GTK" get the same
  window buttons
 
 Chromium takes the window buttons and the frame colors from GTK when "Use GTK"
@@ -18,7 +18,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 65 insertions(+), 1 deletion(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index c1d3f5a..43ef858 100644
+index c1d3f5aa..43ef8583 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -986,7 +986,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
@@ -31,7 +31,7 @@ index c1d3f5a..43ef858 100644
  **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
  
 diff --git a/theme/gtk4-apps.css b/theme/gtk4-apps.css
-index 5226140..5ca587c 100644
+index 5226140b..5ca587cb 100644
 --- a/theme/gtk4-apps.css
 +++ b/theme/gtk4-apps.css
 @@ -99,3 +99,67 @@ windowcontrols:hover > button.minimize:backdrop > image {

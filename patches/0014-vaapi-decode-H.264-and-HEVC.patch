@@ -1,7 +1,7 @@
 From 7a326a3bc2018821f1e1638b08d1d4aa3bd5ff41 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:44:39 +0000
-Subject: [PATCH 014/147] vaapi: decode H.264 and HEVC
+Subject: [PATCH 014/153] vaapi: decode H.264 and HEVC
 
 The driver offered VP9 only, so players decoded H.264 and HEVC on the CPU.
 Offer H.264 Constrained Baseline, Main and High and HEVC Main, 8-bit and
@@ -31,7 +31,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  5 files changed, 578 insertions(+), 83 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
-index 1a6e103..fa070ca 100644
+index 1a6e1035..fa070ca1 100644
 --- a/bsp/lenovo-tb375fc/README.md
 +++ b/bsp/lenovo-tb375fc/README.md
 @@ -20,7 +20,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
@@ -44,7 +44,7 @@ index 1a6e103..fa070ca 100644
  | `mkosi.conf` | mkosi 보드 프로필(`tools/image/build.sh lenovo-tb375fc`). Debian 커널 대신 `kernel/tb375fc/build.sh image`가 만든 커널 .deb를 넣고, 루트 파티션 파일과 UKI에서 꺼낸 커널·initrd를 따로 낸다 |
  
 diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
-index 6337b2c..96d68a5 100644
+index 6337b2cc..96d68a54 100644
 --- a/bsp/lenovo-tb375fc/vaapi/Makefile
 +++ b/bsp/lenovo-tb375fc/vaapi/Makefile
 @@ -12,8 +12,8 @@ VA_LIBS ?= $(shell pkg-config --libs libva libva-drm)
@@ -59,7 +59,7 @@ index 6337b2c..96d68a5 100644
  va-vp9-test: va-vp9-test.c
  	$(CC) $(CFLAGS) $(WARN) $(VA_CFLAGS) -o $@ $< $(VA_LIBS)
 diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
-index 82aed7f..93ec95e 100755
+index 82aed7f9..93ec95e5 100755
 --- a/bsp/lenovo-tb375fc/vaapi/build.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/build.sh
 @@ -2,7 +2,7 @@
@@ -102,7 +102,7 @@ index 82aed7f..93ec95e 100755
  rm -f /out/buntos-tb375fc-vaapi_*.deb
  dpkg-deb --root-owner-group --build "$pkg" "/out/buntos-tb375fc-vaapi_${PACKAGE_VERSION}_arm64.deb" >/dev/null
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index b81331e..83b20f5 100644
+index b81331ef..83b20f5c 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -19,6 +19,17 @@
@@ -1033,7 +1033,7 @@ index b81331e..83b20f5 100644
  	ctx->max_attributes = 8;
  	ctx->max_image_formats = 1;
 diff --git a/docs/tb375fc/video-decode.md b/docs/tb375fc/video-decode.md
-index 28dbad1..7e93836 100644
+index 28dbad1b..7e93836d 100644
 --- a/docs/tb375fc/video-decode.md
 +++ b/docs/tb375fc/video-decode.md
 @@ -26,7 +26,7 @@

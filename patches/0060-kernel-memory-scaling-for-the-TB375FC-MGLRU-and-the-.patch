@@ -1,7 +1,7 @@
 From f68a8c70103381445c17f801a50a684afe2ce01e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:28:42 +1100
-Subject: [PATCH 060/147] kernel: memory scaling for the TB375FC, MGLRU and the
+Subject: [PATCH 060/153] kernel: memory scaling for the TB375FC, MGLRU and the
  TEO governor
 
 Since the video driver loads, the firmware holds VCORE and memory at the
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
 
 diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
-index a26dac1..6a8f20e 100644
+index a26dac17..6a8f20e8 100644
 --- a/kernel/tb375fc/config/tb375fc.config
 +++ b/kernel/tb375fc/config/tb375fc.config
 @@ -255,3 +255,13 @@ CONFIG_DEBUG_INFO_BTF=y
@@ -42,7 +42,7 @@ index a26dac1..6a8f20e 100644
 +# CONFIG_NUMA_BALANCING is not set
 diff --git a/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
 new file mode 100644
-index 0000000..f6614e4
+index 00000000..f6614e4a
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
 @@ -0,0 +1,656 @@
@@ -703,7 +703,7 @@ index 0000000..f6614e4
 + 
 + #endif
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index bb43edd..8bf9582 100644
+index bb43edd4..8bf9582d 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -458,3 +458,5 @@

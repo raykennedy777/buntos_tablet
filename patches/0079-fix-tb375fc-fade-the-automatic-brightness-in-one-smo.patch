@@ -1,7 +1,7 @@
 From 465b7067d98cbf3c91f1c6ecdfb71de2041fcd70 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 16:54:54 +1100
-Subject: [PATCH 079/147] fix(tb375fc): fade the automatic brightness in one
+Subject: [PATCH 079/153] fix(tb375fc): fade the automatic brightness in one
  smooth movement
 
 The fade wrote 30 times a second and rose by up to 60 % a second, so a
@@ -22,7 +22,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 77 insertions(+), 26 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/auto-brightness/test.py b/bsp/lenovo-tb375fc/auto-brightness/test.py
-index e8e42a6..c280dd0 100644
+index e8e42a61..c280dd03 100644
 --- a/bsp/lenovo-tb375fc/auto-brightness/test.py
 +++ b/bsp/lenovo-tb375fc/auto-brightness/test.py
 @@ -49,7 +49,7 @@ class Room:
@@ -114,7 +114,7 @@ index e8e42a6..c280dd0 100644
  
  
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
-index 4b6550a..b41228f 100755
+index 4b6550a8..b41228ff 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
 @@ -36,11 +36,12 @@ REACH = 1.5         # a correction by the user fades out over this distance, in

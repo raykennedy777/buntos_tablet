@@ -1,7 +1,7 @@
 From 04c3d0defeae15ee84ba9d2f8f1ecd5c91fb8894 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:38:10 +0000
-Subject: [PATCH 021/147] vaapi: decode AV1
+Subject: [PATCH 021/153] vaapi: decode AV1
 
 The driver had no AV1, so players decoded it on the CPU. Offer AV1 Main,
 8-bit.
@@ -40,7 +40,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
 
 diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
-index fa070ca..8682626 100644
+index fa070ca1..86826263 100644
 --- a/bsp/lenovo-tb375fc/README.md
 +++ b/bsp/lenovo-tb375fc/README.md
 @@ -20,7 +20,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
@@ -62,7 +62,7 @@ index fa070ca..8682626 100644
  UPower 1.91.5는 PPS 충전기를 쓰는 동안 USB 포트의 `online` 값 2를 받지 못해 충전 속도를 0으로 둔다. 그래서 직충전 중에는 남은 시간이 나오지 않는다. `upower/build.sh`가 고친 데몬을 꾸러미 `buntos-upower`로 만들어 `/opt/upower`에 넣고, systemd drop-in이 그 데몬을 띄운다. Debian의 `upower`는 그대로 둔다. 꾸러미를 지우면 Debian의 데몬으로 돌아가고, UPower에 이 고침이 들어오면 폴더와 `mkosi.conf`의 항목을 지운다.
  
 diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
-index 96d68a5..a879c30 100644
+index 96d68a54..a879c306 100644
 --- a/bsp/lenovo-tb375fc/vaapi/Makefile
 +++ b/bsp/lenovo-tb375fc/vaapi/Makefile
 @@ -10,10 +10,12 @@ WARN = -Wall -Wextra -Werror
@@ -101,7 +101,7 @@ index 96d68a5..a879c30 100644
  .PHONY: all test clean
 diff --git a/bsp/lenovo-tb375fc/vaapi/av1-test.c b/bsp/lenovo-tb375fc/vaapi/av1-test.c
 new file mode 100644
-index 0000000..92cc7f1
+index 00000000..92cc7f11
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/av1-test.c
 @@ -0,0 +1,895 @@
@@ -1001,7 +1001,7 @@ index 0000000..92cc7f1
 +	return 0;
 +}
 diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
-index 93ec95e..6adcc77 100755
+index 93ec95e5..6adcc77a 100755
 --- a/bsp/lenovo-tb375fc/vaapi/build.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/build.sh
 @@ -2,7 +2,7 @@
@@ -1046,7 +1046,7 @@ index 93ec95e..6adcc77 100755
  dpkg-deb --root-owner-group --build "$pkg" "/out/buntos-tb375fc-vaapi_${PACKAGE_VERSION}_arm64.deb" >/dev/null
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
 new file mode 100644
-index 0000000..1f760eb
+index 00000000..1f760ebd
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
 @@ -0,0 +1,951 @@
@@ -2003,7 +2003,7 @@ index 0000000..1f760eb
 +}
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
 new file mode 100644
-index 0000000..b2cbd7a
+index 00000000..b2cbd7ae
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.h
 @@ -0,0 +1,54 @@
@@ -2062,7 +2062,7 @@ index 0000000..b2cbd7a
 +
 +#endif
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index 83b20f5..a9476e5 100644
+index 83b20f5c..a9476e50 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -27,6 +27,12 @@
@@ -2588,7 +2588,7 @@ index 83b20f5..a9476e5 100644
  		s->state = S_PENDING;
  		s->cookie = cookie;
 diff --git a/docs/tb375fc/video-decode.md b/docs/tb375fc/video-decode.md
-index 7e93836..cb13723 100644
+index 7e93836d..cb13723c 100644
 --- a/docs/tb375fc/video-decode.md
 +++ b/docs/tb375fc/video-decode.md
 @@ -19,14 +19,14 @@

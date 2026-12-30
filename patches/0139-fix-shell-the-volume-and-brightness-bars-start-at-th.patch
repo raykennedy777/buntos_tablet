@@ -1,7 +1,7 @@
 From 63f9dc7bba59b67e0878c58b6b6b131f8f773403 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 139/147] fix(shell): the volume and brightness bars start at
+Subject: [PATCH 139/153] fix(shell): the volume and brightness bars start at
  the same place
 
 In the panel of the volume and brightness keys the brightness bar was longer
@@ -23,7 +23,7 @@ Signed-off-by: x <x@example.invalid>
  1 file changed, 18 insertions(+), 1 deletion(-)
 
 diff --git a/shell/data/style.css b/shell/data/style.css
-index 805ef3d..88388ce 100644
+index 805ef3d2..88388ce9 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -903,6 +903,11 @@ popover.menu scrollbar.vertical slider {

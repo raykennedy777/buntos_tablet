@@ -1,7 +1,7 @@
 From 0e2d2121ea9520d011223bacd0814859d89c4fa9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 11:09:27 +1100
-Subject: [PATCH 123/147] fix(comp): a paused video no longer keeps the display
+Subject: [PATCH 123/153] fix(comp): a paused video no longer keeps the display
  on in a sleep
 
 On the TB375FC the display must stay on while the hardware decoder runs or can
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 124 insertions(+), 19 deletions(-)
 
 diff --git a/comp/src/idle.rs b/comp/src/idle.rs
-index c4ba09b..f38e88f 100644
+index c4ba09b7..f38e88f0 100644
 --- a/comp/src/idle.rs
 +++ b/comp/src/idle.rs
 @@ -54,6 +54,8 @@ pub const TICK: Duration = Duration::from_secs(1);
@@ -113,7 +113,7 @@ index c4ba09b..f38e88f 100644
      fn a_plugged_screen_stays_dark_with_the_others() {
          // The screens are on: a new one comes on
 diff --git a/comp/src/media.rs b/comp/src/media.rs
-index 5510c6d..da706ab 100644
+index 5510c6d6..da706abd 100644
 --- a/comp/src/media.rs
 +++ b/comp/src/media.rs
 @@ -18,6 +18,11 @@
@@ -174,7 +174,7 @@ index 5510c6d..da706ab 100644
  fn decoder(root: &Path) -> Decoder {
      let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 5dc951a..bf8503d 100644
+index 5dc951a1..bf8503d2 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2170,21 +2170,7 @@ impl BuntState {

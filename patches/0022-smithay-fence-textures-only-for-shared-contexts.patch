@@ -1,7 +1,7 @@
 From eb1b26ce1b8fbb394bde48d18444b558734401fe Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 18:08:03 +1100
-Subject: [PATCH 022/147] smithay: fence textures only for shared contexts
+Subject: [PATCH 022/153] smithay: fence textures only for shared contexts
 
 The GLES renderer of Smithay makes a fence for each texture that it draws
 and waits for the one before. Only another EGL context needs that: the
@@ -29,7 +29,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 third_party/smithay-fence-shared-only.patch
 
 diff --git a/REUSE.toml b/REUSE.toml
-index 9406f50..716fae5 100644
+index 9406f505..716fae55 100644
 --- a/REUSE.toml
 +++ b/REUSE.toml
 @@ -190,7 +190,7 @@ SPDX-License-Identifier = "MIT"
@@ -42,7 +42,7 @@ index 9406f50..716fae5 100644
  SPDX-FileCopyrightText = "2026 buntOS contributors"
  SPDX-License-Identifier = "MIT"
 diff --git a/third_party/README.md b/third_party/README.md
-index a00b0e9..88a674a 100644
+index a00b0e92..88a674a4 100644
 --- a/third_party/README.md
 +++ b/third_party/README.md
 @@ -10,7 +10,7 @@
@@ -70,7 +70,7 @@ index a00b0e9..88a674a 100644
  - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
 diff --git a/third_party/smithay-fence-shared-only.patch b/third_party/smithay-fence-shared-only.patch
 new file mode 100644
-index 0000000..4a39eed
+index 00000000..4a39eed6
 --- /dev/null
 +++ b/third_party/smithay-fence-shared-only.patch
 @@ -0,0 +1,87 @@
@@ -162,7 +162,7 @@ index 0000000..4a39eed
 +         }
 + 
 diff --git a/third_party/smithay/src/backend/renderer/gles/mod.rs b/third_party/smithay/src/backend/renderer/gles/mod.rs
-index 5803a86..2558a95 100644
+index 5803a860..2558a952 100644
 --- a/third_party/smithay/src/backend/renderer/gles/mod.rs
 +++ b/third_party/smithay/src/backend/renderer/gles/mod.rs
 @@ -899,10 +899,12 @@ impl ImportMemWl for GlesRenderer {

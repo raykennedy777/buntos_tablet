@@ -1,7 +1,7 @@
 From b01b00fbfd2b42b09306f6a7d71a44aefd5d2bd0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:32:28 +0000
-Subject: [PATCH 128/147] fix: restart and shut down ask apps to close first,
+Subject: [PATCH 128/153] fix: restart and shut down ask apps to close first,
  as log-out does
 
 Log-out asks every window to close, waits up to 10 seconds and stops with a
@@ -46,7 +46,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  10 files changed, 436 insertions(+), 75 deletions(-)
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index c07c41b..fe95fb1 100644
+index c07c41bb..fe95fb1e 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -37,7 +37,7 @@ use crate::{
@@ -244,7 +244,7 @@ index c07c41b..fe95fb1 100644
 +    }
  }
 diff --git a/comp/src/logind.rs b/comp/src/logind.rs
-index eff46af..e81b937 100644
+index eff46aff..e81b937c 100644
 --- a/comp/src/logind.rs
 +++ b/comp/src/logind.rs
 @@ -290,6 +290,21 @@ pub fn suspend() -> bool {
@@ -270,7 +270,7 @@ index eff46af..e81b937 100644
  /// 전원 키는 화면만 깨워야 한다: logind가 받으면 깨우는 그 누름으로 잠들어, 한 번 더 눌러야 화면이 켜졌다
  /// (idle.rs). 로그인 화면에는 logind 스레드가 없으므로 시스템 버스에 따로 붙는다. 화면을 끌 때만 부른다
 diff --git a/comp/src/session.rs b/comp/src/session.rs
-index bc67fd1..217daa2 100644
+index bc67fd1a..217daa21 100644
 --- a/comp/src/session.rs
 +++ b/comp/src/session.rs
 @@ -8,6 +8,7 @@
@@ -587,7 +587,7 @@ index bc67fd1..217daa2 100644
      }
  }
 diff --git a/docs/design/ARCHITECTURE.md b/docs/design/ARCHITECTURE.md
-index 00c9f31..06c0e47 100644
+index 00c9f312..06c0e47e 100644
 --- a/docs/design/ARCHITECTURE.md
 +++ b/docs/design/ARCHITECTURE.md
 @@ -416,12 +416,13 @@ macOS 26의 화면 잠금(⌃⌘Q), 로그아웃(⇧⌘Q), 응용 프로그램 
@@ -606,7 +606,7 @@ index 00c9f31..06c0e47 100644
  - 사용자 세션에서 셸이 비정상으로 끝나면(종료 코드가 0이 아니거나 시그널) 컴포지터가 0.5초 뒤 다시 띄운다. 1분 안에 세 번을 넘으면 그만둔다. 로그아웃 중이거나 셸이 뜨지 못했으면 다시 띄우지 않는다(`comp/src/session.rs`). 바뀐 곳(2026-12-09): 전에는 경고만 남겨, 메뉴 막대·Dock·배경이 없는 빈 화면이 로그아웃할 때까지 남았다.
  - 클라이언트 연결의 보내기 버퍼 상한은 1 MiB다(`comp/src/state.rs`의 `CLIENT_BUFFER_MAX`). wayland-backend 기본값(4 KiB)이면 클라이언트가 잠깐 읽지 못하는 사이 소켓 버퍼까지 차는 순간 그 클라이언트를 끊는다. 화면이 빠지고 붙을 때는 출력, 레이어 배치, 창 목록 이벤트가 한꺼번에 나가, TB375FC에서 덮개를 닫아 클램쉘로 바뀌는 순간과 독을 꽂은 순간 셸이 "Error 104"(연결 재설정)로 끊겼다(2026-12-09). KWin도 같은 까닭으로 1 MiB로 올렸다. 끊긴 까닭(프로토콜 오류, 또는 셸·잠금 화면·입력기의 연결 끊김)은 컴포지터 기록에 남는다. 기기 확인(2026-12-10): 이 고침(58b2aa1)을 넣은 TB375FC에서 Dock을 바깥 모니터로 옮기고 덮개를 닫아 클램쉘로 바꾸는 것을 세 번(DP·DisplayLink 모니터 둘을 붙인 채) 했고, 셸은 끊기지 않았고 끊김 기록도 없었다.
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index b54df71..7432483 100644
+index b54df713..74324832 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -266,6 +266,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
@@ -627,7 +627,7 @@ index b54df71..7432483 100644
  
  **응용 프로그램 강제 종료 창** (`shell/src/session.rs`). macOS의 응용 프로그램 강제 종료 창을 따른다.
 diff --git a/i18n/en/bunt-comp.ftl b/i18n/en/bunt-comp.ftl
-index da2bec3..f45b9ae 100644
+index da2bec39..f45b9aee 100644
 --- a/i18n/en/bunt-comp.ftl
 +++ b/i18n/en/bunt-comp.ftl
 @@ -21,3 +21,11 @@ recording-unavailable = Can’t record the screen. The screen recording tool (GS
@@ -643,7 +643,7 @@ index da2bec3..f45b9ae 100644
 +restart-failed-title = Couldn’t Restart
 +power-off-failed-title = Couldn’t Shut Down
 diff --git a/i18n/ko/bunt-comp.ftl b/i18n/ko/bunt-comp.ftl
-index f8619f1..086ab90 100644
+index f8619f19..086ab90e 100644
 --- a/i18n/ko/bunt-comp.ftl
 +++ b/i18n/ko/bunt-comp.ftl
 @@ -20,3 +20,11 @@ recording-unavailable = 화면을 기록할 수 없습니다. 화면 기록 도
@@ -659,7 +659,7 @@ index f8619f1..086ab90 100644
 +restart-failed-title = 다시 시작할 수 없음
 +power-off-failed-title = 시스템을 종료할 수 없음
 diff --git a/i18n/zh-Hans/bunt-comp.ftl b/i18n/zh-Hans/bunt-comp.ftl
-index fd0993d..b882853 100644
+index fd0993d2..b882853c 100644
 --- a/i18n/zh-Hans/bunt-comp.ftl
 +++ b/i18n/zh-Hans/bunt-comp.ftl
 @@ -21,3 +21,11 @@ recording-unavailable = 无法录制屏幕。未安装录屏工具（GStreamer
@@ -675,7 +675,7 @@ index fd0993d..b882853 100644
 +restart-failed-title = 无法重新启动
 +power-off-failed-title = 无法关机
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index 02a18ad..d103ba0 100644
+index 02a18ad7..d103ba0c 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -741,20 +741,28 @@ pub fn open_settings(page: Option<&str>) {
@@ -747,7 +747,7 @@ index 02a18ad..d103ba0 100644
          },
      );
 diff --git a/shell/src/session.rs b/shell/src/session.rs
-index 38ae535..f5ad768 100644
+index 38ae5352..f5ad768b 100644
 --- a/shell/src/session.rs
 +++ b/shell/src/session.rs
 @@ -11,7 +11,10 @@

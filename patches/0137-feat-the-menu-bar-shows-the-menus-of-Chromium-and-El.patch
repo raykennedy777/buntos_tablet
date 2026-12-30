@@ -1,7 +1,7 @@
 From 2919c66a4ecacccbb08d454dc1229095463dbc9f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 23:45:02 +0000
-Subject: [PATCH 137/147] feat: the menu bar shows the menus of Chromium and
+Subject: [PATCH 137/153] feat: the menu bar shows the menus of Chromium and
  Electron apps
 
 The menu bar had only File and Window for Helium, Chromium and T3 Code.
@@ -60,7 +60,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 shell/src/menu_registrar.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index f1b40aa..514a057 100644
+index f1b40aa5..514a0570 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -260,6 +260,7 @@ dependencies = [
@@ -101,7 +101,7 @@ index f1b40aa..514a057 100644
  name = "wayland-protocols-wlr"
  version = "0.3.12"
 diff --git a/comp/Cargo.toml b/comp/Cargo.toml
-index a8764f1..725beeb 100644
+index a8764f13..725beebb 100644
 --- a/comp/Cargo.toml
 +++ b/comp/Cargo.toml
 @@ -23,6 +23,8 @@ tracing = "0.1"
@@ -123,7 +123,7 @@ index a8764f1..725beeb 100644
  
 diff --git a/comp/protocols/bunt-appmenu-v1.xml b/comp/protocols/bunt-appmenu-v1.xml
 new file mode 100644
-index 0000000..e5bb2b6
+index 00000000..e5bb2b64
 --- /dev/null
 +++ b/comp/protocols/bunt-appmenu-v1.xml
 @@ -0,0 +1,37 @@
@@ -166,7 +166,7 @@ index 0000000..e5bb2b6
 +</protocol>
 diff --git a/comp/src/appmenu.rs b/comp/src/appmenu.rs
 new file mode 100644
-index 0000000..74f5e82
+index 00000000..74f5e822
 --- /dev/null
 +++ b/comp/src/appmenu.rs
 @@ -0,0 +1,387 @@
@@ -558,7 +558,7 @@ index 0000000..74f5e82
 +    }
 +}
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 429d0f3..773d37f 100644
+index 429d0f39..773d37f8 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -10,6 +10,7 @@ mod agent_guard;
@@ -570,7 +570,7 @@ index 429d0f3..773d37f 100644
  mod background_effect;
  mod blur;
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 983a0f1..2c4b19b 100644
+index 983a0f10..2c4b19b6 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -269,6 +269,8 @@ pub struct BuntState {
@@ -599,7 +599,7 @@ index 983a0f1..2c4b19b 100644
              agent_guard,
              agent_target: crate::agent_target::AgentTarget::default(),
 diff --git a/comp/src/testing.rs b/comp/src/testing.rs
-index 1b2e456..fe472a6 100644
+index 1b2e4564..fe472a6f 100644
 --- a/comp/src/testing.rs
 +++ b/comp/src/testing.rs
 @@ -160,6 +160,8 @@ pub struct ServerState {
@@ -651,7 +651,7 @@ index 1b2e456..fe472a6 100644
  delegate_noop!(ClientEvents: ignore wl_surface::WlSurface);
  delegate_noop!(ClientEvents: ignore wl_callback::WlCallback);
 diff --git a/comp/src/toplevels.rs b/comp/src/toplevels.rs
-index 2b88821..08666e5 100644
+index 2b888213..08666e5c 100644
 --- a/comp/src/toplevels.rs
 +++ b/comp/src/toplevels.rs
 @@ -17,7 +17,8 @@ use smithay::{
@@ -758,7 +758,7 @@ index 2b88821..08666e5 100644
              inner
                  .handles
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index e414422..eed1354 100644
+index e414422b..eed13549 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -280,6 +280,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
@@ -779,7 +779,7 @@ index e414422..eed1354 100644
  | 인증 창의 Touch ID, 암호 보기 | 없음 | |
  | 로그인 화면의 사용자 배경화면 | 시스템 기본 배경화면 | 사용자가 고른 배경화면을 로그인 화면이 읽을 수 있는 곳에 알린다 |
 diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
-index 5bff271..1009307 100644
+index 5bff2715..10093075 100644
 --- a/docs/dev/app-development.md
 +++ b/docs/dev/app-development.md
 @@ -54,6 +54,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는
@@ -791,7 +791,7 @@ index 5bff271..1009307 100644
  
  ### 2.2 없는 것
 diff --git a/shell/Cargo.toml b/shell/Cargo.toml
-index b9210dc..01a973a 100644
+index b9210dc1..01a973ac 100644
 --- a/shell/Cargo.toml
 +++ b/shell/Cargo.toml
 @@ -32,5 +32,7 @@ toml = "1"
@@ -803,7 +803,7 @@ index b9210dc..01a973a 100644
  # 클립보드 기록의 ext_data_control_v1
  wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 diff --git a/shell/src/appmenu.rs b/shell/src/appmenu.rs
-index e749569..0bcd7f8 100644
+index e7495695..0bcd7f88 100644
 --- a/shell/src/appmenu.rs
 +++ b/shell/src/appmenu.rs
 @@ -4,6 +4,9 @@
@@ -1151,7 +1151,7 @@ index e749569..0bcd7f8 100644
 +    }
  }
 diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
-index 2e85ef0..893992e 100644
+index 2e85ef0e..893992e7 100644
 --- a/shell/src/control_center.rs
 +++ b/shell/src/control_center.rs
 @@ -41,6 +41,8 @@ pub struct Services {
@@ -1165,7 +1165,7 @@ index 2e85ef0..893992e 100644
  pub fn notification_settings() -> Option<gio::Settings> {
 diff --git a/shell/src/dbus_menu.rs b/shell/src/dbus_menu.rs
 new file mode 100644
-index 0000000..014ce48
+index 00000000..014ce48b
 --- /dev/null
 +++ b/shell/src/dbus_menu.rs
 @@ -0,0 +1,707 @@
@@ -1877,7 +1877,7 @@ index 0000000..014ce48
 +    }
 +}
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 05e2d49..6e23f80 100644
+index 05e2d49b..6e23f80c 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -30,6 +30,7 @@ mod control_layout;
@@ -1905,7 +1905,7 @@ index 05e2d49..6e23f80 100644
          // 배터리가 20, 10, 5 %로 내려가면 알린다
          crate::power::watch_low_battery(&services.power, &tr);
 diff --git a/shell/src/menu_names.rs b/shell/src/menu_names.rs
-index 833cba2..c6ad943 100644
+index 833cba2d..c6ad9436 100644
 --- a/shell/src/menu_names.rs
 +++ b/shell/src/menu_names.rs
 @@ -95,7 +95,7 @@ fn item_text(item: &gtk::Widget) -> Option<String> {
@@ -1919,7 +1919,7 @@ index 833cba2..c6ad943 100644
          visit(&current);
 diff --git a/shell/src/menu_registrar.rs b/shell/src/menu_registrar.rs
 new file mode 100644
-index 0000000..5553365
+index 00000000..5553365c
 --- /dev/null
 +++ b/shell/src/menu_registrar.rs
 @@ -0,0 +1,433 @@
@@ -2357,7 +2357,7 @@ index 0000000..5553365
 +    }
 +}
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index d103ba0..bb103be 100644
+index d103ba0c..bb103bed 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -89,7 +89,12 @@ fn bar_window(
@@ -2375,7 +2375,7 @@ index d103ba0..bb103be 100644
      // 오른쪽 항목은 macOS와 같은 순서다: ... 배터리, Wi-Fi, 제어 센터, 시계
      // 화면 기록 중에만 보이는 기록 중단 단추는 맨 왼쪽에 둔다 (macOS)
 diff --git a/shell/src/status_items.rs b/shell/src/status_items.rs
-index fd426c1..4492dc6 100644
+index fd426c1a..4492dc6e 100644
 --- a/shell/src/status_items.rs
 +++ b/shell/src/status_items.rs
 @@ -11,13 +11,12 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
@@ -2778,7 +2778,7 @@ index fd426c1..4492dc6 100644
 -    }
  }
 diff --git a/shell/src/toplevels.rs b/shell/src/toplevels.rs
-index fb3fcc2..576a869 100644
+index fb3fcc22..576a869d 100644
 --- a/shell/src/toplevels.rs
 +++ b/shell/src/toplevels.rs
 @@ -16,6 +16,34 @@ use wayland_protocols_wlr::foreign_toplevel::v1::client::{
@@ -2896,7 +2896,7 @@ index fb3fcc2..576a869 100644
      fn event(
          state: &mut Self,
 diff --git a/tools/package/buntos-desktop/control b/tools/package/buntos-desktop/control
-index d713fea..9cb4a66 100644
+index d713fea2..9cb4a667 100644
 --- a/tools/package/buntos-desktop/control
 +++ b/tools/package/buntos-desktop/control
 @@ -1,6 +1,7 @@

@@ -1,7 +1,7 @@
 From 590c0025845b191789fdbda2987bdc5136aa1907 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 19:41:06 +1100
-Subject: [PATCH 101/147] fix(settings): the list of other users follows new
+Subject: [PATCH 101/153] fix(settings): the list of other users follows new
  and deleted accounts
 
 Users & Groups read /etc/passwd only when the page was made. A user that was
@@ -16,7 +16,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 73 insertions(+), 1 deletion(-)
 
 diff --git a/settings/src/pages/users.rs b/settings/src/pages/users.rs
-index c403ac9..8ea386e 100644
+index c403ac94..8ea386e1 100644
 --- a/settings/src/pages/users.rs
 +++ b/settings/src/pages/users.rs
 @@ -9,6 +9,7 @@

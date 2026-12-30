@@ -1,7 +1,7 @@
 From d969f68ed37874b80d5b99efcdf8c45f825e3174 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 12:25:10 +1100
-Subject: [PATCH 110/147] feat: an agent terminal that drops from the top of
+Subject: [PATCH 110/153] feat: an agent terminal that drops from the top of
  the screen
 
 The terminal (foot) with the coding agent of the person comes down over the
@@ -46,7 +46,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/comp/src/agent_terminal.rs b/comp/src/agent_terminal.rs
 new file mode 100644
-index 0000000..e4edeec
+index 00000000..e4edeec3
 --- /dev/null
 +++ b/comp/src/agent_terminal.rs
 @@ -0,0 +1,674 @@
@@ -725,7 +725,7 @@ index 0000000..e4edeec
 +    }
 +}
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index f96a777..a0e8a3e 100644
+index f96a7773..a0e8a3e3 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -33,7 +33,8 @@ use crate::{
@@ -835,7 +835,7 @@ index f96a777..a0e8a3e 100644
          // The automatic rotation: the copy, the signal, and the switch
          let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index 28f2e78..64f86ad 100644
+index 28f2e783..64f86ade 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -158,15 +158,6 @@ impl GesturePrefs {
@@ -870,7 +870,7 @@ index 28f2e78..64f86ad 100644
      }
  
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 994e7d2..295b944 100644
+index 994e7d2f..295b9447 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -866,6 +866,12 @@ impl BuntState {
@@ -887,7 +887,7 @@ index 994e7d2..295b944 100644
              self.focus_at(location, serial);
          }
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index e9c447f..8ce19e6 100644
+index e9c447fa..8ce19e61 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -8,6 +8,7 @@ mod agent;
@@ -899,7 +899,7 @@ index e9c447f..8ce19e6 100644
  mod auto_rotate;
  mod background_effect;
 diff --git a/comp/src/panels.rs b/comp/src/panels.rs
-index 21f2ed8..6b72fda 100644
+index 21f2ed88..6b72fda8 100644
 --- a/comp/src/panels.rs
 +++ b/comp/src/panels.rs
 @@ -150,6 +150,15 @@ impl Reveal {
@@ -919,7 +919,7 @@ index 21f2ed8..6b72fda 100644
          self.shown
      }
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index 9db3821..7ee1144 100644
+index 9db38218..7ee11440 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -50,6 +50,8 @@ pub struct Prefs {
@@ -992,7 +992,7 @@ index 9db3821..7ee1144 100644
  }
  
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index 19a91c2..e78fb47 100644
+index 19a91c27..e78fb47f 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -898,6 +898,7 @@ pub const DEFS: &[Def] = &[
@@ -1004,7 +1004,7 @@ index 19a91c2..e78fb47 100644
      "kitty",
      "Alacritty",
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index cdb1d63..d0e6e4d 100644
+index cdb1d634..d0e6e4d6 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -111,6 +111,7 @@ use smithay::{
@@ -1227,7 +1227,7 @@ index cdb1d63..d0e6e4d 100644
                  id,
                  accelerator,
 diff --git a/comp/src/toplevels.rs b/comp/src/toplevels.rs
-index ffc9003..2b88821 100644
+index ffc90038..2b888213 100644
 --- a/comp/src/toplevels.rs
 +++ b/comp/src/toplevels.rs
 @@ -110,6 +110,10 @@ impl BuntState {
@@ -1242,7 +1242,7 @@ index ffc9003..2b88821 100644
          window.user_data().get_or_insert(|| {
              Announced(RefCell::new(AnnouncedInner {
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index 1831882..e69de65 100644
+index 1831882a..e69de652 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -40,6 +40,7 @@ use smithay::{
@@ -1302,7 +1302,7 @@ index 1831882..e69de65 100644
          self.end_finger(&finger, time);
      }
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 2a6cf7a..5a0a5e6 100644
+index 2a6cf7a1..5a0a5e6a 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -3540,11 +3540,18 @@ impl BuntState {
@@ -1350,7 +1350,7 @@ index 2a6cf7a..5a0a5e6 100644
                  .recording
                  .as_ref()
 diff --git a/comp/src/windows.rs b/comp/src/windows.rs
-index 8ae444f..5272ba4 100644
+index 8ae444f7..5272ba4a 100644
 --- a/comp/src/windows.rs
 +++ b/comp/src/windows.rs
 @@ -53,6 +53,8 @@ pub enum Hidden {
@@ -1479,7 +1479,7 @@ index 8ae444f..5272ba4 100644
          }
          self.step_switching(step);
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 2b05804..e147209 100644
+index 2b058043..e1472092 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -1551,7 +1551,7 @@ index 2b05804..e147209 100644
  | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
  | 디스플레이의 Night Shift, True Tone, 색상 프로파일, 여러 화면 배치 | 없음 | 디스플레이 페이지 |
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 374b8ed..1f0a879 100644
+index 374b8edb..1f0a879b 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = power charging low power mode energy
@@ -1594,7 +1594,7 @@ index 374b8ed..1f0a879 100644
  trackpad-error = Couldn’t change trackpad settings: { $error }
  
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index c5459ce..a16294f 100644
+index c5459ced..a16294fa 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = 전원 충전 저전력 모드 에너지 power battery
@@ -1637,7 +1637,7 @@ index c5459ce..a16294f 100644
  trackpad-error = 트랙패드 설정을 바꾸지 못했습니다: { $error }
  
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 882cc6c..46a0725 100644
+index 882cc6c7..46a07256 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = 电池 电源 充电 低电量模式 能耗 power chargi
@@ -1680,7 +1680,7 @@ index 882cc6c..46a0725 100644
  trackpad-error = 无法更改触控板设置：{ $error }
  
 diff --git a/settings/src/pages/menu_bar.rs b/settings/src/pages/menu_bar.rs
-index dd2fb94..5c6be02 100644
+index dd2fb94e..5c6be028 100644
 --- a/settings/src/pages/menu_bar.rs
 +++ b/settings/src/pages/menu_bar.rs
 @@ -5,13 +5,29 @@
@@ -1866,7 +1866,7 @@ index dd2fb94..5c6be02 100644
 +    }
 +}
 diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
-index 1c0a8d4..ecbb17a 100644
+index 1c0a8d41..ecbb17a1 100644
 --- a/settings/src/pages/trackpad.rs
 +++ b/settings/src/pages/trackpad.rs
 @@ -44,10 +44,11 @@ const SIDEWAYS: [(&str, &str); 3] = [
@@ -1893,7 +1893,7 @@ index 1c0a8d4..ecbb17a 100644
          assert_eq!(SIDEWAYS.last().unwrap().0, "off");
          assert_eq!(VERTICAL.last().unwrap().0, "off");
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index ea5b61e..332f713 100644
+index ea5b61e9..332f7134 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
 @@ -58,24 +58,26 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
@@ -1928,7 +1928,7 @@ index ea5b61e..332f713 100644
      </key>
      <key name="dock-autohide" type="s">
 diff --git a/shell/src/bar_swipe.rs b/shell/src/bar_swipe.rs
-index e7791c7..056702b 100644
+index e7791c7a..056702bf 100644
 --- a/shell/src/bar_swipe.rs
 +++ b/shell/src/bar_swipe.rs
 @@ -1,24 +1,37 @@

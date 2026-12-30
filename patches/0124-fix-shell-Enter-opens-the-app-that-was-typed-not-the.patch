@@ -1,7 +1,7 @@
 From 109aeca86b03a1cd7f2c905b38a924aee712b4b8 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 124/147] fix(shell): Enter opens the app that was typed, not
+Subject: [PATCH 124/153] fix(shell): Enter opens the app that was typed, not
  the one before
 
 The search entry of GTK reports a change 150 ms after the last letter. Enter
@@ -24,7 +24,7 @@ Signed-off-by: x <x@example.invalid>
  2 files changed, 22 insertions(+), 3 deletions(-)
 
 diff --git a/shell/src/clipboard_panel.rs b/shell/src/clipboard_panel.rs
-index 2f3533a..b517450 100644
+index 2f3533ab..b5174505 100644
 --- a/shell/src/clipboard_panel.rs
 +++ b/shell/src/clipboard_panel.rs
 @@ -496,7 +496,7 @@ impl ClipboardPanel {
@@ -52,7 +52,7 @@ index 2f3533a..b517450 100644
              let view = self.0.view.borrow();
              view.as_ref()
 diff --git a/shell/src/launcher.rs b/shell/src/launcher.rs
-index a203290..e988baf 100644
+index a203290c..e988baf5 100644
 --- a/shell/src/launcher.rs
 +++ b/shell/src/launcher.rs
 @@ -657,7 +657,7 @@ impl Launcher {

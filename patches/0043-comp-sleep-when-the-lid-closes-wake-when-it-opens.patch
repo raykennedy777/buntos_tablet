@@ -1,7 +1,7 @@
 From 609a93397ffaa6a707381456d45d8627aaf70b5d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 16:21:13 +1100
-Subject: [PATCH 043/147] comp: sleep when the lid closes, wake when it opens
+Subject: [PATCH 043/153] comp: sleep when the lid closes, wake when it opens
 
 A closed lid without an external screen now puts the device to sleep two
 seconds later, also with a charger. After a wake-up with the lid closed it
@@ -24,7 +24,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  5 files changed, 166 insertions(+), 21 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
-index d109bda..4a6de20 100644
+index d109bda6..4a6de202 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/logind.conf.d/50-tb375fc.conf
 @@ -14,6 +14,8 @@
@@ -37,7 +37,7 @@ index d109bda..4a6de20 100644
  HandlePowerKey=suspend
  HandlePowerKeyLongPress=ignore
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
-index 20ca1ec..3932fbe 100644
+index 20ca1ec1..3932fbee 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-wakeup.rules
 @@ -17,5 +17,7 @@
@@ -50,7 +50,7 @@ index 20ca1ec..3932fbe 100644
  ACTION=="add|bind", SUBSYSTEM=="serial", DRIVER=="oneplus-pogo-kbd", ATTR{power/wakeup}="disabled"
 -ACTION=="add|bind", SUBSYSTEM=="platform", DRIVER=="gpio-keys", ATTR{power/wakeup}="disabled"
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
-index 6d2b836..547e7ac 100755
+index 6d2b8364..547e7acc 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 @@ -16,9 +16,10 @@ the ExecStart of systemd-suspend.service:
@@ -256,7 +256,7 @@ index 6d2b836..547e7ac 100755
                  why += " (" + let_go(fds) + ")"
          finally:
 diff --git a/comp/src/lid.rs b/comp/src/lid.rs
-index e7cb485..72248e4 100644
+index e7cb4855..72248e49 100644
 --- a/comp/src/lid.rs
 +++ b/comp/src/lid.rs
 @@ -10,6 +10,11 @@
@@ -414,7 +414,7 @@ index e7cb485..72248e4 100644
 +    }
  }
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 9ca9c50..38c9594 100644
+index 9ca9c50b..38c9594a 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2583,6 +2583,18 @@ impl BuntState {

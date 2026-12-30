@@ -1,7 +1,7 @@
 From 2ac62412c228a3365dc47ce703332b9835f739fc Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:42:45 +0000
-Subject: [PATCH 039/147] kernel: add built-in opt-in MT6897 s2idle sleep
+Subject: [PATCH 039/153] kernel: add built-in opt-in MT6897 s2idle sleep
  driver
 
 Add kernel patch 0294 (drivers/soc/mediatek/mt6897-sleep.c) implementing
@@ -24,7 +24,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch b/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
 new file mode 100644
-index 0000000..21f80b8
+index 00000000..21f80b84
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0294-soc-mediatek-add-opt-in-MT6897-stock-s2idle-sleep-driver.patch
 @@ -0,0 +1,375 @@
@@ -404,7 +404,7 @@ index 0000000..21f80b8
 ++}
 ++late_initcall(mt6897_sleep_init);
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 37ab568..f283112 100644
+index 37ab5687..f283112e 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -412,3 +412,5 @@

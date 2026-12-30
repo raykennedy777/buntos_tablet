@@ -1,7 +1,7 @@
 From c722d770fa31ec9a8315a34e234510bf0691611b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:25:33 +1100
-Subject: [PATCH 047/147] kernel: add restart_timeout to mtk_wdt, so a restart
+Subject: [PATCH 047/153] kernel: add restart_timeout to mtk_wdt, so a restart
  that hangs ends by itself
 
 Add kernel patch 0330. Linux stops the watchdog at a normal restart, so a
@@ -22,7 +22,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch b/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
 new file mode 100644
-index 0000000..4b933ed
+index 00000000..4b933edb
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0330-watchdog-mtk_wdt-keep-the-watchdog-on-through-a-restart.patch
 @@ -0,0 +1,104 @@
@@ -131,7 +131,7 @@ index 0000000..4b933ed
 + MODULE_AUTHOR("Matthias Brugger <matthias.bgg@gmail.com>");
 + MODULE_DESCRIPTION("Mediatek WatchDog Timer Driver");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 5dc7bc3..d210411 100644
+index 5dc7bc32..d210411b 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -435,3 +435,5 @@

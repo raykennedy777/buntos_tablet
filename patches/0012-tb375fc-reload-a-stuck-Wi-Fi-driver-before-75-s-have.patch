@@ -1,7 +1,7 @@
 From edf9fefdd2cfffb21bfc9dea8ffd6fbe3e84b9f1 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:18:55 +0000
-Subject: [PATCH 012/147] tb375fc: reload a stuck Wi-Fi driver before 75 s have
+Subject: [PATCH 012/153] tb375fc: reload a stuck Wi-Fi driver before 75 s have
  passed
 
 On some starts (3 of 22 upstream) Wi-Fi only gets "authentication with ...
@@ -35,7 +35,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  5 files changed, 168 insertions(+), 41 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/README.md b/bsp/lenovo-tb375fc/README.md
-index 0edcdfb..1a6e103 100644
+index 0edcdfb1..1a6e1035 100644
 --- a/bsp/lenovo-tb375fc/README.md
 +++ b/bsp/lenovo-tb375fc/README.md
 @@ -14,7 +14,7 @@ TB375FC(와 같은 하드웨어인 TB373FU)의 LK가 읽는 부트 이미지와
@@ -57,7 +57,7 @@ index 0edcdfb..1a6e103 100644
  | `buntos-sound.service` | AFE, MT6368 코덱, 앰프, 카드를 올리고 `persist`의 앰프 보정값을 읽기 전용으로 읽어 넣는다. 못 읽으면 드라이버가 앰프를 -30 dB 아래로 묶는다 | 로그인 화면 뒤 |
  | `buntos-charge.service` | 온도 감시(`charge-guard`: 배터리 40도, 커넥터 55도)를 먼저 걸고 충전 드라이버를 올린다. 끄려면 `systemctl stop`(이번 부팅), `systemctl disable`(다음 부팅부터) | 로그인 화면 뒤 |
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
-index dffdb76..dd69a83 100644
+index dffdb767..dd69a837 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/systemd/system/buntos-wifi-boot-kick.service
 @@ -1,21 +1,21 @@
@@ -88,7 +88,7 @@ index dffdb76..dd69a83 100644
  
  [Service]
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
-index 1972110..93e94af 100755
+index 1972110d..93e94af2 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/wifi-boot-kick
 @@ -2,15 +2,20 @@
@@ -223,7 +223,7 @@ index 1972110..93e94af 100755
 +fi
  exit "$status"
 diff --git a/bsp/lenovo-tb375fc/wifi/test.sh b/bsp/lenovo-tb375fc/wifi/test.sh
-index 48d98eb..d13ffb2 100755
+index 48d98eb1..d13ffb2c 100755
 --- a/bsp/lenovo-tb375fc/wifi/test.sh
 +++ b/bsp/lenovo-tb375fc/wifi/test.sh
 @@ -2,12 +2,15 @@
@@ -361,7 +361,7 @@ index 48d98eb..d13ffb2 100755
  echo "wifi-boot-kick: 통과 $pass, 실패 $fail"
  [ "$fail" = 0 ]
 diff --git a/docs/tb375fc/bringup-checklist.md b/docs/tb375fc/bringup-checklist.md
-index 8205fd6..e6c8c1d 100644
+index 8205fd62..e6c8c1d6 100644
 --- a/docs/tb375fc/bringup-checklist.md
 +++ b/docs/tb375fc/bringup-checklist.md
 @@ -1151,7 +1151,7 @@ vid/pid: nofem 0/0, wlan7207h 2/4, wlan7207c 2/7, qm42195 3/1, qm45197 3/2, sky8

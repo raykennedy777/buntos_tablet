@@ -1,7 +1,7 @@
 From 27ed38737b56dd028907d706faa96cd0a9484076 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 141/147] fix(settings): the chosen tab can be read in dark
+Subject: [PATCH 141/153] fix(settings): the chosen tab can be read in dark
  mode
 
 The chosen part of a segmented control (Trackpad, Sound) was the white of the
@@ -20,7 +20,7 @@ Signed-off-by: x <x@example.invalid>
  3 files changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 95f73b4..a7536b3 100644
+index 95f73b43..a7536b38 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -114,6 +114,7 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
@@ -32,7 +32,7 @@ index 95f73b4..a7536b3 100644
  | `--selection` | 사이드바에서 고른 항목. macOS 26 시스템 설정에서 잰 값(34, 109, 237) |
  | `--agent`, `--agent-fg` | AI 색(`--purple`: 밝게 203, 48, 224 / 어둡게 219, 52, 242)과 그 위의 기호(흰색). AI가 제어하는 동안의 표시에만 쓴다: 메뉴 막대의 AI 표시, AI 제어 창의 AI 기호, 컴포지터가 그리는 AI 대상 강조 테두리(8장). 키보드 포커스 링·선택(강조색 파랑), 기록·오류(빨강), 마이크(주황), 카메라(초록)와 겹치지 않게 골랐다. 컴포지터는 CSS를 읽지 않으므로 밝은 값을 직접 쓴다 |
 diff --git a/settings/data/sound.css b/settings/data/sound.css
-index 27b9e99..e2561d2 100644
+index 27b9e99a..e2561d2a 100644
 --- a/settings/data/sound.css
 +++ b/settings/data/sound.css
 @@ -28,7 +28,7 @@ row.segmented-row {
@@ -45,7 +45,7 @@ index 27b9e99..e2561d2 100644
  }
  
 diff --git a/theme/tokens.css b/theme/tokens.css
-index 8b7d6d4..9def6e4 100644
+index 8b7d6d40..9def6e43 100644
 --- a/theme/tokens.css
 +++ b/theme/tokens.css
 @@ -99,6 +99,8 @@

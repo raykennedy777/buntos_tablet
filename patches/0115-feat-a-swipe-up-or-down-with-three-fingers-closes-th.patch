@@ -1,7 +1,7 @@
 From 93fca311c850b5f195ed65c215280bb4bb3045f7 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:47:20 +1100
-Subject: [PATCH 115/147] feat: a swipe up or down with three fingers closes
+Subject: [PATCH 115/153] feat: a swipe up or down with three fingers closes
  the overview
 
 Only the swipe opposite to the one that opened it closed the overview. Now both
@@ -16,7 +16,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 35 insertions(+), 17 deletions(-)
 
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index ed9c140..4707838 100644
+index ed9c1408..47078387 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -202,16 +202,12 @@ impl BuntState {
@@ -39,7 +39,7 @@ index ed9c140..4707838 100644
          prefs
      }
 diff --git a/comp/src/overview.rs b/comp/src/overview.rs
-index 7fa1b78..2269968 100644
+index 7fa1b788..22699687 100644
 --- a/comp/src/overview.rs
 +++ b/comp/src/overview.rs
 @@ -3,7 +3,7 @@
@@ -139,7 +139,7 @@ index 7fa1b78..2269968 100644
      fn it_opens_and_closes_from_where_it_is() {
          let now = Instant::now();
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 5624529..c1d3f5a 100644
+index 56245298..c1d3f5aa 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1009,7 +1009,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),

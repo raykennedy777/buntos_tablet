@@ -1,7 +1,7 @@
 From 4bea8811f8093c37f4292dcb179f48d974a77f03 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 15:54:48 +1100
-Subject: [PATCH 041/147] kernel: let the memory go off in deep sleep, wake
+Subject: [PATCH 041/153] kernel: let the memory go off in deep sleep, wake
  Bluetooth after fw_own
 
 Add kernel patches 0296 to 0298. All of it is off by default.
@@ -30,7 +30,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
 
 diff --git a/kernel/tb375fc/dts/README.md b/kernel/tb375fc/dts/README.md
-index cd0ec7d..4b1c282 100644
+index cd0ec7d8..4b1c282f 100644
 --- a/kernel/tb375fc/dts/README.md
 +++ b/kernel/tb375fc/dts/README.md
 @@ -88,7 +88,7 @@ dtschema는 VM의 venv(`~/buntos-build/tb375fc/venv-dtschema`)에만 설치했
@@ -43,7 +43,7 @@ index cd0ec7d..4b1c282 100644
  | `lvts_ap`·`lvts_mcu`·`lvts_apu`·`lvts_gpu` | `0x10315000`/SPI 264, `0x10316000`/265, `0x19004000`/635, `0x13ff0000`/592. 각 0x1000 | 펌웨어(`reg`·`interrupts` 차례가 벤더 도메인 차례다), OEM | `disabled`. 클럭·리셋 없음. 켜는 차례: AP·MCU 먼저, APU·GPU는 그다음 |
  | `thermal-zones` | 센서마다 하나, 32개. `polling-delay` 1000 ms, `critical` 115 °C, 쿨링 지도 없음 | 이름은 펌웨어 구역, 온도는 우리 값 | 펌웨어 구역의 119 °C(`soc_max`)보다 4 °C 낮다. 하드웨어 리셋이 켜져 있는지는 미확인이니 이 trip이 유일한 보호일 수 있다. 드라이버가 문턱을 쓰지 않으니 폴링이 있어야 한다 |
 diff --git a/kernel/tb375fc/dts/mediatek/mt6897.dtsi b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
-index 3f04569..2cee643 100644
+index 3f04569d..2cee643f 100644
 --- a/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 +++ b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 @@ -2382,8 +2382,9 @@
@@ -60,7 +60,7 @@ index 3f04569..2cee643 100644
  			interrupt-names = "sw", "bus-hang";
 diff --git a/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
 new file mode 100644
-index 0000000..621052c
+index 00000000..621052c5
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0296-soc-mediatek-mt6897-sleep-let-the-memory-go-off-at-stage-3.patch
 @@ -0,0 +1,133 @@
@@ -199,7 +199,7 @@ index 0000000..621052c
 + 
 diff --git a/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch b/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
 new file mode 100644
-index 0000000..fd491f5
+index 00000000..fd491f56
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0297-dt-bindings-net-bluetooth-mt6897-add-the-clock-request-entry.patch
 @@ -0,0 +1,43 @@
@@ -248,7 +248,7 @@ index 0000000..fd491f5
 +             interrupt-names = "sw", "bus-hang";
 diff --git a/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch b/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
 new file mode 100644
-index 0000000..d4ef74c
+index 00000000..d4ef74c4
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0298-Bluetooth-btmtkbeif-wake-BGF-up-after-firmware-own.patch
 @@ -0,0 +1,154 @@
@@ -407,7 +407,7 @@ index 0000000..d4ef74c
 + 	 * This memory is shared with a bus master that sees no cache. It fails
 + 	 * here if the bootloader left it to the kernel, in its linear map.
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 6b48e8d..19b7f7c 100644
+index 6b48e8da..19b7f7c6 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -416,3 +416,8 @@

@@ -1,7 +1,7 @@
 From f073f7a3c5894c8039be27b0bbc3cdb48185e2bc Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:25:39 +1100
-Subject: [PATCH 049/147] kernel: tools and switches for the two Wi-Fi faults
+Subject: [PATCH 049/153] kernel: tools and switches for the two Wi-Fi faults
  of the TB375FC
 
 Add kernel patches 0350 to 0356. All switches are off by default.
@@ -43,7 +43,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch b/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
 new file mode 100644
-index 0000000..f0f8afb
+index 00000000..f0f8afbb
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0350-soc-mediatek-mtk-connsys-let-one-radio-calibrate-at-a-time.patch
 @@ -0,0 +1,202 @@
@@ -251,7 +251,7 @@ index 0000000..f0f8afb
 + #endif /* __SOC_MEDIATEK_MTK_CONNSYS_H */
 diff --git a/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch b/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
 new file mode 100644
-index 0000000..38cc310
+index 00000000..38cc3109
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0351-wifi-mt76-mt7921-mark-the-calibration-of-the-SoC-variant.patch
 @@ -0,0 +1,104 @@
@@ -361,7 +361,7 @@ index 0000000..38cc310
 +  * @dev: the device
 diff --git a/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch b/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
 new file mode 100644
-index 0000000..25a5439
+index 00000000..25a54396
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0352-Bluetooth-btmtkbeif-mark-the-calibration.patch
 @@ -0,0 +1,55 @@
@@ -422,7 +422,7 @@ index 0000000..25a5439
 + 	struct btmtkbeif_dev *bdev = hci_get_drvdata(hdev);
 diff --git a/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch b/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
 new file mode 100644
-index 0000000..8ecb4e7
+index 00000000..8ecb4e7c
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0353-wifi-mt76-mt7921-keep-the-interrupt-off-after-a-failed-wake-up.patch
 @@ -0,0 +1,31 @@
@@ -459,7 +459,7 @@ index 0000000..8ecb4e7
 + 			napi_enable(&mdev->napi[i]);
 diff --git a/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch b/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
 new file mode 100644
-index 0000000..b64ccc3
+index 00000000..b64ccc37
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0354-wifi-mt76-mt7921-prepare-the-SoC-firmware-for-a-system-sleep.patch
 @@ -0,0 +1,359 @@
@@ -824,7 +824,7 @@ index 0000000..b64ccc3
 + 		       bool enable);
 diff --git a/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch b/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
 new file mode 100644
-index 0000000..7fdda86
+index 00000000..7fdda865
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0355-wifi-mt76-mt7921-mask-and-report-the-wake-up-sources-of-the-SoC-variant.patch
 @@ -0,0 +1,173 @@
@@ -1003,7 +1003,7 @@ index 0000000..7fdda86
 + 	void __iomem *emi;
 diff --git a/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch b/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
 new file mode 100644
-index 0000000..fb7e16c
+index 00000000..fb7e16cd
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0356-wifi-mt76-mt7921-test-the-sleep-of-the-SoC-firmware-in-an-awake-system.patch
 @@ -0,0 +1,248 @@
@@ -1256,7 +1256,7 @@ index 0000000..fb7e16c
 + 	unsigned int slept_with;
 + 	/* The mask of the wake-up sources before the sleep, and what it got */
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 149bf69..340a973 100644
+index 149bf699..340a9730 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -444,3 +444,15 @@

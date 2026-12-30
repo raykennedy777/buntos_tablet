@@ -1,7 +1,7 @@
 From 3de3ffb5672b82ed6f7abe50e3cba3b077e7b054 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:02:08 +1100
-Subject: [PATCH 063/147] fix(tb375fc): auto-brightness that is calm, learns a
+Subject: [PATCH 063/153] fix(tb375fc): auto-brightness that is calm, learns a
  curve and keeps it
 
 The service read the light each second, but the driver fetches it from the
@@ -39,7 +39,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 
 diff --git a/bsp/lenovo-tb375fc/auto-brightness/test.py b/bsp/lenovo-tb375fc/auto-brightness/test.py
 new file mode 100644
-index 0000000..e8e42a6
+index 00000000..e8e42a61
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/auto-brightness/test.py
 @@ -0,0 +1,275 @@
@@ -319,7 +319,7 @@ index 0000000..e8e42a6
 +if __name__ == "__main__":
 +    unittest.main()
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
-index 757279d..0ab3929 100644
+index 757279de..0ab39290 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/modprobe.d/tb375fc-scp.conf
 @@ -1,4 +1,6 @@
@@ -331,7 +331,7 @@ index 757279d..0ab3929 100644
 +# 5 s is too slow for auto-brightness: it saw one value five times and took a passing shadow for a change
 +options tb375fc_scp stage=3 poll_ms=1000
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
-index 24b35ae..4b6550a 100755
+index 24b35ae4..4b6550a8 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/auto-brightness
 @@ -3,183 +3,325 @@

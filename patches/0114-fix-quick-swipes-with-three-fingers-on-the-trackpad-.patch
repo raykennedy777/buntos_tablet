@@ -1,7 +1,7 @@
 From fc78726a87f2bf93e65383e906dfe0726274d382 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:38:17 +1100
-Subject: [PATCH 114/147] fix: quick swipes with three fingers on the trackpad
+Subject: [PATCH 114/153] fix: quick swipes with three fingers on the trackpad
  count
 
 libinput needs up to 110 ms to call three fingers a swipe, so a quick one has
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  4 files changed, 44 insertions(+), 8 deletions(-)
 
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index 10ae0b3..ed9c140 100644
+index 10ae0b38..ed9c1408 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -37,18 +37,20 @@ pub struct Distances {
@@ -50,7 +50,7 @@ index 10ae0b3..ed9c140 100644
  pub const TOUCH_LIFT: f64 = 0.3;
  
 diff --git a/comp/src/overview.rs b/comp/src/overview.rs
-index fcc0715..7fa1b78 100644
+index fcc07152..7fa1b788 100644
 --- a/comp/src/overview.rs
 +++ b/comp/src/overview.rs
 @@ -442,7 +442,8 @@ impl BuntState {
@@ -110,7 +110,7 @@ index fcc0715..7fa1b78 100644
      fn it_opens_and_closes_from_where_it_is() {
          let now = Instant::now();
 diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
-index d222661..c0fc361 100644
+index d2226619..c0fc361d 100644
 --- a/comp/src/workspaces.rs
 +++ b/comp/src/workspaces.rs
 @@ -201,7 +201,8 @@ impl Workspaces {
@@ -124,7 +124,7 @@ index d222661..c0fc361 100644
          let (other, from) = pulled(self.current, self.count, start + moved);
          note(&mut trail, now, start + moved);
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index a940aa3..5624529 100644
+index a940aa34..56245298 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1006,7 +1006,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),

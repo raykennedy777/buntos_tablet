@@ -1,7 +1,7 @@
 From 19ff8c62a56779e5aa4f876ad1f2d7d1c199d90d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 06:55:11 +1100
-Subject: [PATCH 051/147] feat(comp): keep browser music playing with a dark
+Subject: [PATCH 051/153] feat(comp): keep browser music playing with a dark
  screen
 
 The power key stopped the music of Firefox. Firefox did not count as a
@@ -28,7 +28,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  5 files changed, 150 insertions(+), 33 deletions(-)
 
 diff --git a/comp/src/idle.rs b/comp/src/idle.rs
-index 6fd666a..80461c1 100644
+index 6fd666a7..80461c1d 100644
 --- a/comp/src/idle.rs
 +++ b/comp/src/idle.rs
 @@ -8,6 +8,8 @@
@@ -58,7 +58,7 @@ index 6fd666a..80461c1 100644
              inhibitors: Vec::new(),
              sleep_requested: false,
 diff --git a/comp/src/logind.rs b/comp/src/logind.rs
-index 2294f3c..dce58c6 100644
+index 2294f3cd..dce58c6d 100644
 --- a/comp/src/logind.rs
 +++ b/comp/src/logind.rs
 @@ -92,6 +92,14 @@ fn run(events: LoopSender<Event>, requests: mpsc::Receiver<Request>) {
@@ -91,7 +91,7 @@ index 2294f3c..dce58c6 100644
      connection: &blocking::Connection,
      session: &OwnedObjectPath,
 diff --git a/comp/src/media.rs b/comp/src/media.rs
-index f19b8ca..3ebc3bd 100644
+index f19b8cad..3ebc3bda 100644
 --- a/comp/src/media.rs
 +++ b/comp/src/media.rs
 @@ -11,11 +11,12 @@
@@ -245,7 +245,7 @@ index f19b8ca..3ebc3bd 100644
  
      #[test]
 diff --git a/comp/src/session.rs b/comp/src/session.rs
-index 452b182..c66da7c 100644
+index 452b1828..c66da7c6 100644
 --- a/comp/src/session.rs
 +++ b/comp/src/session.rs
 @@ -128,6 +128,11 @@ impl Session {
@@ -261,7 +261,7 @@ index 452b182..c66da7c 100644
      pub fn release_sleep_inhibitor(&self) {
          self.logind.release_sleep_inhibitor();
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index e65b276..734414b 100644
+index e65b276a..734414b5 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2015,7 +2015,12 @@ impl BuntState {

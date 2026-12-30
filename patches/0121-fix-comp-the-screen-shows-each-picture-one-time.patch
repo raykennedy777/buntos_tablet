@@ -1,7 +1,7 @@
 From 725d69f16f0e42e461484bcb91737d2d38d2c87f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 07:36:25 +1100
-Subject: [PATCH 121/147] fix(comp): the screen shows each picture one time
+Subject: [PATCH 121/153] fix(comp): the screen shows each picture one time
 
 With a variable refresh rate, a window that changes 30 times a second gave
 60 refreshes, 8 and 25 ms apart. After each flip the compositor renders
@@ -37,7 +37,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 third_party/smithay-one-flip-per-change.patch
 
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 90bbc51..3ec2304 100644
+index 90bbc518..3ec23049 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -48,6 +48,8 @@ mod render;
@@ -50,7 +50,7 @@ index 90bbc51..3ec2304 100644
  #[cfg(test)]
  mod testing;
 diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
-index 228a2bd..4ac8267 100644
+index 228a2bd0..4ac82676 100644
 --- a/comp/src/session_lock.rs
 +++ b/comp/src/session_lock.rs
 @@ -121,6 +121,10 @@ struct Locked {
@@ -115,7 +115,7 @@ index 228a2bd..4ac8267 100644
          assert_eq!(lock_size(Size::from((1024, 640))), Size::from((1024, 640)));
 diff --git a/comp/src/spare_buffer.rs b/comp/src/spare_buffer.rs
 new file mode 100644
-index 0000000..5db7380
+index 00000000..5db7380b
 --- /dev/null
 +++ b/comp/src/spare_buffer.rs
 @@ -0,0 +1,368 @@
@@ -488,7 +488,7 @@ index 0000000..5db7380
 +    assert_eq!(acquire(&mut chain).age(), 0);
 +}
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 54ab34d..5dc951a 100644
+index 54ab34d7..5dc951a1 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -3116,6 +3116,10 @@ impl BuntState {
@@ -524,7 +524,7 @@ index 54ab34d..5dc951a 100644
                          // 다음 프레임에 텍스처를 새로 만든다
                          tracing::warn!("failed to draw the mirrored scene: {err}");
 diff --git a/third_party/README.md b/third_party/README.md
-index 88a674a..bfcef33 100644
+index 88a674a4..bfcef33e 100644
 --- a/third_party/README.md
 +++ b/third_party/README.md
 @@ -10,7 +10,7 @@
@@ -555,7 +555,7 @@ index 88a674a..bfcef33 100644
  - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
 diff --git a/third_party/smithay-one-flip-per-change.patch b/third_party/smithay-one-flip-per-change.patch
 new file mode 100644
-index 0000000..9d46350
+index 00000000..9d46350f
 --- /dev/null
 +++ b/third_party/smithay-one-flip-per-change.patch
 @@ -0,0 +1,173 @@
@@ -733,7 +733,7 @@ index 0000000..9d46350
 +         let mut new_damage = self.damage.clone();
 +         new_damage.shrink_to_fit();
 diff --git a/third_party/smithay/src/backend/allocator/swapchain.rs b/third_party/smithay/src/backend/allocator/swapchain.rs
-index 364a64b..462f859 100644
+index 364a64b2..462f859d 100644
 --- a/third_party/smithay/src/backend/allocator/swapchain.rs
 +++ b/third_party/smithay/src/backend/allocator/swapchain.rs
 @@ -221,6 +221,13 @@ where
@@ -751,7 +751,7 @@ index 364a64b..462f859 100644
      ///
      /// Already obtained buffers are unaffected and will be cleaned up on drop.
 diff --git a/third_party/smithay/src/backend/drm/compositor/mod.rs b/third_party/smithay/src/backend/drm/compositor/mod.rs
-index ac5ed5e..0383450 100644
+index ac5ed5e3..0383450e 100644
 --- a/third_party/smithay/src/backend/drm/compositor/mod.rs
 +++ b/third_party/smithay/src/backend/drm/compositor/mod.rs
 @@ -1703,7 +1703,10 @@ where
@@ -811,7 +811,7 @@ index ac5ed5e..0383450 100644
              Ok(_) => {
                  if prepared_frame.kind == PreparedFrameKind::Full {
 diff --git a/third_party/smithay/src/backend/renderer/damage/mod.rs b/third_party/smithay/src/backend/renderer/damage/mod.rs
-index 5e9f454..723c6cf 100644
+index 5e9f454d..723c6cff 100644
 --- a/third_party/smithay/src/backend/renderer/damage/mod.rs
 +++ b/third_party/smithay/src/backend/renderer/damage/mod.rs
 @@ -326,7 +326,50 @@ impl OutputDamageTracker {

@@ -1,7 +1,7 @@
 From 2741fb887995cb6ef262f5a0e997ec9c04acdb42 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 07:20:48 +1100
-Subject: [PATCH 106/147] feat: gestures with several fingers, and a swipe down
+Subject: [PATCH 106/153] feat: gestures with several fingers, and a swipe down
  from the menu bar
 
 The compositor dropped each gesture of the trackpad, so a pinch did nothing in
@@ -46,7 +46,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 shell/src/bar_swipe.rs
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 16801d2..f96a777 100644
+index 16801d23..f96a7773 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -32,7 +32,9 @@ use crate::{
@@ -164,7 +164,7 @@ index 16801d2..f96a777 100644
          assert_eq!(auto_rotate().unwrap(), (false, false));
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
 new file mode 100644
-index 0000000..28f2e78
+index 00000000..28f2e783
 --- /dev/null
 +++ b/comp/src/gestures.rs
 @@ -0,0 +1,440 @@
@@ -609,7 +609,7 @@ index 0000000..28f2e78
 +    }
 +}
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 583fb99..994e7d2 100644
+index 583fb999..994e7d2f 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -137,6 +137,27 @@ impl BuntState {
@@ -672,7 +672,7 @@ index 583fb99..994e7d2 100644
          self.touch.stop_following();
          let Some(pointer) = self.seat.get_pointer() else {
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 811c334..e9c447f 100644
+index 811c3348..e9c447fa 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -22,6 +22,7 @@ mod dmabuf;
@@ -684,7 +684,7 @@ index 811c334..e9c447f 100644
  mod grabs;
  // 컴포지터끼리 화면을 끄지 않고 넘겨주고 넘겨받기
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index f95ace5..9db3821 100644
+index f95ace54..9db38218 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -48,6 +48,8 @@ pub struct Prefs {
@@ -832,7 +832,7 @@ index f95ace5..9db3821 100644
      fn secondary_click_names() {
          for choice in [SecondaryClick::TwoFingers, SecondaryClick::BottomRight] {
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 837daad..cdb1d63 100644
+index 837daad2..cdb1d634 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -26,8 +26,9 @@ use smithay::{
@@ -906,7 +906,7 @@ index 837daad..cdb1d63 100644
  // 레이어 셸은 smithay의 처리에 맡기고, 레이어 표면 객체가 없어질 때만 손본다
  delegate_dispatch!(BuntState: [ZwlrLayerShellV1: ()] => WlrLayerShellState);
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index d33ef27..1831882 100644
+index d33ef273..1831882a 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -14,6 +14,8 @@
@@ -1255,7 +1255,7 @@ index d33ef27..1831882 100644
          move |bar| match bar {
              Bar::Dock => dock,
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 015ba37..2b05804 100644
+index 015ba37f..2b058043 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -55,6 +55,7 @@
@@ -1322,7 +1322,7 @@ index 015ba37..2b05804 100644
  | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
  | 디스플레이의 Night Shift, True Tone, 색상 프로파일, 여러 화면 배치 | 없음 | 디스플레이 페이지 |
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 8d714b8..374b8ed 100644
+index 8d714b86..374b8edb 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = power charging low power mode energy
@@ -1381,7 +1381,7 @@ index 8d714b8..374b8ed 100644
  
  default-apps-description = Choose the apps that open links and files.
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index fceb8fb..c5459ce 100644
+index fceb8fb5..c5459ced 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = 전원 충전 저전력 모드 에너지 power battery
@@ -1440,7 +1440,7 @@ index fceb8fb..c5459ce 100644
  
  default-apps-description = 링크와 파일을 열 앱을 고릅니다.
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 13e4432..882cc6c 100644
+index 13e4432a..882cc6c7 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -22,7 +22,7 @@ page-battery-keywords = 电池 电源 充电 低电量模式 能耗 power chargi
@@ -1499,7 +1499,7 @@ index 13e4432..882cc6c 100644
  
  default-apps-description = 选择用于打开链接和文件的应用。
 diff --git a/settings/src/pages/menu_bar.rs b/settings/src/pages/menu_bar.rs
-index da64740..dd2fb94 100644
+index da647402..dd2fb94e 100644
 --- a/settings/src/pages/menu_bar.rs
 +++ b/settings/src/pages/menu_bar.rs
 @@ -22,6 +22,14 @@ const AUTOHIDE_LABELS: [&str; 4] = [
@@ -1539,7 +1539,7 @@ index da64740..dd2fb94 100644
          &column,
          Some(&tr.get("menu-bar-controls")),
 diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
-index 16d87fd..1c0a8d4 100644
+index 16d87fd0..1c0a8d41 100644
 --- a/settings/src/pages/trackpad.rs
 +++ b/settings/src/pages/trackpad.rs
 @@ -4,8 +4,11 @@
@@ -1879,7 +1879,7 @@ index 16d87fd..1c0a8d4 100644
      fn speeds_snap_to_the_nearest_step() {
          assert_eq!(nearest(&SPEEDS, 0.1), 4);
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index 87ca49d..ea5b61e 100644
+index 87ca49d7..ea5b61e9 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
 @@ -58,6 +58,26 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
@@ -1911,7 +1911,7 @@ index 87ca49d..ea5b61e 100644
          <choice value="always"/>
 diff --git a/shell/src/bar_swipe.rs b/shell/src/bar_swipe.rs
 new file mode 100644
-index 0000000..e7791c7
+index 00000000..e7791c7a
 --- /dev/null
 +++ b/shell/src/bar_swipe.rs
 @@ -0,0 +1,136 @@
@@ -2052,7 +2052,7 @@ index 0000000..e7791c7
 +    }
 +}
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 5536695..2122601 100644
+index 55366958..21226015 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -20,6 +20,7 @@ mod config;
@@ -2064,7 +2064,7 @@ index 5536695..2122601 100644
  mod compositor_switch;
  // 제어 센터: 항목의 목록(controls), 놓은 자리(control_layout), 모양(control_tile), 편집 화면(control_editor)
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index 4a7a481..928ae8d 100644
+index 4a7a481e..928ae8d9 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -21,7 +21,7 @@ use gtk4::{self as gtk, gio, glib, prelude::*};

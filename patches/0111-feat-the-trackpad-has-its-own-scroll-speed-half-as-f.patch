@@ -1,7 +1,7 @@
 From 2d522f891d16a177921f6b96f4dc4b64f7705b02 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 13:34:04 +1100
-Subject: [PATCH 111/147] feat: the trackpad has its own scroll speed, half as
+Subject: [PATCH 111/153] feat: the trackpad has its own scroll speed, half as
  fast at first
 
 Scrolling with two fingers used the speed of the mouse wheel, 1.0, and that is
@@ -24,7 +24,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  6 files changed, 122 insertions(+), 4 deletions(-)
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index a0e8a3e..9b62b9d 100644
+index a0e8a3e3..9b62b9dc 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -34,7 +34,7 @@ use crate::{
@@ -92,7 +92,7 @@ index a0e8a3e..9b62b9d 100644
          let (command, folder) = proxy
              .call::<_, _, (String, String)>("GetAgentTerminal", &())
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 295b944..e6b9ce8 100644
+index 295b9447..e6b9ce8f 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -945,8 +945,12 @@ impl BuntState {
@@ -111,7 +111,7 @@ index 295b944..e6b9ce8 100644
              event
                  .amount(axis)
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index 7ee1144..e2cbc41 100644
+index 7ee11440..e2cbc410 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -118,8 +118,13 @@ pub struct TouchpadPrefs {
@@ -154,7 +154,7 @@ index 7ee1144..e2cbc41 100644
  
      #[test]
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index d0e6e4d..9b85fb4 100644
+index d0e6e4d6..9b85fb48 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -2690,6 +2690,7 @@ impl BuntState {
@@ -166,7 +166,7 @@ index d0e6e4d..9b85fb4 100644
              Request::ShowAgentTerminal => self.show_agent_terminal(),
              Request::AgentTerminal(prefs) => self.set_agent_terminal_prefs(prefs),
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 5a0a5e6..c8387ee 100644
+index 5a0a5e6a..c8387eea 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -3329,7 +3329,9 @@ impl BuntState {
@@ -200,7 +200,7 @@ index 5a0a5e6..c8387ee 100644
      pub fn apply_pointer_prefs(&mut self) {
          let prefs = self.pointer_prefs();
 diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
-index ecbb17a..9e22c54 100644
+index ecbb17a1..9e22c54d 100644
 --- a/settings/src/pages/trackpad.rs
 +++ b/settings/src/pages/trackpad.rs
 @@ -32,6 +32,8 @@ const ICON: &str = "input-touchpad-symbolic";

@@ -1,7 +1,7 @@
 From 635a1da2714de6736b259b3d1e007388b3f3a20a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:08:55 +1100
-Subject: [PATCH 070/147] initramfs: find the root and check the recovery key
+Subject: [PATCH 070/153] initramfs: find the root and check the recovery key
  faster
 
 - The search for a partition started one grep for each block device. The
@@ -19,7 +19,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 38 insertions(+), 10 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/initramfs/init b/bsp/lenovo-tb375fc/initramfs/init
-index 6804e8d..8495636 100755
+index 6804e8d7..84956365 100755
 --- a/bsp/lenovo-tb375fc/initramfs/init
 +++ b/bsp/lenovo-tb375fc/initramfs/init
 @@ -120,12 +120,10 @@ keep_pstore() {
@@ -40,7 +40,7 @@ index 6804e8d..8495636 100755
  
  # GPT 파티션 이름으로 블록 장치를 찾는다
 diff --git a/recovery/src/input.rs b/recovery/src/input.rs
-index 0b2dedd..65bea89 100644
+index 0b2deddd..65bea89d 100644
 --- a/recovery/src/input.rs
 +++ b/recovery/src/input.rs
 @@ -10,7 +10,7 @@ use std::fs::{File, OpenOptions};

@@ -1,7 +1,7 @@
 From f856f99f5099162c402866013e6bb029d36eb48d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 08:11:44 +1100
-Subject: [PATCH 108/147] kernel: read AV1 frames of the video decoder with
+Subject: [PATCH 108/153] kernel: read AV1 frames of the video decoder with
  their real width
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -14,7 +14,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch b/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
 new file mode 100644
-index 0000000..74a7af6
+index 00000000..74a7af64
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
 @@ -0,0 +1,76 @@
@@ -95,7 +95,7 @@ index 0000000..74a7af6
 + 			 * The frame is in the cache of this CPU. Whoever takes the
 + 			 * buffer as a dma-buf, the GPU for one, reads the pages.
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 83a308f..7c7446c 100644
+index 83a308f7..7c7446ca 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -487,3 +487,5 @@

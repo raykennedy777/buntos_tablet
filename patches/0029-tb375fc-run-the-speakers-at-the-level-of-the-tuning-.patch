@@ -1,7 +1,7 @@
 From e66d0cc9367006803aea969457218d13e11458b2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 20:53:49 +1100
-Subject: [PATCH 029/147] tb375fc: run the speakers at the level of the tuning
+Subject: [PATCH 029/153] tb375fc: run the speakers at the level of the tuning
  file
 
 The UCM file lowers all four amplifiers by 18 dB, so the speakers are quiet
@@ -25,7 +25,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 8 insertions(+), 7 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
-index a05b87a..30c4f16 100644
+index a05b87af..30c4f160 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/alsa/ucm2/conf.d/TB375FC/HiFi.conf
 @@ -5,7 +5,8 @@
@@ -54,7 +54,7 @@ index a05b87a..30c4f16 100644
  		cset "name='Amp1 Profile Set' Music"
  		cset "name='Amp2 Profile Set' Music"
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
-index 424b9eb..508f990 100644
+index 424b9ebe..508f9908 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
 @@ -2,7 +2,7 @@
@@ -67,7 +67,7 @@ index 424b9eb..508f990 100644
  wireplumber.settings = {
    device.routes.default-sink-volume = 0.166375
 diff --git a/docs/tb375fc/DESIGN.md b/docs/tb375fc/DESIGN.md
-index 8b50c26..8a8086b 100644
+index 8b50c266..8a8086b6 100644
 --- a/docs/tb375fc/DESIGN.md
 +++ b/docs/tb375fc/DESIGN.md
 @@ -450,7 +450,7 @@

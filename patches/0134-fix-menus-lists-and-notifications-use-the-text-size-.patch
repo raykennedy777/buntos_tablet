@@ -1,7 +1,7 @@
 From ffd51c2b331da73ecff007f9de33b2e1d0e90eb0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:36:28 +0000
-Subject: [PATCH 134/147] fix: menus, lists and notifications use the text size
+Subject: [PATCH 134/153] fix: menus, lists and notifications use the text size
  of the system
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -46,7 +46,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  6 files changed, 62 insertions(+), 26 deletions(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 2fdde08..f69b232 100644
+index 2fdde086..f69b2320 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -163,19 +163,28 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
@@ -98,7 +98,7 @@ index 2fdde08..f69b232 100644
  | 단계 | 상자 안 | 주 단추 |
  |---|---|---|
 diff --git a/greeter/data/style.css b/greeter/data/style.css
-index 5568bbd..ae135b2 100644
+index 5568bbd5..ae135b20 100644
 --- a/greeter/data/style.css
 +++ b/greeter/data/style.css
 @@ -19,8 +19,6 @@ window.greeter.background {
@@ -123,7 +123,7 @@ index 5568bbd..ae135b2 100644
    margin-top: 4px;
    font-size: var(--text-large-title);
 diff --git a/packages/data/style.css b/packages/data/style.css
-index d3a333e..1104338 100644
+index d3a333e3..11043388 100644
 --- a/packages/data/style.css
 +++ b/packages/data/style.css
 @@ -13,8 +13,6 @@ window.pm-sheet,
@@ -183,7 +183,7 @@ index d3a333e..1104338 100644
    color: var(--label-secondary);
    font-size: var(--text-footnote);
 diff --git a/settings/data/style.css b/settings/data/style.css
-index 024cd5e..7f73fc4 100644
+index 024cd5ea..7f73fc42 100644
 --- a/settings/data/style.css
 +++ b/settings/data/style.css
 @@ -13,8 +13,6 @@ window.sheet,
@@ -208,7 +208,7 @@ index 024cd5e..7f73fc4 100644
    color: var(--label-secondary);
    -gtk-icon-size: 14px;
 diff --git a/shell/data/style.css b/shell/data/style.css
-index 1660ac6..e39fb46 100644
+index 1660ac6e..e39fb460 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -33,7 +33,6 @@ window.bunt-agent-control.background {
@@ -302,7 +302,7 @@ index 1660ac6..e39fb46 100644
  
  .desktop-item {
 diff --git a/theme/tokens.css b/theme/tokens.css
-index 1c621c5..8b7d6d4 100644
+index 1c621c51..8b7d6d40 100644
 --- a/theme/tokens.css
 +++ b/theme/tokens.css
 @@ -205,3 +205,15 @@

@@ -1,7 +1,7 @@
 From bb16029795fe05b7ccdc3a831b1d110430dac01d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 02:49:09 +0000
-Subject: [PATCH 040/147] kernel: add one-shot sleep_timeout to mtk_wdt for
+Subject: [PATCH 040/153] kernel: add one-shot sleep_timeout to mtk_wdt for
  unattended sleep tests
 
 Add kernel patch 0295 exposing /sys/module/mtk_wdt/parameters/sleep_timeout
@@ -22,7 +22,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch b/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
 new file mode 100644
-index 0000000..b156c4f
+index 00000000..b156c4ff
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0295-watchdog-mtk_wdt-add-one-shot-sleep_timeout-switch-for-unattended-sleep-tests.patch
 @@ -0,0 +1,112 @@
@@ -139,7 +139,7 @@ index 0000000..b156c4f
 + MODULE_AUTHOR("Matthias Brugger <matthias.bgg@gmail.com>");
 + MODULE_DESCRIPTION("Mediatek WatchDog Timer Driver");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index f283112..6b48e8d 100644
+index f283112e..6b48e8da 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -414,3 +414,5 @@

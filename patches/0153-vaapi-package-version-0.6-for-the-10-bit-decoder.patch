@@ -1,0 +1,30 @@
+From adde9e5bb1d2fdf1d989a6d8ccb778b2003c572c Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 23:15:09 +1100
+Subject: [PATCH 153/153] vaapi: package version 0.6 for the 10-bit decoder
+
+The tablet has package 0.1 with newer driver files over it. A higher version
+replaces those files in one normal package update.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ bsp/lenovo-tb375fc/vaapi/build.sh | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
+index 8aa42273..87789a74 100755
+--- a/bsp/lenovo-tb375fc/vaapi/build.sh
++++ b/bsp/lenovo-tb375fc/vaapi/build.sh
+@@ -13,7 +13,7 @@
+ # 출력: ~/buntos-build/tb375fc/vaapi-deb/buntos-tb375fc-vaapi_<판>_arm64.deb (mkosi.conf의 PackageDirectories)
+ set -euo pipefail
+ 
+-package_version=0.5+buntos1
++package_version=0.6+buntos1
+ 
+ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+ repo=$(cd "$here/../../.." && pwd)
+-- 
+2.54.0 (Apple Git-157)
+

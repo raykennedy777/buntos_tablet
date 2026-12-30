@@ -1,7 +1,7 @@
 From f05eb233ad7e9e93e295528c9c35f4834bd2e308 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:43:20 +0000
-Subject: [PATCH 131/147] perf(comp): run shmdiff::narrow_damage only when
+Subject: [PATCH 131/153] perf(comp): run shmdiff::narrow_damage only when
  CPU-composited
 
 shmdiff::narrow_damage() keeps a full-resolution CPU shadow copy of
@@ -22,7 +22,7 @@ Signed-off-by: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
  2 files changed, 10 insertions(+), 2 deletions(-)
 
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index d937f7f..983a0f1 100644
+index d937f7fc..983a0f10 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -1846,8 +1846,11 @@ impl CompositorHandler for BuntState {
@@ -40,7 +40,7 @@ index d937f7f..983a0f1 100644
          cursor::commit(surface);
          // 끌기 아이콘: 앱이 옮긴 만큼 자리를 고치고 다시 그린다 (space 밖의 표면이라 따로 본다)
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 7807daf..4bd9c8b 100644
+index 7807daf1..4bd9c8b7 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -252,6 +252,11 @@ impl UdevData {

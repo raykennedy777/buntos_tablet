@@ -1,7 +1,7 @@
 From 77774bf84b301a9e2a3c1d636543823677ae28ba Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 23:49:26 +1100
-Subject: [PATCH 031/147] kernel: map each picture at its own address in the
+Subject: [PATCH 031/153] kernel: map each picture at its own address in the
  IOMMUs
 
 After a power cycle of the display domains the right overlay reads through
@@ -19,7 +19,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch b/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
 new file mode 100644
-index 0000000..377bc71
+index 00000000..377bc713
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0285-drm-mediatek-map-each-picture-at-its-own-address-in-the-IOMMUs.patch
 @@ -0,0 +1,500 @@
@@ -524,7 +524,7 @@ index 0000000..377bc71
 ++
 ++#endif
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 27f574b..d988e78 100644
+index 27f574b0..d988e780 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -394,3 +394,5 @@

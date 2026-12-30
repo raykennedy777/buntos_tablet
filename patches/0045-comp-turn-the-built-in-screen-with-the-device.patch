@@ -1,7 +1,7 @@
 From 9cd3081a1789a4818b4cf1c2ef37f8a6174b1b8b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:29:25 +1100
-Subject: [PATCH 045/147] comp: turn the built-in screen with the device
+Subject: [PATCH 045/153] comp: turn the built-in screen with the device
 
 The compositor follows iio-sensor-proxy and turns the built-in screen.
 Touch and pen use the rotation of the output, so they turn too. With the
@@ -52,7 +52,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/comp/src/auto_rotate.rs b/comp/src/auto_rotate.rs
 new file mode 100644
-index 0000000..a8794b1
+index 00000000..a8794b1c
 --- /dev/null
 +++ b/comp/src/auto_rotate.rs
 @@ -0,0 +1,680 @@
@@ -737,7 +737,7 @@ index 0000000..a8794b1
 +    }
 +}
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 6b688dd..2727066 100644
+index 6b688dd8..27270668 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -122,6 +122,15 @@ pub struct Clamshell {
@@ -854,7 +854,7 @@ index 6b688dd..2727066 100644
      }
  }
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 40d1272..811c334 100644
+index 40d12729..811c3348 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -8,6 +8,8 @@ mod agent;
@@ -867,7 +867,7 @@ index 40d1272..811c334 100644
  mod blur;
  mod caps_lock;
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index 7e638d3..2d4c299 100644
+index 7e638d3e..2d4c299d 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -20,6 +20,9 @@ pub struct Prefs {
@@ -897,7 +897,7 @@ index 7e638d3..2d4c299 100644
          assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
      }
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index fca38ab..b0aba76 100644
+index fca38abf..b0aba76f 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -192,6 +192,8 @@ pub struct BuntState {
@@ -926,7 +926,7 @@ index fca38ab..b0aba76 100644
              Request::StayAwake(on) => self.set_stay_awake(on),
              Request::LockAfter(secs) => self.set_lock_after(secs),
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 3c12871..e65b276 100644
+index 3c128712..e65b276a 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -65,7 +65,7 @@ use smithay::{
@@ -1096,7 +1096,7 @@ index 3c12871..e65b276 100644
          }
          if !self.lid.blocks_internal_input() || self.lid.internal_devices.is_empty() {
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 4fa74bf..51af1c6 100644
+index 4fa74bfb..51af1c63 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -382,6 +382,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
@@ -1108,7 +1108,7 @@ index 4fa74bf..51af1c6 100644
  | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
  | 방해 금지 | 방해 금지 | 소·중·대 | 켜면 알림 배너를 띄우지 않는다. 알림은 알림 센터에 쌓인다 (`org.gnome.desktop.notifications show-banners`) |
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 87a3952..40665cc 100644
+index 87a39527..40665cc2 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -414,6 +414,8 @@ display-mirror-size = While mirroring, the display size follows { $name }.
@@ -1121,7 +1121,7 @@ index 87a3952..40665cc 100644
  
  keyboard-description = Change key repeat and input sources (Korean, English, and more).
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index ddd4a84..600d087 100644
+index ddd4a840..600d087d 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -156,6 +156,7 @@ cc-unavailable = Unavailable
@@ -1133,7 +1133,7 @@ index ddd4a84..600d087 100644
  cc-stay-awake = Stay Awake
  cc-display = Display
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index abc8a62..efeb3bc 100644
+index abc8a622..efeb3bc8 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -428,6 +428,8 @@ display-mirror-size =
@@ -1146,7 +1146,7 @@ index abc8a62..efeb3bc 100644
  
  keyboard-description = 키 반복과 입력 소스(한글, 영문 등)를 바꿉니다.
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index 619a66f..878c399 100644
+index 619a66f3..878c399e 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -156,6 +156,7 @@ cc-unavailable = 사용할 수 없음
@@ -1158,7 +1158,7 @@ index 619a66f..878c399 100644
  cc-stay-awake = 깨어 있기
  cc-display = 디스플레이
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 24fe8a1..5028921 100644
+index 24fe8a12..50289214 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -404,6 +404,8 @@ display-mirror-size = 镜像时，显示大小跟随 { $name }。
@@ -1171,7 +1171,7 @@ index 24fe8a1..5028921 100644
  
  keyboard-description = 更改按键重复和输入法（韩语、英语等）。
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index 9446c81..b3a8e8a 100644
+index 9446c810..b3a8e8ac 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -156,6 +156,7 @@ cc-unavailable = 不可用
@@ -1184,7 +1184,7 @@ index 9446c81..b3a8e8a 100644
  cc-display = 显示器
 diff --git a/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch b/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
 new file mode 100644
-index 0000000..c08fde9
+index 00000000..c08fde96
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
 @@ -0,0 +1,414 @@
@@ -1603,7 +1603,7 @@ index 0000000..c08fde9
 ++MODULE_DESCRIPTION("TB375FC SCP sensor hub ambient light and accelerometer");
 + MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 19b7f7c..2263086 100644
+index 19b7f7c6..22630863 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -421,3 +421,5 @@
@@ -1613,7 +1613,7 @@ index 19b7f7c..2263086 100644
 +# 0310: the accelerometer of the sensor hub, for a picture that turns with the tablet. Off by default (tb375fc_scp.accel)
 +0310-iio-light-tb375fc-scp-add-the-accelerometer.patch
 diff --git a/settings/src/pages/display.rs b/settings/src/pages/display.rs
-index b478dda..974bb64 100644
+index b478dda7..974bb64a 100644
 --- a/settings/src/pages/display.rs
 +++ b/settings/src/pages/display.rs
 @@ -463,6 +463,9 @@ struct DisplayPage {
@@ -1724,7 +1724,7 @@ index b478dda..974bb64 100644
          dropdown.connect_selected_notify(move |dropdown| {
 diff --git a/shell/src/compositor_switch.rs b/shell/src/compositor_switch.rs
 new file mode 100644
-index 0000000..0988d6a
+index 00000000..0988d6a9
 --- /dev/null
 +++ b/shell/src/compositor_switch.rs
 @@ -0,0 +1,177 @@
@@ -1906,7 +1906,7 @@ index 0000000..0988d6a
 +    }
 +}
 diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
-index ffc92e8..e7afeb4 100644
+index ffc92e8f..e7afeb4c 100644
 --- a/shell/src/control_center.rs
 +++ b/shell/src/control_center.rs
 @@ -13,6 +13,7 @@ use gtk4::{self as gtk, gio, prelude::*};
@@ -1937,7 +1937,7 @@ index ffc92e8..e7afeb4 100644
  
  pub fn notification_settings() -> Option<gio::Settings> {
 diff --git a/shell/src/controls.rs b/shell/src/controls.rs
-index 8317910..14eec77 100644
+index 83179105..14eec77a 100644
 --- a/shell/src/controls.rs
 +++ b/shell/src/controls.rs
 @@ -241,7 +241,7 @@ const CALCULATOR: &str = "org.gnome.Calculator.desktop";
@@ -1980,7 +1980,7 @@ index 8317910..14eec77 100644
  
  #[cfg(test)]
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 1ad8caf..031c784 100644
+index 1ad8caf8..031c7847 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -20,6 +20,8 @@ mod config;
@@ -2016,7 +2016,7 @@ index 1ad8caf..031c784 100644
          // 배터리가 20, 10, 5 %로 내려가면 알린다
          crate::power::watch_low_battery(&services.power, &tr);
 diff --git a/shell/src/stay_awake.rs b/shell/src/stay_awake.rs
-index 9b34121..3e83ba1 100644
+index 9b34121d..3e83ba1e 100644
 --- a/shell/src/stay_awake.rs
 +++ b/shell/src/stay_awake.rs
 @@ -5,162 +5,23 @@

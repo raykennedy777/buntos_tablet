@@ -1,7 +1,7 @@
 From 6eb040492c1fd4ea84a53862ade72a45483b7be9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:14:22 +1100
-Subject: [PATCH 024/147] kernel: wait for every voter vote on MT6897 to show
+Subject: [PATCH 024/153] kernel: wait for every voter vote on MT6897 to show
  before done
 
 The clock driver took a stale done bit as the answer to a new vote for the
@@ -19,7 +19,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0279-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch b/kernel/tb375fc/patches/0279-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
 new file mode 100644
-index 0000000..a56db07
+index 00000000..a56db073
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0279-clk-mediatek-mt6897-wait-for-every-voter-vote-to-show-before-done.patch
 @@ -0,0 +1,134 @@
@@ -158,7 +158,7 @@ index 0000000..a56db07
 + 	.get_parent = mtk_clk_mux_get_parent,
 + 	.set_parent = mtk_clk_mux_set_parent_setclr_lock,
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 7a0d5b1..01cfa75 100644
+index 7a0d5b1a..01cfa750 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -382,3 +382,5 @@

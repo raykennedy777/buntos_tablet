@@ -1,7 +1,7 @@
 From 51b40bff0fd29b36f1d94ba9b4336dd3cb8c653b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:37:48 +1100
-Subject: [PATCH 005/147] comp: tell apps when a frame is on the screen
+Subject: [PATCH 005/153] comp: tell apps when a frame is on the screen
  (wp_presentation)
 
 Chromium learns the refresh rate only from this protocol. Without it,
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 104 insertions(+), 16 deletions(-)
 
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 696a816..72547b2 100644
+index 696a8169..72547b26 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -23,8 +23,8 @@ use smithay::{
@@ -72,7 +72,7 @@ index 696a816..72547b2 100644
  /// 표면에 버퍼가 붙어 화면에 보이는지
  fn has_buffer(surface: &WlSurface) -> bool {
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 7ea7386..88e8627 100644
+index 7ea7386f..88e86275 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -27,7 +27,8 @@ use smithay::{
@@ -267,7 +267,7 @@ index 7ea7386..88e8627 100644
          // 잠긴 장면을 모든 화면에 낸 뒤에야 잠금 화면에 잠겼다고 알린다 (session_lock.rs)
          self.lock_frame_done(&output, queued);
 diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
-index 2223161..9da8b27 100644
+index 22231617..9da8b275 100644
 --- a/docs/dev/app-development.md
 +++ b/docs/dev/app-development.md
 @@ -45,6 +45,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는

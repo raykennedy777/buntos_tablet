@@ -1,7 +1,7 @@
 From 310fcc54259a18aa55ac3e7b5e887853c3dc8b1b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 033/147] comp: turn the screens off before the system sleeps
+Subject: [PATCH 033/153] comp: turn the screens off before the system sleeps
 
 A sleep by the power key began with the screen on. The display domains of
 the TB375FC can only go off while the system is awake, so they stayed on
@@ -16,7 +16,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 19 insertions(+), 5 deletions(-)
 
 diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
-index 8f18855..7ce8fb8 100644
+index 8f18855a..7ce8fb86 100644
 --- a/comp/src/session_lock.rs
 +++ b/comp/src/session_lock.rs
 @@ -286,12 +286,12 @@ impl BuntState {
@@ -74,7 +74,7 @@ index 8f18855..7ce8fb8 100644
      }
  
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index c328e28..9ca9c50 100644
+index c328e286..9ca9c50b 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2611,7 +2611,7 @@ impl BuntState {

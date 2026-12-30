@@ -1,7 +1,7 @@
 From 1450aa13b6e8c9b7dd46b76fe1c3007bea0ce441 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:42:37 +1100
-Subject: [PATCH 097/147] fix(settings): Add User says Nickname, and the
+Subject: [PATCH 097/153] fix(settings): Add User says Nickname, and the
  fingerprint group stays fresh
 
 The own page has the name Nickname for the same thing. The labels of a sheet now
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  5 files changed, 26 insertions(+), 14 deletions(-)
 
 diff --git a/i18n/en/bunt-settings-users.ftl b/i18n/en/bunt-settings-users.ftl
-index 06b50a2..e6652c6 100644
+index 06b50a28..e6652c6e 100644
 --- a/i18n/en/bunt-settings-users.ftl
 +++ b/i18n/en/bunt-settings-users.ftl
 @@ -61,12 +61,12 @@ users-add-row-text = Each user has their own files, settings and password.
@@ -39,7 +39,7 @@ index 06b50a2..e6652c6 100644
  users-add-name-taken = This account name is in use. Choose another one.
  users-add-password-short = The password is too short.
 diff --git a/i18n/ko/bunt-settings-users.ftl b/i18n/ko/bunt-settings-users.ftl
-index 7b7c86c..b12aa43 100644
+index 7b7c86c8..b12aa43f 100644
 --- a/i18n/ko/bunt-settings-users.ftl
 +++ b/i18n/ko/bunt-settings-users.ftl
 @@ -61,12 +61,12 @@ users-add-row-text = 사용자마다 자기 파일과 설정, 암호를 가집
@@ -58,7 +58,7 @@ index 7b7c86c..b12aa43 100644
  users-add-name-taken = 이미 쓰는 계정 이름입니다. 다른 이름을 고르십시오.
  users-add-password-short = 암호가 너무 짧습니다.
 diff --git a/i18n/zh-Hans/bunt-settings-users.ftl b/i18n/zh-Hans/bunt-settings-users.ftl
-index b452144..e22aba4 100644
+index b452144e..e22aba44 100644
 --- a/i18n/zh-Hans/bunt-settings-users.ftl
 +++ b/i18n/zh-Hans/bunt-settings-users.ftl
 @@ -61,12 +61,12 @@ users-add-row-text = 每位用户都有自己的文件、设置和密码。
@@ -77,7 +77,7 @@ index b452144..e22aba4 100644
  users-add-name-taken = 此账户名称已被使用。请选择其他名称。
  users-add-password-short = 密码太短。
 diff --git a/settings/src/pages/fingerprint.rs b/settings/src/pages/fingerprint.rs
-index b0bd98f..f67b4a9 100644
+index b0bd98fd..f67b4a93 100644
 --- a/settings/src/pages/fingerprint.rs
 +++ b/settings/src/pages/fingerprint.rs
 @@ -371,6 +371,15 @@ pub fn build(context: &Rc<Context>, column: &gtk::Box, target: Target) -> Rc<Fin
@@ -97,7 +97,7 @@ index b0bd98f..f67b4a9 100644
      section
  }
 diff --git a/settings/src/widgets.rs b/settings/src/widgets.rs
-index 0cbd100..64b24b8 100644
+index 0cbd1002..64b24b83 100644
 --- a/settings/src/widgets.rs
 +++ b/settings/src/widgets.rs
 @@ -506,6 +506,8 @@ pub struct Sheet {

@@ -1,7 +1,7 @@
 From 3bd9953acf4d48bb13ffbb1c4ec30a37a666b9de Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 15:09:06 +1100
-Subject: [PATCH 145/147] feat(shell): location for apps: a question, a switch
+Subject: [PATCH 145/153] feat(shell): location for apps: a question, a switch
  and a sign
 
 GeoClue gives no position without an agent in the session, and refuses without
@@ -39,7 +39,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 shell/src/location.rs
 
 diff --git a/agent/src/atspi.rs b/agent/src/atspi.rs
-index 52561ac..20ec459 100644
+index 52561ac2..20ec459b 100644
 --- a/agent/src/atspi.rs
 +++ b/agent/src/atspi.rs
 @@ -33,13 +33,15 @@ pub const AUTH_WINDOW: &str = "bunt-polkit-agent";
@@ -68,7 +68,7 @@ index 52561ac..20ec459 100644
              assert!(is_human_only(name), "{name}");
          }
 diff --git a/comp/src/agent.rs b/comp/src/agent.rs
-index 1374709..a1da326 100644
+index 1374709f..a1da3263 100644
 --- a/comp/src/agent.rs
 +++ b/comp/src/agent.rs
 @@ -58,13 +58,15 @@ const KEYCODES: std::ops::RangeInclusive<u32> = 8..=255;
@@ -89,7 +89,7 @@ index 1374709..a1da326 100644
  /// 글 입력에 한 번에 확정하는 바이트 수. Wayland 메시지 하나는 4KB를 넘지 못한다
  const COMMIT_BYTES: usize = 2048;
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index e1fc4f2..81d833e 100644
+index e1fc4f26..81d833eb 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -396,3 +396,14 @@ face-hud-dark = Too Dark
@@ -108,7 +108,7 @@ index e1fc4f2..81d833e 100644
 +location-refused = An app or website asked for your location.
 +location-stop = Stop Now
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index c0e0e3f..53a5df9 100644
+index c0e0e3fe..53a5df91 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -392,3 +392,14 @@ face-hud-dark = 너무 어둡습니다
@@ -127,7 +127,7 @@ index c0e0e3f..53a5df9 100644
 +location-refused = 앱이나 웹사이트가 위치를 요청했습니다.
 +location-stop = 지금 중지
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index 87b3d0d..c01a7aa 100644
+index 87b3d0de..c01a7aae 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -393,3 +393,14 @@ face-hud-dark = 太暗
@@ -146,7 +146,7 @@ index 87b3d0d..c01a7aa 100644
 +location-refused = 某个 App 或网站请求了你的位置。
 +location-stop = 立即停止
 diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
-index 893992e..bf8df82 100644
+index 893992e7..bf8df82c 100644
 --- a/shell/src/control_center.rs
 +++ b/shell/src/control_center.rs
 @@ -40,6 +40,8 @@ pub struct Services {
@@ -159,7 +159,7 @@ index 893992e..bf8df82 100644
      /// The menus that apps export for their windows
      pub menus: crate::menu_registrar::MenuRegistrar,
 diff --git a/shell/src/controls.rs b/shell/src/controls.rs
-index 6d6a127..586ba56 100644
+index 6d6a1274..586ba563 100644
 --- a/shell/src/controls.rs
 +++ b/shell/src/controls.rs
 @@ -14,7 +14,7 @@ use crate::{
@@ -212,7 +212,7 @@ index 6d6a127..586ba56 100644
  #[cfg(test)]
 diff --git a/shell/src/location.rs b/shell/src/location.rs
 new file mode 100644
-index 0000000..717e54f
+index 00000000..717e54f8
 --- /dev/null
 +++ b/shell/src/location.rs
 @@ -0,0 +1,510 @@
@@ -727,7 +727,7 @@ index 0000000..717e54f
 +    }
 +}
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 6e23f80..54a6a86 100644
+index 6e23f80c..54a6a86c 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -43,6 +43,8 @@ mod extras;
@@ -765,7 +765,7 @@ index 6e23f80..54a6a86 100644
          crate::power::watch_low_battery(&services.power, &tr);
          let input_sources = InputSources::start();
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index c194471..53df963 100644
+index c1944712..53df9631 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -24,7 +24,7 @@ use crate::{
@@ -786,7 +786,7 @@ index c194471..53df963 100644
          control_center::focus_extra(tr).upcast(),
          input_source::extra(tr, input_sources).upcast(),
 diff --git a/shell/src/service_dialog.rs b/shell/src/service_dialog.rs
-index 012c14a..7afd126 100644
+index 012c14a8..7afd1261 100644
 --- a/shell/src/service_dialog.rs
 +++ b/shell/src/service_dialog.rs
 @@ -162,6 +162,24 @@ impl Frame {

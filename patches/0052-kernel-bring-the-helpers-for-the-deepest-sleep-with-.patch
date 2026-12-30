@@ -1,7 +1,7 @@
 From 50787ba3f48a59b418463e0a35bab93bd3a37e79 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:38:17 +1100
-Subject: [PATCH 052/147] kernel: bring the helpers for the deepest sleep with
+Subject: [PATCH 052/153] kernel: bring the helpers for the deepest sleep with
  each kernel
 
 Add kernel patch 0360: spmlog, clkoff, apuboot and usbback as modules of
@@ -18,7 +18,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0360-soc-mediatek-add-the-helpers-for-the-deepest-sleep-of-the-TB375FC.patch b/kernel/tb375fc/patches/0360-soc-mediatek-add-the-helpers-for-the-deepest-sleep-of-the-TB375FC.patch
 new file mode 100644
-index 0000000..71b21e3
+index 00000000..71b21e37
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0360-soc-mediatek-add-the-helpers-for-the-deepest-sleep-of-the-TB375FC.patch
 @@ -0,0 +1,955 @@
@@ -978,7 +978,7 @@ index 0000000..71b21e3
 ++MODULE_DESCRIPTION("TB375FC: set USB up again after a sleep with INFRA off");
 ++MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 340a973..bb43edd 100644
+index 340a9730..bb43edd4 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -456,3 +456,5 @@

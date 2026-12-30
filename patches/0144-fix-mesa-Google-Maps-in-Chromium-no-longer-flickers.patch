@@ -1,7 +1,7 @@
 From dbe2056bc40a2ecf1ac3b2a02b611aa0da26961a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 07:35:18 +1100
-Subject: [PATCH 144/147] fix(mesa): Google Maps in Chromium no longer flickers
+Subject: [PATCH 144/153] fix(mesa): Google Maps in Chromium no longer flickers
 
 While a map was dragged, single frames had no water and no roads. The panfrost
 driver marked the stencil as constant when the app invalidated it, although a
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
 
 diff --git a/bsp/lenovo-tb375fc/mesa/build.sh b/bsp/lenovo-tb375fc/mesa/build.sh
-index ab965f3..27e2052 100755
+index ab965f37..27e20525 100755
 --- a/bsp/lenovo-tb375fc/mesa/build.sh
 +++ b/bsp/lenovo-tb375fc/mesa/build.sh
 @@ -15,7 +15,7 @@ set -euo pipefail
@@ -55,7 +55,7 @@ index ab965f3..27e2052 100755
  	-Dgbm=enabled -Degl=enabled -Dgles2=enabled -Dglvnd=enabled -Dllvm=enabled -Dmesa-clc=auto -Dvideo-codecs= \
 diff --git a/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch b/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
 new file mode 100644
-index 0000000..b55e4c4
+index 00000000..b55e4c4c
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/mesa/panfrost-invalidate-keeps-stencil.patch
 @@ -0,0 +1,25 @@

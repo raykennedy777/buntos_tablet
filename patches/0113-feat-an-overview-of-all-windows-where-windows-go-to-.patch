@@ -1,7 +1,7 @@
 From ca215c79df754ff2b1606b7a0487b3b37ee761a5 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:26:10 +1100
-Subject: [PATCH 113/147] feat: an overview of all windows, where windows go to
+Subject: [PATCH 113/153] feat: an overview of all windows, where windows go to
  other workspaces
 
 "Overview" is a new choice for the swipes up and down with three fingers. All
@@ -51,7 +51,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 shell/src/overview.rs
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 2bc7db4..c07c41b 100644
+index 2bc7db45..c07c41bb 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -688,6 +688,14 @@ pub enum Request {
@@ -136,7 +136,7 @@ index 2bc7db4..c07c41b 100644
          assert!(matches!(
              next(),
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index 4c2708a..10ae0b3 100644
+index 4c2708a8..10ae0b38 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -47,6 +47,11 @@ pub const TRACKPAD: Distances = Distances {
@@ -311,7 +311,7 @@ index 4c2708a..10ae0b3 100644
 +    }
  }
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 3620fba..785c342 100644
+index 3620fbaf..785c3425 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -321,6 +321,11 @@ impl BuntState {
@@ -368,7 +368,7 @@ index 3620fba..785c342 100644
  
          // 잠긴 동안에는 누른 화면의 잠금 표면에 키보드를 준다. 아래의 창·레이어 포커스 바꾸기는 잠긴 동안
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 2151b61..f150185 100644
+index 2151b613..f1501850 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -71,6 +71,9 @@ mod touch;
@@ -382,7 +382,7 @@ index 2151b61..f150185 100644
  mod candidates;
  
 diff --git a/comp/src/minimize.rs b/comp/src/minimize.rs
-index 45c9059..24264cf 100644
+index 45c90599..24264cfc 100644
 --- a/comp/src/minimize.rs
 +++ b/comp/src/minimize.rs
 @@ -857,7 +857,10 @@ fn window_texture(
@@ -399,7 +399,7 @@ index 45c9059..24264cf 100644
          // 안전: 렌더러의 컨텍스트가 현재이고, 묶은 텍스처는 바로 풀어 smithay의 상태를 바꾸지 않는다
 diff --git a/comp/src/overview.rs b/comp/src/overview.rs
 new file mode 100644
-index 0000000..fcc0715
+index 00000000..fcc07152
 --- /dev/null
 +++ b/comp/src/overview.rs
 @@ -0,0 +1,1242 @@
@@ -1647,7 +1647,7 @@ index 0000000..fcc0715
 +}
 diff --git a/comp/src/overview_scene.rs b/comp/src/overview_scene.rs
 new file mode 100644
-index 0000000..4347be9
+index 00000000..4347be9c
 --- /dev/null
 +++ b/comp/src/overview_scene.rs
 @@ -0,0 +1,800 @@
@@ -2452,7 +2452,7 @@ index 0000000..4347be9
 +    }
 +}
 diff --git a/comp/src/pen.rs b/comp/src/pen.rs
-index 3786c2e..53d64ed 100644
+index 3786c2eb..53d64edd 100644
 --- a/comp/src/pen.rs
 +++ b/comp/src/pen.rs
 @@ -783,7 +783,7 @@ impl PenHost for BuntState {
@@ -2465,7 +2465,7 @@ index 3786c2e..53d64ed 100644
  
      fn pen_moves_pointer(&mut self, pos: Point<f64, Logical>, time: u32) {
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index 0e9925f..015413d 100644
+index 0e9925fa..015413d1 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -253,6 +253,8 @@ pub enum VerticalAction {
@@ -2516,7 +2516,7 @@ index 0e9925f..015413d 100644
  
      #[test]
 diff --git a/comp/src/render.rs b/comp/src/render.rs
-index f537dea..41eda3c 100644
+index f537dea6..41eda3c0 100644
 --- a/comp/src/render.rs
 +++ b/comp/src/render.rs
 @@ -40,6 +40,11 @@ smithay::backend::renderer::element::render_elements! {
@@ -2541,7 +2541,7 @@ index f537dea..41eda3c 100644
              Self::_GenericCatcher(_) => f.write_str("GenericCatcher"),
          }
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index 2ac429c..1e74c8d 100644
+index 2ac429c4..1e74c8d3 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -188,6 +188,8 @@ pub enum Builtin {
@@ -2554,7 +2554,7 @@ index 2ac429c..1e74c8d 100644
      SwitchWorkspace(u32),
      /// Takes the window in front along to a workspace
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 75168f7..d937f7f 100644
+index 75168f7c..d937f7fc 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -120,6 +120,7 @@ use crate::{
@@ -2645,7 +2645,7 @@ index 75168f7..d937f7f 100644
                  if let Some(at) = panels::decide(self.reveal_mut(output, bar), input, now) {
                      next = Some(next.map_or(at, |next| next.min(at)));
 diff --git a/comp/src/testing.rs b/comp/src/testing.rs
-index 4ffbb07..1b2e456 100644
+index 4ffbb07e..1b2e4564 100644
 --- a/comp/src/testing.rs
 +++ b/comp/src/testing.rs
 @@ -79,6 +79,7 @@ use wayland_protocols::{
@@ -2699,7 +2699,7 @@ index 4ffbb07..1b2e456 100644
  delegate_noop!(ClientEvents: ignore zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1);
  delegate_noop!(ClientEvents: ignore ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1);
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index c55c754..5d07587 100644
+index c55c754f..5d07587b 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -41,7 +41,7 @@ use smithay::{
@@ -2809,7 +2809,7 @@ index c55c754..5d07587 100644
          for finger in &mut self.touch.fingers {
              if finger.route != Route::Cancelled {
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 3815db9..64b77d7 100644
+index 3815db98..64b77d74 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -3551,6 +3551,8 @@ impl BuntState {
@@ -2897,7 +2897,7 @@ index 3815db9..64b77d7 100644
                  .recording
                  .as_ref()
 diff --git a/comp/src/windows.rs b/comp/src/windows.rs
-index 2830820..82ee719 100644
+index 28308203..82ee7190 100644
 --- a/comp/src/windows.rs
 +++ b/comp/src/windows.rs
 @@ -419,10 +419,13 @@ impl BuntState {
@@ -2915,7 +2915,7 @@ index 2830820..82ee719 100644
  
      /// ⌘M, 창의 최소화 단추(xdg_toplevel.set_minimized), 창 목록(셸)의 최소화 요청
 diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
-index e5dd313..d222661 100644
+index e5dd313b..d2226619 100644
 --- a/comp/src/workspaces.rs
 +++ b/comp/src/workspaces.rs
 @@ -120,7 +120,7 @@ fn stays(at: f64, speed: f64) -> bool {
@@ -3016,7 +3016,7 @@ index e5dd313..d222661 100644
      fn the_number_stays_in_its_range() {
          assert_eq!(Workspaces::new(None).count, 1);
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index a51ae79..a940aa3 100644
+index a51ae79e..a940aa34 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -3072,7 +3072,7 @@ index a51ae79..a940aa3 100644
  | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
  | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index bd3ae76..2acc846 100644
+index bd3ae76a..2acc846c 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -358,6 +358,7 @@ trackpad-swipe-touch-screen-description = Three fingers on the screen do the sam
@@ -3084,7 +3084,7 @@ index bd3ae76..2acc846 100644
  trackpad-swipe-maximize = Maximize Window
  trackpad-swipe-minimize = Minimize Window
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 6fb52bb..ef43c9a 100644
+index 6fb52bb7..ef43c9a6 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -265,6 +265,8 @@ recording-stop = Stop Recording
@@ -3097,7 +3097,7 @@ index 6fb52bb..ef43c9a 100644
  ## Session items in the logo menu (like the Apple menu on macOS)
  menu-force-quit = Force Quit…
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index 8b88840..742639a 100644
+index 8b88840f..742639ae 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -352,6 +352,7 @@ trackpad-swipe-touch-screen-description = 화면에서 세 손가락도 같은 
@@ -3109,7 +3109,7 @@ index 8b88840..742639a 100644
  trackpad-swipe-maximize = 윈도우 최대화
  trackpad-swipe-minimize = 윈도우 최소화
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index 4730c65..c618f45 100644
+index 4730c65e..c618f45b 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -264,6 +264,8 @@ recording-stop = 기록 중단
@@ -3122,7 +3122,7 @@ index 4730c65..c618f45 100644
  ## 로고 메뉴의 세션 항목 (macOS의 Apple 메뉴)
  menu-force-quit = 강제 종료…
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 0acb628..1c12371 100644
+index 0acb6288..1c123711 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -352,6 +352,7 @@ trackpad-swipe-touch-screen-description = 在屏幕上用三指轻扫可执行
@@ -3134,7 +3134,7 @@ index 0acb628..1c12371 100644
  trackpad-swipe-maximize = 最大化窗口
  trackpad-swipe-minimize = 最小化窗口
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index d2f5bb0..2d15b67 100644
+index d2f5bb04..2d15b67e 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -265,6 +265,8 @@ recording-stop = 停止录制
@@ -3147,7 +3147,7 @@ index d2f5bb0..2d15b67 100644
  ## 标志菜单中的会话项目（类似 macOS 的苹果菜单）
  menu-force-quit = 强制退出…
 diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
-index 6d3bf8a..7f62986 100644
+index 6d3bf8a9..7f62986b 100644
 --- a/settings/src/pages/trackpad.rs
 +++ b/settings/src/pages/trackpad.rs
 @@ -47,8 +47,9 @@ const SIDEWAYS: [(&str, &str); 4] = [
@@ -3171,7 +3171,7 @@ index 6d3bf8a..7f62986 100644
          // What the page shows for a name that it does not know
          assert_eq!(SIDEWAYS.last().unwrap().0, "off");
 diff --git a/shell/data/style.css b/shell/data/style.css
-index 4631afb..edb233a 100644
+index 4631afbb..edb233a9 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -10,6 +10,8 @@ window.bunt-dock,
@@ -3213,7 +3213,7 @@ index 4631afb..edb233a 100644
     여백이 그림자 자리이고, 그림자가 그 안에서 끝나야 창 경계에서 잘리지 않는다 */
  .volume-hud {
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 21b6b49..6971683 100644
+index 21b6b492..6971683c 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -77,6 +77,7 @@ mod notification_policy;
@@ -3235,7 +3235,7 @@ index 21b6b49..6971683 100644
              dock,
 diff --git a/shell/src/overview.rs b/shell/src/overview.rs
 new file mode 100644
-index 0000000..a80b255
+index 00000000..a80b2554
 --- /dev/null
 +++ b/shell/src/overview.rs
 @@ -0,0 +1,298 @@

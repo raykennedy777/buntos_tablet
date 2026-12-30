@@ -1,7 +1,7 @@
 From 95a7327233d6e0d4f8f93a2ff89dce2270a910de Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 13:09:23 +1100
-Subject: [PATCH 073/147] vaapi: give the decoder back after 10 s, and start
+Subject: [PATCH 073/153] vaapi: give the decoder back after 10 s, and start
  none in the dark
 
 A paused video kept the decoder powered (25 to 40 mA on the TB375FC) and
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  4 files changed, 148 insertions(+), 12 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
-index 50cc350..2c8f20f 100644
+index 50cc3509..2c8f20f8 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
 @@ -5,12 +5,14 @@
@@ -94,7 +94,7 @@ index 50cc350..2c8f20f 100644
  		back = 0;
  	}
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
-index 2b8591f..4fa3117 100755
+index 2b8591fb..4fa31172 100755
 --- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 @@ -14,6 +14,8 @@
@@ -140,7 +140,7 @@ index 2b8591f..4fa3117 100755
  		[ "$way" != "${REAL:-}" ] || continue
  		if [ -z "${REAL:-}" ]; then one "$f" $way & else one "$f" $way; fi	# the real decoder takes one at a time
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index e50c59d..e389912 100644
+index e50c59d3..e389912f 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -49,10 +49,19 @@
@@ -359,7 +359,7 @@ index e50c59d..e389912 100644
  
  	vt->vaTerminate = va_Terminate;
 diff --git a/bsp/lenovo-tb375fc/vaapi/session-test.py b/bsp/lenovo-tb375fc/vaapi/session-test.py
-index bc8c110..db15056 100644
+index bc8c1109..db15056e 100644
 --- a/bsp/lenovo-tb375fc/vaapi/session-test.py
 +++ b/bsp/lenovo-tb375fc/vaapi/session-test.py
 @@ -29,6 +29,7 @@ CASES = {

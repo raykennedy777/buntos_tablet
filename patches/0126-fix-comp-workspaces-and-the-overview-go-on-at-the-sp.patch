@@ -1,7 +1,7 @@
 From 1f3e97a56cc496d3f990151a67880117edc121c3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:19:10 +0000
-Subject: [PATCH 126/147] fix(comp): workspaces and the overview go on at the
+Subject: [PATCH 126/153] fix(comp): workspaces and the overview go on at the
  speed of the fingers
 
 When the fingers lifted, a fixed ease-out took over (280 ms for the
@@ -40,7 +40,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  create mode 100644 comp/src/spring.rs
 
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 3ec2304..429d0f3 100644
+index 3ec23049..429d0f39 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -50,6 +50,8 @@ mod shmdiff;
@@ -53,7 +53,7 @@ index 3ec2304..429d0f3 100644
  #[cfg(test)]
  mod testing;
 diff --git a/comp/src/overview.rs b/comp/src/overview.rs
-index 2269968..1d3fe79 100644
+index 22699687..1d3fe799 100644
 --- a/comp/src/overview.rs
 +++ b/comp/src/overview.rs
 @@ -30,6 +30,7 @@ use crate::{
@@ -203,7 +203,7 @@ index 2269968..1d3fe79 100644
          overview.motion = Some(closing);
 diff --git a/comp/src/spring.rs b/comp/src/spring.rs
 new file mode 100644
-index 0000000..c2958b4
+index 00000000..c2958b41
 --- /dev/null
 +++ b/comp/src/spring.rs
 @@ -0,0 +1,142 @@
@@ -350,7 +350,7 @@ index 0000000..c2958b4
 +    }
 +}
 diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
-index c0fc361..e24812e 100644
+index c0fc361d..e24812ec 100644
 --- a/comp/src/workspaces.rs
 +++ b/comp/src/workspaces.rs
 @@ -36,6 +36,7 @@ use crate::{
@@ -596,7 +596,7 @@ index c0fc361..e24812e 100644
          assert!(at > 0.1 && at < 1.0);
          spaces.hold(0.0, now);
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index d9daf64..b54df71 100644
+index d9daf64d..b54df713 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1006,12 +1006,12 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),

@@ -1,7 +1,7 @@
 From 1c2369169051bb3bd173da5ada4733f3fd019c60 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:08:52 +1100
-Subject: [PATCH 094/147] feat(setup): add another user, for System Settings
+Subject: [PATCH 094/153] feat(setup): add another user, for System Settings
 
 AddUser creates an account with the rules of the first one. It is the only
 method that every user can call; polkit asks for an administrator with the action
@@ -16,7 +16,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 170 insertions(+), 18 deletions(-)
 
 diff --git a/greeter/data/root/usr/share/dbus-1/system.d/org.buntos.Setup1.conf b/greeter/data/root/usr/share/dbus-1/system.d/org.buntos.Setup1.conf
-index b400800..c171dc6 100644
+index b4008003..c171dc6d 100644
 --- a/greeter/data/root/usr/share/dbus-1/system.d/org.buntos.Setup1.conf
 +++ b/greeter/data/root/usr/share/dbus-1/system.d/org.buntos.Setup1.conf
 @@ -19,5 +19,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
@@ -28,7 +28,7 @@ index b400800..c171dc6 100644
    </policy>
  </busconfig>
 diff --git a/greeter/src/bin/buntd-setup.rs b/greeter/src/bin/buntd-setup.rs
-index 56b8c06..06fc103 100644
+index 56b8c06e..06fc1035 100644
 --- a/greeter/src/bin/buntd-setup.rs
 +++ b/greeter/src/bin/buntd-setup.rs
 @@ -10,6 +10,8 @@
@@ -292,7 +292,7 @@ index 56b8c06..06fc103 100644
      fn only_listed_locales_are_accepted() {
          assert!(supported_locale("ko_KR.UTF-8"));
 diff --git a/greeter/src/setup.rs b/greeter/src/setup.rs
-index fb4ecda..461bba3 100644
+index fb4ecda6..461bba30 100644
 --- a/greeter/src/setup.rs
 +++ b/greeter/src/setup.rs
 @@ -352,6 +352,8 @@ pub struct HomeFiles {

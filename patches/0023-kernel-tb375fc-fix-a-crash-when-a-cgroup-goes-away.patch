@@ -1,7 +1,7 @@
 From 0531517fab635c42560a6b436da6ac5f09ab4c89 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 22 Dec 2026 21:43:31 +1100
-Subject: [PATCH 023/147] kernel/tb375fc: fix a crash when a cgroup goes away
+Subject: [PATCH 023/153] kernel/tb375fc: fix a crash when a cgroup goes away
 
 A wakeup could follow h_load_next into a removed task group. On the TB375FC
 this gave an Oops in task_h_load() and later a full freeze. Clear the pointer
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch b/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 new file mode 100644
-index 0000000..834010d
+index 00000000..834010de
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0278-sched-fair-clear-h_load_next-when-a-group-goes-away.patch
 @@ -0,0 +1,42 @@
@@ -64,7 +64,7 @@ index 0000000..834010d
 + 
 + 		/*
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index a745de2..7a0d5b1 100644
+index a745de2e..7a0d5b1a 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -380,3 +380,5 @@

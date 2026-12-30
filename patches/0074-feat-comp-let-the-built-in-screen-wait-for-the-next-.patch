@@ -1,7 +1,7 @@
 From 3618a2d88ec4b1e6bb683ace6b0fd7c554e319b6 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 10:55:17 +1100
-Subject: [PATCH 074/147] feat(comp): let the built-in screen wait for the next
+Subject: [PATCH 074/153] feat(comp): let the built-in screen wait for the next
  picture
 
 The panel needs a new frame all the time, also when nothing changes. On
@@ -25,7 +25,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 111 insertions(+), 12 deletions(-)
 
 diff --git a/comp/data/comp.toml b/comp/data/comp.toml
-index acfe8a2..356c379 100644
+index acfe8a2b..356c3798 100644
 --- a/comp/data/comp.toml
 +++ b/comp/data/comp.toml
 @@ -38,6 +38,12 @@ min-fps = 60
@@ -42,7 +42,7 @@ index acfe8a2..356c379 100644
  # AI 에이전트(bunt agent)와 사람이 함께 쓸 때 사람이 먼저다. 사람이 키, 포인터, 터치를 쓴 뒤 이만큼(ms) 지나기
  # 전에는 AI의 키·글·포인터 입력과 창 활성화를 거절하고 AI에게 다시 해 볼 때를 알린다. 사람이 치는 중에는 다른
 diff --git a/comp/src/config.rs b/comp/src/config.rs
-index f3b4c38..f097d5a 100644
+index f3b4c389..f097d5a6 100644
 --- a/comp/src/config.rs
 +++ b/comp/src/config.rs
 @@ -31,6 +31,27 @@ pub struct Config {
@@ -74,7 +74,7 @@ index f3b4c38..f097d5a 100644
  
  /// GPU (frame_floor.rs)
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 0e17fb7..e3c9359 100644
+index 0e17fb71..e3c93596 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -28,7 +28,7 @@ use smithay::{

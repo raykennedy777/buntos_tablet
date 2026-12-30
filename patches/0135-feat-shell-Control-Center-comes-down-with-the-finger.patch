@@ -1,7 +1,7 @@
 From bed7aab196433630e9e0e7e51e8ec9c93b8e73df Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:41:22 +0000
-Subject: [PATCH 135/147] feat(shell): Control Center comes down with the
+Subject: [PATCH 135/153] feat(shell): Control Center comes down with the
  finger and goes up with it
 
 A swipe down from the right of the menu bar opened Control Center once the
@@ -43,7 +43,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  create mode 100644 shell/src/pull.rs
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index f69b232..3c76c34 100644
+index f69b2320..3c76c349 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -294,8 +294,9 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
@@ -59,7 +59,7 @@ index f69b232..3c76c34 100644
  
  ## 5. 메뉴와 메뉴 막대 항목
 diff --git a/shell/src/bar_swipe.rs b/shell/src/bar_swipe.rs
-index 056702b..d17cd35 100644
+index 056702bf..d17cd35e 100644
 --- a/shell/src/bar_swipe.rs
 +++ b/shell/src/bar_swipe.rs
 @@ -6,8 +6,9 @@
@@ -168,7 +168,7 @@ index 056702b..d17cd35 100644
  
      #[test]
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 6971683..05e2d49 100644
+index 6971683c..05e2d49b 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -53,6 +53,7 @@ mod polkit_agent;
@@ -181,7 +181,7 @@ index 6971683..05e2d49 100644
  mod sound;
 diff --git a/shell/src/pull.rs b/shell/src/pull.rs
 new file mode 100644
-index 0000000..feaf6e2
+index 00000000..feaf6e27
 --- /dev/null
 +++ b/shell/src/pull.rs
 @@ -0,0 +1,667 @@

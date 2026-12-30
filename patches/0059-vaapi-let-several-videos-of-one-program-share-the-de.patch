@@ -1,7 +1,7 @@
 From 85a422e25726271351bf9ae1c5b4be59869834ff Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:37:11 +1100
-Subject: [PATCH 059/147] vaapi: let several videos of one program share the
+Subject: [PATCH 059/153] vaapi: let several videos of one program share the
  decoder
 
 The decoder has one session, and a browser keeps the context of a video that
@@ -41,7 +41,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 bsp/lenovo-tb375fc/vaapi/session-test.py
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
-index 0d33305..00f6aac 100644
+index 0d333055..00f6aac0 100644
 --- a/bsp/lenovo-tb375fc/vaapi/Makefile
 +++ b/bsp/lenovo-tb375fc/vaapi/Makefile
 @@ -12,10 +12,12 @@ VA_LIBS ?= $(shell pkg-config --libs libva libva-drm)
@@ -80,7 +80,7 @@ index 0d33305..00f6aac 100644
  	rm -f mt6897_vdec_drv_video.so va-vp9-test ps-test av1-test mock/*.so
  
 diff --git a/bsp/lenovo-tb375fc/vaapi/build.sh b/bsp/lenovo-tb375fc/vaapi/build.sh
-index fdcee30..8aa4227 100755
+index fdcee30b..8aa42273 100755
 --- a/bsp/lenovo-tb375fc/vaapi/build.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/build.sh
 @@ -2,18 +2,18 @@
@@ -122,7 +122,7 @@ index fdcee30..8aa4227 100755
  # shellcheck disable=SC2016 # 컨테이너 안의 bash가 펼친다
  docker run --rm --volume "$work:/work" --volume "$out:/out" --workdir /work \
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
-index 7207953..708796e 100644
+index 7207953b..708796e3 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
 @@ -457,6 +457,16 @@ static int v4l2(unsigned long req, void *arg)
@@ -144,7 +144,7 @@ index 7207953..708796e 100644
  		}
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
 new file mode 100644
-index 0000000..50cc350
+index 00000000..50cc3509
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/take-turns.c
 @@ -0,0 +1,95 @@
@@ -244,7 +244,7 @@ index 0000000..50cc350
 +	return REAL(vaDestroyContext)(dpy, ctx);
 +}
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
-index 53068b6..2b8591f 100755
+index 53068b6a..2b8591fb 100755
 --- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 @@ -9,6 +9,12 @@
@@ -312,7 +312,7 @@ index 53068b6..2b8591f 100755
  	done
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c
 new file mode 100644
-index 0000000..6085994
+index 00000000..6085994f
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.c
 @@ -0,0 +1,226 @@
@@ -544,7 +544,7 @@ index 0000000..6085994
 +#endif
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h
 new file mode 100644
-index 0000000..0f5586e
+index 00000000..0f5586e5
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_soft.h
 @@ -0,0 +1,26 @@
@@ -575,7 +575,7 @@ index 0000000..0f5586e
 +
 +#endif
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index 8206ca1..e50c59d 100644
+index 8206ca1c..e50c59d3 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -39,9 +39,20 @@
@@ -1380,7 +1380,7 @@ index 8206ca1..e50c59d 100644
  	vt->vaQueryConfigProfiles = va_QueryConfigProfiles;
 diff --git a/bsp/lenovo-tb375fc/vaapi/session-test.py b/bsp/lenovo-tb375fc/vaapi/session-test.py
 new file mode 100644
-index 0000000..bc8c110
+index 00000000..bc8c1109
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/session-test.py
 @@ -0,0 +1,122 @@

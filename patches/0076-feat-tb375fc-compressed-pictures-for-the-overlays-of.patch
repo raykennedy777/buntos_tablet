@@ -1,7 +1,7 @@
 From 9424b91434096c4b026a72ff00201e6dc399b8a3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 12:08:45 +1100
-Subject: [PATCH 076/147] feat(tb375fc): compressed pictures for the overlays,
+Subject: [PATCH 076/153] feat(tb375fc): compressed pictures for the overlays,
  off by default
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
@@ -14,7 +14,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch b/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
 new file mode 100644
-index 0000000..a182687
+index 00000000..a1826875
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0381-drm-mediatek-offer-compressed-pictures-on-the-MT6897.patch
 @@ -0,0 +1,307 @@
@@ -326,7 +326,7 @@ index 0000000..a182687
 ++		   bool supports_afbc, bool offer_afbc, unsigned int plane_idx);
 + #endif
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index bfb0d6b..fb9b98f 100644
+index bfb0d6b3..fb9b98f5 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -466,3 +466,5 @@

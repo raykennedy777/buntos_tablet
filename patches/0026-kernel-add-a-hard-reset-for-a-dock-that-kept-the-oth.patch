@@ -1,7 +1,7 @@
 From 6162f03745e1d2525f24f610b283b4aef1c31d50 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:04:49 +0000
-Subject: [PATCH 026/147] kernel: add a hard reset for a dock that kept the
+Subject: [PATCH 026/153] kernel: add a hard reset for a dock that kept the
  other data role
 
 A dock plugged in before the start is not found until it is replugged. A
@@ -21,7 +21,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch b/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
 new file mode 100644
-index 0000000..358a484
+index 00000000..358a4847
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0281-usb-typec-tcpm-add-a-hard-reset-for-a-partner-that-kept-the-other-data-role.patch
 @@ -0,0 +1,74 @@
@@ -100,7 +100,7 @@ index 0000000..358a484
 + 			if (le16_to_cpu(msg->header) & PD_HEADER_EXT_HDR)
 + 				tcpm_pd_ext_msg_request(port, msg);
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index cbc3f12..d41097c 100644
+index cbc3f12f..d41097cb 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -386,3 +386,5 @@

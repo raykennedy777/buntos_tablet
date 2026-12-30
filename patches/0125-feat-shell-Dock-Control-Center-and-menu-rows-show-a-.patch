@@ -1,7 +1,7 @@
 From 59916b2d9ece6fc5836f7d2a5eeb2d080f5ac62e Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:39 +0000
-Subject: [PATCH 125/147] feat(shell): Dock, Control Center and menu rows show
+Subject: [PATCH 125/153] feat(shell): Dock, Control Center and menu rows show
  a press at once
 
 These controls had a color for the pointer above them, but none for a press.
@@ -24,7 +24,7 @@ Signed-off-by: x <x@example.invalid>
  3 files changed, 45 insertions(+), 2 deletions(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index c83ff99..d9daf64 100644
+index c83ff991..d9daf64d 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -122,9 +122,9 @@ concat!(include_str!("../../theme/tokens.css"), include_str!("../data/style.css"
@@ -40,7 +40,7 @@ index c83ff99..d9daf64 100644
  
  ### 2.2 재질 (유리)
 diff --git a/shell/data/style.css b/shell/data/style.css
-index edb233a..1660ac6 100644
+index edb233a9..1660ac6e 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -66,6 +66,10 @@ window.bunt-agent-control.background {
@@ -133,7 +133,7 @@ index edb233a..1660ac6 100644
    outline: 2px solid var(--accent);
    outline-offset: 2px;
 diff --git a/theme/tokens.css b/theme/tokens.css
-index 66126a1..1c621c5 100644
+index 66126a1b..1c621c51 100644
 --- a/theme/tokens.css
 +++ b/theme/tokens.css
 @@ -72,11 +72,13 @@

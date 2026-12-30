@@ -1,7 +1,7 @@
 From d54021912b87925738fbeda9a5f8cf22c2600077 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 17:06:42 +1100
-Subject: [PATCH 120/147] feat: the battery level shows when a charger is
+Subject: [PATCH 120/153] feat: the battery level shows when a charger is
  plugged in during a sleep
 
 As on a phone: a ring with the percentage on the built-in screen for 5
@@ -40,7 +40,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 greeter/src/lock/charge.rs
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
-index 75952cf..a53fb53 100755
+index 75952cf2..a53fb53a 100755
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/libexec/buntos/charge-sleep
 @@ -30,6 +30,12 @@ the ExecStart of systemd-suspend.service:
@@ -322,7 +322,7 @@ index 75952cf..a53fb53 100755
          log(f"end: {why}, " + state())
 diff --git a/comp/src/charge_view.rs b/comp/src/charge_view.rs
 new file mode 100644
-index 0000000..e5f94e1
+index 00000000..e5f94e1d
 --- /dev/null
 +++ b/comp/src/charge_view.rs
 @@ -0,0 +1,126 @@
@@ -453,7 +453,7 @@ index 0000000..e5f94e1
 +    }
 +}
 diff --git a/comp/src/idle.rs b/comp/src/idle.rs
-index e26cbdf..c4ba09b 100644
+index e26cbdf3..c4ba09b7 100644
 --- a/comp/src/idle.rs
 +++ b/comp/src/idle.rs
 @@ -339,6 +339,10 @@ pub struct Idle {
@@ -477,7 +477,7 @@ index e26cbdf..c4ba09b 100644
          }
      }
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index f150185..90bbc51 100644
+index f1501850..90bbc518 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -14,6 +14,7 @@ mod auto_rotate;
@@ -489,7 +489,7 @@ index f150185..90bbc51 100644
  mod config;
  mod cursor;
 diff --git a/comp/src/session.rs b/comp/src/session.rs
-index c66da7c..bc67fd1 100644
+index c66da7c6..bc67fd1a 100644
 --- a/comp/src/session.rs
 +++ b/comp/src/session.rs
 @@ -265,9 +265,11 @@ impl BuntState {
@@ -505,7 +505,7 @@ index c66da7c..bc67fd1 100644
                  self.session.logind.take_sleep_inhibitor();
                  self.session.logind.darken_screen(false);
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 64b77d7..54ab34d 100644
+index 64b77d74..54ab34d7 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2940,6 +2940,67 @@ impl BuntState {
@@ -577,7 +577,7 @@ index 64b77d7..54ab34d 100644
      pub(crate) fn idle_wake(&mut self) {
          self.idle.last_input = Instant::now();
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index a55f677..c83ff99 100644
+index a55f6777..c83ff991 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -604,7 +604,7 @@ index a55f677..c83ff99 100644
  **로그아웃 확인 창** (`shell/src/session.rs`). macOS의 로그아웃 확인을 따른다.
 diff --git a/greeter/src/lock/charge.rs b/greeter/src/lock/charge.rs
 new file mode 100644
-index 0000000..30c1ab9
+index 00000000..30c1ab90
 --- /dev/null
 +++ b/greeter/src/lock/charge.rs
 @@ -0,0 +1,347 @@
@@ -956,7 +956,7 @@ index 0000000..30c1ab9
 +    }
 +}
 diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
-index d10d92e..2b035a3 100644
+index d10d92ed..2b035a3b 100644
 --- a/greeter/src/lock/main.rs
 +++ b/greeter/src/lock/main.rs
 @@ -18,6 +18,7 @@ mod accounts;
@@ -1008,7 +1008,7 @@ index d10d92e..2b035a3 100644
                  assert_ne!(tr.get(id), id, "{language} has no {id}");
              }
 diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
-index fcaf66c..8ca8c45 100644
+index fcaf66c3..8ca8c45a 100644
 --- a/greeter/src/lock/screen.rs
 +++ b/greeter/src/lock/screen.rs
 @@ -25,6 +25,7 @@ use crate::{
@@ -1113,7 +1113,7 @@ index fcaf66c..8ca8c45 100644
      pub fn locked(self: &Rc<Self>) {
          self.locked.set(true);
 diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
-index 72d4673..914a91d 100644
+index 72d46736..914a91de 100644
 --- a/i18n/en/bunt-greeter.ftl
 +++ b/i18n/en/bunt-greeter.ftl
 @@ -101,3 +101,7 @@ lock-media-play = Play
@@ -1125,7 +1125,7 @@ index 72d4673..914a91d 100644
 +lock-charge-slow = Charging slowly
 +lock-charge-full = Fully charged
 diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
-index ce77f8a..263313b 100644
+index ce77f8a3..263313bb 100644
 --- a/i18n/ko/bunt-greeter.ftl
 +++ b/i18n/ko/bunt-greeter.ftl
 @@ -95,3 +95,7 @@ lock-media-play = 재생
@@ -1137,7 +1137,7 @@ index ce77f8a..263313b 100644
 +lock-charge-slow = 저속 충전 중
 +lock-charge-full = 충전 완료됨
 diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
-index f27b46a..c2b2e2d 100644
+index f27b46a3..c2b2e2d6 100644
 --- a/i18n/zh-Hans/bunt-greeter.ftl
 +++ b/i18n/zh-Hans/bunt-greeter.ftl
 @@ -95,3 +95,7 @@ lock-media-play = 播放
@@ -1149,7 +1149,7 @@ index f27b46a..c2b2e2d 100644
 +lock-charge-slow = 正在慢速充电
 +lock-charge-full = 已充满电
 diff --git a/tests/unit/charge-sleep-test.py b/tests/unit/charge-sleep-test.py
-index e5984e8..1e27cab 100755
+index e5984e84..1e27cab0 100755
 --- a/tests/unit/charge-sleep-test.py
 +++ b/tests/unit/charge-sleep-test.py
 @@ -29,7 +29,8 @@ RESUME_S = 0.3

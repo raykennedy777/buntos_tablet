@@ -1,7 +1,7 @@
 From 7755d759e81f0fa9c28ee3307c96969a2e15fca2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 22:17:43 +1100
-Subject: [PATCH 105/147] fix(comp): the on-screen keyboard comes up in
+Subject: [PATCH 105/153] fix(comp): the on-screen keyboard comes up in
  Chromium and Electron apps
 
 A tap on a field that has the focus already makes Chromium send nothing, and a
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 190 insertions(+), 20 deletions(-)
 
 diff --git a/comp/src/ime.rs b/comp/src/ime.rs
-index 06d4fc5..b809c39 100644
+index 06d4fc5b..b809c399 100644
 --- a/comp/src/ime.rs
 +++ b/comp/src/ime.rs
 @@ -428,7 +428,10 @@ impl Dispatch<ZwpTextInputV3, TextInputUserData> for BuntState {
@@ -36,7 +36,7 @@ index 06d4fc5..b809c39 100644
                      x,
                      y,
 diff --git a/comp/src/osk.rs b/comp/src/osk.rs
-index e881b00..82c1965 100644
+index e881b005..82c19656 100644
 --- a/comp/src/osk.rs
 +++ b/comp/src/osk.rs
 @@ -40,6 +40,7 @@ use smithay::{

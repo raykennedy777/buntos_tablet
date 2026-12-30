@@ -1,7 +1,7 @@
 From 2cabce50231309f7d853d05104a25231b9f24f60 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:11:30 +1100
-Subject: [PATCH 089/147] kernel: put the memory back on its first bank before
+Subject: [PATCH 089/153] kernel: put the memory back on its first bank before
  a sleep
 
 Patch 0410. The tablet lost its power once at the start of a sleep at stage 3
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
 new file mode 100644
-index 0000000..784fe21
+index 00000000..784fe219
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
 @@ -0,0 +1,758 @@
@@ -789,7 +789,7 @@ index 0000000..784fe21
 ++
 ++#endif
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index cd1d0bc..cfabfbd 100644
+index cd1d0bcf..cfabfbd4 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -479,3 +479,5 @@

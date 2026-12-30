@@ -1,7 +1,7 @@
 From ba8127685c4ac9d4db62aad4f67787ff5fc8afa3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:29:58 +1100
-Subject: [PATCH 046/147] libcamera: add the two probable sensors of the rear
+Subject: [PATCH 046/153] libcamera: add the two probable sensors of the rear
  camera
 
 Sensor helpers and properties for the GC13A0 and the OV13B10. Without a
@@ -58,7 +58,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch b/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch
 new file mode 100644
-index 0000000..185cd26
+index 00000000..185cd26d
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/libcamera/0003-libcamera-add-the-GalaxyCore-GC13A0-and-the-OmniVision-OV13B10.patch
 @@ -0,0 +1,92 @@
@@ -155,7 +155,7 @@ index 0000000..185cd26
 + 			.unitCellSize = { 2160, 2160 },
 + 			.testPatternModes = {
 diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
-index 7a6266f..a26dac1 100644
+index 7a6266f3..a26dac17 100644
 --- a/kernel/tb375fc/config/tb375fc.config
 +++ b/kernel/tb375fc/config/tb375fc.config
 @@ -113,6 +113,10 @@ CONFIG_VIDEO_SC820CS=m
@@ -170,7 +170,7 @@ index 7a6266f..a26dac1 100644
  CONFIG_COMMON_CLK_MT6897_CAMSYS=y
  # USB 호스트의 VBUS(패치 0045~0049). UFS 루트와 USB 가젯이 된 뒤 장치 트리에서 켠다. 처음에는 손으로 올려 보려고 모듈로 둔다.
 diff --git a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
-index d79d67f..23ad4d2 100644
+index d79d67f3..23ad4d2b 100644
 --- a/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
 +++ b/kernel/tb375fc/dts/mediatek/mt6897-lenovo-tb375fc.dts
 @@ -991,6 +991,7 @@
@@ -191,7 +191,7 @@ index d79d67f..23ad4d2 100644
  			reg = <0x30>;
  
 diff --git a/kernel/tb375fc/dts/mediatek/mt6897.dtsi b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
-index 2cee643..023837d 100644
+index 2cee643f..023837df 100644
 --- a/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 +++ b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 @@ -293,6 +293,11 @@
@@ -245,7 +245,7 @@ index 2cee643..023837d 100644
  
 diff --git a/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch b/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
 new file mode 100644
-index 0000000..9fda88a
+index 00000000..9fda88a1
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0320-dt-bindings-media-i2c-add-GalaxyCore-GC13A0.patch
 @@ -0,0 +1,129 @@
@@ -380,7 +380,7 @@ index 0000000..9fda88a
 ++...
 diff --git a/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch b/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
 new file mode 100644
-index 0000000..14cab65
+index 00000000..14cab65a
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0321-media-i2c-add-a-driver-for-the-GalaxyCore-GC13A0.patch
 @@ -0,0 +1,1543 @@
@@ -1929,7 +1929,7 @@ index 0000000..14cab65
 ++MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch b/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
 new file mode 100644
-index 0000000..92900ef
+index 00000000..92900ef5
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0322-dt-bindings-media-i2c-add-OmniVision-OV13B10.patch
 @@ -0,0 +1,134 @@
@@ -2069,7 +2069,7 @@ index 0000000..92900ef
 ++...
 diff --git a/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch b/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
 new file mode 100644
-index 0000000..23e379f
+index 00000000..23e379f0
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0323-media-i2c-ov13b10-support-the-device-tree-and-a-24-MHz-clock.patch
 @@ -0,0 +1,181 @@
@@ -2256,7 +2256,7 @@ index 0000000..23e379f
 + 	.remove = ov13b10_remove,
 diff --git a/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch b/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
 new file mode 100644
-index 0000000..222e1fd
+index 00000000..222e1fdd
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0324-dt-bindings-media-mt6897-seninf-add-CSI-port-1.patch
 @@ -0,0 +1,79 @@
@@ -2341,7 +2341,7 @@ index 0000000..222e1fd
 + 
 diff --git a/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch b/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
 new file mode 100644
-index 0000000..0ee66f6
+index 00000000..0ee66f6d
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0325-media-mediatek-mt6897-seninf-add-CSI-port-1.patch
 @@ -0,0 +1,787 @@
@@ -3134,7 +3134,7 @@ index 0000000..0ee66f6
 + err_nf_unreg:
 diff --git a/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch b/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
 new file mode 100644
-index 0000000..a42b885
+index 00000000..a42b8850
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0326-dt-bindings-media-i2c-add-Giantec-GT9772.patch
 @@ -0,0 +1,60 @@
@@ -3200,7 +3200,7 @@ index 0000000..a42b885
 ++...
 diff --git a/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch b/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
 new file mode 100644
-index 0000000..9a4de01
+index 00000000..9a4de015
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
 @@ -0,0 +1,286 @@
@@ -3491,7 +3491,7 @@ index 0000000..9a4de01
 ++MODULE_DESCRIPTION("Giantec GT9772 voice coil motor driver");
 ++MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 2263086..5dc7bc3 100644
+index 22630863..5dc7bc32 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -423,3 +423,15 @@
@@ -3512,7 +3512,7 @@ index 2263086..5dc7bc3 100644
 +0327-media-i2c-add-a-driver-for-the-Giantec-GT9772-lens-motor.patch
 diff --git a/kernel/tb375fc/test-kernel/rear-camera.dtsi b/kernel/tb375fc/test-kernel/rear-camera.dtsi
 new file mode 100644
-index 0000000..f598bb0
+index 00000000..f598bb07
 --- /dev/null
 +++ b/kernel/tb375fc/test-kernel/rear-camera.dtsi
 @@ -0,0 +1,139 @@
@@ -3656,7 +3656,7 @@ index 0000000..f598bb0
 +
 +#endif /* TB375FC_REAR_CAMERA */
 diff --git a/kernel/tb375fc/test-kernel/test-stage.dtsi b/kernel/tb375fc/test-kernel/test-stage.dtsi
-index c7801c0..5d33f53 100644
+index c7801c01..5d33f535 100644
 --- a/kernel/tb375fc/test-kernel/test-stage.dtsi
 +++ b/kernel/tb375fc/test-kernel/test-stage.dtsi
 @@ -531,6 +531,18 @@

@@ -1,7 +1,7 @@
 From 38c0e8b30a7010f98315c4157b4f3571f2159ab1 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:39 +0000
-Subject: [PATCH 142/147] perf(shell): the window list and typing news arrive
+Subject: [PATCH 142/153] perf(shell): the window list and typing news arrive
  without a timer
 
 GTK reads the Wayland socket, but does not say when events wait for another
@@ -34,7 +34,7 @@ Signed-off-by: x <x@example.invalid>
  create mode 100644 keyboard/src/events.rs
 
 diff --git a/keyboard/src/compositor.rs b/keyboard/src/compositor.rs
-index b425322..24a4d37 100644
+index b4253225..24a4d376 100644
 --- a/keyboard/src/compositor.rs
 +++ b/keyboard/src/compositor.rs
 @@ -115,6 +115,11 @@ impl CompositorKeyboard {
@@ -51,7 +51,7 @@ index b425322..24a4d37 100644
          let mut events = self.0.events.borrow_mut();
 diff --git a/keyboard/src/events.rs b/keyboard/src/events.rs
 new file mode 100644
-index 0000000..81319f7
+index 00000000..81319f7f
 --- /dev/null
 +++ b/keyboard/src/events.rs
 @@ -0,0 +1,115 @@
@@ -171,7 +171,7 @@ index 0000000..81319f7
 +    }
 +}
 diff --git a/keyboard/src/lib.rs b/keyboard/src/lib.rs
-index 89c3ef3..e7aa9db 100644
+index 89c3ef34..e7aa9db1 100644
 --- a/keyboard/src/lib.rs
 +++ b/keyboard/src/lib.rs
 @@ -11,6 +11,7 @@
@@ -191,7 +191,7 @@ index 89c3ef3..e7aa9db 100644
  pub mod focus;
  pub mod layout;
 diff --git a/shell/src/osk.rs b/shell/src/osk.rs
-index e8a1ff6..ff924cc 100644
+index e8a1ff6d..ff924ccc 100644
 --- a/shell/src/osk.rs
 +++ b/shell/src/osk.rs
 @@ -39,12 +39,6 @@ use crate::input_source::InputSources;
@@ -287,7 +287,7 @@ index e8a1ff6..ff924cc 100644
          set_inset(0);
      }
 diff --git a/shell/src/toplevels.rs b/shell/src/toplevels.rs
-index 576a869..cf0e71e 100644
+index 576a869d..cf0e71e2 100644
 --- a/shell/src/toplevels.rs
 +++ b/shell/src/toplevels.rs
 @@ -4,9 +4,9 @@

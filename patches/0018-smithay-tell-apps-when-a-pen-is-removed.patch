@@ -1,7 +1,7 @@
 From f468fdce881b6451735970267a85a4b0555d298d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:16:59 +0000
-Subject: [PATCH 018/147] smithay: tell apps when a pen is removed
+Subject: [PATCH 018/153] smithay: tell apps when a pen is removed
 
 Smithay 0.7.0 never sends zwp_tablet_v2.removed. It wants to send the
 event of the tool when its last handle is dropped, but the objects of
@@ -29,7 +29,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 third_party/smithay-tablet-removed.patch
 
 diff --git a/REUSE.toml b/REUSE.toml
-index 4cee764..9406f50 100644
+index 4cee7640..9406f505 100644
 --- a/REUSE.toml
 +++ b/REUSE.toml
 @@ -190,7 +190,7 @@ SPDX-License-Identifier = "MIT"
@@ -42,7 +42,7 @@ index 4cee764..9406f50 100644
  SPDX-FileCopyrightText = "2026 buntOS contributors"
  SPDX-License-Identifier = "MIT"
 diff --git a/third_party/README.md b/third_party/README.md
-index 6601b91..a00b0e9 100644
+index 6601b91a..a00b0e92 100644
 --- a/third_party/README.md
 +++ b/third_party/README.md
 @@ -10,7 +10,7 @@
@@ -69,7 +69,7 @@ index 6601b91..a00b0e9 100644
  - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
 diff --git a/third_party/smithay-tablet-removed.patch b/third_party/smithay-tablet-removed.patch
 new file mode 100644
-index 0000000..735db5b
+index 00000000..735db5ba
 --- /dev/null
 +++ b/third_party/smithay-tablet-removed.patch
 @@ -0,0 +1,113 @@
@@ -187,7 +187,7 @@ index 0000000..735db5b
 +     ///
 +     /// You provide the location of the tool, in the form of:
 diff --git a/third_party/smithay/src/wayland/tablet_manager/tablet.rs b/third_party/smithay/src/wayland/tablet_manager/tablet.rs
-index 76ff735..0fc5d7a 100644
+index 76ff7357..0fc5d7a9 100644
 --- a/third_party/smithay/src/wayland/tablet_manager/tablet.rs
 +++ b/third_party/smithay/src/wayland/tablet_manager/tablet.rs
 @@ -83,6 +83,24 @@ impl TabletHandle {
@@ -216,7 +216,7 @@ index 76ff735..0fc5d7a 100644
      where
          F: Fn(&ZwpTabletV2),
 diff --git a/third_party/smithay/src/wayland/tablet_manager/tablet_seat.rs b/third_party/smithay/src/wayland/tablet_manager/tablet_seat.rs
-index 1bceea5..e223c4c 100644
+index 1bceea5d..e223c4c0 100644
 --- a/third_party/smithay/src/wayland/tablet_manager/tablet_seat.rs
 +++ b/third_party/smithay/src/wayland/tablet_manager/tablet_seat.rs
 @@ -134,12 +134,16 @@ impl TabletSeatHandle {
@@ -258,7 +258,7 @@ index 1bceea5..e223c4c 100644
  }
  
 diff --git a/third_party/smithay/src/wayland/tablet_manager/tablet_tool.rs b/third_party/smithay/src/wayland/tablet_manager/tablet_tool.rs
-index 3e0fdea..1dcc55e 100644
+index 3e0fdea4..1dcc55e7 100644
 --- a/third_party/smithay/src/wayland/tablet_manager/tablet_tool.rs
 +++ b/third_party/smithay/src/wayland/tablet_manager/tablet_tool.rs
 @@ -228,7 +228,16 @@ impl TabletTool {

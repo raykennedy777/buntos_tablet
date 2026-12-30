@@ -1,7 +1,7 @@
 From d3189034f50136db722c10e8d308ad25b6d09050 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:26:35 +1100
-Subject: [PATCH 096/147] fix(setup): a standard account gets no device groups
+Subject: [PATCH 096/153] fix(setup): a standard account gets no device groups
 
 The group input can read every key press, also those of the next user: a
 program that goes on after a logout could read the password of an
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 24 insertions(+), 27 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
-index 3b48269..6337c0b 100644
+index 3b48269f..6337c0be 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-dma-heap.rules
 @@ -3,4 +3,5 @@
@@ -28,7 +28,7 @@ index 3b48269..6337c0b 100644
 +# uaccess: also for the user at the screen who is not in the group video (a standard account), like the camera itself
 +SUBSYSTEM=="dma_heap", KERNEL=="system", GROUP="video", MODE="0660", TAG+="uaccess"
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
-index 4920bc5..6488b76 100644
+index 4920bc5f..6488b76d 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-power-key.rules
 @@ -9,6 +9,8 @@
@@ -41,7 +41,7 @@ index 4920bc5..6488b76 100644
  # - 10초 누르면 꺼지는 드라이버의 안전장치는 이 값과 상관없이 그대로다. 충전 화면과 복구 메뉴는 root로 이 값을
  #   스스로 press로 둔다.
 diff --git a/greeter/src/bin/buntd-setup.rs b/greeter/src/bin/buntd-setup.rs
-index 06fc103..66599ec 100644
+index 06fc1035..66599ec1 100644
 --- a/greeter/src/bin/buntd-setup.rs
 +++ b/greeter/src/bin/buntd-setup.rs
 @@ -48,8 +48,6 @@ const DONE_EXIT: Duration = Duration::from_secs(3);

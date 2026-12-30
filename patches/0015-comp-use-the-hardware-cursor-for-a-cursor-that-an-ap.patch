@@ -1,7 +1,7 @@
 From f4c1e2aa1c9ed559c5bcf549a0d4d45a8f02e54b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:29:31 +0000
-Subject: [PATCH 015/147] comp: use the hardware cursor for a cursor that an
+Subject: [PATCH 015/153] comp: use the hardware cursor for a cursor that an
  app draws
 
 At scale 2.25, each move of the pointer over an app that draws its own cursor (wl_pointer.set_cursor) made the
@@ -38,7 +38,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  4 files changed, 989 insertions(+), 70 deletions(-)
 
 diff --git a/comp/src/cursor.rs b/comp/src/cursor.rs
-index b412cd6..1e4af96 100644
+index b412cd62..1e4af96c 100644
 --- a/comp/src/cursor.rs
 +++ b/comp/src/cursor.rs
 @@ -4,22 +4,31 @@
@@ -1094,7 +1094,7 @@ index b412cd6..1e4af96 100644
 +    }
  }
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 0366105..3f0c3cf 100644
+index 03661055..3f0c3cf6 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -108,6 +108,7 @@ use smithay::{
@@ -1114,7 +1114,7 @@ index 0366105..3f0c3cf 100644
          if let Some(icon) = self
              .dnd_icon
 diff --git a/comp/src/testing.rs b/comp/src/testing.rs
-index bcb903f..8027c35 100644
+index bcb903f1..8027c355 100644
 --- a/comp/src/testing.rs
 +++ b/comp/src/testing.rs
 @@ -37,7 +37,7 @@ use smithay::{
@@ -1200,7 +1200,7 @@ index bcb903f..8027c35 100644
  delegate_noop!(ClientEvents: ignore wl_shm::WlShm);
  delegate_noop!(ClientEvents: ignore wl_shm_pool::WlShmPool);
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 88e8627..6ca31bf 100644
+index 88e86275..6ca31bf7 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -97,7 +97,7 @@ use crate::{

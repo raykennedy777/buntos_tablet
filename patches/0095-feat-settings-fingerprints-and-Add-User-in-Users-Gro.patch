@@ -1,7 +1,7 @@
 From e6c47dc8438a87539346c4ffcb222a861516da5e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:08:52 +1100
-Subject: [PATCH 095/147] feat(settings): fingerprints and Add User in Users &
+Subject: [PATCH 095/153] feat(settings): fingerprints and Add User in Users &
  Groups
 
 The group lists, adds, names and removes fingerprints of the own account, and for
@@ -43,7 +43,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 settings/src/pages/fingerprint.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index aaf19ec..1238d59 100644
+index aaf19ecc..1238d597 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -327,6 +327,7 @@ version = "0.1.0"
@@ -55,7 +55,7 @@ index aaf19ec..1238d59 100644
   "bunt-sound",
   "gio-unix",
 diff --git a/greeter/data/root/usr/libexec/buntos/first-run b/greeter/data/root/usr/libexec/buntos/first-run
-index 4280b45..14ef19b 100755
+index 4280b452..14ef19b9 100755
 --- a/greeter/data/root/usr/libexec/buntos/first-run
 +++ b/greeter/data/root/usr/libexec/buntos/first-run
 @@ -9,7 +9,13 @@
@@ -78,7 +78,7 @@ index 4280b45..14ef19b 100755
 +done
 diff --git a/i18n/en/bunt-settings-fingerprint.ftl b/i18n/en/bunt-settings-fingerprint.ftl
 new file mode 100644
-index 0000000..2efd003
+index 00000000..2efd0038
 --- /dev/null
 +++ b/i18n/en/bunt-settings-fingerprint.ftl
 @@ -0,0 +1,87 @@
@@ -170,7 +170,7 @@ index 0000000..2efd003
 +fingerprint-first-run-text = Set up a finger on the power button, and you log in and unlock the screen without typing your password.
 +fingerprint-first-run-add = Set Up Fingerprint…
 diff --git a/i18n/en/bunt-settings-users.ftl b/i18n/en/bunt-settings-users.ftl
-index 1b5dfbd..06b50a2 100644
+index 1b5dfbd4..06b50a28 100644
 --- a/i18n/en/bunt-settings-users.ftl
 +++ b/i18n/en/bunt-settings-users.ftl
 @@ -53,3 +53,25 @@ users-password-unchanged = The new password is the same as the old one.
@@ -200,7 +200,7 @@ index 1b5dfbd..06b50a2 100644
 +users-add-failed = Couldn’t add the user: { $error }
 +users-added = { $name } can now log in.
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 40665cc..48cdc6b 100644
+index 40665cc2..48cdc6bf 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -42,7 +42,7 @@ page-default-apps-keywords = default programs open with file type extension asso
@@ -214,7 +214,7 @@ index 40665cc..48cdc6b 100644
  
 diff --git a/i18n/ko/bunt-settings-fingerprint.ftl b/i18n/ko/bunt-settings-fingerprint.ftl
 new file mode 100644
-index 0000000..63ff9cd
+index 00000000..63ff9cda
 --- /dev/null
 +++ b/i18n/ko/bunt-settings-fingerprint.ftl
 @@ -0,0 +1,83 @@
@@ -302,7 +302,7 @@ index 0000000..63ff9cd
 +fingerprint-first-run-text = 전원 단추에 손가락을 등록하면 암호를 입력하지 않고 로그인하고 화면 잠금을 풉니다.
 +fingerprint-first-run-add = 지문 등록…
 diff --git a/i18n/ko/bunt-settings-users.ftl b/i18n/ko/bunt-settings-users.ftl
-index 772e966..7b7c86c 100644
+index 772e9661..7b7c86c8 100644
 --- a/i18n/ko/bunt-settings-users.ftl
 +++ b/i18n/ko/bunt-settings-users.ftl
 @@ -53,3 +53,25 @@ users-password-unchanged = 새 암호가 이전 암호와 같습니다.
@@ -332,7 +332,7 @@ index 772e966..7b7c86c 100644
 +users-add-failed = 사용자를 추가하지 못했습니다: { $error }
 +users-added = 이제 { $name } 계정으로 로그인할 수 있습니다.
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index efeb3bc..264cbe7 100644
+index efeb3bc8..264cbe74 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -42,7 +42,7 @@ page-default-apps-keywords = 기본 프로그램 연결 프로그램 다음으
@@ -346,7 +346,7 @@ index efeb3bc..264cbe7 100644
  
 diff --git a/i18n/zh-Hans/bunt-settings-fingerprint.ftl b/i18n/zh-Hans/bunt-settings-fingerprint.ftl
 new file mode 100644
-index 0000000..162da93
+index 00000000..162da930
 --- /dev/null
 +++ b/i18n/zh-Hans/bunt-settings-fingerprint.ftl
 @@ -0,0 +1,83 @@
@@ -434,7 +434,7 @@ index 0000000..162da93
 +fingerprint-first-run-text = 在电源按钮上设置手指后，无需输入密码即可登录和解锁屏幕。
 +fingerprint-first-run-add = 设置指纹…
 diff --git a/i18n/zh-Hans/bunt-settings-users.ftl b/i18n/zh-Hans/bunt-settings-users.ftl
-index 4a6d2ac..b452144 100644
+index 4a6d2aca..b452144e 100644
 --- a/i18n/zh-Hans/bunt-settings-users.ftl
 +++ b/i18n/zh-Hans/bunt-settings-users.ftl
 @@ -53,3 +53,25 @@ users-password-unchanged = 新密码与旧密码相同。
@@ -464,7 +464,7 @@ index 4a6d2ac..b452144 100644
 +users-add-failed = 无法添加用户：{ $error }
 +users-added = { $name } 现在可以登录。
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 5028921..54e9f24 100644
+index 50289214..54e9f243 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -42,7 +42,7 @@ page-default-apps-keywords = 默认应用 默认程序 打开方式 文件类型
@@ -477,7 +477,7 @@ index 5028921..54e9f24 100644
  page-about-keywords = 关于 设备名称 操作系统 版本 内存 储存空间 device name operating system version memory storage
  
 diff --git a/settings/Cargo.toml b/settings/Cargo.toml
-index 2f5ec14..086d9a6 100644
+index 2f5ec14d..086d9a6a 100644
 --- a/settings/Cargo.toml
 +++ b/settings/Cargo.toml
 @@ -15,6 +15,8 @@ publish.workspace = true
@@ -491,7 +491,7 @@ index 2f5ec14..086d9a6 100644
  bunt-sound = { path = "../sound" }
 diff --git a/settings/data/fingerprint.css b/settings/data/fingerprint.css
 new file mode 100644
-index 0000000..ff55b7f
+index 00000000..ff55b7f5
 --- /dev/null
 +++ b/settings/data/fingerprint.css
 @@ -0,0 +1,24 @@
@@ -521,7 +521,7 @@ index 0000000..ff55b7f
 +}
 diff --git a/settings/src/first_run_fingerprint.rs b/settings/src/first_run_fingerprint.rs
 new file mode 100644
-index 0000000..77f334e
+index 00000000..77f334ed
 --- /dev/null
 +++ b/settings/src/first_run_fingerprint.rs
 @@ -0,0 +1,149 @@
@@ -675,7 +675,7 @@ index 0000000..77f334e
 +    }
 +}
 diff --git a/settings/src/main.rs b/settings/src/main.rs
-index 0d46d80..ff12ec6 100644
+index 0d46d80a..ff12ec6f 100644
 --- a/settings/src/main.rs
 +++ b/settings/src/main.rs
 @@ -8,6 +8,8 @@
@@ -779,7 +779,7 @@ index 0d46d80..ff12ec6 100644
  }
 diff --git a/settings/src/pages/add_user.rs b/settings/src/pages/add_user.rs
 new file mode 100644
-index 0000000..e379053
+index 00000000..e379053f
 --- /dev/null
 +++ b/settings/src/pages/add_user.rs
 @@ -0,0 +1,220 @@
@@ -1004,7 +1004,7 @@ index 0000000..e379053
 +    }
 +}
 diff --git a/settings/src/pages/face.rs b/settings/src/pages/face.rs
-index c1d5412..c817489 100644
+index c1d54126..c8174894 100644
 --- a/settings/src/pages/face.rs
 +++ b/settings/src/pages/face.rs
 @@ -919,7 +919,7 @@ fn full_tile(text: &str) -> gtk::Widget {
@@ -1043,7 +1043,7 @@ index c1d5412..c817489 100644
          .css_classes(["suggested-action"])
 diff --git a/settings/src/pages/fingerprint.rs b/settings/src/pages/fingerprint.rs
 new file mode 100644
-index 0000000..b0bd98f
+index 00000000..b0bd98fd
 --- /dev/null
 +++ b/settings/src/pages/fingerprint.rs
 @@ -0,0 +1,1357 @@
@@ -2405,7 +2405,7 @@ index 0000000..b0bd98f
 +    }
 +}
 diff --git a/settings/src/pages/mod.rs b/settings/src/pages/mod.rs
-index 6e35294..bcb380e 100644
+index 6e35294d..bcb380ec 100644
 --- a/settings/src/pages/mod.rs
 +++ b/settings/src/pages/mod.rs
 @@ -16,7 +16,11 @@ mod desktop_dock;
@@ -2421,7 +2421,7 @@ index 6e35294..bcb380e 100644
  mod language;
  // 모든 앱 패널: 클립보드 기록 (macOS의 Spotlight 설정에 해당)
 diff --git a/settings/src/pages/users.rs b/settings/src/pages/users.rs
-index 7ec8387..be317a6 100644
+index 7ec8387a..be317a68 100644
 --- a/settings/src/pages/users.rs
 +++ b/settings/src/pages/users.rs
 @@ -6,15 +6,23 @@

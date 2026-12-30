@@ -1,7 +1,7 @@
 From 2dea1f5b29c50c0717cf70d28c25a56746eee394 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 21:57:30 +1100
-Subject: [PATCH 104/147] feat: the brightness keys move the screen, also with
+Subject: [PATCH 104/153] feat: the brightness keys move the screen, also with
  automatic brightness
 
 The brightness keys of a keyboard had no handler, so they did nothing. The
@@ -28,7 +28,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  8 files changed, 250 insertions(+), 41 deletions(-)
 
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 6344679..583fb99 100644
+index 63446797..583fb999 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -36,12 +36,14 @@ use crate::{
@@ -86,7 +86,7 @@ index 6344679..583fb99 100644
              Builtin::ForceQuit => self
                  .dbus
 diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
-index 46d12d1..228a2bd 100644
+index 46d12d15..228a2bd0 100644
 --- a/comp/src/session_lock.rs
 +++ b/comp/src/session_lock.rs
 @@ -255,7 +255,7 @@ fn lock_size(size: Size<i32, Logical>) -> Size<u32, Logical> {
@@ -117,7 +117,7 @@ index 46d12d1..228a2bd 100644
              Builtin::LockScreen,
              Builtin::LogOut { confirm: true },
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index a4a3958..19a91c2 100644
+index a4a39580..19a91c27 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -217,6 +217,8 @@ pub enum Builtin {
@@ -182,7 +182,7 @@ index a4a3958..19a91c2 100644
      fn accelerators_parse_in_any_order_and_print_in_one() {
          assert_eq!(accel("<Shift><Super>3").name(), "<Shift><Super>3");
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 07b74dd..015ba37 100644
+index 07b74dde..015ba37f 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -422,6 +422,11 @@ macOS 26의 제어 항목 편집을 따른다. 제어 센터 아래의 단추나
@@ -198,7 +198,7 @@ index 07b74dd..015ba37 100644
  
  macOS 26의 응용 프로그램 창을 따른다.
 diff --git a/shell/src/backlight.rs b/shell/src/backlight.rs
-index a1f6af2..fa38251 100644
+index a1f6af28..fa382513 100644
 --- a/shell/src/backlight.rs
 +++ b/shell/src/backlight.rs
 @@ -4,9 +4,12 @@
@@ -441,7 +441,7 @@ index a1f6af2..fa38251 100644
      fn numbers_are_read_from_sysfs_files() {
          let dir = std::env::temp_dir().join(format!("bunt-shell-test-{}", std::process::id()));
 diff --git a/shell/src/compositor.rs b/shell/src/compositor.rs
-index 5b6cd1d..bb6bbee 100644
+index 5b6cd1d1..bb6bbee9 100644
 --- a/shell/src/compositor.rs
 +++ b/shell/src/compositor.rs
 @@ -94,6 +94,8 @@ pub fn follow_shortcuts(
@@ -454,7 +454,7 @@ index 5b6cd1d..bb6bbee 100644
                          "launcher.dock-autohide" => {
                              if let Some(settings) = &settings {
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index a94805a..5536695 100644
+index a94805ae..55366958 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -188,7 +188,7 @@ fn main() -> glib::ExitCode {
@@ -467,7 +467,7 @@ index a94805a..5536695 100644
          compositor::follow_shortcuts(
              &launcher,
 diff --git a/shell/src/volume_hud.rs b/shell/src/volume_hud.rs
-index fed5a21..e40e6fb 100644
+index fed5a214..e40e6fbf 100644
 --- a/shell/src/volume_hud.rs
 +++ b/shell/src/volume_hud.rs
 @@ -4,6 +4,8 @@

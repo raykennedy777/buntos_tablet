@@ -1,7 +1,7 @@
-From 36d21018ab27c31977f558f76382ffd2c61f4b0e Mon Sep 17 00:00:00 2001
+From 227a75e1d0a5d576d60079a2668577c6a9846308 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:29:22 +1100
-Subject: [PATCH 2/5] kernel: decode 10-bit video to P010
+Subject: [PATCH 149/153] kernel: decode 10-bit video to P010
 
 Patch 0443. The firmware offers 10-bit frames in MT2T, and the driver refused
 them. Now it writes them out as P010, with NEON. Tested on the tablet: 402 frames
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 new file mode 100644
-index 0000000..b4d095e
+index 00000000..b4d095ee
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 @@ -0,0 +1,225 @@
@@ -247,7 +247,7 @@ index 0000000..b4d095e
 + }
 + 
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 0e2873c..0bc44b8 100644
+index 0e2873c6..0bc44b82 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -495,3 +495,5 @@
@@ -257,5 +257,5 @@ index 0e2873c..0bc44b8 100644
 +# 0443: 10-bit video (HEVC Main 10): takes the frames of the firmware in MT2T and hands out P010. Needs 0442. Tested on the tablet
 +0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

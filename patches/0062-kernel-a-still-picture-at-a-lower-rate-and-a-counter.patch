@@ -1,7 +1,7 @@
 From 0b4e5d41b736e1a05989e21daa8c1e1f5d2504e9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:59:21 +1100
-Subject: [PATCH 062/147] kernel: a still picture at a lower rate, and a
+Subject: [PATCH 062/153] kernel: a still picture at a lower rate, and a
  counter of late frames
 
 - 0370: a still picture on the built-in screen goes out at 60 or 30 Hz,
@@ -27,7 +27,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch b/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
 new file mode 100644
-index 0000000..d12de89
+index 00000000..d12de89f
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0370-drm-mediatek-show-a-still-picture-at-a-lower-refresh-rate.patch
 @@ -0,0 +1,380 @@
@@ -413,7 +413,7 @@ index 0000000..d12de89
 + 	int ret;
 diff --git a/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch b/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
 new file mode 100644
-index 0000000..091ce6e
+index 00000000..091ce6e4
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0372-drm-mediatek-count-the-frames-that-come-too-late-from-memory.patch
 @@ -0,0 +1,79 @@
@@ -497,7 +497,7 @@ index 0000000..091ce6e
 + {
 + 	int ret;
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 8bf9582..c95ee6e 100644
+index 8bf9582d..c95ee6e6 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -458,5 +458,9 @@

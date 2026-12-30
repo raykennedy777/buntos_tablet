@@ -1,7 +1,7 @@
 From a450bf804b504bcec0df41eac03ff2fc159be998 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 00:36:14 +1100
-Subject: [PATCH 032/147] kernel: never turn a display domain off inside a
+Subject: [PATCH 032/153] kernel: never turn a display domain off inside a
  system sleep
 
 The display IOMMUs have stopped by then, and the power firmware resets the
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch b/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
 new file mode 100644
-index 0000000..6e65892
+index 00000000..6e658920
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0286-pmdomain-mediatek-mt6897-keep-the-display-domains-on-in-a-system-sleep.patch
 @@ -0,0 +1,97 @@
@@ -119,7 +119,7 @@ index 0000000..6e65892
 + };
 + 
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index d988e78..1d10c34 100644
+index d988e780..1d10c348 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -396,3 +396,5 @@

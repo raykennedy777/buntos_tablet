@@ -1,7 +1,7 @@
 From 31a87425aefde3a49708b541943114af7a9a277d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:46:27 +1100
-Subject: [PATCH 057/147] comp: count Chromium as a player that decodes in
+Subject: [PATCH 057/153] comp: count Chromium as a player that decodes in
  hardware
 
 With the new VA-API driver Chromium and Helium start the hardware decoder
@@ -15,7 +15,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/comp/src/media.rs b/comp/src/media.rs
-index 3ebc3bd..5510c6d 100644
+index 3ebc3bda..5510c6d6 100644
 --- a/comp/src/media.rs
 +++ b/comp/src/media.rs
 @@ -52,8 +52,9 @@ const BUS: &str = "org.freedesktop.DBus";

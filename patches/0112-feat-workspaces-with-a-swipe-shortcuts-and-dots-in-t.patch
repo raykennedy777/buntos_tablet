@@ -1,7 +1,7 @@
 From d5604830732f5f305871aedb1652a999e1a35441 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 13:41:33 +1100
-Subject: [PATCH 112/147] feat: workspaces, with a swipe, shortcuts and dots in
+Subject: [PATCH 112/153] feat: workspaces, with a swipe, shortcuts and dots in
  the menu bar
 
 There is a fixed number of workspaces, 1 at first and up to 3 in System
@@ -57,7 +57,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 shell/src/workspaces.rs
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 9b62b9d..2bc7db4 100644
+index 9b62b9dc..2bc7db45 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -52,6 +52,7 @@ use zbus::{
@@ -224,7 +224,7 @@ index 9b62b9d..2bc7db4 100644
          let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
          assert_eq!(auto_rotate().unwrap(), (false, false));
 diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
-index 64f86ad..4c2708a 100644
+index 64f86ade..4c2708a8 100644
 --- a/comp/src/gestures.rs
 +++ b/comp/src/gestures.rs
 @@ -44,6 +44,9 @@ pub const TRACKPAD: Distances = Distances {
@@ -376,7 +376,7 @@ index 64f86ad..4c2708a 100644
      fn small_movements_add_up() {
          let mut tracker = Tracker::new(HERE);
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index e6b9ce8..3620fba 100644
+index e6b9ce8f..3620fbaf 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -583,6 +583,8 @@ impl BuntState {
@@ -389,7 +389,7 @@ index e6b9ce8..3620fba 100644
                  let focus = self
                      .seat
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 8ce19e6..2151b61 100644
+index 8ce19e61..2151b613 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -54,6 +54,7 @@ mod texture_shader;
@@ -401,7 +401,7 @@ index 8ce19e6..2151b61 100644
  mod logind;
  mod media;
 diff --git a/comp/src/osk.rs b/comp/src/osk.rs
-index 82c1965..62b83f4 100644
+index 82c19656..62b83f49 100644
 --- a/comp/src/osk.rs
 +++ b/comp/src/osk.rs
 @@ -1319,7 +1319,7 @@ mod tests {
@@ -423,7 +423,7 @@ index 82c1965..62b83f4 100644
              shortcuts.lookup(crate::shortcuts::Accel::parse("<Super>c").unwrap(), place),
              Some(Hit::Send {
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index e2cbc41..0e9925f 100644
+index e2cbc410..0e9925fa 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -42,6 +42,9 @@ pub struct Prefs {
@@ -479,7 +479,7 @@ index e2cbc41..0e9925f 100644
              SidewaysAction::Off,
          ] {
 diff --git a/comp/src/render.rs b/comp/src/render.rs
-index 225f696..f537dea 100644
+index 225f6966..f537dea6 100644
 --- a/comp/src/render.rs
 +++ b/comp/src/render.rs
 @@ -108,7 +108,7 @@ pub fn place_bars(
@@ -492,7 +492,7 @@ index 225f696..f537dea 100644
      let mut add_tree = |root: &WlSurface| {
          with_surface_tree_downward(
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index e78fb47..2ac429c 100644
+index e78fb47f..2ac429c4 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -188,6 +188,10 @@ pub enum Builtin {
@@ -887,7 +887,7 @@ index e78fb47..2ac429c 100644
              check(&info, "app.copy", "<Super>v", true),
              Err("<Super>v is already used by app.paste".into())
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 9b85fb4..75168f7 100644
+index 9b85fb48..75168f7c 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -132,6 +132,7 @@ use crate::{
@@ -1179,7 +1179,7 @@ index 9b85fb4..75168f7 100644
          self.dbus.update(|snapshot| snapshot.shortcuts = info);
          self.dbus.send(dbus::Command::ShortcutsChanged);
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index e69de65..c55c754 100644
+index e69de652..c55c754f 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -1053,6 +1053,15 @@ impl BuntState {
@@ -1217,7 +1217,7 @@ index e69de65..c55c754 100644
              return;
          };
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index c8387ee..3815db9 100644
+index c8387eea..3815db98 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -112,6 +112,8 @@ use crate::{
@@ -1299,7 +1299,7 @@ index c8387ee..3815db9 100644
                  .recording
                  .as_ref()
 diff --git a/comp/src/windows.rs b/comp/src/windows.rs
-index 5272ba4..2830820 100644
+index 5272ba4a..28308203 100644
 --- a/comp/src/windows.rs
 +++ b/comp/src/windows.rs
 @@ -55,6 +55,8 @@ pub enum Hidden {
@@ -1417,7 +1417,7 @@ index 5272ba4..2830820 100644
              }
 diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
 new file mode 100644
-index 0000000..e5dd313
+index 00000000..e5dd313b
 --- /dev/null
 +++ b/comp/src/workspaces.rs
 @@ -0,0 +1,605 @@
@@ -2027,7 +2027,7 @@ index 0000000..e5dd313
 +    }
 +}
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index e147209..a51ae79 100644
+index e1472092..a51ae79e 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -2111,7 +2111,7 @@ index e147209..a51ae79 100644
  | 포인터 색·흔들어 찾기 | 없음 | 손쉬운 사용 |
  | 앱 메뉴의 편집·보기 메뉴 | 앱이 내보낸 동작만 | 앱 메뉴 내보내기 연구 |
 diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
-index 4bd0f1e..469ed71 100644
+index 4bd0f1e5..469ed71a 100644
 --- a/i18n/en/bunt-settings-shortcuts.ftl
 +++ b/i18n/en/bunt-settings-shortcuts.ftl
 @@ -113,3 +113,12 @@ shortcut-session-log-out-now = Log Out Without Confirming
@@ -2128,7 +2128,7 @@ index 4bd0f1e..469ed71 100644
 +shortcut-workspaces-move-2 = Move window to workspace 2
 +shortcut-workspaces-move-3 = Move window to workspace 3
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 1f0a879..bd3ae76 100644
+index 1f0a879b..bd3ae76a 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -296,6 +296,13 @@ desktop-dock-autohide-description = With “In Full Screen”, the Dock hides wh
@@ -2154,7 +2154,7 @@ index 1f0a879..bd3ae76 100644
  trackpad-swipe-all-apps = Show Apps
  trackpad-swipe-maximize = Maximize Window
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 600d087..6fb52bb 100644
+index 600d087d..6fb52bb7 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -27,6 +27,7 @@ app-menu-window = Window
@@ -2178,7 +2178,7 @@ index 600d087..6fb52bb 100644
  menu-force-quit = Force Quit…
  menu-sleep = Sleep
 diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
-index 66564c8..fe4eba3 100644
+index 66564c85..fe4eba30 100644
 --- a/i18n/ko/bunt-settings-shortcuts.ftl
 +++ b/i18n/ko/bunt-settings-shortcuts.ftl
 @@ -113,3 +113,12 @@ shortcut-session-log-out-now = 확인 없이 로그아웃
@@ -2195,7 +2195,7 @@ index 66564c8..fe4eba3 100644
 +shortcut-workspaces-move-2 = 윈도우를 작업공간으로 이동 2
 +shortcut-workspaces-move-3 = 윈도우를 작업공간으로 이동 3
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index a16294f..8b88840 100644
+index a16294fa..8b88840f 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -290,6 +290,13 @@ desktop-dock-autohide-description = “전체 화면일 때”를 고르면 창
@@ -2221,7 +2221,7 @@ index a16294f..8b88840 100644
  trackpad-swipe-all-apps = 모든 앱 보기
  trackpad-swipe-maximize = 윈도우 최대화
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index 878c399..4730c65 100644
+index 878c399e..4730c65e 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -27,6 +27,7 @@ app-menu-window = 창
@@ -2245,7 +2245,7 @@ index 878c399..4730c65 100644
  menu-force-quit = 강제 종료…
  menu-sleep = 잠자기
 diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
-index 89805e2..c171558 100644
+index 89805e28..c171558a 100644
 --- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
 +++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
 @@ -113,3 +113,12 @@ shortcut-session-log-out-now = 不经确认直接退出登录
@@ -2262,7 +2262,7 @@ index 89805e2..c171558 100644
 +shortcut-workspaces-move-2 = 将窗口移到工作区 2
 +shortcut-workspaces-move-3 = 将窗口移到工作区 3
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 46a0725..0acb628 100644
+index 46a07256..0acb6288 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -290,6 +290,13 @@ desktop-dock-autohide-description = 选择“全屏时”后，窗口最大化
@@ -2288,7 +2288,7 @@ index 46a0725..0acb628 100644
  trackpad-swipe-all-apps = 显示应用
  trackpad-swipe-maximize = 最大化窗口
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index b3a8e8a..d2f5bb0 100644
+index b3a8e8ac..d2f5bb04 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -27,6 +27,7 @@ app-menu-window = 窗口
@@ -2312,7 +2312,7 @@ index b3a8e8a..d2f5bb0 100644
  menu-force-quit = 强制退出…
  menu-sleep = 睡眠
 diff --git a/settings/src/pages/desktop_dock.rs b/settings/src/pages/desktop_dock.rs
-index b49a8e6..3bfb5ac 100644
+index b49a8e65..3bfb5aca 100644
 --- a/settings/src/pages/desktop_dock.rs
 +++ b/settings/src/pages/desktop_dock.rs
 @@ -6,15 +6,28 @@
@@ -2514,7 +2514,7 @@ index b49a8e6..3bfb5ac 100644
 +    }
  }
 diff --git a/settings/src/pages/keyboard/shortcuts.rs b/settings/src/pages/keyboard/shortcuts.rs
-index c196f11..0af02fc 100644
+index c196f119..0af02fc2 100644
 --- a/settings/src/pages/keyboard/shortcuts.rs
 +++ b/settings/src/pages/keyboard/shortcuts.rs
 @@ -51,9 +51,10 @@ pub(super) const CAPS_LOCK: &str = "input.caps-lock";
@@ -2561,7 +2561,7 @@ index c196f11..0af02fc 100644
              }
              assert_eq!(category_note(&tr, "launcher"), None);
 diff --git a/settings/src/pages/trackpad.rs b/settings/src/pages/trackpad.rs
-index 9e22c54..6d3bf8a 100644
+index 9e22c54d..6d3bf8a9 100644
 --- a/settings/src/pages/trackpad.rs
 +++ b/settings/src/pages/trackpad.rs
 @@ -40,8 +40,9 @@ const SECONDARY: [(&str, &str); 2] = [
@@ -2585,7 +2585,7 @@ index 9e22c54..6d3bf8a 100644
          assert_eq!(index_of(&VERTICAL, "agent-terminal"), Some(3));
          assert_eq!(index_of(&VERTICAL, "mission-control"), None);
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index 332f713..66addf8 100644
+index 332f7134..66addf80 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
 @@ -58,6 +58,15 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
@@ -2605,7 +2605,7 @@ index 332f713..66addf8 100644
        <choices>
          <choice value="notification-center"/>
 diff --git a/shell/data/style.css b/shell/data/style.css
-index d6cdc38..4631afb 100644
+index d6cdc386..4631afbb 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -118,6 +118,65 @@ window.bunt-agent-control.background {
@@ -2675,7 +2675,7 @@ index d6cdc38..4631afb 100644
   * 막대 단추 모양을 따로 준다(기록 중단 단추와 같다). 캡슐이 아이콘보다 넓어 좌우 여백은 좁다 */
  .bar button.agent-indicator {
 diff --git a/shell/src/appmenu.rs b/shell/src/appmenu.rs
-index f7a1dfc..e749569 100644
+index f7a1dfc4..e7495695 100644
 --- a/shell/src/appmenu.rs
 +++ b/shell/src/appmenu.rs
 @@ -5,12 +5,18 @@
@@ -2824,7 +2824,7 @@ index f7a1dfc..e749569 100644
  
      if has("help") {
 diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
-index e7afeb4..2e85ef0 100644
+index e7afeb4c..2e85ef0e 100644
 --- a/shell/src/control_center.rs
 +++ b/shell/src/control_center.rs
 @@ -40,6 +40,7 @@ pub struct Services {
@@ -2836,7 +2836,7 @@ index e7afeb4..2e85ef0 100644
  
  pub fn notification_settings() -> Option<gio::Settings> {
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 2122601..21b6b49 100644
+index 21226015..21b6b492 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -63,6 +63,7 @@ mod switcher;
@@ -2856,7 +2856,7 @@ index 2122601..21b6b49 100644
          // 배터리가 20, 10, 5 %로 내려가면 알린다
          crate::power::watch_low_battery(&services.power, &tr);
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index 928ae8d..02a18ad 100644
+index 928ae8d9..02a18ad7 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -28,6 +28,7 @@ use crate::{
@@ -2887,7 +2887,7 @@ index 928ae8d..02a18ad 100644
          items.push(agent_control::indicator(app, tr).upcast());
 diff --git a/shell/src/workspaces.rs b/shell/src/workspaces.rs
 new file mode 100644
-index 0000000..e5377c0
+index 00000000..e5377c06
 --- /dev/null
 +++ b/shell/src/workspaces.rs
 @@ -0,0 +1,307 @@

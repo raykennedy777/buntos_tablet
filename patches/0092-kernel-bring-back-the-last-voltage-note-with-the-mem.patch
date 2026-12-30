@@ -1,7 +1,7 @@
 From df3f1b71c486e39a9131bf691130d7c6f42e00f6 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 19:42:14 +1100
-Subject: [PATCH 092/147] kernel: bring back the last voltage note with the
+Subject: [PATCH 092/153] kernel: bring back the last voltage note with the
  memory bank
 
 Patch 0410. On the tablet with kernel -20, the bank repair worked in 20 of 20
@@ -19,7 +19,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 76 insertions(+), 49 deletions(-)
 
 diff --git a/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
-index f8035f9..b84a2a1 100644
+index f8035f98..b84a2a1e 100644
 --- a/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
 +++ b/kernel/tb375fc/patches/0410-soc-mediatek-mtk-dvfsrc-put-the-memory-back-on-its-first-bank-before-a-sleep.patch
 @@ -26,6 +26,10 @@ So:

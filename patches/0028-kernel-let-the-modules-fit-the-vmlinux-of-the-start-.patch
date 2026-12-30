@@ -1,7 +1,7 @@
 From a52bca42c869b46ecbbfd188eb49a9363f359ada Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 21:11:51 +1100
-Subject: [PATCH 028/147] kernel: let the modules fit the vmlinux of the
+Subject: [PATCH 028/153] kernel: let the modules fit the vmlinux of the
  start-up image
 
 Kernel 7.2.12-tb375fc-4 did not start on the tablet: it refused btrfs, and
@@ -21,7 +21,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
 
 diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
-index 0bfaccb..7a6266f 100644
+index 0bfaccbd..7a6266f3 100644
 --- a/kernel/tb375fc/config/tb375fc.config
 +++ b/kernel/tb375fc/config/tb375fc.config
 @@ -247,4 +247,7 @@ CONFIG_ZRAM_BACKEND_ZSTD=y
@@ -34,7 +34,7 @@ index 0bfaccb..7a6266f 100644
  CONFIG_SCHED_CLASS_EXT=y
 diff --git a/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch b/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
 new file mode 100644
-index 0000000..9b0c34f
+index 00000000..9b0c34f1
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0283-kbuild-btf-let-each-module-carry-its-base-types.patch
 @@ -0,0 +1,30 @@
@@ -69,7 +69,7 @@ index 0000000..9b0c34f
 + 
 + export RESOLVE_BTFIDS_FLAGS := $(resolve-btfids-flags-y)
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 03c382b..dd857f7 100644
+index 03c382b5..dd857f7d 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -390,3 +390,5 @@

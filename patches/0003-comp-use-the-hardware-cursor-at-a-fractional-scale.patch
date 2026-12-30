@@ -1,7 +1,7 @@
 From d88771ea67df6f8205b7685c84ba6f9126409dcd Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:46:53 +1100
-Subject: [PATCH 003/147] comp: use the hardware cursor at a fractional scale
+Subject: [PATCH 003/153] comp: use the hardware cursor at a fractional scale
 
 At a scale of 2.25 the cursor image was made at scale 3 and drawn
 smaller. The cursor plane takes only an image that needs no scaling, so
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 224 insertions(+), 65 deletions(-)
 
 diff --git a/comp/src/cursor.rs b/comp/src/cursor.rs
-index 7df83af..b412cd6 100644
+index 7df83af7..b412cd62 100644
 --- a/comp/src/cursor.rs
 +++ b/comp/src/cursor.rs
 @@ -7,9 +7,19 @@
@@ -332,7 +332,7 @@ index 7df83af..b412cd6 100644
      fn resampling_keeps_flat_colors_and_scales_the_size() {
          let (pixels, width, height) = resample(&square(24, 200), 16.0 / 24.0);
 diff --git a/comp/src/render.rs b/comp/src/render.rs
-index a9162ac..225f696 100644
+index a9162ac4..225f6966 100644
 --- a/comp/src/render.rs
 +++ b/comp/src/render.rs
 @@ -30,6 +30,7 @@ smithay::backend::renderer::element::render_elements! {
@@ -352,7 +352,7 @@ index a9162ac..225f696 100644
              Self::Uncovered(element) => f.debug_tuple("Uncovered").field(element).finish(),
              Self::Solid(element) => f.debug_tuple("Solid").field(element).finish(),
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 17790ba..9c633f1 100644
+index 17790bab..9c633f1b 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -57,7 +57,7 @@ use smithay::{

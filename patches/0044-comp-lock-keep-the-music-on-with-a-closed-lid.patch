@@ -1,7 +1,7 @@
 From e7f2603c2b00895182fec096fd32bcc0ff1b9a13 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:27:51 +1100
-Subject: [PATCH 044/147] comp, lock: keep the music on with a closed lid
+Subject: [PATCH 044/153] comp, lock: keep the music on with a closed lid
 
 While a media player plays (MPRIS PlaybackStatus on the session bus), the
 closed lid, the power key and the time without input turn only the screen
@@ -44,7 +44,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 greeter/src/lock/media.rs
 
 diff --git a/comp/src/idle.rs b/comp/src/idle.rs
-index b22cf6c..6fd666a 100644
+index b22cf6c8..6fd666a7 100644
 --- a/comp/src/idle.rs
 +++ b/comp/src/idle.rs
 @@ -298,6 +298,8 @@ pub struct Idle {
@@ -65,7 +65,7 @@ index b22cf6c..6fd666a 100644
              power_key: None,
              stay_awake: false,
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 2cda7ef..582a425 100644
+index 2cda7ef5..582a4251 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -31,6 +31,7 @@ use crate::{
@@ -97,7 +97,7 @@ index 2cda7ef..582a425 100644
                  .dbus
                  .send(Command::ShortcutActivated("windows.force-quit")),
 diff --git a/comp/src/lid.rs b/comp/src/lid.rs
-index 72248e4..e0ca9db 100644
+index 72248e49..e0ca9dbb 100644
 --- a/comp/src/lid.rs
 +++ b/comp/src/lid.rs
 @@ -13,7 +13,8 @@
@@ -111,7 +111,7 @@ index 72248e4..e0ca9db 100644
  //! 덮개 상태는 libinput의 스위치 이벤트로 받는다. 기기의 BSP가 덮개 스위치를 믿을 만하다고 알리면(libinput
  //! quirks의 `AttrLidSwitchReliability`) libinput이 시작할 때의 닫힌 상태도 알린다. 내장 입력 장치는 BSP가
 diff --git a/comp/src/main.rs b/comp/src/main.rs
-index 8a4cdc9..40d1272 100644
+index 8a4cdc9e..40d12729 100644
 --- a/comp/src/main.rs
 +++ b/comp/src/main.rs
 @@ -52,6 +52,7 @@ mod udev;
@@ -124,7 +124,7 @@ index 8a4cdc9..40d1272 100644
  // ⇧⌘5의 고칠 수 있는 선택 영역과 화면 기록, 창 최소화 효과
 diff --git a/comp/src/media.rs b/comp/src/media.rs
 new file mode 100644
-index 0000000..f19b8ca
+index 00000000..f19b8cad
 --- /dev/null
 +++ b/comp/src/media.rs
 @@ -0,0 +1,597 @@
@@ -726,7 +726,7 @@ index 0000000..f19b8ca
 +    }
 +}
 diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
-index 7ce8fb8..46d12d1 100644
+index 7ce8fb86..46d12d15 100644
 --- a/comp/src/session_lock.rs
 +++ b/comp/src/session_lock.rs
 @@ -255,12 +255,17 @@ fn lock_size(size: Size<i32, Logical>) -> Size<u32, Logical> {
@@ -749,7 +749,7 @@ index 7ce8fb8..46d12d1 100644
  }
  
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index 4bda82a..a4a3958 100644
+index 4bda82ab..a4a39580 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -217,6 +217,8 @@ pub enum Builtin {
@@ -762,7 +762,7 @@ index 4bda82a..a4a3958 100644
      ToggleAgentPause,
  }
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index ee67284..fca38ab 100644
+index ee67284b..fca38abf 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -194,6 +194,8 @@ pub struct BuntState {
@@ -783,7 +783,7 @@ index ee67284..fca38ab 100644
              chord_hit: None,
              keyboard_shortcuts_inhibit_state,
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 38c9594..3c12871 100644
+index 38c9594a..3c128712 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2286,6 +2286,11 @@ impl BuntState {
@@ -867,7 +867,7 @@ index 38c9594..3c12871 100644
              self.loop_handle.remove(token);
          }
 diff --git a/greeter/data/style.css b/greeter/data/style.css
-index 4ab2aad..5568bbd 100644
+index 4ab2aadd..5568bbd5 100644
 --- a/greeter/data/style.css
 +++ b/greeter/data/style.css
 @@ -495,6 +495,50 @@ button.lock-face-button:hover {
@@ -922,7 +922,7 @@ index 4ab2aad..5568bbd 100644
   * 키보드 위에 든다. 로그인 화면은 다시 시작·시스템 종료 줄이 있어, 그대로면 1280×800에서 키보드를 21px 밀어냈다 */
  .keyboard-shown .greeter-clock {
 diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
-index 3052046..d10d92e 100644
+index 3052046c..d10d92ed 100644
 --- a/greeter/src/lock/main.rs
 +++ b/greeter/src/lock/main.rs
 @@ -23,6 +23,7 @@ mod clock;
@@ -946,7 +946,7 @@ index 3052046..d10d92e 100644
              }
 diff --git a/greeter/src/lock/media.rs b/greeter/src/lock/media.rs
 new file mode 100644
-index 0000000..eb52d84
+index 00000000..eb52d845
 --- /dev/null
 +++ b/greeter/src/lock/media.rs
 @@ -0,0 +1,445 @@
@@ -1396,7 +1396,7 @@ index 0000000..eb52d84
 +    }
 +}
 diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
-index 7a43400..fd9c453 100644
+index 7a434009..fd9c453f 100644
 --- a/greeter/src/lock/screen.rs
 +++ b/greeter/src/lock/screen.rs
 @@ -28,6 +28,7 @@ use crate::{
@@ -1453,7 +1453,7 @@ index 7a43400..fd9c453 100644
  
          let (name, icon) = self.details.borrow().clone();
 diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
-index 431de5b..4aefb6b 100644
+index 431de5b6..4aefb6b9 100644
 --- a/i18n/en/bunt-greeter.ftl
 +++ b/i18n/en/bunt-greeter.ftl
 @@ -94,3 +94,8 @@ lock-face-password-failures = Your password is required after too many face reco
@@ -1466,7 +1466,7 @@ index 431de5b..4aefb6b 100644
 +lock-media-next = Next
 +lock-media-previous = Previous
 diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
-index 1457ccc..41926df 100644
+index 1457ccce..41926df9 100644
 --- a/i18n/ko/bunt-greeter.ftl
 +++ b/i18n/ko/bunt-greeter.ftl
 @@ -88,3 +88,8 @@ lock-face-password-failures = 얼굴 인식에 여러 번 실패해 암호를 
@@ -1479,7 +1479,7 @@ index 1457ccc..41926df 100644
 +lock-media-next = 다음
 +lock-media-previous = 이전
 diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
-index 2b8009b..d3957c2 100644
+index 2b8009bf..d3957c2a 100644
 --- a/i18n/zh-Hans/bunt-greeter.ftl
 +++ b/i18n/zh-Hans/bunt-greeter.ftl
 @@ -88,3 +88,8 @@ lock-face-password-failures = 面部识别失败次数过多，需要输入密

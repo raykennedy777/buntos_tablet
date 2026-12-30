@@ -1,7 +1,7 @@
-From 84aaf042bc9e2cd370d1d45130b6c65d24fd5d5d Mon Sep 17 00:00:00 2001
+From 8fae2ae8b73280927d1d2bef422f88414e074fc9 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:46:14 +1100
-Subject: [PATCH 4/5] vaapi: decode VP9 and AV1 with 10 bits
+Subject: [PATCH 151/153] vaapi: decode VP9 and AV1 with 10 bits
 
 VP9 profile 2 with P010 surfaces, and AV1 Main with P010 beside NV12: the bit depth
 goes into the sequence header that the driver writes. A stream and a surface with
@@ -22,7 +22,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  4 files changed, 59 insertions(+), 25 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/av1-test.c b/bsp/lenovo-tb375fc/vaapi/av1-test.c
-index 92cc7f1..59a99d5 100644
+index 92cc7f11..59a99d5a 100644
 --- a/bsp/lenovo-tb375fc/vaapi/av1-test.c
 +++ b/bsp/lenovo-tb375fc/vaapi/av1-test.c
 @@ -141,7 +141,8 @@ static void read_sequence(const VADecPictureParameterBufferAV1 *va, const uint8_
@@ -63,7 +63,7 @@ index 92cc7f1..59a99d5 100644
  	REFUSED(a.va.seq_info_fields.fields.subsampling_y = 0);
  	REFUSED(a.va.pic_info_fields.bits.large_scale_tile = 1);
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/test.sh b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
-index 318315e..e0d4a11 100755
+index 318315eb..e0d4a11e 100755
 --- a/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/test.sh
 @@ -47,6 +47,11 @@ if [ -z "${REAL:-}" ]; then
@@ -97,7 +97,7 @@ index 318315e..e0d4a11 100755
  	files+=("$f")
  done
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
-index 1f760eb..0a4c5b1 100644
+index 1f760ebd..0a4c5b1b 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_av1.c
 @@ -159,8 +159,8 @@ static bool taken(const VADecPictureParameterBufferAV1 *va, const char **why)
@@ -121,7 +121,7 @@ index 1f760eb..0a4c5b1 100644
  	put(&b, 0, 1);						/* color_description_present_flag */
  	put(&b, va->seq_info_fields.fields.color_range, 1);
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index b517040..f107c6a 100644
+index b5170408..f107c6a4 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -148,6 +148,7 @@ static const struct {
@@ -280,5 +280,5 @@ index b517040..f107c6a 100644
  		s = p.s;
  	if (!ok) {
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

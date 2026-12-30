@@ -1,7 +1,7 @@
 From 7482955be5513fdbcf4eaac60ccea58338c5c81f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 21:45:24 +1100
-Subject: [PATCH 103/147] feat(settings): the Back key can work as Escape
+Subject: [PATCH 103/153] feat(settings): the Back key can work as Escape
 
 A keyboard for Android tablets has a Back key in the place of Escape, and no
 Escape. System Settings > Keyboard now has a switch for it, off at first.
@@ -29,7 +29,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  11 files changed, 214 insertions(+), 14 deletions(-)
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
-index 2727066..16801d2 100644
+index 27270668..16801d23 100644
 --- a/comp/src/dbus.rs
 +++ b/comp/src/dbus.rs
 @@ -184,6 +184,8 @@ pub struct Snapshot {
@@ -83,7 +83,7 @@ index 2727066..16801d2 100644
          let auto_rotate = || proxy.call::<_, _, (bool, bool)>("GetAutoRotate", &());
          assert_eq!(auto_rotate().unwrap(), (false, false));
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 582a425..6344679 100644
+index 582a4251..63446797 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -223,12 +223,13 @@ impl BuntState {
@@ -102,7 +102,7 @@ index 582a425..6344679 100644
          );
          // Caps Lock 키는 짧게 누른 것인지 뗄 때에야 알므로 키보드 상태와 앱에 보내지 않고 따로 받는다
 diff --git a/comp/src/keyboard_kind.rs b/comp/src/keyboard_kind.rs
-index 70689bb..ec60f0e 100644
+index 70689bba..ec60f0ef 100644
 --- a/comp/src/keyboard_kind.rs
 +++ b/comp/src/keyboard_kind.rs
 @@ -13,6 +13,9 @@
@@ -270,7 +270,7 @@ index 70689bb..ec60f0e 100644
 +    }
  }
 diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
-index 2d4c299..f95ace5 100644
+index 2d4c299d..f95ace54 100644
 --- a/comp/src/prefs.rs
 +++ b/comp/src/prefs.rs
 @@ -23,6 +23,9 @@ pub struct Prefs {
@@ -299,7 +299,7 @@ index 2d4c299..f95ace5 100644
          assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
      }
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index b0aba76..837daad 100644
+index b0aba76f..837daad2 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -321,6 +321,9 @@ impl BuntState {
@@ -353,7 +353,7 @@ index b0aba76..837daad 100644
  
  /// 컴포지터가 클립보드에 넣는 것은 스크린샷뿐이다. 앱이 읽을 때 PNG로 만들어 따로 도는 스레드가 쓴다
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index 595d8c0..2a6cf7a 100644
+index 595d8c01..2a6cf7a1 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -2613,14 +2613,15 @@ impl BuntState {
@@ -374,7 +374,7 @@ index 595d8c0..2a6cf7a 100644
              }
              InputEvent::PointerButton { event } => {
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 468fb4a..07b74dd 100644
+index 468fb4af..07b74dde 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -847,7 +847,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
@@ -396,7 +396,7 @@ index 468fb4a..07b74dd 100644
    - 지구본 키는 키에 적힌 글자와 역할이 맞도록 골랐다: Alt를 ⌘로 쓰면 스페이스 옆이 ⌘인 맥의 자리와 같아지지만 키에 적힌 Alt와 역할이 달라진다(2026-11-18 사람이 결정).
  - 화면이 잠긴 동안에는 입력 소스 전환, 가상 터미널 전환, 세션 끝내기만 듣고 다른 단축키는 듣지 않는다.
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 48cdc6b..8d714b8 100644
+index 48cdc6bf..8d714b86 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -429,6 +429,9 @@ keyboard-short = Short
@@ -410,7 +410,7 @@ index 48cdc6b..8d714b8 100644
  keyboard-sources-description = The top input source is the default. Switch with the menu bar or a shortcut.
  keyboard-sources-unavailable = The input method (fcitx5) is not running
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index 264cbe7..fceb8fb 100644
+index 264cbe74..fceb8fb5 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -443,6 +443,9 @@ keyboard-short = 짧게
@@ -424,7 +424,7 @@ index 264cbe7..fceb8fb 100644
  keyboard-sources-description = 맨 위 입력 소스가 기본입니다. 메뉴 막대나 단축키로 바꿉니다.
  keyboard-sources-unavailable = 입력기(fcitx5)가 실행 중이 아닙니다
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 54e9f24..13e4432 100644
+index 54e9f243..13e4432a 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -419,6 +419,9 @@ keyboard-short = 短
@@ -438,7 +438,7 @@ index 54e9f24..13e4432 100644
  keyboard-sources-description = 最上方的输入法为默认输入法。可通过菜单栏或快捷键切换。
  keyboard-sources-unavailable = 输入法框架（fcitx5）未运行
 diff --git a/settings/src/pages/keyboard.rs b/settings/src/pages/keyboard.rs
-index 778f0c7..ba4c4e5 100644
+index 778f0c7d..ba4c4e50 100644
 --- a/settings/src/pages/keyboard.rs
 +++ b/settings/src/pages/keyboard.rs
 @@ -1,13 +1,18 @@

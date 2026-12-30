@@ -1,7 +1,7 @@
 From ea1e3c23c793114677805736e1b0453c030ecd72 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:28:50 +1100
-Subject: [PATCH 117/147] feat: the terminal has the same window buttons as the
+Subject: [PATCH 117/153] feat: the terminal has the same window buttons as the
  other apps
 
 foot draws its own title bar, without GTK and with the buttons fixed on the
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 image/foot/0003-csd-buntos-window-buttons-by-default.patch
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 43ef858..4bbccc3 100644
+index 43ef8583..4bbccc38 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -986,7 +986,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
@@ -35,7 +35,7 @@ index 43ef858..4bbccc3 100644
  
 diff --git a/image/foot/0002-csd-add-button-side-and-button-shape.patch b/image/foot/0002-csd-add-button-side-and-button-shape.patch
 new file mode 100644
-index 0000000..95005ba
+index 00000000..95005bae
 --- /dev/null
 +++ b/image/foot/0002-csd-add-button-side-and-button-shape.patch
 @@ -0,0 +1,340 @@
@@ -381,7 +381,7 @@ index 0000000..95005ba
 +     test_color(&ctx, &parse_section_csd, "button-minimize-color", true,
 diff --git a/image/foot/0003-csd-buntos-window-buttons-by-default.patch b/image/foot/0003-csd-buntos-window-buttons-by-default.patch
 new file mode 100644
-index 0000000..5b8623f
+index 00000000..5b8623f3
 --- /dev/null
 +++ b/image/foot/0003-csd-buntos-window-buttons-by-default.patch
 @@ -0,0 +1,84 @@

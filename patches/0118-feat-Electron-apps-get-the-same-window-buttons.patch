@@ -1,7 +1,7 @@
 From c1f193afc4ac827a7baba14ab21db670f3855025 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:43:21 +1100
-Subject: [PATCH 118/147] feat: Electron apps get the same window buttons
+Subject: [PATCH 118/153] feat: Electron apps get the same window buttons
 
 Electron apps with buttons over their page (titleBarOverlay) showed them in
 one grey, hard to see on a dark page. Since version 44, Electron takes their
@@ -29,7 +29,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 tools/window-buttons/generate.py
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 1238d59..f1b40aa 100644
+index 1238d597..f1b40aa5 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -363,6 +363,13 @@ dependencies = [
@@ -47,7 +47,7 @@ index 1238d59..f1b40aa 100644
  name = "buntos-faced"
  version = "0.1.0"
 diff --git a/Cargo.toml b/Cargo.toml
-index 51b3d7f..a48eec3 100644
+index 51b3d7f4..a48eec3c 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -3,7 +3,7 @@
@@ -60,7 +60,7 @@ index 51b3d7f..a48eec3 100644
  exclude = ["third_party"]
  
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 4bbccc3..3eced7c 100644
+index 4bbccc38..3eced7ce 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -987,7 +987,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
@@ -74,7 +74,7 @@ index 4bbccc3..3eced7c 100644
  **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
  
 diff --git a/docs/dev/app-development.md b/docs/dev/app-development.md
-index ba068e9..5bff271 100644
+index ba068e97..5bff2715 100644
 --- a/docs/dev/app-development.md
 +++ b/docs/dev/app-development.md
 @@ -195,7 +195,7 @@ buntOS에서 잘 도는 앱을 만들 때 알아 둘 것을 모았다. buntOS는
@@ -87,7 +87,7 @@ index ba068e9..5bff271 100644
  - **커서**: `wp_cursor_shape_manager_v1`로 모양 이름을 고르는 것이 가장 낫다.
  - **소리**: XDG 소리 테마 `buntos`다. 이벤트 소리(libcanberra, GSound)는 `bell`, `message`, `message-new-instant`, `complete`, `dialog-information`, `dialog-warning`, `window-attention`, `system-ready` 같은 표준 이름으로 낸다.
 diff --git a/image/mkosi.extra/usr/libexec/buntos/session b/image/mkosi.extra/usr/libexec/buntos/session
-index 9b5d032..6658854 100755
+index 9b5d0325..66588543 100755
 --- a/image/mkosi.extra/usr/libexec/buntos/session
 +++ b/image/mkosi.extra/usr/libexec/buntos/session
 @@ -20,6 +20,9 @@ export XDG_SESSION_TYPE=wayland
@@ -102,7 +102,7 @@ index 9b5d032..6658854 100755
  
 diff --git a/theme/electron-buttons/Cargo.toml b/theme/electron-buttons/Cargo.toml
 new file mode 100644
-index 0000000..859a670
+index 00000000..859a6700
 --- /dev/null
 +++ b/theme/electron-buttons/Cargo.toml
 @@ -0,0 +1,19 @@
@@ -127,7 +127,7 @@ index 0000000..859a670
 +libc = "0.2"
 diff --git a/theme/electron-buttons/src/lib.rs b/theme/electron-buttons/src/lib.rs
 new file mode 100644
-index 0000000..026a7df
+index 00000000..026a7df4
 --- /dev/null
 +++ b/theme/electron-buttons/src/lib.rs
 @@ -0,0 +1,97 @@
@@ -229,7 +229,7 @@ index 0000000..026a7df
 +    }
 +}
 diff --git a/tools/image/stage.sh b/tools/image/stage.sh
-index a7d02d5..5dd4dd6 100755
+index a7d02d54..5dd4dd6f 100755
 --- a/tools/image/stage.sh
 +++ b/tools/image/stage.sh
 @@ -72,6 +72,9 @@ rust=(
@@ -252,7 +252,7 @@ index a7d02d5..5dd4dd6 100755
  # 다시 만든다
  wallpapers="$build_root/wallpapers"
 diff --git a/tools/package/files.list b/tools/package/files.list
-index 4e2f858..4d07efb 100644
+index 4e2f8581..4d07efbc 100644
 --- a/tools/package/files.list
 +++ b/tools/package/files.list
 @@ -30,6 +30,9 @@ buntos-desktop /usr/share/applications/org.buntos.PackageManager.desktop
@@ -266,7 +266,7 @@ index 4e2f858..4d07efb 100644
  buntos-desktop /usr/share/sounds/buntos/index.theme
  buntos-desktop /usr/share/sounds/buntos/stereo/*.wav
 diff --git a/tools/package/test.sh b/tools/package/test.sh
-index f32151e..ca61660 100755
+index f32151e8..ca616600 100755
 --- a/tools/package/test.sh
 +++ b/tools/package/test.sh
 @@ -150,7 +150,8 @@ for b in bins:
@@ -311,7 +311,7 @@ index f32151e..ca61660 100755
  	 [[ $(grep -o "dep-[a-z-]* " "$work/n.agent" | LC_ALL=C sort | tr -d "\n") == "dep-bunt dep-bunt-access-helper dep-buntd-agent " ]] &&
 diff --git a/tools/window-buttons/generate.py b/tools/window-buttons/generate.py
 new file mode 100644
-index 0000000..f8f9d83
+index 00000000..f8f9d832
 --- /dev/null
 +++ b/tools/window-buttons/generate.py
 @@ -0,0 +1,77 @@

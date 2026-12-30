@@ -1,7 +1,7 @@
-From 1386f82e824b6be26183134af5b6f0ab8eb9c6ea Mon Sep 17 00:00:00 2001
+From 87720b11c284c2a23988a1771e377729c0aa0fde Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:46:14 +1100
-Subject: [PATCH 5/5] vaapi: keep the last frames when the context closes
+Subject: [PATCH 152/153] vaapi: keep the last frames when the context closes
  during a wait
 
 ffmpeg closes the context at the end of a stream while another thread waits for its
@@ -16,7 +16,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index f107c6a..092b416 100644
+index f107c6a4..092b4167 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -1698,7 +1698,11 @@ static VAStatus surface_wait(struct driver *d, struct surface *s, uint64_t timeo
@@ -33,5 +33,5 @@ index f107c6a..092b416 100644
  	return s->state == S_FAILED || (waited && s->state != S_READY) ? VA_STATUS_ERROR_DECODING_ERROR : VA_STATUS_SUCCESS;
  }
 -- 
-2.53.0
+2.54.0 (Apple Git-157)
 

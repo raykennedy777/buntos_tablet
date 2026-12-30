@@ -1,7 +1,7 @@
 From 9d756415e119ae37009c7d2992cf231dab5bfb41 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:26:14 +1100
-Subject: [PATCH 055/147] vaapi: lay out H.264 surfaces as the decoder does
+Subject: [PATCH 055/153] vaapi: lay out H.264 surfaces as the decoder does
 
 Measured on the device: H.264 frames go up to a multiple of 32 lines, the
 others to 64. With the same layout the decoder writes into the memory of
@@ -17,7 +17,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  4 files changed, 105 insertions(+), 48 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/browser-test.py b/bsp/lenovo-tb375fc/vaapi/browser-test.py
-index 8b9d1dd..8929fec 100644
+index 8b9d1ddf..8929fec2 100644
 --- a/bsp/lenovo-tb375fc/vaapi/browser-test.py
 +++ b/bsp/lenovo-tb375fc/vaapi/browser-test.py
 @@ -6,7 +6,8 @@
@@ -57,7 +57,7 @@ index 8b9d1dd..8929fec 100644
 +if __name__ == "__main__":
 +    main()
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/export-first.c b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
-index f744ae7..8849959 100644
+index f744ae78..88499596 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/export-first.c
 @@ -1,8 +1,8 @@
@@ -234,7 +234,7 @@ index f744ae7..8849959 100644
  	if (k == MAXS || vaExportSurfaceHandle(dpy, id, VA_SURFACE_ATTRIB_MEM_TYPE_DRM_PRIME_2,
  					       VA_EXPORT_SURFACE_READ_ONLY | VA_EXPORT_SURFACE_SEPARATE_LAYERS,
 diff --git a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
-index 4ad5b69..7207953 100644
+index 4ad5b69a..7207953b 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mock/mock-vdec.c
 @@ -10,7 +10,7 @@
@@ -258,7 +258,7 @@ index 4ad5b69..7207953 100644
  		sscanf(e, "%u,%u", &a[0], &a[1]);
  	return (v + a[which] - 1) / a[which] * a[which];
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
-index 99c4727..beec4b6 100644
+index 99c4727b..beec4b63 100644
 --- a/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_va.c
 @@ -88,8 +88,13 @@

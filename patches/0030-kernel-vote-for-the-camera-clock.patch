@@ -1,7 +1,7 @@
 From af242a17ab03927423eeb33967cbd0be2e8f2b31 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 22:07:51 +1100
-Subject: [PATCH 030/147] kernel: vote for the camera clock
+Subject: [PATCH 030/153] kernel: vote for the camera clock
 
 The camera clock has its gate behind the hardware voter, and nobody voted
 for it. The firmware of the video coprocessor closes the gate when a video
@@ -18,7 +18,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch b/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
 new file mode 100644
-index 0000000..b28875f
+index 00000000..b28875ff
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0284-clk-mediatek-mt6897-vote-for-the-camera-clock.patch
 @@ -0,0 +1,56 @@
@@ -79,7 +79,7 @@ index 0000000..b28875f
 + 		camtm_parents, CLK_CFG_21, CLK_CFG_21_SET,
 + 		CLK_CFG_21_CLR, 8, 3,
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index dd857f7..27f574b 100644
+index dd857f7d..27f574b0 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -392,3 +392,5 @@

@@ -1,7 +1,7 @@
 From c12005ffda9e5e6f9a03b28afd94d01e540adc61 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 08:34:44 +1100
-Subject: [PATCH 025/147] kernel: add a test switch for the power domains that
+Subject: [PATCH 025/153] kernel: add a test switch for the power domains that
  stay on in sleep
 
 The display domains (0153, 0188) and the audio processor keep the core
@@ -21,7 +21,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch b/kernel/tb375fc/patches/0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch
 new file mode 100644
-index 0000000..dea8506
+index 00000000..dea8506a
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch
 @@ -0,0 +1,365 @@
@@ -391,7 +391,7 @@ index 0000000..dea8506
 + 
 + err_cleanup_domains:
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 01cfa75..cbc3f12 100644
+index 01cfa750..cbc3f12f 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -384,3 +384,5 @@
@@ -401,7 +401,7 @@ index 01cfa75..cbc3f12 100644
 +# 0280: test switch for the display and ADSP power domains, all off by default (sleep power, issue 56)
 +0280-pmdomain-mediatek-mt6897-add-a-test-switch-for-the-domains-that-stay-on.patch
 diff --git a/kernel/tb375fc/test-kernel/test-stage.dtsi b/kernel/tb375fc/test-kernel/test-stage.dtsi
-index 0ff7435..c7801c0 100644
+index 0ff74352..c7801c01 100644
 --- a/kernel/tb375fc/test-kernel/test-stage.dtsi
 +++ b/kernel/tb375fc/test-kernel/test-stage.dtsi
 @@ -444,6 +444,12 @@

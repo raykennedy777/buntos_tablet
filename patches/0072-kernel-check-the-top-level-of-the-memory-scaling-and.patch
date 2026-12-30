@@ -1,7 +1,7 @@
 From aed1dc48249a3c498fea5549e87b1d5ba658e852 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 12:28:24 +1100
-Subject: [PATCH 072/147] kernel: check the top level of the memory scaling,
+Subject: [PATCH 072/153] kernel: check the top level of the memory scaling,
  and give it back cleanly
 
 A review found five faults in patch 0375, none of them run on a tablet:
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 319 insertions(+), 229 deletions(-)
 
 diff --git a/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
-index f6614e4..43213a1 100644
+index f6614e4a..43213a15 100644
 --- a/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
 +++ b/kernel/tb375fc/patches/0375-soc-mediatek-mtk-dvfsrc-let-the-memory-of-the-MT6897-scale.patch
 @@ -15,102 +15,99 @@ Add the parameter "scale":

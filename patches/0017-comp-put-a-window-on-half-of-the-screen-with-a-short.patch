@@ -1,7 +1,7 @@
 From f7691dcec17d57ddf2c15f9dc5da3bbc45008d41 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:12:27 +0000
-Subject: [PATCH 017/147] comp: put a window on half of the screen with a
+Subject: [PATCH 017/153] comp: put a window on half of the screen with a
  shortcut
 
 There was no key to put two windows side by side or to maximize a window.
@@ -45,7 +45,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  11 files changed, 368 insertions(+), 43 deletions(-)
 
 diff --git a/comp/src/grabs.rs b/comp/src/grabs.rs
-index 240a563..f60a50a 100644
+index 240a5631..f60a50a8 100644
 --- a/comp/src/grabs.rs
 +++ b/comp/src/grabs.rs
 @@ -29,10 +29,13 @@ use smithay::{
@@ -137,7 +137,7 @@ index 240a563..f60a50a 100644
  
  pub struct ResizeSurfaceGrab {
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 859e375..52260e3 100644
+index 859e3751..52260e35 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -504,6 +504,8 @@ impl BuntState {
@@ -150,7 +150,7 @@ index 859e375..52260e3 100644
                  let focus = self
                      .seat
 diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
-index 835119d..4bda82a 100644
+index 835119da..4bda82ab 100644
 --- a/comp/src/shortcuts.rs
 +++ b/comp/src/shortcuts.rs
 @@ -11,7 +11,7 @@ use std::collections::BTreeMap;
@@ -245,7 +245,7 @@ index 835119d..4bda82a 100644
      fn logo_menu_shortcuts_lock_log_out_and_force_quit() {
          let shortcuts = Shortcuts::new(&BTreeMap::new());
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 3f0c3cf..077d9eb 100644
+index 3f0c3cf6..077d9eb6 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -91,8 +91,8 @@ use smithay::{
@@ -411,7 +411,7 @@ index 3f0c3cf..077d9eb 100644
                  (grab_x - f64::from(initial_window_location.x)) / f64::from(maximized_width);
              initial_window_location.x = (grab_x - ratio * f64::from(restored_width)).round() as i32;
 diff --git a/comp/src/touch.rs b/comp/src/touch.rs
-index 5ac98bb..448d41d 100644
+index 5ac98bbb..448d41d5 100644
 --- a/comp/src/touch.rs
 +++ b/comp/src/touch.rs
 @@ -605,7 +605,7 @@ where
@@ -424,7 +424,7 @@ index 5ac98bb..448d41d 100644
          .with_grab(|_, grab| {
              grab.is::<TouchMoveSurfaceGrab>() || grab.is::<TouchResizeSurfaceGrab>()
 diff --git a/comp/src/windows.rs b/comp/src/windows.rs
-index 245f654..8ae444f 100644
+index 245f6543..8ae444f7 100644
 --- a/comp/src/windows.rs
 +++ b/comp/src/windows.rs
 @@ -5,6 +5,10 @@
@@ -679,7 +679,7 @@ index 245f654..8ae444f 100644
      fn thumbnails_average_the_pixels_they_cover() {
          // 4×2를 긴 변 2로: 왼쪽 2×2와 오른쪽 2×2의 평균
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 2299fa4..4fa74bf 100644
+index 2299fa41..4fa74bfb 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -982,7 +982,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
@@ -702,7 +702,7 @@ index 2299fa4..4fa74bf 100644
  - Caps Lock 키 (macOS의 "Caps Lock 키로 ABC 입력 소스 전환". 코드는 `comp/src/caps_lock.rs`):
    - 짧게 눌렀다 떼면 입력 소스를 바꾼다. Caps Lock은 켜지지 않는다. 뗄 때 바꾼다.
 diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
-index b8bd0b8..4bd0f1e 100644
+index b8bd0b81..4bd0f1e5 100644
 --- a/i18n/en/bunt-settings-shortcuts.ftl
 +++ b/i18n/en/bunt-settings-shortcuts.ftl
 @@ -57,6 +57,9 @@ shortcut-windows-minimize = Minimize window
@@ -716,7 +716,7 @@ index b8bd0b8..4bd0f1e 100644
  shortcut-windows-terminal = Open Terminal
  shortcut-input-switch-source = Switch input source
 diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
-index 44b6674..66564c8 100644
+index 44b6674e..66564c85 100644
 --- a/i18n/ko/bunt-settings-shortcuts.ftl
 +++ b/i18n/ko/bunt-settings-shortcuts.ftl
 @@ -57,6 +57,9 @@ shortcut-windows-minimize = 윈도우 최소화
@@ -730,7 +730,7 @@ index 44b6674..66564c8 100644
  shortcut-windows-terminal = 터미널 열기
  shortcut-input-switch-source = 입력 소스 전환
 diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
-index f0c5802..89805e2 100644
+index f0c58028..89805e28 100644
 --- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
 +++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
 @@ -57,6 +57,9 @@ shortcut-windows-minimize = 最小化窗口
@@ -744,7 +744,7 @@ index f0c5802..89805e2 100644
  shortcut-windows-terminal = 打开终端
  shortcut-input-switch-source = 切换输入法
 diff --git a/settings/src/pages/keyboard/shortcuts.rs b/settings/src/pages/keyboard/shortcuts.rs
-index d0c5419..c196f11 100644
+index d0c54192..c196f119 100644
 --- a/settings/src/pages/keyboard/shortcuts.rs
 +++ b/settings/src/pages/keyboard/shortcuts.rs
 @@ -1205,7 +1205,7 @@ mod tests {

@@ -1,7 +1,7 @@
 From 2661e10bf947fc0299b4cb7fcc47859a8212b9c3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:44:39 +0000
-Subject: [PATCH 013/147] vaapi: write H.264 and HEVC parameter sets from
+Subject: [PATCH 013/153] vaapi: write H.264 and HEVC parameter sets from
  VA-API buffers
 
 The decoder of the MT6897 reads whole streams, but a VA-API driver gets
@@ -27,7 +27,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 bsp/lenovo-tb375fc/vaapi/ps-test.c
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/Makefile b/bsp/lenovo-tb375fc/vaapi/Makefile
-index 37a5a52..6337b2c 100644
+index 37a5a52a..6337b2cc 100644
 --- a/bsp/lenovo-tb375fc/vaapi/Makefile
 +++ b/bsp/lenovo-tb375fc/vaapi/Makefile
 @@ -1,7 +1,7 @@
@@ -67,7 +67,7 @@ index 37a5a52..6337b2c 100644
 +.PHONY: all test clean
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_ps.c b/bsp/lenovo-tb375fc/vaapi/mt6897_ps.c
 new file mode 100644
-index 0000000..59d91ed
+index 00000000..59d91ed9
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_ps.c
 @@ -0,0 +1,988 @@
@@ -1061,7 +1061,7 @@ index 0000000..59d91ed
 +}
 diff --git a/bsp/lenovo-tb375fc/vaapi/mt6897_ps.h b/bsp/lenovo-tb375fc/vaapi/mt6897_ps.h
 new file mode 100644
-index 0000000..f5363ca
+index 00000000..f5363cab
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/mt6897_ps.h
 @@ -0,0 +1,54 @@
@@ -1121,7 +1121,7 @@ index 0000000..f5363ca
 +#endif
 diff --git a/bsp/lenovo-tb375fc/vaapi/ps-test.c b/bsp/lenovo-tb375fc/vaapi/ps-test.c
 new file mode 100644
-index 0000000..0bb82c8
+index 00000000..0bb82c84
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/vaapi/ps-test.c
 @@ -0,0 +1,825 @@

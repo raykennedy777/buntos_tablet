@@ -1,7 +1,7 @@
 From cba65f8acf37ca900e58b61f2b0f8176ff8ce0a8 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:45:07 +0000
-Subject: [PATCH 132/147] fix(agent): turn off agent-enabled AT-SPI when no AI
+Subject: [PATCH 132/153] fix(agent): turn off agent-enabled AT-SPI when no AI
  clients are enabled
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -27,7 +27,7 @@ Signed-off-by: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
  2 files changed, 112 insertions(+), 14 deletions(-)
 
 diff --git a/agent/src/atspi.rs b/agent/src/atspi.rs
-index 7bdf103..52561ac 100644
+index 7bdf103f..52561ac2 100644
 --- a/agent/src/atspi.rs
 +++ b/agent/src/atspi.rs
 @@ -256,23 +256,42 @@ fn retry_after(message: &str) -> Option<u64> {
@@ -78,7 +78,7 @@ index 7bdf103..52561ac 100644
      /// 세션 버스에서 접근성 버스의 주소를 받아 붙는다. 접근성 버스는 이때 뜬다(at-spi2-core)
      pub async fn connect() -> zbus::Result<Self> {
 diff --git a/agent/src/bin/buntd-agent.rs b/agent/src/bin/buntd-agent.rs
-index ed065f7..bf8f03b 100644
+index ed065f79..bf8f03bb 100644
 --- a/agent/src/bin/buntd-agent.rs
 +++ b/agent/src/bin/buntd-agent.rs
 @@ -208,27 +208,94 @@ fn main() {

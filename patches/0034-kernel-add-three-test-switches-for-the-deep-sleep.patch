@@ -1,7 +1,7 @@
 From f0f42568d9b0e4e71a1af5d311037623a4321320 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 08:08:18 +1100
-Subject: [PATCH 034/147] kernel: add three test switches for the deep sleep
+Subject: [PATCH 034/153] kernel: add three test switches for the deep sleep
 
 The power controller of the TB375FC never turns its 26 MHz clock and the
 core voltage off in a system sleep. Add a switch for three of the blockers:
@@ -23,7 +23,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch b/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
 new file mode 100644
-index 0000000..769b62f
+index 00000000..769b62f8
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0287-clk-mediatek-mt6897-add-a-test-switch-for-univpll.patch
 @@ -0,0 +1,204 @@
@@ -233,7 +233,7 @@ index 0000000..769b62f
 + const struct clk_ops mtk_pll_ops = {
 diff --git a/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch b/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
 new file mode 100644
-index 0000000..27bb515
+index 00000000..27bb515b
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0288-soc-mediatek-mt6897-vcp-set-up-the-clock-scaling-at-each-start.patch
 @@ -0,0 +1,98 @@
@@ -337,7 +337,7 @@ index 0000000..27bb515
 + irqs_off:
 diff --git a/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch b/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
 new file mode 100644
-index 0000000..4db06c9
+index 00000000..4db06c96
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0289-memory-mtk-smi-mt6897-clear-the-request-of-the-command-queue-in-a-sleep.patch
 @@ -0,0 +1,137 @@
@@ -479,7 +479,7 @@ index 0000000..4db06c9
 + 				     pm_runtime_force_resume)
 + };
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 1d10c34..635789a 100644
+index 1d10c348..635789af 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -398,3 +398,9 @@

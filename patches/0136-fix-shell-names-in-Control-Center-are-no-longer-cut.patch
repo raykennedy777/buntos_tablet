@@ -1,7 +1,7 @@
 From b342dfc4f0e1464d9ce55157907a56997b327ccb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:48:06 +0000
-Subject: [PATCH 136/147] fix(shell): names in Control Center are no longer cut
+Subject: [PATCH 136/153] fix(shell): names in Control Center are no longer cut
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
@@ -51,7 +51,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  9 files changed, 197 insertions(+), 28 deletions(-)
 
 diff --git a/comp/src/auto_rotate.rs b/comp/src/auto_rotate.rs
-index a8794b1..b7e980d 100644
+index a8794b1c..b7e980d0 100644
 --- a/comp/src/auto_rotate.rs
 +++ b/comp/src/auto_rotate.rs
 @@ -4,7 +4,7 @@
@@ -64,7 +64,7 @@ index a8794b1..b7e980d 100644
  //! - With a keyboard cover in use the device stands on it, so the picture goes back to the standard orientation and
  //!   stays there. A cover that is folded behind the screen (SW_TABLET_MODE) does not count.
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 3c76c34..e414422 100644
+index 3c76c349..e414422b 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -422,7 +422,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
@@ -86,7 +86,7 @@ index 3c76c34..e414422 100644
  - **제거.** 놓은 항목 왼쪽 위의 − 단추.
  - **옮기기.** 끌면 그림이 포인터를 따라오고 지나가는 자리의 항목이 비켜난다. 놓으면 그 자리다. 손가락도 같다. 빈 자리는 옅은 동그라미로 보인다.
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 2acc846..3f6fdc4 100644
+index 2acc846c..3f6fdc45 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -453,7 +453,7 @@ display-mirror-size = While mirroring, the display size follows { $name }.
@@ -99,7 +99,7 @@ index 2acc846..3f6fdc4 100644
  display-size = Display Size
  
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index ef43c9a..5148c13 100644
+index ef43c9a6..5148c13d 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -123,7 +123,7 @@ power-duration = { $hours ->
@@ -121,7 +121,7 @@ index ef43c9a..5148c13 100644
  cc-stay-awake = Stay Awake
  cc-display = Display
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index c618f45..eed5e88 100644
+index c618f45b..eed5e883 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -123,7 +123,7 @@ power-duration = { $hours ->
@@ -134,7 +134,7 @@ index c618f45..eed5e88 100644
  power-mode-low = 저전력 모드
  power-mode-automatic = 자동
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index 2d15b67..f129b53 100644
+index 2d15b67e..f129b532 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -123,7 +123,7 @@ power-duration = { $hours ->
@@ -147,7 +147,7 @@ index 2d15b67..f129b53 100644
  power-mode-low = 低电量模式
  power-mode-automatic = 自动
 diff --git a/shell/data/style.css b/shell/data/style.css
-index e39fb46..99ddd6e 100644
+index e39fb460..99ddd6ee 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -1132,9 +1132,10 @@ button.cc-control.small:checked:active,
@@ -173,7 +173,7 @@ index e39fb46..99ddd6e 100644
  
  .cc-status {
 diff --git a/shell/src/control_editor.rs b/shell/src/control_editor.rs
-index a3b5bae..fdf39e2 100644
+index a3b5baea..fdf39e23 100644
 --- a/shell/src/control_editor.rs
 +++ b/shell/src/control_editor.rs
 @@ -36,6 +36,10 @@ const EDGE: i32 = 16;
@@ -333,7 +333,7 @@ index a3b5bae..fdf39e2 100644
 +    }
 +}
 diff --git a/shell/src/control_tile.rs b/shell/src/control_tile.rs
-index e528f42..4b02e1b 100644
+index e528f423..4b02e1b1 100644
 --- a/shell/src/control_tile.rs
 +++ b/shell/src/control_tile.rs
 @@ -422,3 +422,114 @@ pub fn add_menu(

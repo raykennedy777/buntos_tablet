@@ -1,7 +1,7 @@
 From 215797b4c984572cccdb768d5bdeda8975d72eea Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 07:46:08 +1100
-Subject: [PATCH 056/147] vaapi: browser-test.py takes the browser along when
+Subject: [PATCH 056/153] vaapi: browser-test.py takes the browser along when
  it is stopped
 
 A browser that stays behind holds the decoder, and the next test falls
@@ -14,7 +14,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  1 file changed, 7 insertions(+), 4 deletions(-)
 
 diff --git a/bsp/lenovo-tb375fc/vaapi/browser-test.py b/bsp/lenovo-tb375fc/vaapi/browser-test.py
-index 8929fec..73a0310 100644
+index 8929fec2..73a0310e 100644
 --- a/bsp/lenovo-tb375fc/vaapi/browser-test.py
 +++ b/bsp/lenovo-tb375fc/vaapi/browser-test.py
 @@ -9,6 +9,7 @@ browser-test.py [options] <file or folder or URL>... -- <browser> [browser optio

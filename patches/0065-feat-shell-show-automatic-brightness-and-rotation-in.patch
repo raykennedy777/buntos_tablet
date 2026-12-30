@@ -1,7 +1,7 @@
 From 123c6509ad6b064ac7f17913d6f644990144c3e8 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 11:02:08 +1100
-Subject: [PATCH 065/147] feat(shell): show automatic brightness and rotation
+Subject: [PATCH 065/153] feat(shell): show automatic brightness and rotation
  in the control center
 
 Both items existed, but only the editor could add them. They fill one row
@@ -16,7 +16,7 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
  3 files changed, 7 insertions(+), 3 deletions(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 51af1c6..468fb4a 100644
+index 51af1c63..468fb4af 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -369,6 +369,8 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
@@ -38,7 +38,7 @@ index 51af1c6..468fb4a 100644
  | 디스플레이 | 디스플레이 | 막대 | 밝기 막대 (`/sys/class/backlight`, logind `SetBrightness`). 열려 있는 동안 0.1초마다 밝기를 다시 읽어 자동 밝기나 다른 곳에서 바꾼 값을 따라간다(움직인 뒤 0.5초는 손가락을 따른다). 시스템 설정 > 디스플레이의 막대도 같다 |
  | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index 9ff6401..87ca49d 100644
+index 9ff64014..87ca49d7 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
 @@ -39,7 +39,7 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
@@ -51,7 +51,7 @@ index 9ff6401..87ca49d 100644
        <description>"이름:크기"를 보이는 차례로 적는다. 이름은 셸의 제어 항목 목록(shell/src/controls.rs)에 있고, 크기는 small, medium, large, wide(디스플레이와 사운드의 막대)다. 이 컴퓨터에 장치가 없는 항목은 적혀 있어도 보이지 않는다</description>
      </key>
 diff --git a/shell/src/controls.rs b/shell/src/controls.rs
-index 14eec77..6d6a127 100644
+index 14eec77a..6d6a1274 100644
 --- a/shell/src/controls.rs
 +++ b/shell/src/controls.rs
 @@ -20,7 +20,7 @@ use crate::{

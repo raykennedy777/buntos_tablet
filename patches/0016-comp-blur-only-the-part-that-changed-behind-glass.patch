@@ -1,7 +1,7 @@
 From c36cf54142302b5eabe96aca49d3ee57c5f98613 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 05:53:54 +0000
-Subject: [PATCH 016/147] comp: blur only the part that changed behind glass
+Subject: [PATCH 016/153] comp: blur only the part that changed behind glass
 
 The blur behind glass was already kept while nothing below it changed.
 But any change below it, even a text caret under a side panel, blurred
@@ -32,7 +32,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  2 files changed, 761 insertions(+), 83 deletions(-)
 
 diff --git a/comp/src/blur.rs b/comp/src/blur.rs
-index 9f90d51..eb72b37 100644
+index 9f90d513..eb72b37d 100644
 --- a/comp/src/blur.rs
 +++ b/comp/src/blur.rs
 @@ -11,9 +11,13 @@
@@ -1072,7 +1072,7 @@ index 9f90d51..eb72b37 100644
 +    }
  }
 diff --git a/comp/src/testing.rs b/comp/src/testing.rs
-index 8027c35..4ffbb07 100644
+index 8027c355..4ffbb07e 100644
 --- a/comp/src/testing.rs
 +++ b/comp/src/testing.rs
 @@ -661,25 +661,37 @@ pub struct Frames {

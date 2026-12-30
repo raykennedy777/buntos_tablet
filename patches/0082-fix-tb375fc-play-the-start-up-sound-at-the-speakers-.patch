@@ -1,7 +1,7 @@
 From 5a5ac4ae984bc25d452672864dfbf4e3ee9bb35d Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:46:22 +1100
-Subject: [PATCH 082/147] fix(tb375fc): play the start-up sound at the speakers
+Subject: [PATCH 082/153] fix(tb375fc): play the start-up sound at the speakers
  as softly as before
 
 The amplifiers now run at 0 dB instead of -18 dB, so the start-up sound got
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/tmpfiles.d/buntos-tb375fc-startup-sound.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/tmpfiles.d/buntos-tb375fc-startup-sound.conf
 new file mode 100644
-index 0000000..c0aa86f
+index 00000000..c0aa86f8
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/tmpfiles.d/buntos-tb375fc-startup-sound.conf
 @@ -0,0 +1,12 @@
@@ -43,7 +43,7 @@ index 0000000..c0aa86f
 +d /var/lib/greetd/.config/wireplumber/wireplumber.conf.d 0755 _greetd _greetd -
 +f+ /var/lib/greetd/.config/wireplumber/wireplumber.conf.d/60-buntos-tb375fc-startup-sound.conf 0644 _greetd _greetd - monitor.alsa.rules = [ { matches = [ { device.name = "alsa_card.platform-sound" } ] actions = { update-props = { device.routes.default-sink-volume = 0.020945 } } } ]
 diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
-index 508f990..23026c9 100644
+index 508f9908..23026c9b 100644
 --- a/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
 +++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/share/wireplumber/wireplumber.conf.d/50-buntos-tb375fc-volume.conf
 @@ -1,7 +1,8 @@

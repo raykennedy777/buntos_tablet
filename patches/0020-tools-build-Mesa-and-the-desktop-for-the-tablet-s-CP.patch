@@ -1,7 +1,7 @@
 From 879b58a495dd779bf99949b3ee2ad37622bd7ccf Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 06:23:03 +0000
-Subject: [PATCH 020/147] tools: build Mesa and the desktop for the tablet's
+Subject: [PATCH 020/153] tools: build Mesa and the desktop for the tablet's
  CPU when BUNTOS_CPU is set
 
 Mesa and the Rust programs are built for plain armv8-a. With
@@ -35,7 +35,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100755 tools/image/cpu-flags.sh
 
 diff --git a/bsp/lenovo-tb375fc/mesa/build.sh b/bsp/lenovo-tb375fc/mesa/build.sh
-index 1674a42..ab965f3 100755
+index 1674a420..ab965f37 100755
 --- a/bsp/lenovo-tb375fc/mesa/build.sh
 +++ b/bsp/lenovo-tb375fc/mesa/build.sh
 @@ -9,6 +9,8 @@
@@ -75,7 +75,7 @@ index 1674a42..ab965f3 100755
  pkg=/work/pkg
  meson install -C build --destdir "$pkg" --strip >/dev/null
 diff --git a/tools/image/cargo-debian.sh b/tools/image/cargo-debian.sh
-index 1d7d2a6..bc1fd14 100755
+index 1d7d2a64..bc1fd14d 100755
 --- a/tools/image/cargo-debian.sh
 +++ b/tools/image/cargo-debian.sh
 @@ -15,6 +15,7 @@
@@ -96,7 +96,7 @@ index 1d7d2a6..bc1fd14 100755
  if [[ ${1:-} == --exec ]]; then
 diff --git a/tools/image/cpu-flags.sh b/tools/image/cpu-flags.sh
 new file mode 100755
-index 0000000..d79aea9
+index 00000000..d79aea91
 --- /dev/null
 +++ b/tools/image/cpu-flags.sh
 @@ -0,0 +1,32 @@
@@ -133,7 +133,7 @@ index 0000000..d79aea9
 +	;;
 +esac
 diff --git a/tools/image/stage.sh b/tools/image/stage.sh
-index 9dc5fdf..a7d02d5 100755
+index 9dc5fdf0..a7d02d54 100755
 --- a/tools/image/stage.sh
 +++ b/tools/image/stage.sh
 @@ -22,6 +22,7 @@

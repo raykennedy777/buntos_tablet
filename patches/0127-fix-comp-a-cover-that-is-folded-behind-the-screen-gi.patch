@@ -1,7 +1,7 @@
 From 480cce9d16a9a27e49c106ce77f736c791ec09f7 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:21:50 +0000
-Subject: [PATCH 127/147] fix(comp): a cover that is folded behind the screen
+Subject: [PATCH 127/153] fix(comp): a cover that is folded behind the screen
  gives touch mode
 
 With the keyboard cover folded back the picture turned with the tablet, but
@@ -34,7 +34,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
  3 files changed, 213 insertions(+), 8 deletions(-)
 
 diff --git a/comp/src/input_mode.rs b/comp/src/input_mode.rs
-index 8490c60..8153332 100644
+index 8490c600..8153332b 100644
 --- a/comp/src/input_mode.rs
 +++ b/comp/src/input_mode.rs
 @@ -28,20 +28,38 @@
@@ -387,7 +387,7 @@ index 8490c60..8153332 100644
      #[test]
      fn no_pointer_device_draws_no_cursor() {
 diff --git a/comp/src/udev.rs b/comp/src/udev.rs
-index bf8503d..7807daf 100644
+index bf8503d2..7807daf1 100644
 --- a/comp/src/udev.rs
 +++ b/comp/src/udev.rs
 @@ -799,6 +799,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
@@ -420,7 +420,7 @@ index bf8503d..7807daf 100644
              return true;
          }
 diff --git a/docs/design/ARCHITECTURE.md b/docs/design/ARCHITECTURE.md
-index 6cbce42..00c9f31 100644
+index 6cbce422..00c9f312 100644
 --- a/docs/design/ARCHITECTURE.md
 +++ b/docs/design/ARCHITECTURE.md
 @@ -325,7 +325,7 @@ Phase 2의 종료 조건은 2a~2d다(11장). 2e는 Phase 4·5의 실기기 판

@@ -1,7 +1,7 @@
 From 4249a03b5f3e308b5c7fd4a4d410410c879663f3 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 24 Dec 2026 17:24:45 +1100
-Subject: [PATCH 048/147] kernel: add the tests for INFRA, 26 MHz and VCORE off
+Subject: [PATCH 048/153] kernel: add the tests for INFRA, 26 MHz and VCORE off
  in deep sleep
 
 Add kernel patches 0340 to 0345. All of it is off by default. With INFRA
@@ -36,7 +36,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch b/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
 new file mode 100644
-index 0000000..4feccb3
+index 00000000..4feccb3e
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0340-soc-mediatek-mt6897-sleep-add-a-switch-to-let-INFRA-go-off.patch
 @@ -0,0 +1,128 @@
@@ -170,7 +170,7 @@ index 0000000..4feccb3
 + 				       PERI_UART3);
 diff --git a/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch b/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
 new file mode 100644
-index 0000000..60a444a
+index 00000000..60a444ab
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0341-soc-mediatek-mt6897-sleep-add-SPM-flags-and-a-wake-up-timer-for-tests.patch
 @@ -0,0 +1,158 @@
@@ -334,7 +334,7 @@ index 0000000..60a444a
 + 	}
 diff --git a/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch b/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
 new file mode 100644
-index 0000000..3c947dc
+index 00000000..3c947dcf
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0342-soc-mediatek-mt6897-sleep-send-the-boot-setup-of-the-stock-kernel.patch
 @@ -0,0 +1,168 @@
@@ -508,7 +508,7 @@ index 0000000..3c947dc
 + 		if (ret)
 diff --git a/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch b/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
 new file mode 100644
-index 0000000..a8f2643
+index 00000000..a8f2643c
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0343-soc-mediatek-mt6897-sleep-save-and-restore-the-DEVAPC-registers.patch
 @@ -0,0 +1,157 @@
@@ -671,7 +671,7 @@ index 0000000..a8f2643
 + {
 diff --git a/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch b/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
 new file mode 100644
-index 0000000..6a2fbe4
+index 00000000..6a2fbe47
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0344-soc-mediatek-mcupm-write-the-time-base-around-a-system-sleep.patch
 @@ -0,0 +1,143 @@
@@ -820,7 +820,7 @@ index 0000000..6a2fbe4
 + };
 diff --git a/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch b/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
 new file mode 100644
-index 0000000..b2485dd
+index 00000000..b2485ddf
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0345-soc-mediatek-mt6897-sleep-leave-marks-that-survive-a-reset.patch
 @@ -0,0 +1,309 @@
@@ -1134,7 +1134,7 @@ index 0000000..b2485dd
 + 		mt6897_send_boot_setup(boot_setup);
 + 	if (stage) {
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index d210411..149bf69 100644
+index d210411b..149bf699 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -437,3 +437,10 @@

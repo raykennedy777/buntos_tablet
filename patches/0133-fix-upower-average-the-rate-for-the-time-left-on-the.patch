@@ -1,7 +1,7 @@
 From 3b5fecf17ff784c44bf8d3f2ef7343d16b470c1d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:42:41 +0000
-Subject: [PATCH 133/147] fix(upower): average the rate for the time left on
+Subject: [PATCH 133/153] fix(upower): average the rate for the time left on
  the battery
 
 UPower divides the energy that is left by the last reading of the rate.
@@ -28,7 +28,7 @@ Signed-off-by: Claude <noreply@anthropic.com>
 
 diff --git a/bsp/lenovo-tb375fc/upower/0002-daemon-average-the-rate-for-the-time-to-empty.patch b/bsp/lenovo-tb375fc/upower/0002-daemon-average-the-rate-for-the-time-to-empty.patch
 new file mode 100644
-index 0000000..f7bde88
+index 00000000..f7bde888
 --- /dev/null
 +++ b/bsp/lenovo-tb375fc/upower/0002-daemon-average-the-rate-for-the-time-to-empty.patch
 @@ -0,0 +1,106 @@
@@ -139,7 +139,7 @@ index 0000000..f7bde88
 + 	}
 + 
 diff --git a/bsp/lenovo-tb375fc/upower/build.sh b/bsp/lenovo-tb375fc/upower/build.sh
-index e934899..c633903 100755
+index e9348990..c6339033 100755
 --- a/bsp/lenovo-tb375fc/upower/build.sh
 +++ b/bsp/lenovo-tb375fc/upower/build.sh
 @@ -5,16 +5,18 @@
@@ -178,7 +178,7 @@ index e934899..c633903 100755
  rm -f /out/buntos-upower_*.deb
  dpkg-deb --root-owner-group --build "$pkg" "/out/buntos-upower_${PACKAGE_VERSION}_arm64.deb" >/dev/null
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 7432483..2fdde08 100644
+index 74324832..2fdde086 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -344,7 +344,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내

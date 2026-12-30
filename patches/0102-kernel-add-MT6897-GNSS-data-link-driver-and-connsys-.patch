@@ -1,7 +1,7 @@
 From de3d7c90d0f200024f917e5a4fb57c41aca55538 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 20:31:56 +1100
-Subject: [PATCH 102/147] kernel: add MT6897 GNSS data-link driver and connsys
+Subject: [PATCH 102/153] kernel: add MT6897 GNSS data-link driver and connsys
  A-die SPI helpers
 
 Add the MT6897 GNSS block (gps@18c00000) to mt6897.dtsi and test-stage.dtsi, disable it in builtin-dtb.py when connsys is off, export A-die RFSPI SMC helpers from mtk-connsys (patch 0430), and add the full USRT DMA L1/L5 MT6897 GNSS data-link driver mtk-gps-dl (patch 0431, CONFIG_MTK_GPS_DL=m).
@@ -24,7 +24,7 @@ Signed-off-by: buntOS contributors <buntos@local>
  create mode 100644 kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 
 diff --git a/kernel/tb375fc/config/tb375fc.config b/kernel/tb375fc/config/tb375fc.config
-index 1020afb..d19998a 100644
+index 1020afb6..d19998a0 100644
 --- a/kernel/tb375fc/config/tb375fc.config
 +++ b/kernel/tb375fc/config/tb375fc.config
 @@ -269,3 +269,6 @@ CONFIG_CPU_IDLE_GOV_TEO=y
@@ -35,7 +35,7 @@ index 1020afb..d19998a 100644
 +# MT6897 GNSS data-link driver (patches 0430, 0431). Keeps GPS powered off until /dev/gpsdl0 or /dev/gpsdl1 is opened
 +CONFIG_MTK_GPS_DL=m
 diff --git a/kernel/tb375fc/dts/mediatek/mt6897.dtsi b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
-index 023837d..234733e 100644
+index 023837df..234733e6 100644
 --- a/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 +++ b/kernel/tb375fc/dts/mediatek/mt6897.dtsi
 @@ -2405,6 +2405,37 @@
@@ -78,7 +78,7 @@ index 023837d..234733e 100644
  		 * dma-coherent: the vendor kernel needs a TF-A call to keep the
 diff --git a/kernel/tb375fc/patches/0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch b/kernel/tb375fc/patches/0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
 new file mode 100644
-index 0000000..6823388
+index 00000000..6823388a
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0430-soc-mediatek-mtk-connsys-export-A-die-RFSPI-SMC-helpers.patch
 @@ -0,0 +1,181 @@
@@ -265,7 +265,7 @@ index 0000000..6823388
 + #endif /* __SOC_MEDIATEK_MTK_CONNSYS_H */
 diff --git a/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 new file mode 100644
-index 0000000..46f9da6
+index 00000000..46f9da63
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 @@ -0,0 +1,2156 @@
@@ -2426,7 +2426,7 @@ index 0000000..46f9da6
 ++MODULE_DESCRIPTION("MediaTek MT6897 GNSS data-link driver");
 ++MODULE_LICENSE("GPL");
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 833cb9b..83a308f 100644
+index 833cb9b1..83a308f7 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -483,3 +483,7 @@
@@ -2438,7 +2438,7 @@ index 833cb9b..83a308f 100644
 +# 0431: MT6897 GNSS data-link driver (v051 / MT6637) using mtk-connsys and TF-A SMCs; stays powered off until /dev/gpsdl* is opened, and goes off before a system sleep
 +0431-soc-mediatek-add-MT6897-GNSS-data-link-driver.patch
 diff --git a/kernel/tb375fc/test-kernel/builtin-dtb.py b/kernel/tb375fc/test-kernel/builtin-dtb.py
-index beb60ab..d61cc5e 100755
+index beb60ab9..d61cc5ec 100755
 --- a/kernel/tb375fc/test-kernel/builtin-dtb.py
 +++ b/kernel/tb375fc/test-kernel/builtin-dtb.py
 @@ -542,6 +542,8 @@ static void *__init tb375fc_merge_lk(const void *builtin, const void *lk)
@@ -2451,7 +2451,7 @@ index beb60ab..d61cc5e 100755
  			TB375FC_FAIL("connsys off", err);
  	}
 diff --git a/kernel/tb375fc/test-kernel/test-stage.dtsi b/kernel/tb375fc/test-kernel/test-stage.dtsi
-index 2aa5b9b..3176e39 100644
+index 2aa5b9b3..3176e392 100644
 --- a/kernel/tb375fc/test-kernel/test-stage.dtsi
 +++ b/kernel/tb375fc/test-kernel/test-stage.dtsi
 @@ -127,6 +127,10 @@

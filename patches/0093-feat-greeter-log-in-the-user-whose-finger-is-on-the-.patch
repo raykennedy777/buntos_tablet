@@ -1,7 +1,7 @@
 From 1a9a5edfcfab8520bd26776b5ae20fedb9a3137b Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 17:08:52 +1100
-Subject: [PATCH 093/147] feat(greeter): log in the user whose finger is on the
+Subject: [PATCH 093/153] feat(greeter): log in the user whose finger is on the
  reader
 
 With several users the login window asks the fingerprint service whose finger it
@@ -21,7 +21,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  6 files changed, 151 insertions(+), 20 deletions(-)
 
 diff --git a/greeter/src/fingerprint.rs b/greeter/src/fingerprint.rs
-index 5024e5a..6397e31 100644
+index 5024e5a4..6397e314 100644
 --- a/greeter/src/fingerprint.rs
 +++ b/greeter/src/fingerprint.rs
 @@ -5,6 +5,9 @@
@@ -222,7 +222,7 @@ index 5024e5a..6397e31 100644
      }
  }
 diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
-index fd9c453..fcaf66c 100644
+index fd9c453f..fcaf66c3 100644
 --- a/greeter/src/lock/screen.rs
 +++ b/greeter/src/lock/screen.rs
 @@ -608,6 +608,10 @@ impl LockScreen {
@@ -237,7 +237,7 @@ index fd9c453..fcaf66c 100644
      }
  
 diff --git a/greeter/src/login.rs b/greeter/src/login.rs
-index 70d3e1c..b600cc9 100644
+index 70d3e1c7..b600cc92 100644
 --- a/greeter/src/login.rs
 +++ b/greeter/src/login.rs
 @@ -228,6 +228,12 @@ impl Login {
@@ -316,7 +316,7 @@ index 70d3e1c..b600cc9 100644
                  self.show_message(&self.shared.tr().get("fingerprint-no-match"));
              }
 diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
-index 4aefb6b..72d4673 100644
+index 4aefb6b9..72d46736 100644
 --- a/i18n/en/bunt-greeter.ftl
 +++ b/i18n/en/bunt-greeter.ftl
 @@ -11,6 +11,8 @@ login-password-for = Password for { $name }
@@ -329,7 +329,7 @@ index 4aefb6b..72d4673 100644
  # Clock (GLib date formats). The large clock has no AM/PM, like the macOS lock screen
  clock-date-format = %A, %B %-d
 diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
-index 41926df..ce77f8a 100644
+index 41926df9..ce77f8a3 100644
 --- a/i18n/ko/bunt-greeter.ftl
 +++ b/i18n/ko/bunt-greeter.ftl
 @@ -11,6 +11,8 @@ login-password-for = { $name }의 암호
@@ -342,7 +342,7 @@ index 41926df..ce77f8a 100644
  # 시각 (GLib 날짜 형식). 큰 시각에는 오전·오후를 붙이지 않는다 (macOS 잠금 화면)
  clock-date-format = %B %-d일 %A
 diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
-index d3957c2..f27b46a 100644
+index d3957c2a..f27b46a3 100644
 --- a/i18n/zh-Hans/bunt-greeter.ftl
 +++ b/i18n/zh-Hans/bunt-greeter.ftl
 @@ -11,6 +11,8 @@ login-password-for = { $name } 的密码

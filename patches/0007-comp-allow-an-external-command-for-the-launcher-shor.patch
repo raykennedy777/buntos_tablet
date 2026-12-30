@@ -1,7 +1,7 @@
 From 0f52fd1a234030020ad193744a31f59d22e48426 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 01:35:51 +0000
-Subject: [PATCH 007/147] comp: allow an external command for the launcher
+Subject: [PATCH 007/153] comp: allow an external command for the launcher
  shortcut
 
 Add an optional [session] launcher command to comp.toml. When set,
@@ -20,7 +20,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  3 files changed, 30 insertions(+), 3 deletions(-)
 
 diff --git a/comp/src/config.rs b/comp/src/config.rs
-index d6ad2cc..f3b4c38 100644
+index d6ad2ccc..f3b4c389 100644
 --- a/comp/src/config.rs
 +++ b/comp/src/config.rs
 @@ -143,6 +143,10 @@ pub struct Session {
@@ -51,7 +51,7 @@ index d6ad2cc..f3b4c38 100644
      fn hex_colors() {
          assert_eq!(parse_hex_color("#5b7cfa"), Some([0x5b, 0x7c, 0xfa]));
 diff --git a/comp/src/input.rs b/comp/src/input.rs
-index 6542a57..859e375 100644
+index 6542a578..859e3751 100644
 --- a/comp/src/input.rs
 +++ b/comp/src/input.rs
 @@ -486,7 +486,12 @@ impl BuntState {
@@ -69,7 +69,7 @@ index 6542a57..859e375 100644
                  .dbus
                  .send(Command::ShortcutActivated("launcher.dock-autohide")),
 diff --git a/comp/src/state.rs b/comp/src/state.rs
-index 72547b2..0366105 100644
+index 72547b26..03661055 100644
 --- a/comp/src/state.rs
 +++ b/comp/src/state.rs
 @@ -531,8 +531,13 @@ impl BuntState {

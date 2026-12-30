@@ -1,7 +1,7 @@
 From 21e7c5b2a29a991fa8198d9fdeaf41a8bcf37b74 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 19:59:56 +1100
-Subject: [PATCH 147/147] feat(settings): a Location page, and the apps and
+Subject: [PATCH 147/153] feat(settings): a Location page, and the apps and
  tabs that use it in the menu bar
 
 System Settings gets the page Location: the switch, who uses the location
@@ -54,7 +54,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  create mode 100644 settings/src/pages/location.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 514a057..4f51c90 100644
+index 514a0570..4f51c901 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -312,6 +312,15 @@ dependencies = [
@@ -90,7 +90,7 @@ index 514a057..4f51c90 100644
   "gdk4-wayland",
   "gio-unix",
 diff --git a/Cargo.toml b/Cargo.toml
-index a48eec3..0d04f56 100644
+index a48eec3c..0d04f560 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -3,7 +3,7 @@
@@ -103,7 +103,7 @@ index a48eec3..0d04f56 100644
  exclude = ["third_party"]
  
 diff --git a/REUSE.toml b/REUSE.toml
-index 716fae5..888e3cd 100644
+index 716fae55..888e3cd3 100644
 --- a/REUSE.toml
 +++ b/REUSE.toml
 @@ -15,7 +15,7 @@ SPDX-License-Identifier = "GPL-3.0-or-later"
@@ -116,7 +116,7 @@ index 716fae5..888e3cd 100644
  SPDX-FileCopyrightText = "2026 buntOS contributors"
  SPDX-License-Identifier = "GPL-3.0-or-later"
 diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
-index 3f6fdc4..358245d 100644
+index 3f6fdc45..358245d0 100644
 --- a/i18n/en/bunt-settings.ftl
 +++ b/i18n/en/bunt-settings.ftl
 @@ -39,6 +39,8 @@ page-datetime = Date & Time
@@ -156,7 +156,7 @@ index 3f6fdc4..358245d 100644
 +location-never-used = Not used yet
 +location-permission-failed = Could not change the permission: { $error }
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 81d833e..3363aaa 100644
+index 81d833eb..3363aaac 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -407,3 +407,8 @@ location-later = Not Now
@@ -169,7 +169,7 @@ index 81d833e..3363aaa 100644
 +location-private-tab = Private tab
 +location-settings = Location Settings…
 diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
-index 742639a..11ce42a 100644
+index 742639ae..11ce42ad 100644
 --- a/i18n/ko/bunt-settings.ftl
 +++ b/i18n/ko/bunt-settings.ftl
 @@ -39,6 +39,8 @@ page-datetime = 날짜와 시간
@@ -209,7 +209,7 @@ index 742639a..11ce42a 100644
 +location-never-used = 아직 사용하지 않음
 +location-permission-failed = 권한을 바꾸지 못했습니다: { $error }
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index 53a5df9..da6836f 100644
+index 53a5df91..da6836ff 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -403,3 +403,8 @@ location-later = 나중에
@@ -222,7 +222,7 @@ index 53a5df9..da6836f 100644
 +location-private-tab = 개인 정보 보호 탭
 +location-settings = 위치 설정…
 diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
-index 1c12371..73f1cbb 100644
+index 1c123711..73f1cbb1 100644
 --- a/i18n/zh-Hans/bunt-settings.ftl
 +++ b/i18n/zh-Hans/bunt-settings.ftl
 @@ -39,6 +39,8 @@ page-datetime = 日期与时间
@@ -262,7 +262,7 @@ index 1c12371..73f1cbb 100644
 +location-never-used = 尚未使用
 +location-permission-failed = 无法更改权限：{ $error }
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index c01a7aa..ab432af 100644
+index c01a7aae..ab432af9 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -404,3 +404,8 @@ location-later = 以后再说
@@ -276,7 +276,7 @@ index c01a7aa..ab432af 100644
 +location-settings = 位置设置…
 diff --git a/location/Cargo.toml b/location/Cargo.toml
 new file mode 100644
-index 0000000..e6184c2
+index 00000000..e6184c2c
 --- /dev/null
 +++ b/location/Cargo.toml
 @@ -0,0 +1,18 @@
@@ -300,7 +300,7 @@ index 0000000..e6184c2
 +serde_json = "1"
 diff --git a/location/src/apps.rs b/location/src/apps.rs
 new file mode 100644
-index 0000000..45e10d2
+index 00000000..45e10d23
 --- /dev/null
 +++ b/location/src/apps.rs
 @@ -0,0 +1,253 @@
@@ -559,7 +559,7 @@ index 0000000..45e10d2
 +}
 diff --git a/location/src/lib.rs b/location/src/lib.rs
 new file mode 100644
-index 0000000..6c0ae5e
+index 00000000..6c0ae5ea
 --- /dev/null
 +++ b/location/src/lib.rs
 @@ -0,0 +1,502 @@
@@ -1067,7 +1067,7 @@ index 0000000..6c0ae5e
 +}
 diff --git a/location/src/permissions.rs b/location/src/permissions.rs
 new file mode 100644
-index 0000000..e2d1ab2
+index 00000000..e2d1ab26
 --- /dev/null
 +++ b/location/src/permissions.rs
 @@ -0,0 +1,127 @@
@@ -1200,7 +1200,7 @@ index 0000000..e2d1ab2
 +}
 diff --git a/location/src/tabs.rs b/location/src/tabs.rs
 new file mode 100644
-index 0000000..60c112f
+index 00000000..60c112ff
 --- /dev/null
 +++ b/location/src/tabs.rs
 @@ -0,0 +1,108 @@
@@ -1313,7 +1313,7 @@ index 0000000..60c112f
 +    }
 +}
 diff --git a/settings/Cargo.toml b/settings/Cargo.toml
-index 086d9a6..b6140c3 100644
+index 086d9a6a..b6140c36 100644
 --- a/settings/Cargo.toml
 +++ b/settings/Cargo.toml
 @@ -18,6 +18,8 @@ bunt-face-glyph = { path = "../face/glyph" }
@@ -1327,7 +1327,7 @@ index 086d9a6..b6140c3 100644
  # 알림 페이지: 데스크톱 항목의 X-GNOME-UsesNotifications와 데스크톱 ID로 앱 찾기 (셸이 쓰는 판과 같다)
 diff --git a/settings/src/pages/location.rs b/settings/src/pages/location.rs
 new file mode 100644
-index 0000000..d3466e3
+index 00000000..d3466e31
 --- /dev/null
 +++ b/settings/src/pages/location.rs
 @@ -0,0 +1,408 @@
@@ -1740,7 +1740,7 @@ index 0000000..d3466e3
 +    }
 +}
 diff --git a/settings/src/pages/mod.rs b/settings/src/pages/mod.rs
-index bcb380e..ac882fb 100644
+index bcb380ec..ac882fb3 100644
 --- a/settings/src/pages/mod.rs
 +++ b/settings/src/pages/mod.rs
 @@ -23,6 +23,8 @@ pub(crate) mod face;
@@ -1833,7 +1833,7 @@ index bcb380e..ac882fb 100644
              assert!(Page::from_name(name).is_some(), "{name}");
          }
 diff --git a/shell/Cargo.toml b/shell/Cargo.toml
-index 01a973a..6547bf9 100644
+index 01a973ac..6547bf9d 100644
 --- a/shell/Cargo.toml
 +++ b/shell/Cargo.toml
 @@ -18,6 +18,8 @@ bunt-face-glyph = { path = "../face/glyph" }
@@ -1846,7 +1846,7 @@ index 01a973a..6547bf9 100644
  bunt-sound = { path = "../sound" }
  gdk4-wayland = { version = "0.11", features = ["wayland_crate"] }
 diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
-index 66addf8..13f1a27 100644
+index 66addf80..13f1a27c 100644
 --- a/shell/data/org.buntos.shell.gschema.xml
 +++ b/shell/data/org.buntos.shell.gschema.xml
 @@ -205,6 +205,11 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
@@ -1862,7 +1862,7 @@ index 66addf8..13f1a27 100644
    <!-- 앱마다의 알림 설정 가운데 GNOME 스키마(org.gnome.desktop.notifications.application)에 없는 것. 경로는
         /org/buntos/shell/app-notifications/<GNOME 셸처럼 정규화한 앱 ID>/ 이다. 시스템 설정의 알림 페이지가 바꾼다 -->
 diff --git a/shell/src/extras.rs b/shell/src/extras.rs
-index e39f6ed..eaf837d 100644
+index e39f6ed3..eaf837d9 100644
 --- a/shell/src/extras.rs
 +++ b/shell/src/extras.rs
 @@ -85,6 +85,26 @@ impl Menu {
@@ -1937,7 +1937,7 @@ index e39f6ed..eaf837d 100644
      pub fn check(&self, text: &str, checked: bool, activate: impl Fn() + 'static) -> gtk::Button {
          let mark = gtk::Image::from_icon_name("object-select-symbolic");
 diff --git a/shell/src/location.rs b/shell/src/location.rs
-index 717e54f..2e1531a 100644
+index 717e54f8..2e1531ac 100644
 --- a/shell/src/location.rs
 +++ b/shell/src/location.rs
 @@ -1,63 +1,35 @@
@@ -2440,7 +2440,7 @@ index 717e54f..2e1531a 100644
      }
  }
 diff --git a/shell/src/main.rs b/shell/src/main.rs
-index 54a6a86..ce3febd 100644
+index 54a6a86c..ce3febde 100644
 --- a/shell/src/main.rs
 +++ b/shell/src/main.rs
 @@ -43,7 +43,7 @@ mod extras;

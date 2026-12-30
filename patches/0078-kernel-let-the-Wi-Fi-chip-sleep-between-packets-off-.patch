@@ -1,7 +1,7 @@
 From 6e8df5d15bf90084fde5dd44eb1669d4f54f888a Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 13:36:01 +1100
-Subject: [PATCH 078/147] kernel: let the Wi-Fi chip sleep between packets, off
+Subject: [PATCH 078/153] kernel: let the Wi-Fi chip sleep between packets, off
  by default
 
 The firmware never got the chip while the tablet was awake, which costs
@@ -26,7 +26,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch b/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
 new file mode 100644
-index 0000000..564450e
+index 00000000..564450ec
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0390-wifi-mt76-mt792x-let-a-variant-say-that-it-is-too-busy-to-sleep.patch
 @@ -0,0 +1,52 @@
@@ -84,7 +84,7 @@ index 0000000..564450e
 + 	return err;
 diff --git a/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch b/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
 new file mode 100644
-index 0000000..4c1041a
+index 00000000..4c1041ae
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0391-wifi-mt76-mt7921-let-the-SoC-firmware-sleep-between-packets.patch
 @@ -0,0 +1,1329 @@
@@ -1419,7 +1419,7 @@ index 0000000..4c1041a
 + }
 diff --git a/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch b/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
 new file mode 100644
-index 0000000..5bb6588
+index 00000000..5bb65880
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0392-wifi-mt76-mt7921-test-the-sleep-between-packets-for-some-seconds.patch
 @@ -0,0 +1,172 @@
@@ -1596,7 +1596,7 @@ index 0000000..5bb6588
 + 
 + static DEFINE_SIMPLE_DEV_PM_OPS(mt7921_soc_pm_ops, mt7921_soc_suspend,
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index fb9b98f..4f2e81a 100644
+index fb9b98f5..4f2e81aa 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -468,3 +468,8 @@

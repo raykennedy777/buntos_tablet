@@ -1,7 +1,7 @@
 From 80803b7f0408487721de49aa52eda6799a6d4d23 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 23 Dec 2026 00:02:45 +1100
-Subject: [PATCH 002/147] greeter: sign in and unlock with a fingerprint
+Subject: [PATCH 002/153] greeter: sign in and unlock with a fingerprint
 
 The login screen and the lock screen ask the tb375fc-fp service for a scan
 while they are shown. A match signs in or unlocks. Without the service, or
@@ -24,7 +24,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 
 diff --git a/greeter/src/fingerprint.rs b/greeter/src/fingerprint.rs
 new file mode 100644
-index 0000000..5024e5a
+index 00000000..5024e5a4
 --- /dev/null
 +++ b/greeter/src/fingerprint.rs
 @@ -0,0 +1,183 @@
@@ -212,7 +212,7 @@ index 0000000..5024e5a
 +    }
 +}
 diff --git a/greeter/src/lock/main.rs b/greeter/src/lock/main.rs
-index cd50cfd..3052046 100644
+index cd50cfdd..3052046c 100644
 --- a/greeter/src/lock/main.rs
 +++ b/greeter/src/lock/main.rs
 @@ -21,6 +21,8 @@ mod background;
@@ -246,7 +246,7 @@ index cd50cfd..3052046 100644
                  assert_ne!(tr.get(id), id, "{language} has no {id}");
              }
 diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
-index a8104a0..7a43400 100644
+index a8104a0b..7a434009 100644
 --- a/greeter/src/lock/screen.rs
 +++ b/greeter/src/lock/screen.rs
 @@ -27,6 +27,7 @@ use crate::{
@@ -342,7 +342,7 @@ index a8104a0..7a43400 100644
      fn face_matched(&self) {
          self.failures.set(0);
 diff --git a/greeter/src/login.rs b/greeter/src/login.rs
-index 64cd3b7..bedbd54 100644
+index 64cd3b70..bedbd546 100644
 --- a/greeter/src/login.rs
 +++ b/greeter/src/login.rs
 @@ -20,7 +20,13 @@ use bunt_i18n::FluentArgs;
@@ -450,7 +450,7 @@ index 64cd3b7..bedbd54 100644
              LoginError::Auth => {
                  eprintln!("bunt-greeter: authentication failed");
 diff --git a/greeter/src/main.rs b/greeter/src/main.rs
-index 449de4c..9554eb1 100644
+index 449de4ca..9554eb1a 100644
 --- a/greeter/src/main.rs
 +++ b/greeter/src/main.rs
 @@ -14,6 +14,7 @@ mod avatar;
@@ -462,7 +462,7 @@ index 449de4c..9554eb1 100644
  mod login;
  mod startup_sound;
 diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
-index b0c3572..431de5b 100644
+index b0c35725..431de5b6 100644
 --- a/i18n/en/bunt-greeter.ftl
 +++ b/i18n/en/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = Log In
@@ -475,7 +475,7 @@ index b0c3572..431de5b 100644
  # Clock (GLib date formats). The large clock has no AM/PM, like the macOS lock screen
  clock-date-format = %A, %B %-d
 diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
-index 6cb3484..1457ccc 100644
+index 6cb34846..1457ccce 100644
 --- a/i18n/ko/bunt-greeter.ftl
 +++ b/i18n/ko/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = 로그인
@@ -488,7 +488,7 @@ index 6cb3484..1457ccc 100644
  # 시각 (GLib 날짜 형식). 큰 시각에는 오전·오후를 붙이지 않는다 (macOS 잠금 화면)
  clock-date-format = %B %-d일 %A
 diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
-index 25306a5..2b8009b 100644
+index 25306a59..2b8009bf 100644
 --- a/i18n/zh-Hans/bunt-greeter.ftl
 +++ b/i18n/zh-Hans/bunt-greeter.ftl
 @@ -9,6 +9,8 @@ login-submit = 登录

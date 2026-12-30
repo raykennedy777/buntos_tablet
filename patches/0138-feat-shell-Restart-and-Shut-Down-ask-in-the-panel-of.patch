@@ -1,7 +1,7 @@
 From 39864bda1ac3debdf73aad7fbc1a9331a95e0af2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 00:41:07 +0000
-Subject: [PATCH 138/147] feat(shell): Restart and Shut Down ask in the panel
+Subject: [PATCH 138/153] feat(shell): Restart and Shut Down ask in the panel
  of the log-out question
 
 They were the stock alert of GTK, the last one in the shell: an ordinary window
@@ -34,7 +34,7 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  7 files changed, 165 insertions(+), 42 deletions(-)
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index eed1354..95f73b4 100644
+index eed13549..95f73b43 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -279,6 +279,8 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
@@ -67,7 +67,7 @@ index eed1354..95f73b4 100644
  - 창은 overlay 레이어 `bunt-power-menu`이고 패널은 로그아웃 확인 창과 같다(인증 창 재질, 최소 너비 300px). macOS의 전원 키 창을 따른다.
  - 위에서부터:
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 5148c13..e1fc4f2 100644
+index 5148c13d..e1fc4f26 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
 @@ -11,6 +11,8 @@ menu-restart = Restart…
@@ -91,7 +91,7 @@ index 5148c13..e1fc4f2 100644
  logout-confirm = Log Out
  ## Force Quit Applications window (⌥⌘⎋)
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index eed5e88..c0e0e3f 100644
+index eed5e883..c0e0e3fe 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
 @@ -11,6 +11,8 @@ menu-restart = 다시 시작…
@@ -104,7 +104,7 @@ index eed5e88..c0e0e3f 100644
  # 전원 키를 길게 눌렀을 때의 메뉴는 제목으로 power-off-confirm을 쓴다(macOS의 전원 키 창)
  dialog-restart = 다시 시작
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index f129b53..87b3d0d 100644
+index f129b532..87b3d0de 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
 @@ -11,6 +11,8 @@ menu-restart = 重新启动…
@@ -117,7 +117,7 @@ index f129b53..87b3d0d 100644
  # 长按电源键时弹出的菜单以 power-off-confirm 作为标题（macOS 的电源键窗口）
  dialog-restart = 重新启动
 diff --git a/shell/data/style.css b/shell/data/style.css
-index 99ddd6e..805ef3d 100644
+index 99ddd6ee..805ef3d2 100644
 --- a/shell/data/style.css
 +++ b/shell/data/style.css
 @@ -888,6 +888,12 @@ popover.menu separator {
@@ -166,7 +166,7 @@ index 99ddd6e..805ef3d 100644
  
  /* 전원 메뉴(session.rs, macOS의 전원 키 창): 로그아웃 확인 창과 같은 패널과 그래파이트 타일. 단추는 패널 너비의
 diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
-index bb103be..c194471 100644
+index bb103bed..c1944712 100644
 --- a/shell/src/menubar.rs
 +++ b/shell/src/menubar.rs
 @@ -685,6 +685,9 @@ fn logo_menu(tr: &Rc<Translations>) -> gtk::MenuButton {
@@ -237,7 +237,7 @@ index bb103be..c194471 100644
              if choice == Ok(1) {
                  session::request_power(power);
 diff --git a/shell/src/session.rs b/shell/src/session.rs
-index f5ad768..6bd011c 100644
+index f5ad768b..6bd011c1 100644
 --- a/shell/src/session.rs
 +++ b/shell/src/session.rs
 @@ -6,6 +6,7 @@
