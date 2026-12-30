@@ -477,7 +477,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 | Test | Result |
 | --- | --- |
-| Four HEVC Main 10 streams, 1080p to 2160p, against software | 402 of 402 frames the same |
+| Four HEVC Main 10 streams, 720p to 2160p, against software | 402 of 402 frames the same |
 | 8-bit HEVC, H.264, VP9 and AV1 | 200 of 200 frames the same |
 | 2160p, 120 frames | 0.69 s and 0.23 s of CPU time; software 1.58 s and 8.5 s |
 | `mpv --hwdec=vaapi` in a window, 1080p50 for 7 s with a seek | `p010`, 0 dropped frames, a screenshot is the same as with software |
