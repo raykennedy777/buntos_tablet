@@ -1,7 +1,7 @@
 #include "shim.h"
 int warns,mtx,spin,errs,quiet=1,cpukhz,no_deep;
 #include "scale.inc"
-static u32 R[0x800/4]; static int writes; static int low_seen; 
+static u32 R[0x800/4]; static int writes;
 // faults
 static int peak_ignored,start_fail,start_noop,w200_ignored,init_broken,votes_ignored,slow_us,init_calls;
 static u32 X[0x1000/4],pll; static int pll_sticks,busy_at; // SPM, memory clock and bank: the other one at each change of the memory level
@@ -90,7 +90,7 @@ int main(void){struct platform_device P;
  puts("# a register of the SPM is different");boot(2);us(9999);X[0x39c/4]++;scale_deep=1;T(SLEEP()==1&&same());X[0x39c/4]--;T(!SLEEP());X[0x330/4]++;T(SLEEP()==1);
  puts("# the init call ran again, or nothing helps");boot(2);us(9999);w200_ignored=1;scale_deep=1;T(SLEEP()==1&&init_calls==1);boot(2);us(9999);w200_ignored=init_broken=1;scale_deep=1;T(SLEEP()==1&&top());T(SLEEP()==1&&top());
  puts("# the sleep ends on the other bank, scaling starts again, the next sleep repairs it");boot(2);us(9999);scale_deep=1;T(!SLEEP());pll=1;mtk_dvfsrc_resume_early(&D);us(9999);T(cur.dram_opp==4&&timers()==1);T(!SLEEP()&&OK_MEM());
- puts("# the memory is not at the top after the sleep: no start");boot(2);us(9999);scale_deep=1;SLEEP();{struct dvfsrc_opp c=cur;lag=lag_left=1<<30;for(int i=0;i<4;i++)old_word[i]=0x02180300;mtk_dvfsrc_resume_early(&D);T(!timers()&&!dvfsrc_scale_mode);(void)c;}
+ puts("# the memory is not at the top after the sleep: no start");boot(2);us(9999);scale_deep=1;SLEEP();{lag=lag_left=1<<30;for(int i=0;i<4;i++)old_word[i]=0x02180300;mtk_dvfsrc_resume_early(&D);T(!timers()&&!dvfsrc_scale_mode);}
  puts("# scale_test");boot(0);T(dvfsrc_test_param_set("1",0)==-EINVAL);T(!set("2"));us(9999);for(int i=0;i<20;i++){T(!dvfsrc_test_param_set("1",0));us(9999);T(cur.dram_opp==4&&timers()==1);}T(V.scale->test.good==20&&V.scale->test.repaired==0);
  for(int i=0;i<20;i++){T(!dvfsrc_test_param_set("2",0));us(9999);T(cur.dram_opp==4&&V.scale->mode==2);}T(V.scale->test.good==40&&V.scale->test.repaired==20&&V.scale->test.most_tries==1);T(!no_deep);
  static char buf[4096];dvfsrc_test_param_get(buf,0);printf("%s",buf);T(!dvfsrc_test_param_set("0",0)&&!V.scale->test.rounds);T(!mtk_dvfsrc_hold(1)&&dvfsrc_test_param_set("1",0)==-EBUSY);mtk_dvfsrc_hold(0);T(!set("0")&&OK_MEM());

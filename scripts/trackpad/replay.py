@@ -1,5 +1,5 @@
 # Root: plays raw.log on a virtual trackpad that belongs to the seat "seat-replay", never to the desktop
-import ctypes,fcntl,os,re,struct,subprocess,sys,time
+import fcntl,os,re,struct,subprocess,sys,time
 ev=[]
 for l in open(sys.argv[1]):
     m=re.match(r'Event: time ([\d.]+), type (\d+) \(\w+\), code (\d+) \(\w+\), value (-?\d+)',l)

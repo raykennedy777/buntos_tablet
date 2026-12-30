@@ -23,8 +23,7 @@ for l in ssh("cat /tmp/app.log").splitlines():
     k=re.search(r"xdg_surface[#@]\d+\.(ack_configure|configure)\D*(\d+)?",s)
     if k: ev.append((t,k[1],k[2]))
     elif re.search(r"wl_surface[#@]\d+\.commit",s): ev.append((t,"commit",None))
-cfg={s:t for t,k,s in ev if k=="configure"}; ack=[(t,s) for t,k,s in ev if k=="ack_configure"]; lag=[t-cfg[s] for t,s in ack if s in cfg]
-com=[t for t,k,_ in ev if k=="commit"]; d=[t for t in com if t<=rel]; g=[y-x for x,y in zip(d,d[1:])]
+cfg={s:t for t,k,s in ev if k=="configure"}; ack=[(t,s) for t,k,s in ev if k=="ack_configure"]
 last=[t for t,s in ack]
 # frames that show a new size: the first commit after one or more acks. Skipped sizes were never drawn.
 drawn=[]; pend=None; stale=[]

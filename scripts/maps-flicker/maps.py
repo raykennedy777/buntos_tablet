@@ -1,4 +1,4 @@
-import sys,time,json,base64,os
+import sys,time,base64,os
 from cdp import CDP
 p,tag=int(sys.argv[1]),sys.argv[2]; os.makedirs(tag,exist_ok=True)
 c=CDP(p); c("Page.enable"); time.sleep(12); c("Page.bringToFront")
