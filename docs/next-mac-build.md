@@ -1,6 +1,6 @@
 # Next work on the Mac: kernel -23 and the video package
 
-**State (2026-12-30): steps 1 to 6 are done, step 7 (copy to the tablet) is open.** Nothing is installed. Until the packages are installed, an update brings the old video files back. Details: [kernel.md](issues/kernel.md#10-bit-video-hevc-vp9-and-av1-work).
+**State (2026-12-30): steps 1 to 7 are done, the packages are on the tablet in `~/buntos-build/k23/`.** Nothing is installed. Until the packages are installed, an update brings the old video files back. Details: [kernel.md](issues/kernel.md#10-bit-video-hevc-vp9-and-av1-work).
 
 1. **Patches in:** done, on `tablet` and `up105b`. `series` ends with 0442 and 0443.
 2. **Version of the video package:** `0.6+buntos1`, `patches/0153`. The tablet has the package `0.1+buntos1` with newer files over it.
@@ -10,7 +10,7 @@
    `mock/test.sh` with this driver: the frames are right in all 233 runs. 17 runs say `FAIL`, all in the way `dark`: 10 of 12 streams with 8 bits, as before, and all 7 with 10 bits.
    The description of the package still says "8-bit". Correct it with the next version.
 6. **Modules for `-23`:** the same 13 as for `-22`.
-7. **Hand over:** open. The folder is ready as `~/buntos-build/k23/` in the build VM: both packages, `modules-23/` and `SHA256SUMS`. Copy it to `~/buntos-build/k23/` on the tablet, and check it there with `sha256sum -c SHA256SUMS`. Do not install.
+7. **Hand over:** done at 23:25. `~/buntos-build/k23/` on the tablet has both packages, `modules-23/` and `SHA256SUMS`, and `sha256sum -c` is good there. The build VM has the same folder.
 
 | File | sha256 |
 |---|---|
