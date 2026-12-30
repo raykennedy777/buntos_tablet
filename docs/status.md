@@ -60,6 +60,7 @@ Each one needs the user's yes.
   - Desktop: half-screen windows on the 4K monitor, the gap of 65 ms at the start of a drag, the count of `lagging behind` after a day, scale 2.0 against 2.25, the memory of Files after its last window closes ([desktop.md](issues/desktop.md)).
   - Ready, not installed, gain not measured: `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` ([desktop.md](issues/desktop.md)). `scx_lavd` has no Debian package.
   - Kernel patch 0286 is not proven by itself ([power.md](issues/power.md)). Five failed fingerprint touches in a row, seen once ([fingerprint.md](issues/fingerprint.md)).
+- **Dock plugged in with a closed cover: the desktop stood still for 32 s**, one time, and looked like a crash (2026-12-30). The cause is known in part ([power.md](issues/power.md#the-desktop-stands-still-for-32-s-after-the-dock-is-plugged-in-with-a-closed-cover)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)
