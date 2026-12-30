@@ -855,7 +855,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### Browser and T3 Code draw one time per second on the monitor at a closed cover
 
-- **State (2026-12-31):** fixed and installed at 09:04 (`patches/0157`, `up105b` `3a2b2193`, `bunt-comp` sha256 `e232b752…`). **Hand test open.**
+- **State (2026-12-31):** fixed and installed at 09:04 (`patches/0157`, `up105b` `3a2b2193`, `bunt-comp` sha256 `e232b752…`). Hand test good: windows opened on the tablet's screen, cover closed 09:05:48, dock in, unlocked 09:06:03. The user: "both are fast now".
 - **Seen by the user:** scrolling very slow, text seconds after the key, in the browser and T3 Code. The processor was 97 % idle, 3 picture changes in 6 s on the monitor.
 - **Way out without the fix:** open the cover for 3 s, close it. The user: "fixed it" (09:01:27 to 09:01:30).
 - **Cause:** a window takes its frame callbacks from one screen. smithay changes it only if the new screen shows twice the area or has the higher refresh rate. A window that was on the tablet's own screen (120 Hz) kept it
