@@ -1,11 +1,11 @@
 # Changes made to the tablet
 
 BuntOS starts from slot B, with the dev start-up image and kernel
-`7.2.12-tb375fc-22`. Kernel `-21` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
+`7.2.12-tb375fc-23`. Kernel `-22` is the previous kernel in the recovery menu. Slot A is Android 16; its data is erased and it has not been
 started since the install. Overview of the whole state: [status.md](status.md).
 
 **Since the cleanup of 2026-12-29 20:30 an undo below that needs a folder `/var/lib/*-old`, `/var/lib/*-before-*`, `/var/lib/bunt-desktop-r931`, a `ready*` folder or an older package file no longer works.** The user
-does not need them. The install scripts for those steps left the repo on 2026-12-30; to read one: `git show f21c047:scripts/<name>`. Ways back that stay: the previous kernel in the recovery menu, the snapshot `apt-20261229-202941` (`apt-guard list`), and the installed packages in `~/buntos-build/k22` and `~/buntos-build/r1151`.
+does not need them. The install scripts for those steps left the repo on 2026-12-30; to read one: `git show f21c047:scripts/<name>`. Ways back that stay: the previous kernel in the recovery menu, the snapshots of `apt-guard list`, and the installed packages in `~/buntos-build/k22` and `~/buntos-build/r1151`.
 
 | Change | Undo |
 |---|---|
@@ -153,7 +153,7 @@ does not need them. The install scripts for those steps left the repo on 2026-12
 | `bunt-comp` (sha256 `1bb6df24…`), `bunt-shell` (`ecf3feaf…`) and `bunt-settings` (`fd821127…`) with the PRs 7, 16 and 18 on top of the rows below (2026-12-28 15:38, active) | `sudo bash ~/buntos-build/pr-batches/install-step2.sh before2`, then log out |
 | VA-API driver that takes the height of a new surface from its own codec (sha256 `eac4d5b2`, PR 15, patch 0032), over `mt6897_vdec_drv_video.so` (2026-12-28 15:15) | `sudo ~/buntos-build/pr-batches/va/install.sh undo` (the old file is `/var/lib/vaapi-old/before-lines.so`), restart the browsers |
 | VA-API driver without the software way for AV1 (md5 `3c0467ed`), over the same file (2026-12-29 17:58). It needs kernel patch 0440: with `-21` upright AV1 videos show shifted bands again | `sudo ~/buntos-build/av1-k22/install.sh undo` (the old file is `/var/lib/vaapi-old/before-k22.so`), restart the browsers. **Do this before a return to kernel `-21`** |
-| `mt6897-vdec.ko` (sha256 `93e0e2db…`, patches 0442 and 0443) in `/usr/lib/modules/7.2.12-tb375fc-22/` and the VA-API driver for HEVC, VP9 and AV1 with 10 bits (sha256 `e5cc86f2…`), over `mt6897_vdec_drv_video.so` (2026-12-30 22:44) | As root, screen on, no video open: `scripts/video-10bit/install.sh undo` (the old files are in `/var/lib/video-10bit/`), restart the browsers. Undo both together |
+| **Kernel `-23` and video package `buntos-tb375fc-vaapi` `0.6+buntos1`** (2026-12-30 23:26, runs since 23:26), by `scripts/install-kernel.sh 23` and `apt-get install`, from `~/buntos-build/k23/`: 10-bit video, now from packages. They replace the two files put in by hand at 22:44. Fingerprint modules in `/var/lib/tb375fc-fp/modules/`, `lpmset.ko` and `restartlog.ko` in `/var/lib/sleep-log/7.2.12-tb375fc-23/`. `apt-guard` made the snapshot `apt-20261230-232551` and deleted `apt-20261229-202941` | Recovery menu, previous kernel (`-22`). It works with the new driver, because its folder still has the module with 0442 and 0443. **Do not run `scripts/video-10bit/install.sh undo`:** it puts the old driver over the package |
 | Package `buntos-upower` 1.91.5-1+buntos2 (2026-12-28 15:06): the battery time from an average | `sudo apt install --allow-downgrades ~/buntos-build/pr-batches/upower/buntos-upower_1.91.5-1+buntos1_arm64.deb`, then `sudo systemctl restart upower` |
 | `~/buntos-build/osk-research` (2026-12-28): on-screen keyboards for the research, unpacked, not installed | Delete the folder |
 | 43 packages in the build chroot `~/buntos-build/root` for UPower (`libpolkit-gobject-1-dev`, `gobject-introspection`, `umockdev` and what they need) (2026-12-28) | None needed |

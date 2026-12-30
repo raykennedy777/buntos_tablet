@@ -1,8 +1,9 @@
 #!/bin/bash
 # real-test.sh [work folder]: after load.sh new, the real decoder against software: refusal, each frame of 10-bit and 8-bit streams, speed.
 # Screen on, no video open. No root, installs nothing: only its own ffmpeg uses the new VA-API driver. About 00:01:00
+# DRI=/usr/lib/aarch64-linux-gnu/dri tests the installed driver, not the one in the work folder
 W=${1:-$HOME/buntos-build/vdec-refuse}; H=$(cd "$(dirname "$0")" && pwd); cd "$W" || exit 1
-export LIBVA_DRIVERS_PATH=$W/dri LIBVA_MESSAGING_LEVEL=1; T=$W/result; mkdir -p "$T"; bad=0
+export LIBVA_DRIVERS_PATH=${DRI:-$W/dri} LIBVA_MESSAGING_LEVEL=1; T=$W/result; mkdir -p "$T"; bad=0
 grep -qx On /sys/class/drm/card*-DSI-*/dpms || { echo "the built-in screen is off: not now"; exit 1; }
 fuser -s /dev/video0 && { echo "a program uses the decoder"; exit 1; }
 echo "== refusal: 4:2:2, and then H.264 on the same handle"; python3 "$H/refuse-test.py" refused.h265 eight.h264 || bad=1

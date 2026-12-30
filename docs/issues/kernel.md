@@ -504,8 +504,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 2. `scripts/video-10bit/real-test.sh` must end with `GOOD` (about 00:00:30).
 3. `LIBVA_DRIVERS_PATH=~/buntos-build/vdec-refuse/dri mpv --hwdec=vaapi <10-bit file>`.
 
-**The two files belong together:** with the new VA-API driver and the old module, 10-bit HEVC hangs or fails in a browser. A new kernel package before patches 0442 and 0443 are in it brings the old module back: then
-run `install.sh undo` first, or build the module for that kernel.
+**The two files belong together:** with the new VA-API driver and the old module, 10-bit HEVC hangs or fails in a browser. Kernel `-23` and the package `buntos-tb375fc-vaapi` 0.6 have both (installed 2026-12-30).
+Test the installed driver with `DRI=/usr/lib/aarch64-linux-gnu/dri scripts/video-10bit/real-test.sh`; steps 1 and 3 above are only for a driver that is not installed.
 
 Build the module again: `scripts/build-chroot.sh 'T=c10 bash $HOME/vdec-refuse/mk22.sh'` (about 00:00:10, the kernel tree for `-22` is in `kbuild/tb375fc/out-22`).
 

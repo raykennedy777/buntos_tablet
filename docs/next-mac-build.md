@@ -1,6 +1,6 @@
 # Next work on the Mac: kernel -23 and the video package
 
-**State (2026-12-30): steps 1 to 7 are done, the packages are on the tablet in `~/buntos-build/k23/`.** Nothing is installed. Until the packages are installed, an update brings the old video files back. Details: [kernel.md](issues/kernel.md#10-bit-video-hevc-vp9-and-av1-work).
+**State (2026-12-30 23:28): done.** Both packages are installed, `-23` runs, and `real-test.sh` with the installed driver ends with `GOOD`: 20 of 20 streams exact. No failed unit, no call trace. Not checked on `-23` yet: a deep sleep. Details: [kernel.md](issues/kernel.md#10-bit-video-hevc-vp9-and-av1-work).
 
 1. **Patches in:** done, on `tablet` and `up105b`. `series` ends with 0442 and 0443.
 2. **Version of the video package:** `0.6+buntos1`, `patches/0153`. The tablet has the package `0.1+buntos1` with newer files over it.
@@ -17,9 +17,6 @@
 | `buntos-tb375fc-kernel-23_7.2.12-23_arm64.deb` | `dddeb50e2da6161eb230ce4fa9ef97c1e191e1f317fd99cfd40460d11ccf75d2` |
 | `buntos-tb375fc-vaapi_0.6+buntos1_arm64.deb` | `8f4f5e58e006a692ff2d1e9fd37b8afac06cba255dd6299a6f96b09c6dbde826` |
 | `SHA256SUMS` (these two and the 13 modules) | `3c1315c42327779d3f3396e6cfc66468e059edabcda9c35007bbe0cacdb63915` |
-
-**After that, on the tablet, with the user's yes:** `scripts/install-kernel.sh 23 <folder>` and the video package (simulate with `apt-get -s install` first), a restart, then `scripts/video-10bit/real-test.sh` must end with `GOOD`. Then the row
-of the two hand-made files in [tablet-state.md](tablet-state.md) can go. `scripts/video-10bit/install.sh undo` must not run after the video package is installed: it would put the old driver back.
 
 ## Left after kernel -22
 
