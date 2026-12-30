@@ -18,8 +18,8 @@ for f in streams/hevc10-* streams/{hevc-1080,h264-high-1080,vp9-720,av1-svt-720}
 done
 for f in streams/hevc10-real.mkv streams/hevc10-2160.mp4; do
 	echo "== speed, $(basename "$f"): hardware, then software"
-	hw -v error -benchmark -i "$f" -f null - 2>&1 | grep bench: | head -1
-	ffmpeg -nostdin -v error -benchmark -i "$f" -f null - 2>&1 | grep bench: | head -1
+	hw -benchmark -i "$f" -f null - 2>&1 | grep -ao "bench: utime.*" | head -1
+	ffmpeg -nostdin -benchmark -i "$f" -f null - 2>&1 | grep -ao "bench: utime.*" | head -1
 done
 dmesg | grep mt6897-vdec | tail -4
 [ $bad = 0 ] && echo GOOD || { echo "NOT GOOD"; exit 1; }

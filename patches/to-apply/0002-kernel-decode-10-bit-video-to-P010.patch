@@ -1,26 +1,26 @@
-From 28f7854760f2d43cab5d9cff82fe0a25a7d574cb Mon Sep 17 00:00:00 2001
+From 36d21018ab27c31977f558f76382ffd2c61f4b0e Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
-Date: Wed, 30 Dec 2026 22:16:03 +1100
+Date: Wed, 30 Dec 2026 22:29:22 +1100
 Subject: [PATCH 2/3] kernel: decode 10-bit video to P010
 
 Patch 0443. The firmware offers 10-bit frames in MT2T, and the driver refused
-them. Now it writes them out as P010, with NEON. Built for kernel -22, not loaded
-on the tablet yet.
+them. Now it writes them out as P010, with NEON. Tested on the tablet: 402 frames
+are the same as from the software decoder.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
- ...7-vdec-decode-10-bit-streams-to-P010.patch | 223 ++++++++++++++++++
+ ...7-vdec-decode-10-bit-streams-to-P010.patch | 225 ++++++++++++++++++
  kernel/tb375fc/patches/series                 |   2 +
- 2 files changed, 225 insertions(+)
+ 2 files changed, 227 insertions(+)
  create mode 100644 kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 
 diff --git a/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 new file mode 100644
-index 0000000..2367e04
+index 0000000..b4d095e
 --- /dev/null
 +++ b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,225 @@
 +From: buntOS contributors
 +Subject: [PATCH] media: mediatek: mt6897-vdec - decode 10-bit streams to P010
 +
@@ -37,7 +37,9 @@ index 0000000..2367e04
 +for a 3840x2176 frame 2.0 ms on a Cortex-A715 and 5.2 ms on a Cortex-A510 (the
 +copy of 8 bits: 1.3 and 2.8 ms).
 +
-+Built for 7.2.12-tb375fc-22. The changed driver has not run on the tablet yet.
++Tested on the tablet, 7.2.12-tb375fc-22, through VA-API: 402 frames of four HEVC
++Main 10 streams up to 3840x2160 are the same as from the software decoder. 2160p
++runs at 170 frames/s.
 +
 +Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 +---
@@ -62,7 +64,7 @@ index 0000000..2367e04
 + #include <media/v4l2-device.h>
 + #include <media/v4l2-event.h>
 + #include <media/v4l2-ioctl.h>
-+@@ -215,6 +216,7 @@
++@@ -215,6 +216,7 @@ struct mt6897_vdec_ctx {
 + 	struct v4l2_pix_format_mplane out_fmt, cap_fmt;
 + 	struct v4l2_rect crop;
 + 	u32 block_w;		/* width of a row of blocks in the frame buffers of the firmware */
@@ -70,7 +72,7 @@ index 0000000..2367e04
 + 	unsigned int dpb;
 + 	u32 cap_sequence, out_sequence;
 + 
-+@@ -774,7 +776,10 @@
++@@ -774,7 +776,10 @@ static int vdec_fw_set_param(struct mt68
 + 			       AP_IPIMSG_DEC_SET_PARAM + 0x1000);
 + }
 + 
@@ -82,7 +84,7 @@ index 0000000..2367e04
 + static bool vdec_big_picture(struct mt6897_vdec_ctx *ctx)
 + {
 + 	return ctx->fb_luma > READ_ONCE(big_picture);
-+@@ -1061,25 +1066,30 @@
++@@ -1061,25 +1066,30 @@ static int vdec_read_picture(struct mt68
 + {
 + 	struct vdec_vsi *vsi = ctx->vsi;
 + 	struct v4l2_pix_format_mplane *f = &ctx->cap_fmt;
@@ -119,7 +121,7 @@ index 0000000..2367e04
 + 	ctx->crop = vsi->crop;
 + 	if (!ctx->crop.width || !ctx->crop.height ||
 + 	    ctx->crop.left + ctx->crop.width > w || ctx->crop.top + ctx->crop.height > h) {
-+@@ -1182,11 +1192,75 @@
++@@ -1182,11 +1192,75 @@ static void vdec_send_last(struct mt6897
 + }
 + 
 + /* Copy shown frames to the application and hand used frame buffers back to the firmware */
@@ -196,7 +198,7 @@ index 0000000..2367e04
 + 	struct vb2_v4l2_buffer *dst;
 + 	unsigned int i;
 + 
-+@@ -1211,16 +1285,16 @@
++@@ -1211,16 +1285,16 @@ static void vdec_frame_work(struct kthre
 + 		if (!dst)
 + 			break;		/* comes back when the application queues a buffer */
 + 		out = vb2_plane_vaddr(&dst->vb2_buf, 0);
@@ -217,7 +219,7 @@ index 0000000..2367e04
 + 			/*
 + 			 * The frame is in the cache of this CPU. Whoever takes the
 + 			 * buffer as a dma-buf, the GPU for one, reads the pages.
-+@@ -1228,7 +1302,7 @@
++@@ -1228,7 +1302,7 @@ static void vdec_frame_work(struct kthre
 + 			dma_sync_sgtable_for_device(ctx->vdec->dev,
 + 						    vb2_dma_sg_plane_desc(&dst->vb2_buf, 0),
 + 						    DMA_BIDIRECTIONAL);
@@ -226,7 +228,7 @@ index 0000000..2367e04
 + 		}
 + 		/*
 + 		 * The copy ran without the lock. A stop of the stream in the
-+@@ -1504,9 +1578,15 @@
++@@ -1503,9 +1577,15 @@ static int vdec_enum_fmt_out(struct file
 + 
 + static int vdec_enum_fmt_cap(struct file *file, void *priv, struct v4l2_fmtdesc *f)
 + {
@@ -245,14 +247,14 @@ index 0000000..2367e04
 + }
 + 
 diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
-index 70aff83..9061872 100644
+index 0e2873c..0bc44b8 100644
 --- a/kernel/tb375fc/patches/series
 +++ b/kernel/tb375fc/patches/series
 @@ -495,3 +495,5 @@
  0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
- # 0442: a stream that the video decoder cannot do (10-bit) is refused at once; mpv hung on it for ever. Needs 0441. Not tested on the tablet
+ # 0442: a stream that the video decoder cannot do (HEVC 4:2:2) is refused at once; mpv hung on it for ever. Needs 0441. Tested on the tablet
  0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
-+# 0443: 10-bit video (HEVC Main 10): takes the frames of the firmware in MT2T and hands out P010. Needs 0442. Not tested on the tablet
++# 0443: 10-bit video (HEVC Main 10): takes the frames of the firmware in MT2T and hands out P010. Needs 0442. Tested on the tablet
 +0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
 -- 
 2.53.0
