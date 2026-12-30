@@ -1,7 +1,7 @@
 # wheel.py <speed/measure> <pid of bunt-comp> <seconds> <kind>...: root. A second T3 Code (t3-second.sh, port 9334) scrolls up and down.
 # kind: js (the page scrolls itself), mouse (a wheel step every 25 ms, other direction every 0.4 s) or touch (a finger, the same way),
 # plus +cpu (the CPU clocks that input-boost holds under a finger) and +gpu (its GPU clock). CDP events do not reach input-boost.
-import sys,time,threading,os,glob
+import sys,time,glob
 sys.path.insert(0,sys.argv[1]); from cdp import CDP
 P=sys.argv[2]; n=float(sys.argv[3]); c=CDP(9334)
 REC="""new Promise(d=>{let r=[],s=performance.now();const q=[...document.querySelectorAll('*')].filter(e=>e.scrollHeight>e.clientHeight+200&&/auto|scroll/.test(getComputedStyle(e).overflowY)).sort((a,b)=>b.clientHeight-a.clientHeight);const el=q[0]||document.scrollingElement;let y=0,p=el.scrollTop,ch=0;
@@ -20,7 +20,7 @@ import atexit; atexit.register(floor,"")
 bb=c.js("(()=>{const e=[...document.querySelectorAll('*')].filter(e=>e.scrollHeight>e.clientHeight+200&&/auto|scroll/.test(getComputedStyle(e).overflowY)).sort((a,b)=>b.clientHeight-a.clientHeight)[0];e.scrollTop=400;const r=e.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,e.scrollHeight-e.clientHeight]})()"); X,Y=bb[:2]; print("room to scroll",bb[2])
 for kk in sys.argv[4:]:
     k,*o=kk.split("+"); floor(o); time.sleep(.3)
-    c.js("window.__r="+REC%int(n*1000)+";0") ; a=cpu(); t0=time.monotonic(); i=0
+    c.js("window.__r="+REC%int(n*1000)+";0") ; a=cpu(); t0=time.monotonic()
     if k=="js": c.js("(()=>{const e=[...document.querySelectorAll('*')].filter(e=>e.scrollHeight>e.clientHeight+200&&/auto|scroll/.test(getComputedStyle(e).overflowY))[0];const s=performance.now();const f=t=>{e.scrollTop=300+300*Math.sin((t-s)/130);if(t-s<%d)requestAnimationFrame(f)};requestAnimationFrame(f)})();0"%int(n*1000))
     if k=="touch": c.call("Input.dispatchTouchEvent",type="touchStart",touchPoints=[{"x":X,"y":Y}])
     y=0

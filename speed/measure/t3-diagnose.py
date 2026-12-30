@@ -287,7 +287,7 @@ SCROLL="""new Promise(done=>{const e=[...document.querySelectorAll('*')].filter(
 def s_frames():
     # the same three states as t3-frames.py, but each kind of process on its own
     global PIN
-    b,comp_=conditions(); T,c=page(); n=int(E.get("FRAME_RUNS",2)); R=[[],[]]; info=None; PIN=Pin(b); before=swiotlb()
+    b,comp_=conditions(); _,c=page(); n=int(E.get("FRAME_RUNS",2)); R=[[],[]]; info=None; PIN=Pin(b); before=swiotlb()
     log(f"frames, {2*n} runs"); c.js("location.hash='#/settings/general'"); time.sleep(2.5)
     def cost(f):
         P={p:kind(p,comp_) for p in pinned(comp_)}; a=usage(P); t=time.monotonic(); x=f(); t=time.monotonic()-t

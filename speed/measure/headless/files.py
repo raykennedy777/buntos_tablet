@@ -1,6 +1,6 @@
 # Inside in-rig.sh. files.py <runs> <mode>...   mode: warm | cold, plus +NAME=value for the environment
 # cold: drop the files that Files uses from the page cache (pages that other programs map stay, as in real use)
-import subprocess,sys,time,os,re,threading,resource
+import subprocess,sys,time,os,threading
 APP=os.environ.get("APP","nautilus --new-window").split()
 def start(env,trace=None):
     if os.path.exists("/run/boost-key.fifo") and os.environ.get("KEY"): open("/run/boost-key.fifo","w").write("k\n")
@@ -39,7 +39,7 @@ def one(mode,quiet=False):
     if not quiet: print(f"{mode}: wayland {con:.0f}, window {top:.0f}, first picture {att[0]:.0f}, last {att[-1]:.0f} ms, frames {len(att)}, cpu {cpu} ms, read {(b['pgpgin']-a['pgpgin'])//1024} MB, major faults {b['pgmajfault']-a['pgmajfault']}",flush=True)
     return ev
 if __name__=="__main__":
-    ev=one("warm",True)
+    one("warm",True)
     open("/tmp/files-warm.log","w").write("\n".join(f"{x:8.1f} {l}" for x,l in one("warm",True)))
     for i in range(int(sys.argv[1])):
         for m in sys.argv[2:]: one(m)

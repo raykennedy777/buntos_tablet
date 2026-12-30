@@ -29,7 +29,7 @@ for n in range(int(sys.argv[2])):
         if m: surf=m.group(1)
     if surf: last=surf
     s=surf or last
-    com=[(x-t)*1000 for x,l in seg if s+".commit" in l]; att=[(x-t)*1000 for x,l in seg if s+".attach(" in l and "nil" not in l]
+    att=[(x-t)*1000 for x,l in seg if s+".attach(" in l and "nil" not in l]
     if n==0: open("/tmp/drawer-first.log","w").write("\n".join(f"{(x-t)*1000:8.1f} {l}" for x,l in seg))
     gaps=[b-a for a,b in zip(att,att[1:])]
     print(f"open {n+1}: first picture {att[0]:.0f} ms, last {att[-1]:.0f} ms, frames {len(att)}, worst gap {max(gaps or [0]):.0f} ms, shell cpu {cpu()-c0} ms" if att else f"open {n+1}: no picture ({len(seg)} lines)",flush=True)

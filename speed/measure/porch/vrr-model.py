@@ -35,7 +35,7 @@ struct mtk_crtc { struct drm_crtc base; struct mtk_ddp_comp *ddp_comp[2]; int se
 #define dev_warn_once(d,...) (void)warned++
 static struct mtk_crtc M; static struct crtc_state CS={{816720,3320,2050,1840,1866}}; static struct drm_device DD; static ktime_t T, sof;
 static bool dirty, event, porch, go, hidden, novideo, stopped, idle_on;	// dirty: the layers have values that no frame has loaded. hidden: no register that the driver compares shows it
-static unsigned vfp=26, min; static int refs, warned, calls, tests=0, faults; static double CLOCK=1.0035, LATE=1;	// the panel is 0.35 % slower than its mode (measured)
+static unsigned vfp=26, min; static int refs, warned, calls, faults; static double CLOCK=1.0035, LATE=1;	// the panel is 0.35 % slower than its mode (measured)
 #define L(n) ((ktime_t)((n)*CLOCK*4064.93))
 #define FAULT(t) (faults++, puts("FAULT: " t))
 static ktime_t late(void){int r=rand()%1000; return (ktime_t)(LATE*(r<970?rand()%300:r<998?rand()%1500:rand()%30000))*1000;}
@@ -73,7 +73,7 @@ int main(int c,char**v){ // time between commits us (0: draw after each event), 
     if(stop && T>=end/2 && !novideo && !stopped){before=calls; if(stop==1)novideo=true; else stopped=true;}
   }
   double s=(end-begin)/1e9;
-  if(vrr==2){mtk_crtc_vrr_update(&M,false); for(ktime_t e=T+200000000;T<e;T+=1000){ktime_t p=(T-sof)%1; if(M.vrr_timer.on&&T>=M.vrr_timer.at){M.vrr_timer.on=false;mtk_crtc_vrr_timer(&M.vrr_timer);} if(!porch&&T-sof>=L(2024)){porch=true;porch_at=T;}else if(porch&&T-porch_at>=L(vfp)){porch=false;sof=T;}}
+  if(vrr==2){mtk_crtc_vrr_update(&M,false); for(ktime_t e=T+200000000;T<e;T+=1000){if(M.vrr_timer.on&&T>=M.vrr_timer.at){M.vrr_timer.on=false;mtk_crtc_vrr_timer(&M.vrr_timer);} if(!porch&&T-sof>=L(2024)){porch=true;porch_at=T;}else if(porch&&T-porch_at>=L(vfp)){porch=false;sof=T;}}
     if(M.vrr_running||refs||vfp!=26||!idle_on)FAULT("not off at the end");}
   if(stop){int n=calls-before; if(M.vrr_timer.on)FAULT("the timer goes on"); if(stop==1&&(warned!=1||refs||!M.vrr_failed||n>205||n<100))FAULT("no clean end without a picture"); if(stop==2&&(warned||refs!=1||n>1))FAULT("a stopped host needs no warning");}
   if(off)faults++;

@@ -5,7 +5,7 @@ import sys,os,json,time,statistics as st
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__)))
 from cdp import CDP
 P=int(os.environ.get("CDP_PORT",9333))
-F=os.environ.get("BOOST_FIFO"); BACK=os.environ.get("BACK","[aria-label='Go back']")
+F=os.environ.get("BOOST_FIFO")
 ARM="""(()=>{const s=window.__s={t0:0,mut:[],raf:[],ev:[],long:[]};
  addEventListener('click',e=>{if(!s.t0)s.t0=e.timeStamp},{capture:true,once:true});
  s.mo=new MutationObserver(m=>s.mut.push(performance.now()));s.mo.observe(document,{subtree:true,childList:true,attributes:true,characterData:true});

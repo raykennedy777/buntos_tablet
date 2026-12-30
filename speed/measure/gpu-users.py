@@ -1,5 +1,5 @@
 # Root. GPU busy time per process over some seconds, from the panthor fdinfo. gpu-users.py [seconds]
-import glob,re,sys,time,os
+import glob,re,sys,time
 def snap():
     r={}
     for f in glob.glob("/proc/[0-9]*/fdinfo/*"):

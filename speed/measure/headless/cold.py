@@ -7,7 +7,7 @@
 #   ownbus  a new session bus for this run, so that the portal starts again, as at login
 #   noboost  leave the clocks alone       X=Y  environment variable
 # cold.py 1 <app> learn writes /run/cold-<app>.list. Prints the median time to the first picture (of the shell: its first surface), and MB read from the disk.
-import os,pwd,re,shutil,signal,statistics as st,subprocess,sys,threading,time
+import os,pwd,re,shutil,statistics as st,subprocess,sys,threading,time
 U=pwd.getpwnam("ray"); RIG="/home/ray/buntos-build/speed"; RT="/run/user/%d"%U.pw_uid; T="/run/cold"
 G="/sys/class/devfreq/13000000.gpu/min_freq"; C="/sys/devices/system/cpu/cpufreq/policy%d/scaling_min_freq"
 BOOST={C%0:1800000,C%4:2800000,C%7:2800000,G:800000000}

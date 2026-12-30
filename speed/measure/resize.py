@@ -17,7 +17,6 @@ class App:
         for t,l in reversed(s.L):
             m=re.search(pat,l)
             if m: return m
-    def surface(s): return s.last(r"get_xdg_surface\(new id xdg_surface#\d+, wl_surface#(\d+)\)")
     def inside(s):
         for t,l in reversed(s.L):
             if re.search(r"wl_pointer#\d+\.leave",l): return None
@@ -54,7 +53,7 @@ def drag(app,cond):
         if gpu: threading.Timer(1.75,lambda:open(start.G+"min_freq","w").write(str(gpu))).start()
         n0=len(a.L); cmd(f"d -300 -200 {ms}{cpu}"); time.sleep(ms/1000+.45)
         L=a.L[n0:]; press=next(t for t,l in L if ".button(" in l or "resize(" in l); cut=press+(1800 if "late" in c else 100)
-        conf={}; F=[]; now=None; geo=None; att=False; done=[]
+        conf={}; F=[]; now=None; geo=None; att=False
         for t,l in L:
             m=re.search(r"xdg_toplevel#\d+\.configure\((\d+), (\d+)",l)
             if m and int(m[1]): now=(int(m[1]),int(m[2])); conf[now]=t
