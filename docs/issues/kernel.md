@@ -375,7 +375,6 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **YouTube: not tested.** It asks a new profile to sign in ("confirm you're not a bot").
 - **Before daily use:** `bunt-comp` must know the browsers: `DECODES_LATER` in `comp/src/media.rs` gets `"chromium"` (installed; 398 of 398
   unit tests pass). Both browsers have the MPRIS name `chromium.instance<pid>`. Electron apps have it too, so T3 Code with a video keeps the display hardware on.
-- **Install and way back:** `docs/tablet-jobs.md`, "Hardware video in Chromium and Helium".
 - **Repeat the test:** `browser-test.py` in `source/bsp/lenovo-tb375fc/vaapi` names the decoder for each video, always with `--need-panel` on the tablet.
   `mock/test.sh` there compares all codecs with a software decoder, without the tablet (55 of 55 pass).
 

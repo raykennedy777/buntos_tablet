@@ -54,6 +54,11 @@ Each one needs the user's yes.
 - **Standby over 1 to 2 days:** the gauge corrects itself in jumps, so one night gives no exact value.
 - **By hand:** a login with the finger that shows no keyring window; steps 4 to 6 of the dock test; the compositor fix for a monitor that comes on by itself at a closed cover (installed 2026-12-26 22:27), with a dock; a look at the new size of the agent terminal (762 × 545); headset; Bluetooth keyboard; a picture of the rear camera.
 - **NPU (AI processor) for models:** all clear since 2026-12-30. Models run with a driver that is loaded only for tests: right results, less than half of the extra current of the CPU, and sleeps after it take 10 mA. Not used: the stock model `tcut` (wrong results at times, cause not proven). Left: a service and a real use, step 7 ([npu.md](issues/npu.md)).
+- **Small checks, no hurry:**
+  - Start: one with Wi-Fi off, one cold with the dock connected ([kernel.md](issues/kernel.md)).
+  - Desktop: half-screen windows on the 4K monitor, the gap of 65 ms at the start of a drag, the count of `lagging behind` after a day, scale 2.0 against 2.25, the memory of Files after its last window closes ([desktop.md](issues/desktop.md)).
+  - Ready, not installed, gain not measured: `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` ([desktop.md](issues/desktop.md)). `scx_lavd` has no Debian package.
+  - Kernel patch 0286 is not proven by itself ([power.md](issues/power.md)). Five failed fingerprint touches in a row, seen once ([fingerprint.md](issues/fingerprint.md)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)

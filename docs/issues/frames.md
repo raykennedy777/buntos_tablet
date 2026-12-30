@@ -2,7 +2,7 @@
 
 Work of 2026-12-25 on kernel `-14`. Power numbers: [screen-on-power.md](screen-on-power.md).
 
-**State:** merged into `source/` branch `tablet` and `patches/`, in the kernel since `-17`. **0380 (variable refresh rate) is on since 2026-12-25 17:07** and good for the user, also with the pen. 0381 (compressed pictures) has not run on the tablet and is off.
+**State:** merged into `source/` branch `tablet` and `patches/`, in the kernel since `-17`. **0380 (variable refresh rate) is on since 2026-12-25 17:07** and good for the user, also with the pen. This tablet has the BOE panel. **0380 offers it for all three panels (BOE, Tianma, matte Tianma), and nobody has tried it on a Tianma.** For upstream: on by default in the compositor (branch `deslop`), and 0380 offers it only for BOE until somebody has tested a Tianma. 0381 (compressed pictures) has not run on the tablet and is off.
 
 **Two independent reviews** (2026-12-25): 9 findings, all fixed, then one rare race between `idle_hz` and the variable rate, also fixed. Verdict: both
 patches fit for a first test, 0380 with `idle_hz=0`, 0381 on the built-in screen only.
@@ -11,8 +11,8 @@ patches fit for a first test, 0380 with `idle_hz=0`, 0381 on the built-in screen
 
 | | What | Gain | Risk | State |
 |---|---|---|---|---|
-| 1 | Variable refresh rate, 30 to 120 Hz: patch 0380 and the compositor | Still picture 187 mA, like `idle_hz` 30, and the next picture comes in 8.7 ms at most (model, timer in time) instead of up to 90. Video of 50 or 60 pictures per second: 50 or 60 frames | Medium: the touch controller restarts if a frame leaves the grid | Ready, needs a kernel and `bunt-comp` |
-| 2 | `idle_hz` (patch 0370) | Still picture 133 mA (60 Hz) or 187 mA (30 Hz) | Low | In `next15`. The default until 1 has run on the tablet |
+| 1 | Variable refresh rate, 30 to 120 Hz: patch 0380 and the compositor | Still picture 187 mA, like `idle_hz` 30, and the next picture comes in 8.7 ms at most (model, timer in time) instead of up to 90. Video of 50 or 60 pictures per second: 50 or 60 frames | Medium: the touch controller restarts if a frame leaves the grid | On since 2026-12-25 |
+| 2 | `idle_hz` (patch 0370) | Still picture 133 mA (60 Hz) or 187 mA (30 Hz) | Low | Off, replaced by 1. Leave it out of upstream; the code of 0380 is written on top of it, so 0380 must be adapted |
 | 3 | Compressed pictures for the overlays (patch 0381, `mediatek_drm.afbc`) | At most 110 mA at 120 Hz and 21 to 43 mA at 30 Hz, from a test with a small picture | Medium: a wrong picture | Off by default, never run on the tablet |
 | 4 | Video on its own plane | Not measured | High | Not started: too much work, see below |
 
@@ -34,7 +34,7 @@ patches fit for a first test, 0380 with `idle_hz=0`, 0381 on the built-in screen
 ## How 0380 works
 
 The mode stays at 120 Hz and the pause at the length of 30 Hz. A commit asks the DSI to end the pause at the next line of the 120 Hz grid. A timer in each picture reads the
-line counter, tells the compositor that the old picture is free, and asks again if a commit came too late. The compositor turns it on (`[display] variable-refresh`, off by default).
+line counter, tells the compositor that the old picture is free, and asks again if a commit came too late. The compositor turns it on (`[display] variable-refresh`).
 
 **On the panel (test program, the same way as the patch, pause of 30 Hz, requests at random times):** 5191 requests in 3 minutes. No frame off the 120 Hz grid
 (0.06 ms at most), links in step, no restart of the touch controller, no late data. With the length and the request in one write, 2160 requests gave at least two

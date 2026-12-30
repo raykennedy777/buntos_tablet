@@ -26,7 +26,7 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 - **State:** solved, installed on 2026-12-25 19:54, hand test with the real reader good at 20:30: a wrong password is refused, a new own finger opens the lock screen, a second
   user with an own finger, their first login by password, and after it each finger opens the desktop of its user. In the session of the second user, the finger of
-  the first one is refused. In `source` on `tablet` and `up105b`. Install and undo: [tablet-jobs.md](../tablet-jobs.md), "Fingerprints in Settings".
+  the first one is refused. In `source` on `tablet` and `up105b`. It is part of the installed desktop packages.
 - **Wish of the user:** fingers in the first setup, for a new user, and for any user at any time, always optional. And the login
   screen logs in the user whose finger is on the reader.
 - **Settings › Users & Groups:** a group "Fingerprint" for the own account (list, add, name, remove, and the switch for the

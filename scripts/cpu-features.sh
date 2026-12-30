@@ -1,6 +1,6 @@
 #!/bin/sh
 # cpu-features.sh: run on the tablet, no root needed. Shows which CPU instructions programs may use, so that
-# the build flags for Mesa and bunt-comp (Job 11, docs/remote-jobs.md) are chosen from facts.
+# the build flags for Mesa and bunt-comp are chosen from facts.
 # It changes nothing. With python3 it also runs one instruction of each kind on every core.
 # Exit: 0 = the safe set (armv9-a without SVE) is there, 1 = something is missing, 2 = not an arm64 machine.
 R=${CPU_FEATURES_ROOT:-}   # for tests: a folder with proc/ and sys/
