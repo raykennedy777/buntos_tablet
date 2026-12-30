@@ -1,0 +1,121 @@
+From 40b4b6ac542027be52898898d93d15365b588148 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 22:07:54 +1100
+Subject: [PATCH] kernel: refuse a stream that the video decoder cannot do at
+ once
+
+Patch 0442. 10-bit HEVC got no answer from the driver after the headers, so mpv
+waited without end. Now both queues report an error, and the application can
+decode in software. Built for kernel -22, not loaded on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...se-a-stream-it-cannot-decode-at-once.patch | 84 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 86 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
+
+diff --git a/kernel/tb375fc/patches/0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch b/kernel/tb375fc/patches/0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
+new file mode 100644
+index 0000000..e21aa3d
+--- /dev/null
++++ b/kernel/tb375fc/patches/0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
+@@ -0,0 +1,84 @@
++From: buntOS contributors
++Subject: [PATCH] media: mediatek: mt6897-vdec - refuse a stream it cannot decode at once
++
++The driver hands out 8-bit pictures only. For 10-bit HEVC the firmware reads
++the headers and offers MT2T, and vdec_read_picture() says no. Only the buffer
++with the headers came back as faulty then. The next one went to the firmware,
++which waits for frame buffers after the headers and does not answer: the
++command ran into its limit of 3 s, the session was dead, and from then on
++nothing was decoded and nobody was told. mpv with v4l2m2m-copy waited in
++poll() without end.
++
++Put both queues in the error state when the headers end in a refusal, as the
++documentation of stateful decoders asks for a fatal failure: poll() gives
++EPOLLERR, VIDIOC_QBUF and VIDIOC_DQBUF give -EIO. Send nothing more to the
++firmware. A stop of the stream queue ends the session, so the same file handle
++can start again, also with another codec.
++
++This covers the other failures before the first picture too: a stream that the
++firmware does not support, and a command without an answer.
++
++Built for 7.2.12-tb375fc-22. The changed driver has not run on the tablet yet.
++
++Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
++---
++--- a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
+++++ b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++@@ -211,6 +211,7 @@
++ 	/* The stream */
++ 	const struct vdec_codec *codec;
++ 	bool header, fbs_ready, draining, drained, last_sent;
+++	bool refused;			/* no more decoding until the stream queue stops */
++ 	struct v4l2_pix_format_mplane out_fmt, cap_fmt;
++ 	struct v4l2_rect crop;
++ 	u32 block_w;		/* width of a row of blocks in the frame buffers of the firmware */
++@@ -1284,6 +1285,19 @@
++ 
++ /* Bitstream in */
++ 
+++/*
+++ * The decoder cannot do this stream. The firmware has read the headers and waits
+++ * for frame buffers that it never gets: it would not answer another start. So
+++ * nothing more goes to it, and poll(), VIDIOC_QBUF and VIDIOC_DQBUF tell the
+++ * application (EPOLLERR, -EIO), which can then decode in software.
+++ */
+++static void vdec_refuse(struct mt6897_vdec_ctx *ctx)
+++{
+++	ctx->refused = true;
+++	vb2_queue_error(v4l2_m2m_get_src_vq(ctx->fh.m2m_ctx));
+++	vb2_queue_error(v4l2_m2m_get_dst_vq(ctx->fh.m2m_ctx));
+++}
+++
++ static void vdec_decode_work(struct work_struct *work)
++ {
++ 	static const struct v4l2_event change = {
++@@ -1344,6 +1358,8 @@
++ 			ctx->header = true;
++ 			v4l2_event_queue_fh(&ctx->fh, &change);
++ 		} else {
+++			if (ret < 0)
+++				vdec_refuse(ctx);
++ 			v4l2_m2m_src_buf_remove(m2m);
++ 			v4l2_m2m_buf_done(src, ret < 0 ? VB2_BUF_STATE_ERROR : VB2_BUF_STATE_DONE);
++ 		}
++@@ -1436,7 +1452,7 @@
++ {
++ 	struct mt6897_vdec_ctx *ctx = priv;
++ 
++-	if (!ctx->fw_open || ctx->dead || ctx->drained)
+++	if (!ctx->fw_open || ctx->dead || ctx->refused || ctx->drained)
++ 		return 0;
++ 	/* After the headers, frames need the firmware's frame buffers */
++ 	return !ctx->header || (ctx->fbs_ready && !ctx->need_fb);
++@@ -1772,6 +1788,11 @@
++ 			vdec_fw_give_free(ctx);	/* a seek: go on with the same frame buffers */
++ 	}
++ 	mutex_unlock(&ctx->cmd_lock);
+++	if (V4L2_TYPE_IS_OUTPUT(vq->type) && ctx->refused) {
+++		/* The next start of the queue opens a new session, also for another codec */
+++		vdec_fw_close(ctx);
+++		ctx->refused = false;
+++	}
++ 
++ 	mutex_lock(&ctx->ring_lock);
++ 	if (V4L2_TYPE_IS_OUTPUT(vq->type)) {
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 52d7609..70aff83 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -493,3 +493,5 @@
+ 0441-media-mediatek-mt6897-vdec-let-the-memory-slow-down-during-a-video.patch
+ # 0421: decodes the pressure of the Lenovo Tab Pen Plus, which the touch firmware does not know; needs 0420. On by default, off with novatek_nvt_spi.pen_decode=0. Tested on the tablet as a module for -21
+ 0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
++# 0442: a stream that the video decoder cannot do (10-bit) is refused at once; mpv hung on it for ever. Needs 0441. Not tested on the tablet
++0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
+-- 
+2.53.0
+
