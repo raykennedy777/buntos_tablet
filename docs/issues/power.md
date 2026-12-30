@@ -808,7 +808,8 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### The desktop stands still for 32 s after the dock is plugged in with a closed cover
 
-- **State (2026-12-31 00:00):** cause proven. The monitor stayed **black**, and the desktop stood still when the dock came out. The kernel fix (0444, `patches/0155`) is installed as `-24` and runs from the next restart. Then do the hand test below.
+- **State (2026-12-31 00:01):** fixed in kernel `-24` (0444, `patches/0155`), which runs since 00:00. The user confirms. Before, the monitor stayed **black**, and the desktop stood still when the dock came out.
+  Hand test on `-24`: cover closed 00:00:23, dock out 00:00:28, sleep 00:00:30, dock in, DP-1 on at 3440x1440 at 00:00:37 with the tablet's own screen off until 00:00:51. No `vblank wait timed out`, no `flip_done timed out`. The log had this one round when it was read.
 - It looks like a crash: all screens dark, no answer to cover, finger or power key. No restart, no program ended.
 - **Seen:** each start of DP-1 while the tablet's own screen is off gives no vblank (`[CRTC:65:crtc-1] vblank wait timed out`), 8 of 8 times: on `-22` at 23:07:26, 23:15:28, 23:19:36 and 23:21:59, on `-23` at 23:30:07, 23:39:42, 23:40:42 and 23:57:11.
   So `-23` is not the cause.
@@ -823,7 +824,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 - **Change in the compositor, installed since 23:39 (`patches/0154`):** a DisplayPort monitor without an EDID stays off for up to 5 s (`edid_step` in `udev.rs`), so it no longer starts with 640x480. After a stop of the loop the idle clock skips one look.
   **It does not cure this fault:** at 23:39:41 the monitor got 3440x1440 and stayed black. 472 compositor tests pass, 2 are new. A monitor that answers after more than 5 s still starts with 640x480.
 - **Hand test:** cover closed with the dock in, pull the dock out, wait for the sleep (about 5 s), plug it in. **Good:** the lock screen is on the monitor in about 5 s, no `vblank wait timed out`, no `flip_done timed out`. Do it 5 times.
-- **Way out until then:** open the cover before you plug in the dock. If the desktop stands still: wait 40 s, then press the power key one time. Do not hold it.
+- **On a kernel before `-24`:** open the cover before you plug in the dock. If the desktop stands still: wait 40 s, then press the power key one time. Do not hold it.
 
 ### Cover closed, screens dark for no use: a monitor that reports itself anew comes on and stays on
 

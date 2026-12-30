@@ -11,7 +11,7 @@ Start here after a break. Details are in the linked files.
 | Part | State |
 |---|---|
 | Deep sleep on battery | Works. The longest one: 13:09:54 in one piece, 12 to 13 mA. A night after GPS runs took about 6 mA (2026-12-29). On `-22`: 11 mA in a normal night, 10 mA after NPU use (2026-12-30). Radios go off in it: no messages ([power.md](issues/power.md)) |
-| Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution |
+| Sleep at the dock | Works, a light sleep. The monitor comes back at its resolution, also when the dock is plugged in with a closed cover (kernel `-24`) |
 | Cover, power key, music with a dark screen | Work |
 | Battery level on the screen for 5 s when a charger is plugged in during a sleep | Works, since 2026-12-27 ([power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in)) |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
@@ -60,7 +60,6 @@ Each one needs the user's yes.
   - Desktop: half-screen windows on the 4K monitor, the gap of 65 ms at the start of a drag, the count of `lagging behind` after a day, scale 2.0 against 2.25, the memory of Files after its last window closes ([desktop.md](issues/desktop.md)).
   - Ready, not installed, gain not measured: `speed/btrfs-tune.sh`, `speed/vmtouch-pin.sh` ([desktop.md](issues/desktop.md)). `scx_lavd` has no Debian package.
   - Kernel patch 0286 is not proven by itself ([power.md](issues/power.md)). Five failed fingerprint touches in a row, seen once ([fingerprint.md](issues/fingerprint.md)).
-- **Dock plugged in with a closed cover: the monitor stayed black**, and the desktop stood still for 32 s when the dock came out (2026-12-30). The cause is proven, and the kernel fix is installed as `-24`: it runs from the next restart, then a hand test ([power.md](issues/power.md#the-desktop-stands-still-for-32-s-after-the-dock-is-plugged-in-with-a-closed-cover)).
 - **Dock keys do not wake the tablet**, and the cause of the hang at a restart is not known. A watchdog ends that hang after about 1 minute.
 
 ## What we learned (2026-12-23 to 2026-12-26)
