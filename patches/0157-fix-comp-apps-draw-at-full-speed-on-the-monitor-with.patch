@@ -1,0 +1,109 @@
+From 41d33574adf2e6f7b8d63c47d2bea1add508ba49 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 09:01:26 +1100
+Subject: [PATCH 157/157] fix(comp): apps draw at full speed on the monitor
+ with a closed lid
+
+A window that was on the built-in screen kept it as its frame clock after
+the lid closed: 120 Hz wins against the 60 Hz of the monitor. That screen
+draws no more, so the window got one frame callback per second. An output
+that is dark or gone now gives the window to the one that shows it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/udev.rs | 51 ++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 49 insertions(+), 2 deletions(-)
+
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 54719bbe..9cff92a5 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -38,7 +38,8 @@ use smithay::{
+         renderer::{
+             Color32F, ImportDma, ImportMemWl,
+             element::{
+-                Element, Id, Kind, RenderElementStates, default_primary_scanout_output_compare,
++                Element, Id, Kind, RenderElementState, RenderElementStates,
++                default_primary_scanout_output_compare,
+                 memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
+                 surface::render_elements_from_surface_tree,
+             },
+@@ -179,6 +180,23 @@ const IDLE_AFTER: u32 = 2;
+ const SOFTWARE_FRAME: Duration = Duration::from_micros(16_667);
+ /// 소프트웨어 렌더러에서 앞에 있지 않은 창에 프레임 알림을 보내는 간격 (30Hz)
+ const BACKGROUND_FRAME: Duration = Duration::from_micros(33_333);
++/// The output whose frames set the pace of a surface that `next` just showed. An output that draws no more (a closed
++/// lid) never gives a surface back, and with the higher refresh rate it also won against the monitor: the apps then
++/// got one frame callback per [`HIDDEN_FRAME_INTERVAL`]
++fn frame_output<'a>(
++    current_draws: bool,
++    current: &'a Output,
++    current_state: &RenderElementState,
++    next: &'a Output,
++    next_state: &RenderElementState,
++) -> &'a Output {
++    if current_draws {
++        default_primary_scanout_output_compare(current, current_state, next, next_state)
++    } else {
++        next
++    }
++}
++
+ /// 화면에 보이지 않은 표면(다른 창에 다 가려진 창, 숨은 막대)에 프레임 알림을 보내는 간격
+ const HIDDEN_FRAME_INTERVAL: Option<Duration> = Some(Duration::from_secs(1));
+ /// 세션이 시작될 때 셸이 첫 화면을 낼 때까지 기다리는 시간. 그때까지 화면을 그리지 않는다. 셸이 더 늦으면
+@@ -3553,13 +3571,19 @@ impl BuntState {
+ 
+     /// 표면마다 이번 프레임에 그 출력에 보였는지 적는다 (프레임 알림을 줄 표면을 고를 때 쓴다)
+     fn note_visible_surfaces(&self, output: &Output, states: &RenderElementStates) {
++        let dark = self.dark_output_names();
++        let draws = |output: &Output| {
++            self.space.outputs().any(|on| on == output) && !dark.contains(&output.name())
++        };
+         let update = |surface: &WlSurface, data: &SurfaceData| {
+             update_surface_primary_scanout_output(
+                 surface,
+                 output,
+                 data,
+                 states,
+-                default_primary_scanout_output_compare,
++                |current, current_state, next, next_state| {
++                    frame_output(draws(current), current, current_state, next, next_state)
++                },
+             );
+         };
+         for window in self.space.elements() {
+@@ -4721,6 +4745,29 @@ fn hold_for(
+ mod tests {
+     use super::*;
+ 
++    /// The built-in screen at 120 Hz went dark under the lid, the window is on the monitor at 60 Hz
++    #[test]
++    fn a_window_leaves_an_output_that_draws_no_more() {
++        use smithay::backend::renderer::element::RenderElementPresentationState;
++        let screen = |name: &str, refresh| {
++            let output = crate::testing::output(name);
++            let mode = WlMode {
++                size: (2944, 1840).into(),
++                refresh,
++            };
++            output.change_current_state(Some(mode), None, None, None);
++            output
++        };
++        let state = RenderElementState {
++            visible_area: 1000,
++            presentation_state: RenderElementPresentationState::Rendering { reason: None },
++        };
++        let (builtin, monitor) = (screen("DSI-1", 120_000), screen("DP-1", 60_000));
++        let pick = |draws| frame_output(draws, &builtin, &state, &monitor, &state).name();
++        assert_eq!(pick(true), "DSI-1", "both draw: the faster one");
++        assert_eq!(pick(false), "DP-1");
++    }
++
+     #[test]
+     fn the_first_frame_waits_for_the_shell_until_the_deadline() {
+         let now = Instant::now();
+-- 
+2.54.0 (Apple Git-157)
+

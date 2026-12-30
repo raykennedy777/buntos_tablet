@@ -1,7 +1,7 @@
 From 4bcf6f888e0115468be0d68db99462a110bbf918 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 16:12:04 +1100
-Subject: [PATCH 119/156] feat(comp): the agent terminal has one size on all
+Subject: [PATCH 119/157] feat(comp): the agent terminal has one size on all
  screens
 
 It was 980 px wide and half of the screen high. Now it is 762 x 545 logical

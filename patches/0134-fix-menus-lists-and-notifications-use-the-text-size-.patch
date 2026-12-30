@@ -1,7 +1,7 @@
 From ffd51c2b331da73ecff007f9de33b2e1d0e90eb0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:36:28 +0000
-Subject: [PATCH 134/156] fix: menus, lists and notifications use the text size
+Subject: [PATCH 134/157] fix: menus, lists and notifications use the text size
  of the system
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

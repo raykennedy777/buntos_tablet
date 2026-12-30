@@ -1,7 +1,7 @@
 From eaf7498a8100cb144127d2867796a617f12d12a5 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:29:22 +1100
-Subject: [PATCH 148/156] kernel: refuse a stream that the video decoder cannot
+Subject: [PATCH 148/157] kernel: refuse a stream that the video decoder cannot
  do at once
 
 Patch 0442. 10-bit HEVC got no answer from the driver after the headers, so mpv

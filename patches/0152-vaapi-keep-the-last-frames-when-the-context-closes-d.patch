@@ -1,7 +1,7 @@
 From 87720b11c284c2a23988a1771e377729c0aa0fde Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:46:14 +1100
-Subject: [PATCH 152/156] vaapi: keep the last frames when the context closes
+Subject: [PATCH 152/157] vaapi: keep the last frames when the context closes
  during a wait
 
 ffmpeg closes the context at the end of a stream while another thread waits for its

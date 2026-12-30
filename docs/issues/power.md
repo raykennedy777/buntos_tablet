@@ -853,6 +853,18 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
   `journalctl -b | grep -i "lid opened"` has a line from logind for each one from `bunt-comp`.
 - **Open:** a dock with a monitor but **no** keyboard or mouse, cover closed: the field stays on the dark screen (read in the code, not tried). `bunt-lock` would have to move it.
 
+### Browser and T3 Code draw one time per second on the monitor at a closed cover
+
+- **State (2026-12-31 09:05):** cause found, fix built and tested (`patches/0157`, `up105b` `3a2b2193`), **not installed**: `~/buntos-build/lidframe/bunt-comp` on the tablet (sha256 `e232b752…`). Install as in
+  [tablet-state.md](../tablet-state.md) for `patches/0154` (`speed/install.sh comp`, then log out).
+- **Seen by the user:** scrolling very slow, text seconds after the key, in the browser and T3 Code. The processor was 97 % idle, 3 picture changes in 6 s on the monitor.
+- **Way out without the fix:** open the cover for 3 s, close it. The user: "fixed it" (09:01:27 to 09:01:30).
+- **Cause:** a window takes its frame callbacks from one screen. smithay changes it only if the new screen shows twice the area or has the higher refresh rate. A window that was on the tablet's own screen (120 Hz) kept it
+  against the monitor (60 Hz). That screen is dark and never gives the window back, so only the callback for hidden windows is left: one per second (`HIDDEN_FRAME_INTERVAL`).
+- **Why only now:** before `patches/0156` the first key at the dock "opened" the cover, and the own screen drew again. The fault itself is older.
+- **Fix:** a screen that is dark or not in the layout gives the window to the screen that shows it. One new test, all 473 tests of `bunt-comp` pass.
+- **Hand test after the install:** dock out, cover open, a browser window on the tablet's screen. Close the cover, plug the dock in, unlock, scroll and type. **Good:** as fast as with an open cover.
+
 ### A USB mouse or keyboard at the dock cannot wake the tablet
 
 - **State:** not built, a separate item. It works only in a moment when the tablet is up in its sleep.

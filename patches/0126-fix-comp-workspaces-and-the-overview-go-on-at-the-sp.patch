@@ -1,7 +1,7 @@
 From 1f3e97a56cc496d3f990151a67880117edc121c3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:19:10 +0000
-Subject: [PATCH 126/156] fix(comp): workspaces and the overview go on at the
+Subject: [PATCH 126/157] fix(comp): workspaces and the overview go on at the
  speed of the fingers
 
 When the fingers lifted, a fixed ease-out took over (280 ms for the

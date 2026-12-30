@@ -1,7 +1,7 @@
 From b01b00fbfd2b42b09306f6a7d71a44aefd5d2bd0 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 09:32:28 +0000
-Subject: [PATCH 128/156] fix: restart and shut down ask apps to close first,
+Subject: [PATCH 128/157] fix: restart and shut down ask apps to close first,
  as log-out does
 
 Log-out asks every window to close, waits up to 10 seconds and stops with a

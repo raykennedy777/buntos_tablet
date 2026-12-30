@@ -1,7 +1,7 @@
 From 59916b2d9ece6fc5836f7d2a5eeb2d080f5ac62e Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:39 +0000
-Subject: [PATCH 125/156] feat(shell): Dock, Control Center and menu rows show
+Subject: [PATCH 125/157] feat(shell): Dock, Control Center and menu rows show
  a press at once
 
 These controls had a color for the pointer above them, but none for a press.
