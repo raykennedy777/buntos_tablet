@@ -42,7 +42,7 @@ Not started. Each step can end it.
 2. Patch Stevia so that `zphoc_device_state_v1` and the window list are optional, and build it.
 3. Show it in a hidden session at the size of the tablet. The user judges the look and the width of the keys from a picture.
 4. With a yes from the user: Stevia in place of `fcitx5` in `comp.toml`, the present keyboard off, and a new login. Undo: the old line and a new login.
-5. If it is good, do the work that is left (above), and close pull requests 5 and 6. The lock and login screens still use the present keyboard then, so decide first if its repairs are worth it there.
+5. If it is good, do the work that is left (above). Pull requests 5 and 6 are closed since 2026-12-30, their patches stay readable there. The lock and login screens still use the present keyboard then, so decide first if its repairs are worth it there.
 
 ## Sources
 
