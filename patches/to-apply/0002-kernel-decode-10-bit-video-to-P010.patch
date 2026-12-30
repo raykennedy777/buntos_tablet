@@ -1,0 +1,259 @@
+From 28f7854760f2d43cab5d9cff82fe0a25a7d574cb Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 22:16:03 +1100
+Subject: [PATCH 2/3] kernel: decode 10-bit video to P010
+
+Patch 0443. The firmware offers 10-bit frames in MT2T, and the driver refused
+them. Now it writes them out as P010, with NEON. Built for kernel -22, not loaded
+on the tablet yet.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...7-vdec-decode-10-bit-streams-to-P010.patch | 223 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 225 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
+
+diff --git a/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
+new file mode 100644
+index 0000000..2367e04
+--- /dev/null
++++ b/kernel/tb375fc/patches/0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
+@@ -0,0 +1,223 @@
++From: buntOS contributors
++Subject: [PATCH] media: mediatek: mt6897-vdec - decode 10-bit streams to P010
++
++For a stream with 10 bits the firmware offers frames in MT2T (MT2110T), the
++10-bit relative of MM21: the same blocks, in parts of 4 lines with the low 2 bits
++of the 64 samples in front of their high 8 bits. The driver refused them.
++
++Take them, and write P010 into the buffers of the application. The format of the
++capture queue is known after the headers, as before: NV12 for 8 bits, P010 for 10.
++VIDIOC_ENUM_FMT lists both until then.
++
++The conversion uses NEON, a row of blocks at a time. Outside of the kernel, with
++the same code: exact against the text of pixfmt-yuv-planar.rst for five sizes, and
++for a 3840x2176 frame 2.0 ms on a Cortex-A715 and 5.2 ms on a Cortex-A510 (the
++copy of 8 bits: 1.3 and 2.8 ms).
++
++Built for 7.2.12-tb375fc-22. The changed driver has not run on the tablet yet.
++
++Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
++---
++--- a/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
+++++ b/drivers/media/platform/mediatek/mt6897-vdec/mt6897-vdec.c
++@@ -8,8 +8,8 @@
++  * bitstream and frame buffers, gives it the working memory it asks for, and
++  * keeps power and clocks of the hardware on while a session is open.
++  *
++- * The firmware writes frames in 16x32 blocks (MM21). They are copied into the
++- * buffers of the application as plain NV12.
+++ * The firmware writes frames in 16x32 blocks (MM21, with 10 bits MT2T). They
+++ * are copied into the buffers of the application as plain NV12 or P010.
++  *
++  * One session at a time.
++  */
++@@ -33,6 +33,7 @@
++ #include <linux/soc/mediatek/dvfsrc.h>
++ #include <linux/soc/mediatek/mt6897-vcp.h>
++ #include <linux/workqueue.h>
+++#include <asm/simd.h>
++ #include <media/v4l2-device.h>
++ #include <media/v4l2-event.h>
++ #include <media/v4l2-ioctl.h>
++@@ -215,6 +216,7 @@
++ 	struct v4l2_pix_format_mplane out_fmt, cap_fmt;
++ 	struct v4l2_rect crop;
++ 	u32 block_w;		/* width of a row of blocks in the frame buffers of the firmware */
+++	bool ten;		/* 10 bits: MT2T in, P010 out */
++ 	unsigned int dpb;
++ 	u32 cap_sequence, out_sequence;
++ 
++@@ -774,7 +776,10 @@
++ 			       AP_IPIMSG_DEC_SET_PARAM + 0x1000);
++ }
++ 
++-/* Known after the headers of the stream. The luma plane has one byte a pixel */
+++/*
+++ * Known after the headers of the stream. The luma plane has one byte a pixel, and
+++ * a quarter more with 10 bits: the memory has that much more to do as well.
+++ */
++ static bool vdec_big_picture(struct mt6897_vdec_ctx *ctx)
++ {
++ 	return ctx->fb_luma > READ_ONCE(big_picture);
++@@ -1061,25 +1066,30 @@
++ {
++ 	struct vdec_vsi *vsi = ctx->vsi;
++ 	struct v4l2_pix_format_mplane *f = &ctx->cap_fmt;
++-	u32 w = vsi->pic.buf_w, h = vsi->pic.buf_h;
+++	u32 w = vsi->pic.buf_w, h = vsi->pic.buf_h, luma = w * h;
+++	bool ten = vsi->pic.fourcc == V4L2_PIX_FMT_MT2110T;
++ 
++-	if (vsi->pic.fourcc != V4L2_PIX_FMT_MM21 || vsi->pic.layout_mode || vsi->pic.bitdepth != 8 ||
+++	if (ten)
+++		luma += luma / 4;
+++	if ((!ten && vsi->pic.fourcc != V4L2_PIX_FMT_MM21) || vsi->pic.layout_mode ||
+++	    vsi->pic.bitdepth != (ten ? 10 : 8) ||
++ 	    vsi->dec.fb_num_planes != 2 || !w || !h || (w & 15) || (h & 31) ||
++ 	    w > VDEC_MAX_W || h > VDEC_MAX_H ||
++-	    vsi->pic.fb_sz[0] != w * h || vsi->pic.fb_sz[1] != w * h / 2) {
+++	    vsi->pic.fb_sz[0] != luma || vsi->pic.fb_sz[1] != luma / 2) {
++ 		dev_err(ctx->vdec->dev,
++ 			"picture %ux%u in %ux%u, %u bits, layout %u, format %p4cc, sizes %u %u: not handled\n",
++ 			vsi->pic.pic_w, vsi->pic.pic_h, w, h, vsi->pic.bitdepth,
++ 			vsi->pic.layout_mode, &vsi->pic.fourcc, vsi->pic.fb_sz[0], vsi->pic.fb_sz[1]);
++ 		return -EINVAL;
++ 	}
+++	ctx->ten = ten;
++ 	f->width = w;
++ 	f->height = h;
++-	f->pixelformat = V4L2_PIX_FMT_NV12;
+++	f->pixelformat = ten ? V4L2_PIX_FMT_P010 : V4L2_PIX_FMT_NV12;
++ 	f->field = V4L2_FIELD_NONE;
++ 	f->num_planes = 1;
++-	f->plane_fmt[0].bytesperline = w;
++-	f->plane_fmt[0].sizeimage = w * h * 3 / 2;
+++	f->plane_fmt[0].bytesperline = ten ? w * 2 : w;
+++	f->plane_fmt[0].sizeimage = f->plane_fmt[0].bytesperline * h * 3 / 2;
++ 	ctx->crop = vsi->crop;
++ 	if (!ctx->crop.width || !ctx->crop.height ||
++ 	    ctx->crop.left + ctx->crop.width > w || ctx->crop.top + ctx->crop.height > h) {
++@@ -1182,11 +1192,75 @@
++ }
++ 
++ /* Copy shown frames to the application and hand used frame buffers back to the firmware */
+++/*
+++ * One block of MT2T: 16 pixels by @lines lines, as parts of 4 lines. A part is
+++ * 16 bytes with the low 2 bits, a byte for each column and the first line in the
+++ * lowest bits, and then 64 bytes with the high 8 bits. P010 has the 10 bits at
+++ * the top of 16. The rest of the kernel does not use these registers, so the
+++ * caller saves them (scoped_ksimd()).
+++ */
+++static void vdec_block10(u8 *dst, const u8 *src, size_t stride, u32 lines)
+++{
+++	u8 *b = dst + stride, *c = b + stride, *d = c + stride;
+++
+++	asm volatile(
+++	"	.arch_extension simd\n"
+++	"	movi	v31.16b, #0xc0\n"
+++	"1:	ldr	q0, [%[src]], #16\n"
+++	"	ld1	{v4.16b-v7.16b}, [%[src]], #64\n"
+++	"	shl	v1.16b, v0.16b, #6\n"
+++	"	shl	v2.16b, v0.16b, #4\n"
+++	"	shl	v3.16b, v0.16b, #2\n"
+++	"	and	v0.16b, v0.16b, v31.16b\n"
+++	"	and	v2.16b, v2.16b, v31.16b\n"
+++	"	and	v3.16b, v3.16b, v31.16b\n"
+++	"	zip1	v16.16b, v1.16b, v4.16b\n"
+++	"	zip2	v17.16b, v1.16b, v4.16b\n"
+++	"	zip1	v18.16b, v2.16b, v5.16b\n"
+++	"	zip2	v19.16b, v2.16b, v5.16b\n"
+++	"	zip1	v20.16b, v3.16b, v6.16b\n"
+++	"	zip2	v21.16b, v3.16b, v6.16b\n"
+++	"	zip1	v22.16b, v0.16b, v7.16b\n"
+++	"	zip2	v23.16b, v0.16b, v7.16b\n"
+++	"	stp	q16, q17, [%[a]]\n"
+++	"	stp	q18, q19, [%[b]]\n"
+++	"	stp	q20, q21, [%[c]]\n"
+++	"	stp	q22, q23, [%[d]]\n"
+++	"	add	%[a], %[a], %[step]\n"
+++	"	add	%[b], %[b], %[step]\n"
+++	"	add	%[c], %[c], %[step]\n"
+++	"	add	%[d], %[d], %[step]\n"
+++	"	subs	%w[lines], %w[lines], #4\n"
+++	"	b.hi	1b\n"
+++	: [src] "+r" (src), [a] "+r" (dst), [b] "+r" (b), [c] "+r" (c), [d] "+r" (d),
+++	  [lines] "+r" (lines)
+++	: [step] "r" (stride * 4)
+++	: "cc", "memory");
+++}
+++
+++/* As vdec_detile(), for blocks of MT2T to lines of P010 */
+++static void vdec_detile10(u8 *dst, const u8 *src, u32 width, u32 stride, u32 lines, u32 block)
+++{
+++	u32 cols = width / 16, x, y;
+++
+++	for (y = 0; y < lines; y += block) {
+++		scoped_ksimd() {
+++			for (x = 0; x < cols; x++) {
+++				vdec_block10(dst + (size_t)y * stride + x * 32, src, stride, block);
+++				src += block * 20;
+++			}
+++		}
+++	}
+++}
+++
++ static void vdec_frame_work(struct kthread_work *work)
++ {
++ 	struct mt6897_vdec_ctx *ctx = container_of(work, struct mt6897_vdec_ctx, frame_work);
++ 	struct v4l2_m2m_ctx *m2m = ctx->fh.m2m_ctx;
++-	u32 w = ctx->cap_fmt.width, h = ctx->cap_fmt.height;
+++	void (*detile)(u8 *dst, const u8 *src, u32 width, u32 stride, u32 lines, u32 block) =
+++		ctx->ten ? vdec_detile10 : vdec_detile;
+++	u32 h = ctx->cap_fmt.height, stride = ctx->cap_fmt.plane_fmt[0].bytesperline;
+++	u32 size = ctx->cap_fmt.plane_fmt[0].sizeimage;
++ 	struct vb2_v4l2_buffer *dst;
++ 	unsigned int i;
++ 
++@@ -1211,16 +1285,16 @@
++ 		if (!dst)
++ 			break;		/* comes back when the application queues a buffer */
++ 		out = vb2_plane_vaddr(&dst->vb2_buf, 0);
++-		if (out && vb2_plane_size(&dst->vb2_buf, 0) >= w * h * 3 / 2) {
+++		if (out && vb2_plane_size(&dst->vb2_buf, 0) >= size) {
++ 			/*
++ 			 * The kernel never writes a frame buffer, so nothing has
++ 			 * to be written back before the hardware has it again.
++ 			 */
++ 			if (fb->mem.sgt)
++ 				dma_sync_sgtable_for_cpu(fb->mem.dev, fb->mem.sgt, DMA_FROM_DEVICE);
++-			vdec_detile(out, fb->mem.cpu, ctx->block_w, w, h, 32);
++-			vdec_detile(out + w * h, fb->mem.cpu + ctx->fb_luma, ctx->block_w, w,
++-				    h / 2, 16);
+++			detile(out, fb->mem.cpu, ctx->block_w, stride, h, 32);
+++			detile(out + (size_t)stride * h, fb->mem.cpu + ctx->fb_luma, ctx->block_w,
+++			       stride, h / 2, 16);
++ 			/*
++ 			 * The frame is in the cache of this CPU. Whoever takes the
++ 			 * buffer as a dma-buf, the GPU for one, reads the pages.
++@@ -1228,7 +1302,7 @@
++ 			dma_sync_sgtable_for_device(ctx->vdec->dev,
++ 						    vb2_dma_sg_plane_desc(&dst->vb2_buf, 0),
++ 						    DMA_BIDIRECTIONAL);
++-			vb2_set_plane_payload(&dst->vb2_buf, 0, w * h * 3 / 2);
+++			vb2_set_plane_payload(&dst->vb2_buf, 0, size);
++ 		}
++ 		/*
++ 		 * The copy ran without the lock. A stop of the stream in the
++@@ -1504,9 +1578,15 @@
++ 
++ static int vdec_enum_fmt_cap(struct file *file, void *priv, struct v4l2_fmtdesc *f)
++ {
++-	if (f->index)
+++	struct mt6897_vdec_ctx *ctx = file_to_ctx(file);
+++
+++	/* The headers decide which one it is */
+++	if (f->index > !ctx->header)
++ 		return -EINVAL;
++-	f->pixelformat = V4L2_PIX_FMT_NV12;
+++	if (ctx->header)
+++		f->pixelformat = ctx->cap_fmt.pixelformat;
+++	else
+++		f->pixelformat = f->index ? V4L2_PIX_FMT_P010 : V4L2_PIX_FMT_NV12;
++ 	return 0;
++ }
++ 
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 70aff83..9061872 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -495,3 +495,5 @@
+ 0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
+ # 0442: a stream that the video decoder cannot do (10-bit) is refused at once; mpv hung on it for ever. Needs 0441. Not tested on the tablet
+ 0442-media-mediatek-mt6897-vdec-refuse-a-stream-it-cannot-decode-at-once.patch
++# 0443: 10-bit video (HEVC Main 10): takes the frames of the firmware in MT2T and hands out P010. Needs 0442. Not tested on the tablet
++0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
+-- 
+2.53.0
+

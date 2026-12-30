@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""refuse-test.py <10-bit.h265> <8-bit.h264>: does the decoder refuse a 10-bit stream at once, and does it work after that?
-Annex B files. Only with the built-in screen on. Step 1: 10-bit, poll() must say POLLERR and QBUF must give EIO.
+"""refuse-test.py <not possible.h265> <8-bit.h264>: does the decoder refuse a stream that it cannot do at once, and does it work after that?
+Annex B files. Only with the built-in screen on. Step 1: the first stream (4:2:2, or 10-bit without kernel patch 0443), poll() must say POLLERR and QBUF must give EIO.
 Step 2: the same handle after STREAMOFF, now H.264: the headers must arrive. Exit 0: both good."""
 import array, errno, fcntl, glob, mmap, os, select, struct, sys, time
 
@@ -58,10 +58,10 @@ def main():
     ten, eight = (open(f, 'rb').read(4 << 20) for f in sys.argv[1:3])
     fd = os.open('/dev/video0', os.O_RDWR | os.O_NONBLOCK); ok = True
     ev = bytearray(32); struct.pack_into('I', ev, 0, 5); call(fd, SUBSCRIBE, ev)
-    r, maps = start(fd, b'HEVC'); print('10-bit start:', r)
-    what, s = feed(fd, maps, ten, 6); print(f'10-bit: {what} after {s:.2f} s'); ok &= what in ('POLLERR', 'QBUF EIO') and s < 1
+    r, maps = start(fd, b'HEVC'); print('refused stream, start:', r)
+    what, s = feed(fd, maps, ten, 6); print(f'refused stream: {what} after {s:.2f} s'); ok &= what in ('POLLERR', 'QBUF EIO') and s < 1
     pl = array.array('B', bytes(64)); struct.pack_into('I', pl, 0, 100)
-    r = call(fd, QBUF, vbuf(3, pl)); print('10-bit, next QBUF:', errno.errorcode.get(r, r)); ok &= r == errno.EIO
+    r = call(fd, QBUF, vbuf(3, pl)); print('refused stream, next QBUF:', errno.errorcode.get(r, r)); ok &= r == errno.EIO
     for t in OUT, CAP: call(fd, STREAMOFF, struct.pack('I', t))
     for m in maps: m.close()
     call(fd, REQBUFS, bytearray(struct.pack('IIIII', 0, OUT, 1, 0, 0)))

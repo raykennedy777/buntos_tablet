@@ -445,38 +445,45 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 
 ## 10-bit video: the decoder refuses it, and `mpv` hangs
 
-- **State (2026-12-30):** **open.** Step 1, the clean refusal, is written and builds for `-22` (kernel patch 0442, `patches/to-apply/`). It is **not loaded and not tested**: that needs the user's
-  yes. Steps 2 and 3 are not started.
+- **State (2026-12-30):** **open.** The kernel driver (patches 0442 and 0443) and the VA-API driver can do HEVC Main 10 now, on paper: all three commits are in `patches/to-apply/`, build for `-22`
+  and pass every test without the real decoder. **Nothing is loaded or installed yet:** that needs the user's yes.
 - **Seen:** `mpv --hwdec=v4l2m2m-copy` with a 10-bit HEVC file (Main 10, 1080p50) shows no picture and has to be killed. 8-bit H.264 plays in hardware. Without `--hwdec`, `mpv` decodes on the CPU
   and plays both.
-- **Kernel log,** the same in each run:
+- **Kernel log:**
 
   ```
   mt6897-vdec: picture 1920x1080 in 1920x1088, 10 bits, layout 0, format MT2T, sizes 2611200 1305600: not handled
   mt6897-vdec: command 0xa001: -110
   ```
 
-- **Why it is refused:** the firmware reads the headers and offers frames in `MT2T`, the 10-bit block format of MediaTek. `vdec_read_picture()` takes only 8-bit `MM21`, and applications get only
-  `NV12`. So the gap is in our driver. The hardware most probably can do it, but nobody has decoded a 10-bit frame on this tablet.
+- **Why it is refused:** the firmware reads the headers and offers frames in `MT2T`, the 10-bit block format of MediaTek. The driver takes only 8-bit `MM21`. So the gap is in our driver. Nobody has
+  decoded a 10-bit frame on this tablet yet.
 - **Why it hangs:** only the buffer with the headers comes back as faulty. The next one goes to the firmware, which waits for frame buffers and does not answer. After 3 s the session is dead,
   `vdec_job_ready()` says no for ever, and `poll()` never returns.
-- **Until it is fixed:** no `v4l2m2m` in `mpv` for 10-bit files. The browsers and `ffmpeg` with VA-API do not hang: that driver offers no 10-bit profile, so they do not start the decoder.
+- **Until it is installed:** no `v4l2m2m` in `mpv` for 10-bit files. The browsers and `ffmpeg` with VA-API do not hang: that driver offers no 10-bit profile, so they do not start the decoder.
 
-**Steps**
+**What the three commits do**
 
-1. **Clean refusal** (0442): both queues go into the error state, so `poll()` gives `EPOLLERR` and `QBUF` gives `EIO`. A stop of the stream queue ends the session, and the same handle can start again. The
-   VA-API driver needs no change (read, not tested).
-2. **10-bit pictures in the kernel:** take `MT2T` and write `P010`. The copy on the CPU gets more work, so measure 2160p.
-3. **VA-API:** HEVC Main 10 with `P010`. 10-bit VP9 and AV1 after that.
+1. **0442, a clean refusal:** a stream that the driver cannot do (4:2:2 for example) puts both queues into the error state: `poll()` gives `EPOLLERR`, `QBUF` gives `EIO`. The same handle can start again.
+2. **0443, 10 bits in the kernel:** takes `MT2T` and writes `P010`, with NEON. The same code outside of the kernel is exact against the text of the format, and a 4K frame takes 2.0 ms on a fast core and 5.2 ms
+   on a small one (the copy of 8 bits: 1.3 and 2.8 ms). At 1440p and more, 10-bit video counts as a large picture: the memory stays at its top level.
+3. **VA-API:** HEVC Main 10 with `P010`. The Mesa driver takes `P010`, `R16` and `GR32` as a dma-buf.
 
-**Test of step 1** (scripts in `scripts/video-refuse/`, screen on, no video open in a browser: the decoder takes one session). The module and the two short streams are in `~/buntos-build/vdec-refuse/`:
+- **`mpv` needs `--hwdec=vaapi` for 10-bit:** the `v4l2m2m` wrapper of FFmpeg 9.1 does not know `P010`.
+- **Not done:** 10-bit VP9 and AV1. They stay in software.
+- **Tests without the decoder** (`mock/test.sh`): all ways give the frames of a software decoder. `dark` says FAIL for 10 of the 12 streams with 8 bits, with the installed driver too: the frames are right and no
+  session begins in the dark, but those streams end before a second session begins, and the script asks for one.
 
-1. `sudo scripts/video-refuse/load.sh new`. It changes the decoder module only and installs nothing: `load.sh back` or a restart goes back.
-2. `refuse-test.py ten.h265 eight.h264` must end with `GOOD`. With the installed driver (2026-12-30): `nothing after 6.18 s`, then `EBUSY` for H.264 on the same handle.
-3. `mpv --hwdec=v4l2m2m-copy` with the 10-bit file must change to the CPU by itself and play. From the source, FFmpeg returns the `EIO` as an error; what `mpv` does with it is not tested.
-4. No change for 8-bit: H.264, HEVC, VP9 and AV1 give the frames of a software decoder, and a video plays in Helium and Firefox.
+**Test on the tablet** (screen on, no video open in a browser: the decoder takes one session). Everything is in `~/buntos-build/vdec-refuse/`:
 
-Build the module again: `~/buntos-build/k5/userchroot.sh 'bash $HOME/vdec-refuse/mk22.sh'` (about 00:00:10, the kernel tree for `-22` is in `kbuild/tb375fc/out-22`).
+1. `sudo scripts/video-10bit/load.sh new`. It changes the decoder module only and installs nothing: `load.sh back` or a restart goes back.
+2. `scripts/video-10bit/real-test.sh` must end with `GOOD`: the refusal, each frame of four 10-bit and four 8-bit streams against software, and the speed. It uses the new VA-API driver for its own `ffmpeg` only.
+   The refusal with the installed driver (2026-12-30): `nothing after 6.18 s`, then `EBUSY` on the same handle.
+3. `LIBVA_DRIVERS_PATH=~/buntos-build/vdec-refuse/dri mpv --hwdec=vaapi <10-bit file>`: picture, colours, dropped frames, a seek.
+4. `mpv --hwdec=v4l2m2m-copy` with the same file must not hang.
+5. Then install both and test 10-bit HEVC in Helium and Firefox. The kernel module and the VA-API driver belong together: with the new driver and the old module, 10-bit HEVC hangs or fails in a browser.
+
+Build the module again: `~/buntos-build/k5/userchroot.sh 'T=c10 bash $HOME/vdec-refuse/mk22.sh'` (about 00:00:10, the kernel tree for `-22` is in `kbuild/tb375fc/out-22`).
 
 ## The kernel start has 0.6 s of tests
 
