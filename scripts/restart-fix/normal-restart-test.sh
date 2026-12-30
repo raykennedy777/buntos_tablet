@@ -1,6 +1,6 @@
 #!/bin/bash
 # normal-restart-test.sh <k> [sleep]: one normal restart (no workaround) with the watchdog on. With "sleep": a deep sleep of 12 s first.
-cd "$(dirname "$0")/../.."; IP=192.168.31.202; k=$1
+cd "$(dirname "$0")/../.."; . scripts/addresses.sh; IP=$TABLET; k=$1
 up() { ping -c1 -t1 $IP >/dev/null 2>&1; }
 if [ "$2" = sleep ]; then
 	scripts/tablet-root.sh <<'E2' >/dev/null || { echo "$k NOROOT"; exit 1; }

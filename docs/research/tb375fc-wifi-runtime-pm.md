@@ -135,7 +135,7 @@ request. Both are off by default. Do not use them with the function on.
 Ask the user first: step 2 needs a kernel with the patches, and steps 3 to 9 can stop the tablet. Take the lock on the Mac before each
 step (`scripts/tablet-lock.sh take wifi 45`; a second `take` with the same name starts the 45 minutes again). All commands run as root on
 the tablet unless a line says "Mac". Use the USB connection (`172.16.42.1:2222` from the Legion), because Wi-Fi is what can stop. The Mac
-pings `192.168.31.202`.
+pings `<tablet>`.
 
 Paste this into each new root shell. `on` and `off` look for the folder themselves, as its number can change with each load of the driver:
 
@@ -175,10 +175,10 @@ interrupt" are normal, as the watch can come during a wake-up. Many of them mean
 **4. Ping, throughput, loss,** first without, then with the function (Mac, each round about 00:03:00):
 
 ```bash
-ping -c 60 -i 1 192.168.31.202 | tail -3
-ping -c 300 -i 0.2 192.168.31.202 | tail -3
-time dd if=/dev/zero bs=1m count=300 | ssh ray@192.168.31.202 'cat >/dev/null'
-time ssh ray@192.168.31.202 'dd if=/dev/zero bs=1M count=300 2>/dev/null' >/dev/null
+ping -c 60 -i 1 <tablet> | tail -3
+ping -c 300 -i 0.2 <tablet> | tail -3
+time dd if=/dev/zero bs=1m count=300 | ssh ray@<tablet> 'cat >/dev/null'
+time ssh ray@<tablet> 'dd if=/dev/zero bs=1M count=300 2>/dev/null' >/dev/null
 ```
 
 On the tablet before the second round: `guard 15; eval "$on"`. After it: `cat $D/runtime_report; done_`. Good: no more loss than without, the
