@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The sign in the menu bar and System Settings › Location, with pictures (apps.sh starts it): the real shell, Settings, tracker, GeoClue and Firefox
 on a screen that nobody sees. A position comes from the invented receiver. About 40 s."""
-import json, os, signal, subprocess, sys, time
+import json, os, subprocess, sys, time
 
 OUT = "/tmp/pictures"
 os.makedirs(OUT, exist_ok=True)

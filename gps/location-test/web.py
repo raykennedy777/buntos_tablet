@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Test page on 127.0.0.1:8765 that reports to stdout, and proxies on 8771 to 8776 that note each address and refuse it. Ends after 10 minutes, or the seconds given. / is the page for a test outdoors."""
-import http.server, sys, threading, time, socketserver, urllib.parse as u
+import http.server, sys, threading, time, urllib.parse as u
 PAGE=b"""<!doctype html><title>t</title><script>
 const q=new URLSearchParams(location.search), t0=performance.now();
 const say=m=>fetch('/r?n='+q.get('n')+'&m='+encodeURIComponent(((performance.now()-t0)/1000).toFixed(1)+' s: '+m));

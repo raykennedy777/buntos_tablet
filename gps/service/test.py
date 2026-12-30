@@ -19,7 +19,6 @@ if "GPS_TEST_BUS" not in os.environ:
     bad = sum(concurrent.futures.ThreadPoolExecutor(4).map(one, names))
     print(f"{len(names)} tests, {bad} bad")
     sys.exit(bool(bad))
-import gi
 from gi.repository import Gio, GLib
 
 SECOND = 0.02

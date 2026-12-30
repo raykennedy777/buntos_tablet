@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """What Chromium browsers do with the location (apps.sh starts it with TEST=chromium.py): the state of a page that asks, who GeoClue sees, and
 the sessions of the portal. No test with a good or bad end: it only reports. About 15 s for each browser, all at the same time in turn."""
-import json, os, subprocess, sys, tempfile, threading, time
+import json, os, subprocess, tempfile, threading, time
 
 import http.server
 import gi
