@@ -4,7 +4,7 @@ Start here after a break. Details are in the linked files.
 
 ## What runs on the tablet
 
-- **Kernel** `7.2.12-tb375fc-23` since 2026-12-30, **desktop packages** `0.1.0+r1151` (upstream 1.0.5 with our patches) since 2026-12-29. All changes with their undo: [tablet-state.md](tablet-state.md).
+- **Kernel** `7.2.12-tb375fc-24` since 2026-12-31, **desktop packages** `0.1.0+r1151` (upstream 1.0.5 with our patches) since 2026-12-29. All changes with their undo: [tablet-state.md](tablet-state.md).
 - **Source:** branch `up105b` in `source/` is the installed desktop, branch `tablet` is the one that `patches/` exports. `source/` is not pushed. A copy of all its branches is in
   [`source-backup/`](../source-backup/README.md).
 
