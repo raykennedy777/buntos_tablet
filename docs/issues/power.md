@@ -46,6 +46,9 @@
     VCORE off for 24786 s, 0 repairs. By the voltage: about 4288 mV before it (4279 mV at 356 mA, 27 mOhm), 4287 mV rested after it. 30 mA would be 207 mAh and a drop of 25 mV or more.
     GPS had power for 0.15 s in that start, by a mistake (the debug file `probe_test`).
   - **So the 30 mA never came back,** not after GPS (6 mA), not on a normal night (11 mA), not after the NPU (10 mA). A jump of the gauge is the most probable cause. Not proven: that night cannot be repeated.
+  - **First night on `-24` is good (2026-12-31 00:10 to 06:39, 23326 s in one piece, dock out 7 s before it):** `released 0x1f`, 26 MHz and VCORE off for 23325 s, no fault.
+    A second sleep from 07:01 to 08:44 (6187 s) is the same, VCORE off for 6186.9 s. It needed 1 repair of the memory scaling registers, then `registers as before, stage 3 allowed`.
+    The gauge says 6 mAh and 0 mAh. The battery was full in both, and the gauge jumps, so this gives **no value for the current**. The voltage of the rested battery was not read.
   - **Warnings of the USB gadget in the light sleep on a charger (seen 2026-12-30, from 2026-12-29 evening on `-22`):** `WARNING: drivers/usb/gadget/composite.c:1575 at composite_setup_complete`,
     `unknown request`, 31 times. Each brief wake-up (each 10 s) makes `buntos-usb-gadg` turn the gadget off and on, and `mtu3_gadget_stop()` gives back a request that the
     composite driver no longer knows. No crash, none in a sleep on battery. Not examined; whether `-21` had it is not known. A `grep` for faults must not be hidden by the `[TZ_LOG]` lines.
