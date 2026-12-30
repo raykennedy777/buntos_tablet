@@ -6,7 +6,7 @@ number of seconds differ. fppass and fpkey are pretended here; test-host.sh runs
 
   test-fpd.py             all parts at the same time
   test-fpd.py PART        one part, with all of its checks"""
-import atexit, json, os, pwd, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import atexit, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UID = {"root": 0, "_greetd": 990, "ann": 1001, "bob": 1002, "eve": 1003, "svc": 200}    # ann: administrator

@@ -1,4 +1,4 @@
-import struct,sys,os
+import struct,sys
 d=open(sys.argv[1],'rb').read(); o=sys.argv[2]
 assert d[:8]==b'VNDRBOOT'
 ver,page=struct.unpack('<II',d[8:16]); rsz,=struct.unpack('<I',d[24:28]); hs,dsz=struct.unpack('<II',d[2096:2104])

@@ -22,7 +22,6 @@
 #include <sys/random.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 
 #ifdef FPKEY_TEST
 #define RECORDS test_path("records")
