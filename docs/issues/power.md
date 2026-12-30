@@ -840,7 +840,8 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### The monitor is blank at a closed cover, the login details are on the tablet's own screen
 
-- **State (2026-12-31):** cause proven in the code and the log, udev rule installed (`patches/0156`), counts from the next plug of the dock. **Not tested by the user yet.**
+- **State (2026-12-31):** cause proven in the code and the log, fixed by a udev rule (`patches/0156`), installed 08:50. The user: "seems better now". Log of two plugs with a closed cover (08:52:50, 08:53:26): the keyboard is `external`,
+  only the monitor is in the layout 2.5 s later, no false `lid opened`, and the tablet slept after the dock was pulled out (08:53:15). Not known: if a key was pressed on the keyboard in that test.
 - **Seen by the user:** dock plugged in with a closed cover: the monitor shows the lock screen without the password field. The fingerprint still unlocks.
 - **Cause:** the hub in the dock says "fixed", so `65-integration.rules` tags the keyboard behind it `ID_INTEGRATION=internal`. libinput pairs an internal keyboard with the lid switch
   (`fallback_lid_keyboard_event()`): a key press at a closed cover counts as "lid opened". On 2026-12-31 at 06:39:29 `bunt-comp` logged `lid opened`, logind did not, and the switch
