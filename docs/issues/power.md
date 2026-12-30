@@ -838,6 +838,20 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 - **Fix:** a monitor at the same connector again within 30 s stays dark. A new one is a normal wake-up, so the clock runs again.
 - **Hand test:** cover closed, monitor and keyboard at the dock, wait until the screens go dark, switch the monitor off and on: it stays dark, and a key turns it on.
 
+### The monitor is blank at a closed cover, the login details are on the tablet's own screen
+
+- **State (2026-12-31):** cause proven in the code and the log, udev rule installed (`patches/0156`), counts from the next plug of the dock. **Not tested by the user yet.**
+- **Seen by the user:** dock plugged in with a closed cover: the monitor shows the lock screen without the password field. The fingerprint still unlocks.
+- **Cause:** the hub in the dock says "fixed", so `65-integration.rules` tags the keyboard behind it `ID_INTEGRATION=internal`. libinput pairs an internal keyboard with the lid switch
+  (`fallback_lid_keyboard_event()`): a key press at a closed cover counts as "lid opened". On 2026-12-31 at 06:39:29 `bunt-comp` logged `lid opened`, logind did not, and the switch
+  had no interrupt. From then on the desktop had an open cover: at 08:44 it turned the built-in screen on, and the lock screen put its field there, on the first screen it knows.
+- **Also from it:** the built-in screen was on under the closed cover, and the tablet did not sleep when the dock was pulled out (06:56).
+- **Fix:** `66-buntos-tb375fc-usb-external.rules` tags each USB input device `external`.
+- **Hand test:** open and close the cover once (the desktop takes the real state again). Plug in the dock, unlock, type on its keyboard, pull the dock out, wait 10 s, plug it in.
+  **Good:** the login details are on the monitor. For about 3 s they can be missing: until the keyboard is there, the desktop keeps the dark screen in the layout.
+  `journalctl -b | grep -i "lid opened"` has a line from logind for each one from `bunt-comp`.
+- **Open:** a dock with a monitor but **no** keyboard or mouse, cover closed: the field stays on the dark screen (read in the code, not tried). `bunt-lock` would have to move it.
+
 ### A USB mouse or keyboard at the dock cannot wake the tablet
 
 - **State:** not built, a separate item. It works only in a moment when the tablet is up in its sleep.

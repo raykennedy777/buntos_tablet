@@ -1,7 +1,7 @@
 From 2919c66a4ecacccbb08d454dc1229095463dbc9f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 23:45:02 +0000
-Subject: [PATCH 137/155] feat: the menu bar shows the menus of Chromium and
+Subject: [PATCH 137/156] feat: the menu bar shows the menus of Chromium and
  Electron apps
 
 The menu bar had only File and Window for Helium, Chromium and T3 Code.

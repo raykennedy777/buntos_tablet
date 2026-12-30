@@ -1,7 +1,7 @@
 From 040e568074431d725097cfeb4718f9933216aa83 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 23:37:32 +1100
-Subject: [PATCH 154/155] fix(comp): wait for the EDID of a monitor before it
+Subject: [PATCH 154/156] fix(comp): wait for the EDID of a monitor before it
  comes on
 
 A USB-C dock that is plugged in with a closed cover woke the tablet, and the

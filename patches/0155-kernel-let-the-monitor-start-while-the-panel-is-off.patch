@@ -1,7 +1,7 @@
 From 5e1595ec9389fcb0ac4a76313288c92161efe884 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 23:58:03 +1100
-Subject: [PATCH 155/155] kernel: let the monitor start while the panel is off
+Subject: [PATCH 155/156] kernel: let the monitor start while the panel is off
 
 A monitor on a USB-C dock stayed black when it came on with a closed cover, and
 the desktop stood still for 32 seconds when the dock came out. The overlay of the

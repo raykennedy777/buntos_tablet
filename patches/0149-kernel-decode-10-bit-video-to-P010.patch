@@ -1,7 +1,7 @@
 From 227a75e1d0a5d576d60079a2668577c6a9846308 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 22:29:22 +1100
-Subject: [PATCH 149/155] kernel: decode 10-bit video to P010
+Subject: [PATCH 149/156] kernel: decode 10-bit video to P010
 
 Patch 0443. The firmware offers 10-bit frames in MT2T, and the driver refused
 them. Now it writes them out as P010, with NEON. Tested on the tablet: 402 frames

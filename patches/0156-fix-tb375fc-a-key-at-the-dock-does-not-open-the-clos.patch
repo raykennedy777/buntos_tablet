@@ -1,0 +1,41 @@
+From 9cc40da7f1baea911413c313dbae659a098e97f7 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 08:51:03 +1100
+Subject: [PATCH 156/156] fix(tb375fc): a key at the dock does not open the
+ closed lid
+
+The hub in a dock says that its devices are fixed, so udev calls the
+keyboard internal and libinput takes a key press as an open lid. Tag
+each USB input device as external.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../rules.d/66-buntos-tb375fc-usb-external.rules  | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+ create mode 100644 bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/66-buntos-tb375fc-usb-external.rules
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/66-buntos-tb375fc-usb-external.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/66-buntos-tb375fc-usb-external.rules
+new file mode 100644
+index 00000000..5f3b376c
+--- /dev/null
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/66-buntos-tb375fc-usb-external.rules
+@@ -0,0 +1,15 @@
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++#
++# TB375FC: each USB input device is external. The tablet has no USB device of its own: the keyboard cover is a serial
++# device, touch and pen are on SPI.
++#
++# 65-integration.rules of systemd calls a USB device internal if a hub above it says "fixed". The hub inside a dock
++# says so. libinput then pairs the keyboard at the dock with the lid switch: a key press while the cover is closed
++# means "the lid is open" to it. bunt-comp turned the built-in screen on under the closed cover, and the next lock
++# screen put its password field there.
++#
++# After 65-integration.rules, before 70-touchpad.rules (which can correct one touchpad). libinput reads it when the
++# device is plugged in.
++ACTION!="remove", SUBSYSTEM=="input", ENV{ID_BUS}=="usb", ENV{ID_INTEGRATION}="external"
++ACTION!="remove", SUBSYSTEM=="input", ENV{ID_BUS}=="usb", ENV{ID_INPUT_TOUCHPAD}=="1", ENV{ID_INPUT_TOUCHPAD_INTEGRATION}="external"
+-- 
+2.54.0 (Apple Git-157)
+

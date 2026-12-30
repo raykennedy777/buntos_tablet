@@ -1,7 +1,7 @@
 From cb50b65fee3842c3d52b44aa95a20d72292690d1 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 25 Dec 2026 18:20:51 +1100
-Subject: [PATCH 099/155] fix(setup): write the first files of a new home as
+Subject: [PATCH 099/156] fix(setup): write the first files of a new home as
  its user, not as root
 
 A process that is left from a deleted account with the same number could change a
