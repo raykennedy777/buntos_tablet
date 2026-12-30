@@ -5,7 +5,7 @@ BuntOS starts from slot B, with the dev start-up image and kernel
 started since the install. Overview of the whole state: [status.md](status.md).
 
 **Since the cleanup of 2026-12-29 20:30 an undo below that needs a folder `/var/lib/*-old`, `/var/lib/*-before-*`, `/var/lib/bunt-desktop-r931`, a `ready*` folder or an older package file no longer works.** The user
-does not need them. Ways back that stay: the previous kernel in the recovery menu, the snapshot `apt-20261229-202941` (`apt-guard list`), and the installed packages in `~/buntos-build/k22` and `~/buntos-build/r1151`.
+does not need them. The install scripts for those steps left the repo on 2026-12-30; to read one: `git show f21c047:scripts/<name>`. Ways back that stay: the previous kernel in the recovery menu, the snapshot `apt-20261229-202941` (`apt-guard list`), and the installed packages in `~/buntos-build/k22` and `~/buntos-build/r1151`.
 
 | Change | Undo |
 |---|---|
