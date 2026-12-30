@@ -12,7 +12,7 @@ software decoder, 8 bits and 10 bits. test.sh still says FAIL for "dark" on 10 o
 12 streams with 8 bits and on one with 10, the same 10 as without this change: the
 frames are right, but no second session begins before those streams end.
 test.sh takes JOBS and ONLY. Tested on the tablet with
-ffmpeg and mpv; the browsers not yet.
+ffmpeg, mpv, Helium and Firefox.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>

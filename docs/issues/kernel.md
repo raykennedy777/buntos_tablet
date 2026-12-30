@@ -443,10 +443,10 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Not explained:** short test files sometimes lose their last 1 or 2 frames with `Failed to sync surface: invalid VASurfaceID`, with VP9 too. The frames that come out are right.
 - **Not possible in hardware:** 1440×2560, because the driver allows 2176 lines at most.
 
-## 10-bit video: HEVC works with a new driver, not installed yet
+## 10-bit video: HEVC works, VP9 and AV1 need the VA-API driver
 
-- **State (2026-12-30):** **works in a test, not installed.** The new module and the new VA-API driver decode HEVC Main 10 on the tablet, and `mpv --hwdec=vaapi` plays it. The module was loaded by hand:
-  a restart brings the installed one back. Open: the install (needs the user's yes), Helium and Firefox.
+- **State (2026-12-30):** **HEVC Main 10 fixed and installed** (module and VA-API driver, `scripts/video-10bit/install.sh`, undo there). `mpv`, Helium and Firefox play it in hardware. **Open:** 10-bit VP9 and AV1 in
+  the VA-API driver. The kernel driver does them already.
 - **Seen:** `mpv --hwdec=v4l2m2m-copy` with a 10-bit HEVC file (Main 10, 1080p50) shows no picture and has to be killed. 8-bit H.264 plays in hardware. Without `--hwdec`, `mpv` decodes on the CPU
   and plays both.
 - **Kernel log:**
@@ -459,7 +459,6 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 - **Why it is refused:** the firmware reads the headers and offers frames in `MT2T`, the 10-bit block format of MediaTek. The driver takes only 8-bit `MM21`. So the gap is in our driver.
 - **Why it hangs:** only the buffer with the headers comes back as faulty. The next one goes to the firmware, which waits for frame buffers and does not answer. After 3 s the session is dead,
   `vdec_job_ready()` says no for ever, and `poll()` never returns.
-- **Until it is installed:** no `v4l2m2m` in `mpv` for 10-bit files. The browsers and `ffmpeg` with VA-API do not hang: that driver offers no 10-bit profile, so they do not start the decoder.
 
 **What the three commits do**
 
@@ -469,7 +468,7 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 3. **VA-API:** HEVC Main 10 with `P010`. The Mesa driver takes `P010`, `R16` and `GR32` as a dma-buf.
 
 - **`mpv` needs `--hwdec=vaapi` for 10-bit:** the `v4l2m2m` wrapper of FFmpeg 9.1 does not know `P010`.
-- **Not done:** 10-bit VP9 and AV1. They stay in software.
+- **Not done:** 10-bit VP9 and AV1 in the VA-API driver. They stay in software in `mpv` and the browsers.
 - **Tests without the decoder** (`mock/test.sh`): all ways give the frames of a software decoder. `dark` says FAIL for 10 of the 12 streams with 8 bits, with the installed driver too: the frames are right and no
   session begins in the dark, but those streams end before a second session begins, and the script asks for one.
 
@@ -481,11 +480,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 | 8-bit HEVC, H.264, VP9 and AV1 | 200 of 200 frames the same |
 | 2160p, 120 frames | 0.69 s and 0.23 s of CPU time; software 1.58 s and 8.5 s |
 | `mpv --hwdec=vaapi` in a window, 1080p50 for 7 s with a seek | `p010`, 0 dropped frames, a screenshot is the same as with software |
+| 10-bit VP9 and AV1, 1080p, through GStreamer (`v4l2vp9dec`, `v4l2av1dec`) | 60 of 60 frames the same, each |
+| Helium, 10-bit HEVC | 1080p50: 1 of 305 frames dropped. 2160p60: 16 of 356 |
+| Firefox, 10-bit HEVC | 1080p50: 27 of 300 dropped straight after its start, then 5 to 9 of 300 (8 bits: 0). 2160p60: 13 of 359 |
 | HEVC 4:2:2 | `poll()` and `QBUF` give an error at once, then H.264 works on the same handle |
 
 - **The first version of 0442 did not refuse 4:2:2:** the firmware sets `VDEC_HW_NOT_SUPPORT` (`0x4`) and fails the command as well, and the driver looked at the flag only without an error.
 - **`mpv --hwdec=v4l2m2m-copy` still hangs** with 10 bits (FFmpeg takes the frames and calls them invalid), and now and then at the end of an 8-bit file, with the installed module too. Use `--hwdec=vaapi`.
 - **Not refused:** H.264 with 4:2:2. The firmware only asks for headers (`0x8`), as for a stream that starts in the middle.
+- **Interlaced H.264** goes to software in `mpv` with `hwdec=vaapi`, and its deinterlacer works.
 - **AV1, older than this work:** in about 1 of 30 runs of `ffmpeg` with VA-API, `av1-svt-720.mp4` loses its last frame (`Failed to sync surface: invalid VASurfaceID`). The installed module with the installed VA-API
   driver does it too (2 of 60). Not looked into.
 
@@ -495,8 +498,8 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 2. `scripts/video-10bit/real-test.sh` must end with `GOOD` (about 00:00:30).
 3. `LIBVA_DRIVERS_PATH=~/buntos-build/vdec-refuse/dri mpv --hwdec=vaapi <10-bit file>`.
 
-**Next:** install both and test 10-bit HEVC in Helium and Firefox. The two belong together: with the new VA-API driver and the old module, 10-bit HEVC hangs or fails in a browser. The new module with the
-installed VA-API driver is good for 8 bits.
+**The two files belong together:** with the new VA-API driver and the old module, 10-bit HEVC hangs or fails in a browser. A new kernel package before patches 0442 and 0443 are in it brings the old module back: then
+run `install.sh undo` first, or build the module for that kernel.
 
 Build the module again: `scripts/build-chroot.sh 'T=c10 bash $HOME/vdec-refuse/mk22.sh'` (about 00:00:10, the kernel tree for `-22` is in `kbuild/tb375fc/out-22`).
 
