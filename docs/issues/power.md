@@ -808,7 +808,8 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ### The desktop stands still for 32 s after the dock is plugged in with a closed cover
 
-- **State (2026-12-30):** open, seen once, on kernel `-23`. It looked like a crash: all screens dark, no answer to cover, finger or power key. No restart, no program ended.
+- **State (2026-12-30):** the desktop part is built and tested, **not installed** (`patches/0154`, `up105b` `f41744fc`). The program is `~/buntos-build/edid/bunt-comp` on the tablet (sha256 `cb4cc549…`): install it with `sudo sh speed/install.sh comp <file>`, then log out. The kernel part is open.
+- Seen once, on kernel `-23`. It looked like a crash: all screens dark, no answer to cover, finger or power key. No restart, no program ended.
 - **Seen (23:29:45 to 23:30:52):** cover closed with the dock in, dock pulled out, sleep, dock plugged in again 3 s into the sleep. `charge-sleep` ended the job (`end: dock`, as planned).
   1. 23:30:04: AUX fails about 670 times in 2 s, `Can't parse capabilities`. The EDID is missing, so the compositor sets DP-1 to 640x480, while the link is not trained.
   2. 23:30:07.0: `WARNING` in `drm_atomic_helper_wait_for_vblanks`: the picture output of DP-1 gives no vblank.
@@ -817,8 +818,12 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
   5. Then the old events ran: "lid closed" sent the tablet to sleep again (23:30:42 to 23:30:51), although the cover was open since 23:30:18. The power key woke it.
 - **Not from `-23` as far as the code shows:** it differs from `-22` only in the video decoder. The starts of `-22` had no plug of the dock in the log, so they prove nothing. `-22` has the `WARNING` of step 2 four times, with no stop after it.
 - **Each plug on `-23` had the AUX errors and 640x480 first** (4 of 4, also at the start). The other three came right after 1 to 2 s, with no stop. Why the output gave no vblank this time is not known.
-- **Ideas for a fix, not tried:** kernel: tell the desktop of the plug only after the training (0266 and 0269 wanted that), and keep the vblanks running, or end the wait at once, when the link is down. Compositor: do not light a new
-  DisplayPort monitor without an EDID for the first 3 s, and look at the real state of the cover before a sleep that waited.
+- **Fix, compositor:** a DisplayPort monitor without an EDID stays off for up to 5 s (`edid_step` in `udev.rs`), so there is no output with 640x480 to take away. The kernel sends an event when it has the EDID (0400), and it can read it with the output off (seen at 23:32:15).
+  A closed cover asks for no sleep in that time. After a stop of the loop the idle clock skips one look, so that an old "lid closed" does not send the tablet to sleep.
+  472 compositor tests pass, 2 are new. No test can show the stop in the kernel: that needs the dock.
+- **Left in the compositor:** a monitor that answers only after more than 5 s still comes on with 640x480 and is set up again.
+- **Idea for the kernel, not tried:** end the wait at once when the link is down, or keep the vblanks running.
+- **Hand test:** cover closed with the dock in, pull the dock out, wait for the sleep (about 5 s), plug it in. **Good:** the monitor comes on at its own resolution in about 5 s, and the log has "a monitor has no EDID yet" and no `flip_done timed out`. Do it 5 times: the fault came in 1 of 4 plugs.
 - **If it comes again:** wait 40 s, then press the power key one time. Do not hold it.
 
 ### Cover closed, screens dark for no use: a monitor that reports itself anew comes on and stays on

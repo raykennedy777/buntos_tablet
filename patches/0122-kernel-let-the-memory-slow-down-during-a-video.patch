@@ -1,7 +1,7 @@
 From 5880b8468b0e17c07ceee53b95adf344ead94ada Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Mon, 28 Dec 2026 09:24:54 +1100
-Subject: [PATCH 122/153] kernel: let the memory slow down during a video
+Subject: [PATCH 122/154] kernel: let the memory slow down during a video
 
 Patch 0441. The coprocessor held the memory at its top level for the decoder,
 so mtk_dvfsrc.scale saved nothing during a video. Now only the camera holds it,

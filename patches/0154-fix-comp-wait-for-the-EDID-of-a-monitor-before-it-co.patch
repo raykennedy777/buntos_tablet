@@ -1,0 +1,237 @@
+From 040e568074431d725097cfeb4718f9933216aa83 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 23:37:32 +1100
+Subject: [PATCH 154/154] fix(comp): wait for the EDID of a monitor before it
+ comes on
+
+A USB-C dock that is plugged in with a closed cover woke the tablet, and the
+link of its monitor was not trained for 2 seconds. The compositor lit DP-1
+with 640x480, the guess of the kernel. When the EDID came, it took that output
+away to set it up again, and the kernel waited 32 seconds for an output without
+a vblank. The whole desktop stood still, which looked like a crash.
+
+Now a DisplayPort monitor without an EDID stays off for up to 5 seconds. The
+kernel tells when it has read the EDID. A monitor without one comes on after
+that time as before. A closed cover asks for no sleep while a monitor waits.
+
+After a stop of the event loop the idle clock lets the waiting input go first:
+"cover closed" was 20 seconds old, and the tablet slept with an open cover.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/idle.rs |  18 +++++++++
+ comp/src/udev.rs | 102 +++++++++++++++++++++++++++++++++++++++++++++--
+ 2 files changed, 117 insertions(+), 3 deletions(-)
+
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index f38e88f0..3a5e75f7 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -224,6 +224,12 @@ pub fn waits_for_decoder(since: &mut Option<Instant>, runs: bool, now: Instant)
+     now.saturating_duration_since(*since.get_or_insert(now)) < DECODER_WAIT
+ }
+ 
++/// Whether the check comes much later than planned: the loop stood still, for example in a call to the kernel. What
++/// the person did meanwhile waits in the queue, so the state of the lid can be an old one
++pub fn stalled(last_tick: Option<Instant>, now: Instant) -> bool {
++    last_tick.is_some_and(|last| now.saturating_duration_since(last) >= TICK * 3)
++}
++
+ /// Whether a refused request for sleep can be made again
+ pub fn sleep_retry_due(refused_at: Option<Instant>, now: Instant) -> bool {
+     refused_at.is_some_and(|at| now.saturating_duration_since(at) >= SLEEP_RETRY)
+@@ -325,6 +331,8 @@ pub struct Idle {
+     pub sleep_requested: bool,
+     /// When logind refused that request. Cleared by input
+     pub sleep_refused_at: Option<Instant>,
++    /// When the clock was last looked at (stalled)
++    pub last_tick: Option<Instant>,
+     /// Since when a sleep waits for the hardware video decoder
+     pub decoder_wait: Option<Instant>,
+     /// The power key asked for sleep, so the time without input and the charger do not matter
+@@ -391,6 +399,7 @@ impl Default for Idle {
+             inhibitors: Vec::new(),
+             sleep_requested: false,
+             sleep_refused_at: None,
++            last_tick: None,
+             decoder_wait: None,
+             sleep_by_key: false,
+             peek: false,
+@@ -452,6 +461,15 @@ delegate_idle_inhibit!(BuntState);
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn a_late_check_is_seen() {
++        let start = Instant::now();
++        assert!(!stalled(None, start), "the first one");
++        assert!(!stalled(Some(start), start + TICK));
++        assert!(!stalled(Some(start), start + TICK * 2));
++        assert!(stalled(Some(start), start + Duration::from_secs(32)));
++    }
++
+     #[test]
+     fn a_sleep_waits_for_the_decoder_but_not_for_good() {
+         let start = Instant::now();
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 4bd9c8b7..54719bbe 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -216,6 +216,8 @@ pub struct UdevData {
+     /// 렌더러가 그릴 수 있는 형식
+     render_formats: Vec<Format>,
+     outputs: HashMap<CrtcId, OutputSurface>,
++    /// Monitors that wait for their EDID before they come on, and since when (edid_step)
++    edid_waits: HashMap<(libc::dev_t, connector::Handle), Instant>,
+     cursor: Cursor,
+     /// 연결된 포인터 장치(마우스, 터치패드). 시스템 설정의 마우스 설정을 쓴다
+     pointer_devices: Vec<InputDevice>,
+@@ -651,6 +653,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+         allocator,
+         render_formats: render_formats.into_iter().collect(),
+         outputs: HashMap::new(),
++        edid_waits: HashMap::new(),
+         cursor,
+         pointer_devices: Vec::new(),
+         keyboard_devices: Vec::new(),
+@@ -926,9 +929,45 @@ impl BuntState {
+         let primary = self.backend.primary;
+         let mut cards: Vec<libc::dev_t> = self.backend.cards.keys().copied().collect();
+         cards.sort_by_key(|card| (*card != primary, *card));
+-        for card in cards {
+-            for (info, crtc) in self.connected_screens(card) {
+-                self.connector_connected(info, crtc);
++        let found: Vec<_> = cards
++            .into_iter()
++            .flat_map(|card| self.connected_screens(card))
++            .collect();
++        let missing: Vec<_> = found
++            .iter()
++            .filter(|(info, crtc)| {
++                info.interface() == connector::Interface::DisplayPort
++                    && self
++                        .backend
++                        .cards
++                        .get(&crtc.card)
++                        .is_some_and(|card| edid_blob(&card.drm, info.handle()).is_none())
++            })
++            .map(|(info, crtc)| (crtc.card, info.handle()))
++            .collect();
++        let new = edid_step(&mut self.backend.edid_waits, &missing, Instant::now());
++        for (info, crtc) in found {
++            if self
++                .backend
++                .edid_waits
++                .contains_key(&(crtc.card, info.handle()))
++            {
++                continue;
++            }
++            self.connector_connected(info, crtc);
++        }
++        if new {
++            tracing::info!("a monitor has no EDID yet, waiting for it");
++            // The kernel tells when it has read the EDID (connectors_changed). This is for a monitor without one
++            let timer = Timer::from_duration(EDID_WAIT);
++            if let Err(err) = self.loop_handle.insert_source(timer, |_, _, state| {
++                if !state.backend.edid_waits.is_empty() {
++                    state.connectors_changed();
++                }
++                TimeoutAction::Drop
++            }) {
++                tracing::warn!("failed to wait for the EDID of a monitor: {err}");
++                self.backend.edid_waits.clear();
+             }
+         }
+     }
+@@ -2839,9 +2878,15 @@ impl BuntState {
+     /// 시계를 한 번 본다 (idle.rs의 TICK마다)
+     fn idle_tick(&mut self) {
+         self.publish_idle();
++        let now = Instant::now();
++        let stalled = crate::idle::stalled(self.idle.last_tick.replace(now), now);
+         if !self.backend.session.is_active() {
+             return;
+         }
++        if stalled {
++            tracing::warn!("idle: the desktop stood still, looking at the waiting input first");
++            return;
++        }
+         // 처음 한 번 전원 키를 맞춘다: logind가 짧은 누름으로 잠드는 기기면 전원 메뉴를 쓰고, 지난 로그인에서 켠
+         // 깨어 있기도 전원 키를 가진다
+         if !std::mem::replace(&mut self.idle.power_key_synced, true) {
+@@ -2879,6 +2924,8 @@ impl BuntState {
+             && self
+                 .lid
+                 .sleep_due(self.idle.last_input, self.idle.resumed_at, now)
++            // A monitor that is about to come on can make a clamshell
++            && self.backend.edid_waits.is_empty()
+             && !self.media.keeps_awake(now)
+             && !self.waits_for_decoder(now)
+         {
+@@ -4464,6 +4511,35 @@ fn edid_blob(device: &impl ControlDevice, connector: connector::Handle) -> Optio
+     })
+ }
+ 
++/// How long a DisplayPort monitor may come without an EDID before it is used with the modes that the kernel guesses.
++/// Behind a USB-C dock it took up to 2.3 s after a wake-up, and the kernel tries each second
++const EDID_WAIT: Duration = Duration::from_secs(5);
++
++/// `missing` are the monitors without an EDID that have no output yet. Afterwards `waits` has those that stay off for
++/// now. True if one of them is new. Without this a monitor came on with 640x480 while its link was not trained, and
++/// taking that output away again held the whole desktop for 32 s in the kernel
++fn edid_step<K: Copy + Eq + std::hash::Hash>(
++    waits: &mut HashMap<K, Instant>,
++    missing: &[K],
++    now: Instant,
++) -> bool {
++    waits.retain(|key, _| missing.contains(key));
++    let mut new = false;
++    for key in missing {
++        match waits.get(key) {
++            Some(since) if now.saturating_duration_since(*since) >= EDID_WAIT => {
++                waits.remove(key);
++            }
++            Some(_) => {}
++            None => {
++                waits.insert(*key, now);
++                new = true;
++            }
++        }
++    }
++    new
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum EdidChange {
+     Same,
+@@ -4854,6 +4930,26 @@ mod tests {
+         assert_ne!(main.key(), other.key());
+     }
+ 
++    #[test]
++    fn a_monitor_waits_for_its_edid_but_not_for_good() {
++        let start = Instant::now();
++        let at = |ms| start + Duration::from_millis(ms);
++        let mut waits = HashMap::new();
++        assert!(edid_step(&mut waits, &[1], start), "a new one waits");
++        assert!(!edid_step(&mut waits, &[1], at(2000)), "and goes on");
++        assert!(waits.contains_key(&1));
++        assert!(!edid_step(&mut waits, &[], at(2300)), "the EDID is there");
++        assert!(waits.is_empty());
++
++        // Unplugged and plugged again: the time begins anew. A second monitor has its own
++        assert!(edid_step(&mut waits, &[1], at(3000)));
++        assert!(edid_step(&mut waits, &[1, 2], at(6000)));
++        assert!(!edid_step(&mut waits, &[1, 2], at(8000)));
++        assert_eq!(waits.keys().collect::<Vec<_>>(), [&2], "1 comes on without");
++        assert!(!edid_step(&mut waits, &[2], at(11000)));
++        assert!(waits.is_empty());
++    }
++
+     #[test]
+     fn a_monitor_keeps_its_modes_while_its_edid_cannot_be_read() {
+         assert_eq!(edid_change(false, true, false), EdidChange::Lost);
+-- 
+2.54.0 (Apple Git-157)
+

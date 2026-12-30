@@ -1,7 +1,7 @@
 From adde9e5bb1d2fdf1d989a6d8ccb778b2003c572c Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Wed, 30 Dec 2026 23:15:09 +1100
-Subject: [PATCH 153/153] vaapi: package version 0.6 for the 10-bit decoder
+Subject: [PATCH 153/154] vaapi: package version 0.6 for the 10-bit decoder
 
 The tablet has package 0.1 with newer driver files over it. A higher version
 replaces those files in one normal package update.

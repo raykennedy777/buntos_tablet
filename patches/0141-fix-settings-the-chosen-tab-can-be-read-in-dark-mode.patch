@@ -1,7 +1,7 @@
 From 27ed38737b56dd028907d706faa96cd0a9484076 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 141/153] fix(settings): the chosen tab can be read in dark
+Subject: [PATCH 141/154] fix(settings): the chosen tab can be read in dark
  mode
 
 The chosen part of a segmented control (Trackpad, Sound) was the white of the

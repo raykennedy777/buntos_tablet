@@ -1,7 +1,7 @@
 From 109aeca86b03a1cd7f2c905b38a924aee712b4b8 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 124/153] fix(shell): Enter opens the app that was typed, not
+Subject: [PATCH 124/154] fix(shell): Enter opens the app that was typed, not
  the one before
 
 The search entry of GTK reports a change 150 ms after the last letter. Enter

@@ -1,7 +1,7 @@
 From fc78726a87f2bf93e65383e906dfe0726274d382 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:38:17 +1100
-Subject: [PATCH 114/153] fix: quick swipes with three fingers on the trackpad
+Subject: [PATCH 114/154] fix: quick swipes with three fingers on the trackpad
  count
 
 libinput needs up to 110 ms to call three fingers a swipe, so a quick one has

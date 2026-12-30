@@ -1,7 +1,7 @@
 From b342dfc4f0e1464d9ce55157907a56997b327ccb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Sun, 27 Dec 2026 19:48:06 +0000
-Subject: [PATCH 136/153] fix(shell): names in Control Center are no longer cut
+Subject: [PATCH 136/154] fix(shell): names in Control Center are no longer cut
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
 Content-Transfer-Encoding: 8bit
