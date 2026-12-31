@@ -51,13 +51,16 @@ def ev():
         for l in open("{d}/ev"): print(l, end="", flush=True)
 threading.Thread(target=ev, daemon=True).start()
 for l in sys.stdin:
-    open("{d}/cmd", "a").write(l); print("ok", flush=True)
+    if l != "auth-id\\n": open("{d}/cmd", "a").write(l)
+    elif os.path.exists("{d}/no-id"): print("error -22", flush=True); continue
+    else: print("auth-id 4711", flush=True)
+    print("ok", flush=True)
 '''
 # reads the password as the real ones do, byte by byte. "slow-" passwords take a second to check
 HELPER = f'''#!/usr/bin/python3
 import os, sys, time, select
 def byte():
-    if not select.select([0], [], [], 3)[0]: sys.exit(2)
+    if not select.select([0], [], [], 6 if "120" in sys.argv else 3)[0]: sys.exit(2)
     return os.read(0, 1) or sys.exit(2)
 p = b""
 while (b := byte()) != b"\\n": p += b
@@ -66,7 +69,7 @@ open("{d}/checked", "a").write(" ".join(sys.argv[1:]) + "\\n")
 if p.startswith("slow-"): time.sleep(1); p = p[5:]
 if p == "broken": sys.exit(3)
 if p == "killed": os.kill(os.getpid(), 14)
-sys.exit(p != "pw-" + sys.argv[-1])
+sys.exit(p != "pw-" + sys.argv[2 if sys.argv[1] == "relay" else 1])
 '''
 
 
@@ -86,6 +89,7 @@ def build():
     put('SHADOW = "/etc/shadow"', f'SHADOW = "{d}/shadow"')
     put('"/run/systemd/seats/seat0"', f'"{d}/seat"')
     put('PROC = "/proc"', f'PROC = "{d}/proc"')
+    put("\nFIRST = 600 ", "\nFIRST = 3 ")
     put("\nSHOWN = 2 ", "\nSHOWN = .6 ")
     put("\nREFUSED = 10 ", "\nREFUSED = 1 ")
     put("\nPAUSE = 60 ", "\nPAUSE = 2 ")
@@ -135,13 +139,21 @@ class C:
         self.s.settimeout(8)
         self.s.connect(d + "/s")
         self.s.sendall(f"@{UID[who]} {q}{end}".encode())
-        self.f = self.s.makefile()
+        self.b = b""
 
-    def r(self):
+    def r(self, seconds=8):
+        """The next line. "": the connection ended, or nothing came"""
+        self.s.settimeout(seconds)
         try:
-            return self.f.readline().strip()
-        except ConnectionResetError:
+            while b"\n" not in self.b:
+                more = self.s.recv(4096)
+                if not more:
+                    break
+                self.b += more
+        except (ConnectionResetError, TimeoutError):
             return ""
+        line, _, self.b = self.b.partition(b"\n")
+        return line.decode().strip()
 
     def rest(self):
         lines = []
@@ -153,7 +165,6 @@ class C:
         self.s.sendall(text.encode() + b"\n")
 
     def close(self):
-        self.f.close()
         self.s.close()
 
 
@@ -299,7 +310,7 @@ def add():
     touch("progress 11 3"); eq(c.r(), "progress 3", "progress"); touch("acquired 5"); eq(c.r(), "acquired 5", "hint")
     touch("enrolled 11"); eq(c.rest(), ["enrolled 11"], "enrolled"); eq(fingers()["11"], {"user": "ann", "uid": 1001, "name": "Left thumb"}, "stored with its name")
     eq(cmds()[-1], "enroll-done", "enrolment closed")
-    eq(open(d + "/checked").read().split("\n")[-2], "ann", "the check is for the caller, and the password is not on the command line")
+    eq(open(d + "/checked").read().split("\n")[-2], "ann 10", "the check is for the caller, and the password is not on the command line")
     eq(C("ann", "fingers ann").rest(), ["max 5", "keyring none", "finger 1 7", "finger 2 11 Left thumb", "ok"], "fingers")
     eq(C("root", "list ann").rest(), ["finger 1 7", "finger 2 11 Left thumb", "ok"], "list")
     eq(one("ann", "add ann"), "password", "one password is for one finger")
@@ -320,7 +331,7 @@ def one_password():
 def administrator():
     """An administrator and another user"""
     c = begin("ann", "add bob"); touch("enrolled 12"); c.r(); eq(owners()["12"], "bob", "an administrator adds a finger for another user")
-    eq(open(d + "/checked").read().split("\n")[-2], "ann", "with the administrator's own password")
+    eq(open(d + "/checked").read().split("\n")[-2], "ann 10", "with the administrator's own password")
     c = C("bob", "verify bob"); c.r(); time.sleep(.2); touch("match 7"); eq(c.r(), "nomatch", "a finger of ann does not open bob"); touch("match 12"); eq(c.r(), "match", "a finger of bob does")
     eq(one("bob", "delete bob 7"), "error", "bob cannot delete a finger of ann by its number")
     eq(ask("ann", "delete bob 12", "pw-bob"), ["wrong"], "the password of the other user is not enough")
@@ -390,11 +401,67 @@ def keyring():
                 c, _ = s.accept(); c.setblocking(True); got.append(c.recv(99).decode().strip()); c.close()
             except BlockingIOError:
                 return got
-    heard(); c = begin("ann", "add ann"); touch("enrolled 15"); c.r(); eq(heard(), ["enrolled"], "a new finger ends the link of all users")
+    def last(): return open(d + "/checked").read().split("\n")[-2]
+    heard(); c = begin("ann", "add ann"); touch("enrolled 15"); c.r(); time.sleep(.2); eq((heard(), last()), (["enrolled ann 4711"], "ann 10 hold"), "a new finger: the keyring service hears the new ID, and had the password")
+    open(d + "/no-id", "w").close(); c = begin("ann", "add ann"); touch("enrolled 16"); c.r(); time.sleep(.2); eq(heard(), ["enrolled"], "without an ID the link of all users ends"); os.unlink(d + "/no-id"); ask("ann", "delete ann 16", "pw-ann"); eq(last(), "ann 10", "delete gives no password to the keyring service")
+    begin("ann", "add bob").close(); eq(last(), "ann 10", "nor does a finger for another user")
+    os.rename(d + "/keyring/1001", d + "/off"); begin("ann", "add ann").close(); eq(last(), "ann 10", "nor one more finger of a user who switched it off"); os.rename(d + "/off", d + "/keyring/1001"); time.sleep(.3)
+    heard(); begin("ann", "add ann").close(); time.sleep(.3); eq(heard(), ["forget"], "no finger came: the password goes")
     for f in ("7", "15"):
         eq("1001" in os.listdir(d + "/keyring"), True, "the record stays while there is a finger"); ask("ann", "delete ann " + f, "pw-ann")
     eq(os.listdir(d + "/keyring"), ["1003"], "without a finger there is no sealed password, and others keep theirs")
     eq(one("ann", "keyring ann on"), "error", "and no way to seal one")
+
+
+def proof():
+    """An old finger allows a new one, for the settings program only"""
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(50); s.setblocking(False)
+    def heard():
+        got = []
+        while True:
+            try:
+                c, _ = s.accept(); c.setblocking(True); got.append(c.recv(99).decode().strip()); c.close()
+            except BlockingIOError:
+                return got
+    me = f"{d}/proc/{os.getpid()}"; os.makedirs(me)
+    c = C("ann", "add ann"); eq((c.r(), c.r(1)), ("password", ""), "another program: only the password"); c.close(); time.sleep(.3)
+    os.symlink("/usr/bin/bunt-settings", me + "/exe")
+    def both(who, what):
+        c = C(who, what); eq((c.r(), c.r()), ("password", "finger"), "both ways"); time.sleep(.25); return c
+    k = len(cmds()); c = both("ann", "add ann Second"); eq(cmds()[k:], ["auth"], "the sensor waits for the old finger"); touch("match 12"); eq(c.r(), "nomatch", "the finger of another user does nothing")
+    time.sleep(.2); touch("match 7"); eq(c.r(), "scan", "an old finger"); time.sleep(.3); eq("enroll" in cmds()[k:], False, "time to lift it"); time.sleep(1.6); eq(cmds()[-1], "enroll", "then the new one"); touch("enrolled 11"); eq(c.rest(), ["enrolled 11"], "stored"); eq(owners()["11"], "ann", "for ann")
+    c = both("ann", "delete ann 11"); touch("match 7"); eq(c.rest(), ["ok"], "a finger allows to delete one"); eq(bool(owners().get("11")), False, "it is gone")
+    c = both("ann", "add ann"); k = len(cmds()); c.say("pw-ann"); eq(c.r(), "scan", "the password works at the same time"); time.sleep(.2); eq(cmds()[k:], ["cancel", "enroll"], "and ends the other scan"); c.close(); time.sleep(.3)
+    c = both("ann", "add ann"); c.say("wrong"); eq(c.rest(), ["wrong"], "a wrong one ends both"); time.sleep(.2); eq(cmds()[-1], "cancel", "no scan stays")
+    c = both("ann", "add ann"); c.close(); time.sleep(.3); eq(cmds()[-1], "cancel", "a client that leaves too")
+    c = both("ann", "add ann"); touch("match 7"); eq(c.r(), "scan", "first a finger"); c.close(); time.sleep(.3); c = C("ann", "add ann"); eq(c.r(), "password", "it is good for one request only"); c.r(); v = C("ann", "verify ann"); eq((v.r(), c.r()), ("scan", "typed"), "a lock screen takes the sensor: the password is left"); c.say("pw-ann"); eq(c.rest(), ["cancelled"], "but not for a new finger"); v.close(); time.sleep(.3)
+    c = both("ann", "delete ann 7"); p.send_signal(signal.SIGUSR1); time.sleep(.2); p.send_signal(signal.SIGUSR2); time.sleep(.4); c.close(); time.sleep(.3); eq(owners().get("7"), "ann", "a sleep deletes nothing")
+    c = both("ann", "add ann")
+    for i in range(5): touch("nomatch"); eq(c.r(), "nomatch" if i < 4 else "typed", f"strange finger {i + 1}"); time.sleep(.2)
+    c.close(); time.sleep(.3); c = C("ann", "add ann"); eq((c.r(), c.r(1)), ("password", ""), "after five only the password"); c.say("pw-ann"); eq(c.r(), "scan", "which works"); c.close(); time.sleep(.3)
+    one("root", "password ann"); os.makedirs(d + "/keyring", exist_ok=True); open(d + "/keyring/1001", "wb").write(b"TBFPKEY1\1"); heard()
+    c = C("ann", "add ann"); c.r(); c.r(); time.sleep(2.3); eq(heard(), ["prove ann"], "with the keyring link the scan opens the password"); touch("match 7"); c.r(); c.close(); time.sleep(.3); eq(heard(), ["forget"], "which goes when no finger comes")
+    c = C("bob", "add ann"); eq(c.rest(), ["denied"], "bob for ann"); c = both("ann", "add bob"); time.sleep(.2); eq(heard(), [], "for another user it opens nothing"); touch("match 7"); eq(c.r(), "scan", "the finger of the administrator"); c.close()
+
+
+def first():
+    """The first finger after the first login"""
+    s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(50); s.setblocking(False)
+    def heard():
+        got = []
+        while True:
+            try:
+                c, _ = s.accept(); c.setblocking(True); got.append(c.recv(99).decode().strip()); c.close()
+            except BlockingIOError:
+                return got
+    def state(): return "first" in C("ann", "fingers ann").rest()
+    def login(): eq((one("root", "password ann"), heard()), ("ok", ["first ann"]), "a login with the password")
+    eq(one("ann", "add ann"), "password", "before a login: the password"); time.sleep(.3); eq(one("ann", "password ann"), "ok", "the user says that there was a password"); eq((state(), heard()), (False, []), "that is no login")
+    login(); eq((state(), "first" in C("ann", "fingers bob").rest()), (True, False), "ann can add a finger now"); eq(one("bob", "add bob"), "password", "bob not"); time.sleep(.3); eq(one("ann", "add bob"), "password", "nor ann for bob"); time.sleep(.3)
+    c = C("ann", "add ann"); eq(c.r(), "scan", "no question"); c.close(); time.sleep(.3); eq((state(), heard()), (True, []), "a second try"); c = C("ann", "add ann"); c.r(); time.sleep(.2); touch("enrolled 7"); eq(c.rest(), ["enrolled 7"], "stored"); time.sleep(.2); eq((heard(), state()), (["enrolled ann 4711"], False), "one finger only"); eq(one("ann", "add ann"), "password", "the next one asks"); time.sleep(.3)
+    ask("ann", "delete ann 7", "pw-ann"); heard(); login(); one("_greetd", "verify ann"); eq((state(), heard()), (False, ["forget"]), "a login or lock screen ends it")
+    login(); p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); eq((state(), heard()), (False, ["forget"]), "a sleep too")
+    login(); time.sleep(3.2); eq(state(), False, "and the time"); eq(one("ann", "add ann"), "password", "then it asks")
 
 
 def deleted():
@@ -631,6 +698,45 @@ def approve():
     a = panel(); b = panel(); eq(a.rest(), [], "a new desktop takes the place of the old one"); c = C("root", "approve ann sudo"); c.r(); eq(b.r()[:4], "ask ", "and hears the prompts"); b.say("x" * 5000); eq(c.rest(), ["cancelled"], "a desktop that sends nonsense goes")
 
 
+def answer():
+    """The password in the panel, instead of the finger"""
+    seat(); caller(); w = panel()
+    def ask(user="ann", purpose="sudo"):
+        c = C("root", f"approve {user} {purpose}"); no = c.r().split()[-1]; w.r(); w.say("shown " + no); eq((c.r(), w.r()), ("scan", "scan " + no), "a prompt")
+        return c, no
+    def field(c, no):
+        """The field of the panel is open. After wrong ones there is a pause"""
+        while True:
+            k = C("ann", "answer " + no); a = k.r(); eq(c.r(), "typing", "the program waits longer")
+            if a == "password": return k
+            time.sleep(int(a.split()[1]) + .1)
+    c, no = ask()
+    for who in ("bob", "root", "_greetd", "svc"):
+        eq(one(who, "answer " + no), "denied", f"{who} gives no password for it")
+    caller(exe="/usr/bin/python3"); eq(one("ann", "answer " + no), "denied", "nor does another program of the user"); caller()
+    eq(([one("ann", "answer " + x) for x in ("999", "0", "-1", "x")], one("ann", "answer")), (["cancelled"] * 4, "denied"), "only for the prompt that is open")
+    k = field(c, no); eq(c.r(.5), "", "the open field allows nothing"); k.close(); eq(c.r(.5), "", "nor does a closed one")
+    for word, what in (("", "an empty one"), ("pw-bob", "a wrong one"), ("broken", "a check that cannot tell"), ("killed", "a check that is killed")):
+        k = field(c, no); k.say(word); eq((k.rest() in (["wrong"], ["error"]), c.r(.3), w.r(.3)), (True, "", ""), what + " allows nothing, and the prompt stays")
+    k = field(c, no); k.say("pw-ann"); eq((k.rest(), c.rest(), w.r(), w.r()), (["ok"], ["match"], "match " + no, "end " + no), "the right one allows it"); eq("password for ann (sudo)" in log(), True, "the log says so")
+    eq((one("root", "claim ann"), one("ann", "answer " + no)), ("no", "cancelled"), "it gives no login, and counts once"); time.sleep(.2); eq(cmds()[-1], "cancel", "no scan stays")
+    # both at once
+    c, no = ask(); time.sleep(.9); k = field(c, no); touch("match 7"); eq((c.rest(), w.r(), w.r()), (["match"], "match " + no, "end " + no), "the finger works while somebody types")
+    c, no = ask(); k.say("pw-ann"); eq((k.rest(), c.r(.4)), (["cancelled"], ""), "a late password does not count for the next prompt")
+    k = field(c, no); k.say("slow-pw-ann"); time.sleep(.2); w.say("cancel " + no); eq((c.rest(), k.rest(), w.r()), (["cancelled"], ["cancelled"], "end " + no), "refused during the check"); time.sleep(1.1)
+    c = C("root", "approve ann sudo"); no = c.r().split()[-1]; w.r(); eq(one("ann", "answer " + no), "cancelled", "not before the prompt is on the screen"); c.close(); w.r()
+    c, no = ask("bob", "polkit"); k = field(c, no); k.say("pw-ann"); eq((k.rest(), c.r(.3)), (["wrong"], ""), "polkit asks for bob: the password of ann is wrong")
+    k = field(c, no); k.say("pw-bob"); eq((k.rest(), c.r()), (["ok"], "match"), "and that of bob is right"); w.r(); w.r()
+    # too many wrong fingers
+    c, no = ask(); time.sleep(.9)
+    for i in range(5):
+        touch("nomatch"); c.r(); w.r()
+    c.close(); eq(one("root", "approve ann sudo"), "blocked", "after five wrong fingers a terminal asks for the password itself"); eq((one("root", "approve ann sudo x"), one("root", "approve ann alone")), ("error", "error"), "refused: other words")
+    k = len(cmds()); c = C("root", "approve ann sudo alone"); no = c.r().split()[-1]; w.r(); w.say("shown " + no); eq(w.r(), "typed " + no, "without a terminal the panel asks for the password"); time.sleep(1); eq((cmds()[k:], c.r(.2)), ([], ""), "and nothing scans")
+    k = field(c, no); k.say("pw-bob"); eq((k.rest(), c.r(.3)), (["wrong"], ""), "a wrong one"); k = field(c, no); k.say("pw-ann"); eq((k.rest(), c.rest()), (["ok"], ["match"]), "the right one"); w.r(); w.r()
+    c, no = ask(); c.close(); eq(json.load(open(d + "/tries.json"))["failures"], {}, "then the finger works again")
+
+
 def stale_answer():
     """The keyring service answers in the moment when the login screen leaves"""
     s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(5)
@@ -658,6 +764,8 @@ PARTS = {
     "too_many": (too_many, BOTH | EVE),
     "wrong_passwords": (wrong_passwords, BOTH),
     "keyring": (keyring, ANN | EVE),
+    "proof": (proof, BOTH),
+    "first": (first, BOB),
     "deleted": (deleted, BOB | EVE),
     "identify": (identify, BOTH),
     "guessing": (guessing, BOTH),
@@ -666,6 +774,7 @@ PARTS = {
     "screen": (screen, BOTH),
     "full_disk": (full_disk, BOTH),
     "approve": (approve, BOTH),
+    "answer": (answer, BOTH),
     "stale_answer": (stale_answer, ANN),
     "first_start": (first_start, ANN),
 }

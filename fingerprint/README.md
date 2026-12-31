@@ -17,7 +17,7 @@ login / lock screen ─ socket ─ fpd ─ fphal ─ stock Goodix HAL ─ gf_tee
 | `user/gkhat.c` | Gets the token from the stock Gatekeeper that a new finger needs |
 | [`keyring/`](keyring/README.md) | A finger at the login screen also opens the login keyring. Its own tests and installer; `install.sh` leaves it out |
 | `host/fpd` | The service. Its head lists the requests and who can make them |
-| `host/fppass.c`, `host/password.pam` | Checks the password of the caller before a finger is added or removed |
+| `host/fppass.c`, `host/password.pam` | Checks a password: before a finger is added or removed, and for the panel of `sudo` |
 | `host/account-hook` | `userdel` and `useradd` run it: the fingers of a deleted account go |
 | `host/setup`, `host/teei` | Load the modules, fill the chroot, start the TEE daemon. After two failed boots, `setup` stops trying |
 | `host/pam_tb375fc_fp.c`, `host/pam-lines` | A finger for `sudo`, `su` and polkit: the PAM module, and what puts its lines in the PAM files. Design: [fingerprint-first.md](../docs/research/fingerprint-first.md) |
@@ -50,10 +50,12 @@ fingers, but it decides nothing: `fpd` runs as root and checks each request.
 
 | Rule | How |
 |---|---|
-| A new password check for each finger that is added or removed | `fpd` starts `fppass` with the connection of the client. The answer is good for this one request on this one connection. There is no ticket that another program could use |
+| A new check for each finger that is added or removed: the password, or an old finger in the Settings program | `fpd` starts `fppass` with the connection of the client. The answer is good for this one request on this one connection. There is no ticket that another program could use |
 | The password stays out of the long-running service, logs and command lines | Only `fppass` reads it. It has no core file, locks its memory, and ends after the check |
-| A finger or a face is not enough | `password.pam` has only `pam_unix`. It does not include `common-auth`, where such a module can be |
+| Another program gets no old finger | Only `/usr/bin/bunt-settings` may use an old finger here, and one touch is good for one request. All others need the password |
+| A face is never enough, and the password check takes only the password | `password.pam` has only `pam_unix`. It does not include `common-auth`, where such a module can be |
 | An administrator can do it for others, with their own password | The caller must be in the group `sudo`, and the target an account for people (1000 to 59999). Both are checked again after the password |
+| `sudo` without a terminal: the desktop takes the password | Only `/usr/bin/bunt-shell` of the person at the screen, only for the prompt that is open (`answer N`). An open field allows nothing. The limit of wrong passwords counts |
 | The login screen cannot add a finger | Its account `_greetd` can only ask for a scan |
 | Wrong passwords have a limit | 5, then a pause of 1 minute that doubles up to 1 hour. One check at a time for each caller. It counts when the client leaves early, and it stays after a restart |
 | A full disk or a power cut gives no free try | A password counts as wrong from the question until it was right. Each scan starts with a write. If a count cannot be written, `fpd` checks no password and starts no scan, and a scan that is on ends with the same answer for each finger. Each file is complete on the disk before the answer goes out |

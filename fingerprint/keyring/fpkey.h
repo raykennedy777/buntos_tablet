@@ -6,7 +6,14 @@
  *   from fpd     begin USER          -> challenge N | no REASON     a scan for the login screen
  *                link USER           -> challenge N | no REASON     a scan for "enable"
  *                finish TOKEN        (no answer)                    the match of that scan
- *                enrolled            (no answer)                    a finger was added
+ *                prove USER          -> challenge N | no REASON     a scan that allows a new finger: the opened
+ *                                                                   password is held for it
+ *                first USER          (no answer)                    USER has no finger and logs in with the password now
+ *                enrolled USER AUTH  (no answer)                    USER has a new finger; AUTH is the new authenticator ID.
+ *                                                                   A held password of USER is sealed for it
+ *                enrolled            (no answer)                    the same without an ID: all links end
+ *                forget              (no answer)                    the held password is no longer necessary
+ *   from fppass  hold USER HEX       -> ok | no                     the password that allows a new finger
  *   from PAM     take USER           -> secret HEX | no REASON      once, after the match
  *                wants USER          -> yes | no                    is there a record to renew?
  *                refresh USER HEX    -> ok                          the password that PAM accepted

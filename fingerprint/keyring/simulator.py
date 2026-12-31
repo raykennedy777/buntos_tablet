@@ -40,7 +40,7 @@ class Client:
 
 class Tablet:
     """GREETER is the account of the login screen. TEST_USER has the finger 7."""
-    def __init__(self, folder, user, greeter, accounts=None, hold=None):
+    def __init__(self, folder, user, greeter, accounts=None, hold=None, finger=None):
         self.dir, self.user, self.greeter = folder, user, greeter
         self.uid = pwd.getpwnam(user).pw_uid
         self.record = f"{folder}/records/{self.uid}"
@@ -48,6 +48,8 @@ class Tablet:
                     "PYTHONDONTWRITEBYTECODE": "1"}
         if hold:
             self.env["FPKEY_TEST_HOLD"] = str(hold)
+        if finger:
+            self.env["FPKEY_TEST_FINGER"] = str(finger)
         with open(folder + "/tee.json", "w") as f:
             json.dump({"secret": random.randbytes(32).hex(), "user": 17,
                        "auth": random.getrandbits(63) + 1, "fingers": [7, 9]}, f)
@@ -93,6 +95,10 @@ class Tablet:
                          ('"/run/tb375fc-fp-keyring/socket"', f'"{self.dir}/key-socket"'),
                          ('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{self.dir}/fpkey"'),
                          ('SHADOW = "/etc/shadow"', f'SHADOW = "{self.dir}/shadow"'),
+                         # the test is the settings program; it types no password
+                         ('"/usr/bin/bunt-settings"', repr(os.path.realpath(sys.executable))),
+                         ('"/usr/local/libexec/tb375fc-fp/fppass"', '"/usr/bin/sleep"'),
+                         ("[FPPASS, user, str(PROVING", '[FPPASS, "60"] or [FPPASS, user, str(PROVING'),
                          ("PEOPLE = range(1000, 60000)", "PEOPLE = range(1, 70000)"),
                          ('GREETER = "_greetd"', f'GREETER = "{self.greeter}"'),
                          ("allowed = {0}", f"allowed = {{0, {os.geteuid()}}}"),

@@ -3,7 +3,7 @@ It adds users and changes PAM files, so it runs only in a system that is thrown 
 
   scripts/throwaway.sh "python3 fingerprint/test-approve.py [PART...]"     each part needs up to 20 s; several can run at once
 """
-import glob, json, os, pty, re, select, shutil, signal, socket, subprocess, sys, termios, time
+import glob, json, os, pty, re, select, shutil, signal, socket, subprocess, sys, termios, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 P, L = "/var/lib/tb375fc-fp", "/usr/local/libexec/tb375fc-fp"
@@ -71,7 +71,9 @@ while read -r l; do echo "$l" >> /cmd; echo ok; done
 def install():
     os.makedirs(L); os.makedirs(P); os.makedirs("/run/tb375fc-fp"); os.makedirs("/run/systemd/seats")
     flags = "-O2 -Wall -Wextra -Werror -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC -shared -Wl,-z,defs"
-    sh(f"gcc-14 {flags} -DFINGER_MS=2500 -DALONE_MS=2500 -o {MODULE} {HERE}/host/pam_tb375fc_fp.c -lpam")
+    sh(f"gcc-14 {flags} -DFINGER_MS=2500 -DALONE_MS=2500 -DPANEL_MS=4000 -o {MODULE} {HERE}/host/pam_tb375fc_fp.c -lpam")
+    sh(f"gcc-14 -O2 -Wall -Wextra -Werror -o {L}/fppass {HERE}/host/fppass.c -lpam")
+    shutil.copy(HERE + "/host/password.pam", "/etc/pam.d/tb375fc-fp")
     write("/face.c", FACE)
     sh(f"gcc-14 {flags} -o /usr/lib/aarch64-linux-gnu/security/pam_buntos_face.so /face.c -lpam")
     eq(sh(f"nm -D {MODULE}").count("pthread_create"), 0, "no threads in the module")
@@ -232,10 +234,34 @@ def programs():
     t = Term("sudo -k -p 'Give it: ' id -u"); eq(t.read("Give it: "), True, "an own prompt stays exactly as it is"); t.say("pw-ann\n"); eq(t.end()[0], 0, "and works")
     t = Term("sudo -k id -u", SUDO_PROMPT="Now: "); eq(t.read("Now: "), True, "also from SUDO_PROMPT"); t.say("pw-ann\n"); t.end()
     write("/askpass", "#!/bin/sh\necho pw-ann\n", 0o755); c, o, s = plain("sudo -k -A id -u", SUDO_ASKPASS="/askpass"); eq((c, o, s < 1), (0, "0", True), "-A asks its program")
-    q = subprocess.Popen(["sh", "-c", "sleep 1; echo 'match 7' > /ev"]); c, o, s = plain(SUDO); q.wait(); eq((c, o), (0, "0"), "without a terminal the finger is enough"); eq("Touch the power button" in plain.err, True, "it says so on stderr")
+    q = subprocess.Popen(["sh", "-c", "sleep 1; echo 'match 7' > /ev"]); c, o, s = plain(SUDO); q.wait(); eq((c, o), (0, "0"), "without a terminal the finger is enough"); eq("touch the power button" in plain.err, True, "it says so on stderr")
     c, o, s = plain("sudo -k -- id -S -n"); eq((s > 2, s < 5), (True, True), "options of the command are not options of sudo, and nobody waits for ever"); eq((c, "a terminal is required" in plain.err), (1, True), "then it fails as before")
     write("/panel-mute", ""); c, o, s = plain(SUDO); eq((c, 1.5 < s < 4), (1, True), "no panel: no scan"); os.unlink("/panel-mute")
     t = Term(f"set -m; {SUDO} > /tmp/bg 2>&1 & sleep 3; cat /tmp/bg; kill %1 2>/dev/null; echo done"); touch("match 7", 1.2); eq(t.read("0"), True, "in the background of a terminal it does not take the keyboard"); t.end()
+
+
+def field(password, no=None):
+    """The desktop sends a password for the prompt that is open"""
+    no = no or sh("grep ^ask /panel-log | tail -1").split()[1]
+    code = "import socket, sys; s = socket.socket(socket.AF_UNIX); s.connect('/run/tb375fc-fp/socket'); f = s.makefile('rw'); print('answer', sys.argv[1], file=f, flush=True); print(f.readline().strip(), flush=True); sys.argv[2] and print(sys.argv[2], file=f, flush=True) or sys.stdin.read(); print(f.read().strip())"
+    return subprocess.Popen(["setpriv", "--reuid=ann", "--regid=ann", "--init-groups", "/usr/bin/bunt-shell", "-I", "-c", code, no, password], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+
+def answer():
+    """The password in the panel"""
+    def later(*passwords):
+        time.sleep(1); got.extend(field(p).communicate()[0].split() for p in passwords)
+    def agent(*passwords):
+        got.clear(); q = threading.Thread(target=later, args=passwords); q.start(); a = plain(SUDO); q.join(); return a
+    got = []
+    c, o, s = agent("pw-ann"); eq((c, o, got), (0, "0", [["password", "ok"]]), "sudo without a terminal: the password in the panel")
+    c, o, s = agent("pw-bob"); eq((c, o, got), (1, "", [["password", "wrong"]]), "a wrong one does not"); eq(4 < s < 7, True, "but gives more time")
+    c, o, s = agent("no", "pw-ann"); eq((c, o, got), (0, "0", [["password", "wrong"], ["password", "ok"]]), "a second try")
+    t = Term(SUDO); t.read(FINGER); time.sleep(.3); f = field(""); time.sleep(1); eq((t.read("0", .5, True), t.read(ONLY, 2.2, True)), (False, False), "a terminal: the open field allows nothing, and gives more time"); t.say("pw-ann\n"); eq(t.end()[0], 0, "the terminal still takes the password"); f.kill()
+    t = Term(SUDO); t.read(FINGER); time.sleep(.3); eq(field("pw-ann").communicate()[0].split(), ["password", "ok"], "the panel for a terminal"); eq(t.end(), (0, "0"), "works too")
+    t = Term(SUDO); t.read(FINGER)
+    for i in range(5): touch("nomatch", .9 if not i else .2)
+    t.read(ONLY); t.say("\x03"); t.end(); c, o, s = agent("pw-ann"); eq((c, o, got), (0, "0", [["password", "ok"]]), "after five wrong fingers"); eq(sh("grep -c ^typed /panel-log"), "1", "the panel starts with the field")
 
 
 def place():
@@ -332,6 +358,11 @@ def polkit():
     h = Helper(); no = h.number(); show(no); time.sleep(.2); h.say("pw-ann"); eq(h.line()[:20], "PAM_PROMPT_ECHO_OFF ", "a password before the question"); eq(h.ok(), True, "works")
     h = Helper(); no = h.number(); show(no); time.sleep(.2); h.say("wrong"); h.line(); eq(h.ok(), False, "a wrong one does not")
     h = Helper(); h.number(); t = time.time(); eq((h.line()[:20], 1 < time.time() - t < 4), ("PAM_PROMPT_ECHO_OFF ", True), "a window that nobody shows gets no finger"); h.say("pw-ann"); eq(h.ok(), True, "but the password")
+    def faces(): return open("/face-log").read().split().count("purpose=admin") if os.path.exists("/face-log") else 0
+    h = Helper(); no = h.number(); show(no); time.sleep(.2); h.say(""); eq(h.line()[:20], "PAM_PROMPT_ECHO_OFF ", "OK without a password: the question"); h.say("pw-ann"); eq((h.ok(), faces()), (True, 1), "after the face")
+    write("/face-ok", ""); k = faces(); h = Helper(); no = h.number(); show(no); time.sleep(.2); h.say(""); eq((h.ok(), faces() - k), (True, 1), "which can answer then")
+    k = faces(); os.kill(fpd.pid, signal.SIGSTOP); h = Helper(); eq((h.line()[:20], faces() - k), ("PAM_PROMPT_ECHO_OFF ", 0), "no answer of the service: no face without OK"); os.kill(fpd.pid, signal.SIGCONT); h.say("pw-ann"); eq(h.ok(), True, "but the password")
+    os.unlink("/face-ok")
     h = Helper("bob"); no = h.number(); show(no); touch("match 7"); time.sleep(.2); eq(h.p.poll(), None, "for bob the finger of ann is wrong"); touch("match 12", 0); eq(h.ok(), True, "and that of bob is right")
     h = Helper(); no = h.number(); show(no); time.sleep(.9); h.f.close(); h.s.close(); t = time.time(); h.p.wait(); time.sleep(.2); eq((time.time() - t < 1.5, sh("tail -1 /cmd")), (True, "cancel"), "the window closes: no scan stays")
     h = Helper(); no = h.number(); show(no); t = Term(SUDO); eq(t.read(ONLY, 2), True, "sudo meanwhile gets the password"); touch("match 7"); eq((h.ok(), t.read("0", 1, True)), (True, False), "and the finger is for the window"); t.say("\x03"); t.end()
@@ -341,7 +372,7 @@ began = time.time(); install(); screen(); start()
 if bad:
     sys.exit("the setup is wrong")
 try:
-    for part in (sudo, programs, place, broken, strangers, fingers, su, polkit):
+    for part in (sudo, programs, answer, place, broken, strangers, fingers, su, polkit):
         if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
             print("---", part.__name__); part()
     eq(fpd.poll(), None, "the service still runs")

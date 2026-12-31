@@ -33,16 +33,19 @@ static int test_number(const char *name, int normal)
 	return v ? atoi(v) : normal;
 }
 #define HOLD_MS test_number("FPKEY_TEST_HOLD", 10000)
+#define FINGER_MS test_number("FPKEY_TEST_FINGER", 600000)
 #define DOWN_MS test_number("FPKEY_TEST_DOWN", 60000)
 #else
 #define RECORDS "/var/lib/tb375fc-fp/keyring"
 #define ROOT "/var/lib/tb375fc-fp/root"
 #define KEYMINT "/vendor/bin/hw/android.hardware.security.keymint@3.0-service.beanpod"
 #define HOLD_MS 10000	/* from the match to the PAM module; fpd gives its claim as long */
+#define FINGER_MS 600000	/* from a password to the new finger that it is for */
 #define DOWN_MS 60000	/* leave KeyMint alone after it hung */
 #endif
 #define PARK_MS 3000	/* a "take" that came before the match was handled */
 #define IDLE_MS 5000	/* a client that sends no request */
+#define FIRST_MS 10000	/* from "first" to the PAM module of the same login */
 #define LINK_MS 180000
 
 enum { KM_SHORT = 3000, KM_KEY = 30000 };
@@ -60,11 +63,15 @@ struct client {
 
 static struct client clients[8];
 /* the scan that is on */
-static struct { enum { NONE, LOGIN, LINK } kind; struct client *owner; uint64_t challenge; struct record rec; } op;
+static struct { enum { NONE, LOGIN, LINK, PROVE } kind; struct client *owner; uint64_t challenge; struct record rec; } op;
 /* "enable" that is on */
 static struct { struct client *owner; int stage; uint32_t uid; char password[MAX_PASSWORD + 1]; struct record rec; } link_;
 /* the opened password, for one "take" */
-static struct { uint32_t uid; int64_t until; char password[MAX_PASSWORD + 1]; } ready;
+static struct opened { uint32_t uid; int64_t until; char password[MAX_PASSWORD + 1]; } ready;
+/* the password of a user who is about to add a finger */
+static struct opened held;
+/* who logs in without having a finger */
+static struct { uint32_t uid; int64_t until; } first;
 
 static struct { int in, out; pid_t pid; int64_t down_until; } km = { -1, -1, 0, 0 };
 static char ask[2 * KEY_BLOB_MAX + 1024], reply[4 * KEY_BLOB_MAX + 64];
@@ -338,7 +345,7 @@ static void drop(struct client *c)
 	c->len = 0;
 	c->waits = 0;
 	if (op.owner == c) {
-		int login = op.kind == LOGIN || link_.stage == 2;
+		int login = op.kind != LINK || link_.stage == 2;
 
 		op.kind = NONE;
 		op.owner = 0;
@@ -370,6 +377,13 @@ static void forget_ready(void)
 	explicit_bzero(&ready, sizeof ready);
 }
 
+static void hold(uint32_t uid, const char *password)
+{
+	held.uid = uid;
+	held.until = now_ms() + FINGER_MS;
+	strcpy(held.password, password);
+}
+
 static void give(struct client *c, uint32_t uid)
 {
 	char line[2 * MAX_PASSWORD + 16];
@@ -395,8 +409,9 @@ static void give_parked(void)
 }
 
 /* a scan starts: its number comes from KeyMint, so that this one match can open the password */
-static void begin(struct client *c, const char *name, int linking)
+static void begin(struct client *c, const char *name, int kind)
 {
+	int linking = kind == LINK;
 	uint8_t hash[32];
 	uint32_t uid;
 	uint64_t n = 0;
@@ -437,7 +452,7 @@ static void begin(struct client *c, const char *name, int linking)
 		if (ret)
 			goto no;
 	}
-	op.kind = linking ? LINK : LOGIN;
+	op.kind = kind;
 	op.owner = c;
 	op.challenge = n;
 	c->until = 0;		/* the login screen can wait for hours */
@@ -517,6 +532,9 @@ static void finish(struct client *c, const char *hex)
 			forget_ready();
 			say("user %u: the match did not open the password (%d%s)", op.rec.uid, ret,
 			    ret == NOT_AUTHENTICATED ? ", token refused" : "");
+		} else if (kind == PROVE) {
+			hold(op.rec.uid, ready.password);
+			forget_ready();
 		} else {
 			ready.uid = op.rec.uid;
 			ready.until = now_ms() + HOLD_MS;
@@ -536,9 +554,12 @@ static void refresh(const char *name, const char *hex)
 	const char *why;
 	int ret;
 
-	if (password_from_hex(password, hex) > 0 && !account(name, &uid, hash, password) &&
-	    !rec_load(RECORDS, uid, &r, &why) && r.state != REC_OFF &&
-	    (r.state == REC_RENEW || memcmp(r.account, hash, 32))) {
+	if (password_from_hex(password, hex) < 1 || account(name, &uid, hash, password))
+		goto out;
+	ret = rec_load(RECORDS, uid, &r, &why);
+	if (ret == REC_ABSENT && first.uid == uid && first.until > now_ms()) {
+		hold(uid, password);
+	} else if (!ret && r.state != REC_OFF && (r.state == REC_RENEW || memcmp(r.account, hash, 32))) {
 		memcpy(r.account, hash, 32);
 		ret = km_seal(&r, password);
 		if (ret)
@@ -548,6 +569,8 @@ static void refresh(const char *name, const char *hex)
 		else
 			say("user %u: sealed the new password", uid);
 	}
+out:
+	first.until = 0;
 	explicit_bzero(password, sizeof password);
 }
 
@@ -567,9 +590,15 @@ static void enable(struct client *c, const char *name, const char *hex)
 	answer(c, "touch\n");
 }
 
-static void enrolled(void)
+/*
+ * A finger was added: KeyMint opens no old key any more. With the new authenticator ID, AUTH, the held
+ * password gets a new key at once, and the other users need one login with the password. Without it, all are off.
+ */
+static void enrolled(const char *name, uint64_t auth)
 {
 	static struct record r;
+	uint8_t hash[32];
+	uint32_t uid;
 	DIR *d = opendir(RECORDS);
 	const char *why;
 	struct dirent *e;
@@ -578,13 +607,33 @@ static void enrolled(void)
 	forget_ready();
 	link_end("failed A finger was added at the same time.\n");
 	while (d && (e = readdir(d))) {
-		unsigned long uid = strtoul(e->d_name, &end, 10);
+		unsigned long n = strtoul(e->d_name, &end, 10);
 
-		if (end != e->d_name && !*end && !rec_load(RECORDS, uid, &r, &why) && r.state != REC_OFF)
+		if (end == e->d_name || *end || rec_load(RECORDS, n, &r, &why))
+			continue;
+		if (auth) {
+			r.auth = auth;
+			retire(&r, REC_RENEW, "a finger was added: log in with the password once");
+		} else if (r.state != REC_OFF) {
 			retire(&r, REC_OFF, "a finger was added: enable the keyring link again");
+		}
 	}
 	if (d)
 		closedir(d);
+	if (auth && held.until > now_ms() && !account(name, &uid, hash, held.password) && uid == held.uid) {
+		memset(&r, 0, sizeof r);
+		r.uid = uid;
+		r.auth = auth;
+		memcpy(r.account, hash, 32);
+		if (km_seal(&r, held.password))
+			retire(&r, REC_RENEW, "cannot seal the password now: log in with the password once");
+		else if (rec_save(RECORDS, &r))
+			say("user %u: cannot write the record", uid);
+		else
+			say("user %u: sealed the password for the new finger", uid);
+	}
+	explicit_bzero(&held, sizeof held);
+	say("the new finger is known%s", auth ? "" : ", but not its ID");
 }
 
 static const char *status(const char *name)
@@ -603,9 +652,9 @@ static const char *status(const char *name)
 		return "Off: the record is damaged. Run: sudo tb375fc-fp keyring enable\n";
 	}
 	if (r.state == REC_OFF)
-		return "Off: a finger was added after this was enabled. Run: sudo tb375fc-fp keyring enable\n";
+		return "Off: the fingers changed after this was enabled. Run: sudo tb375fc-fp keyring enable\n";
 	if (r.state == REC_RENEW || memcmp(r.account, hash, 32))
-		return "Waiting: the password or its key changed. Log in with the password once.\n";
+		return "Waiting: a finger was added, or the password or its key changed. Log in with the password once.\n";
 	return now_ms() < km.down_until ? "On, but KeyMint does not answer now.\n" :
 		"On: a finger at the login screen also opens the keyring.\n";
 }
@@ -625,8 +674,16 @@ static void request(struct client *c, char *line)
 		finish(c, name);
 		return drop(c);
 	}
-	if (!strcmp(verb, "enrolled") && !name) {
-		enrolled();
+	if (!strcmp(verb, "enrolled") && !name == !more) {
+		char *end = 0;
+		uint64_t auth = more ? strtoull(more, &end, 10) : 0;
+
+		enrolled(name, end && !*end ? auth : 0);
+		return drop(c);
+	}
+	if (!strcmp(verb, "forget") && !name) {
+		explicit_bzero(&held, sizeof held);
+		first.until = 0;
 		return drop(c);
 	}
 	if (c == op.owner || c == link_.owner || c->waits || !name)
@@ -638,10 +695,20 @@ static void request(struct client *c, char *line)
 		refresh(name, more);
 		return drop(c);
 	}
+	if (!strcmp(verb, "hold") && more) {
+		char password[MAX_PASSWORD + 1];
+		int ok = password_from_hex(password, more) > 0 && !account(name, &uid, hash, password);
+
+		if (ok)
+			hold(uid, password);
+		explicit_bzero(password, sizeof password);
+		answer(c, ok ? "ok\n" : "no\n");
+		return drop(c);
+	}
 	if (more)
 		return drop(c);
-	if (!strcmp(verb, "begin") || !strcmp(verb, "link"))
-		return begin(c, name, *verb == 'l');
+	if (!strcmp(verb, "begin") || !strcmp(verb, "link") || !strcmp(verb, "prove"))
+		return begin(c, name, *verb == 'l' ? LINK : *verb == 'p' ? PROVE : LOGIN);
 	if (!strcmp(verb, "status")) {
 		answer(c, status(name));
 	} else if (!account(name, &uid, hash, 0)) {
@@ -653,9 +720,17 @@ static void request(struct client *c, char *line)
 			c->until = now_ms() + PARK_MS;
 			return;
 		}
-		if (!strcmp(verb, "wants"))
-			return answer(c, !rec_load(RECORDS, uid, &r, &why) && r.state != REC_OFF &&
-				      (r.state == REC_RENEW || memcmp(r.account, hash, 32)) ? "yes\n" : "no\n");
+		if (!strcmp(verb, "first")) {
+			first.uid = uid;
+			first.until = now_ms() + FIRST_MS;
+		}
+		if (!strcmp(verb, "wants")) {
+			int ret = rec_load(RECORDS, uid, &r, &why);
+
+			return answer(c, (ret == REC_ABSENT && first.uid == uid && first.until > now_ms()) ||
+				      (!ret && r.state != REC_OFF && (r.state == REC_RENEW || memcmp(r.account, hash, 32))) ?
+				      "yes\n" : "no\n");
+		}
 		if (!strcmp(verb, "disable")) {
 			forget_ready();
 			answer(c, rec_delete(RECORDS, uid) ? "Cannot delete the record.\n" : "Off.\n");
@@ -751,6 +826,10 @@ int main(void)
 		int64_t now = now_ms(), next = ready.until ? ready.until : INT64_MAX;
 		int i;
 
+		if (held.until && held.until <= now)
+			explicit_bzero(&held, sizeof held);
+		if (held.until && held.until < next)
+			next = held.until;
 		for (i = 0; i < 8; i++) {
 			struct client *c = clients + i;
 

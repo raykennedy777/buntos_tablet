@@ -8,6 +8,7 @@
  *   enroll           -> progress FID REMAINING | enrolled FID
  *   list             -> list N FID...
  *   remove FID       -> removed
+ *   auth-id          -> auth-id N                   only with KEYRING: the ID of all stored fingers, 0: unknown
  *   cancel           -> (nothing)
  *   enroll-done      -> (nothing)
  *   all commands     -> ok | error CODE; and during a scan: acquired INFO | hal-error CODE
@@ -202,6 +203,11 @@ static void command(struct device *dev, const char *c)
 #endif
 	if (!strcmp(c, "auth")) {
 		ret = dev->authenticate(dev, 0, 0);
+#ifdef KEYRING
+	} else if (!strcmp(c, "auth-id")) {	/* the HAL asks the secure world, without a scan */
+		out("auth-id %llu\n", (unsigned long long)dev->get_authenticator_id(dev));
+		ret = 0;
+#endif
 	} else if (!strcmp(c, "enroll")) {
 		ret = enroll(dev);
 	} else if (!strcmp(c, "enroll-done")) {

@@ -24,13 +24,13 @@ OLD, NEW = "correct horse battery", "neues Paßwort 2"
 
 
 class Keyring(unittest.TestCase):
-    hold = None
+    hold = finger = None
 
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix="fpkey-")
         self.addCleanup(shutil.rmtree, self.dir)
         self.passwd(OLD)
-        self.t = Tablet(self.dir, ME, ME, hold=self.hold)
+        self.t = Tablet(self.dir, ME, ME, hold=self.hold, finger=self.finger)
         self.addCleanup(self.t.close)
 
     def tearDown(self):
@@ -54,6 +54,13 @@ class Keyring(unittest.TestCase):
 
     def refresh(self, password):
         self.assertEqual(self.t.ask(f"refresh {ME} {password.encode().hex()}"), ["ok"])
+
+    def wants(self):
+        c = Client(self.dir + "/key-socket", "wants " + ME)
+        try:
+            return c.read()
+        finally:
+            c.close()
 
 
 class Normal(Keyring):
@@ -288,13 +295,11 @@ class Refused(Keyring):
         self.assertTrue(wait_for(lambda: self.t.commands()[-1] == "sensor enroll"))
         self.t.touch("finger 11")
         self.assertEqual([c.read(), c.read()], ["progress 1", "enrolled 11"])
-        self.assertTrue(wait_for(lambda: self.t.status().startswith("Off: a finger was added")), self.t.status())
+        self.assertTrue(wait_for(lambda: self.t.status().startswith("Waiting: a finger was added")), self.t.status())
         for finger in ("finger 11", "finger 7"):        # both log in, without the keyring
             self.assertFalse(self.t.match(finger))
             self.assertIsNone(self.t.take())
-        self.refresh(OLD)                               # a password login does not switch it on again
-        self.assertTrue(self.t.status().startswith("Off: a finger was added"))
-        self.enabled()
+        self.refresh(OLD)                               # a login with the password
         self.assertTrue(self.t.match("finger 11"))
         self.assertEqual(self.t.take(), OLD)
 
@@ -306,7 +311,7 @@ class Refused(Keyring):
         self.t.tee(auth=12345, fingers=[7, 9, 11])
         self.assertTrue(self.t.match())
         self.assertIsNone(self.t.take())
-        self.assertTrue(self.t.status().startswith("Off: a finger was added"))
+        self.assertTrue(self.t.status().startswith("Off: the fingers changed"))
         self.assertLess(os.stat(self.t.record).st_size, 100)    # the sealed password is gone
         self.assertFalse(self.t.match())
         with open(self.t.record, "wb") as f:
@@ -452,19 +457,12 @@ class Broken(Keyring):
             self.t.fault(f"begin {code}")
             self.assertFalse(self.login(2))
             self.t.fault("")
-            self.assertTrue(self.t.status().startswith("Waiting"))
+            self.assertTrue(self.t.status().startswith("Waiting"), f"{self.t.status()} {self.t.logged()}")
             self.assertEqual(self.wants(), "yes")
             self.refresh(OLD)
             self.assertEqual(self.wants(), "no")
             self.assertTrue(self.t.match())
             self.assertEqual(self.t.take(), OLD)
-
-    def wants(self):
-        c = Client(self.dir + "/key-socket", "wants " + ME)
-        try:
-            return c.read()
-        finally:
-            c.close()
 
 
 class Changed(Broken):
@@ -494,6 +492,136 @@ class Changed(Broken):
         self.assertEqual(self.wants(), "no")
         self.assertTrue(self.t.match())
         self.assertEqual(self.t.take(), NEW)
+
+
+class NewFinger(Keyring):
+    """A new finger ends the key. The password that allowed it is sealed again, without one more touch."""
+    OTHER = "daemon"
+    finger = 3000
+
+    def secret(self, password):
+        return password.encode().hex()
+
+    def enroll(self, finger, user=ME):
+        before, known = len(self.t.commands()), self.t.logged().count(b"the new finger is known")
+        c = Client(self.dir + "/fpd-socket", "enroll " + user)
+        self.assertEqual(c.read(), "scan")
+        self.assertTrue(wait_for(lambda: "sensor enroll" in self.t.commands()[before:]))
+        self.t.touch(f"finger {finger}")
+        self.assertEqual((c.read(), c.read()), ("progress 1", f"enrolled {finger}"))
+        self.assertTrue(wait_for(lambda: self.t.logged().count(b"the new finger is known") > known))
+        c.close()
+
+    def opens(self, password, finger="finger 7"):
+        self.assertTrue(self.t.match(finger))
+        self.assertEqual(self.t.take(), password)
+
+    def test_the_password_that_allowed_it(self):
+        self.enabled()
+        self.assertEqual(self.t.ask(f"hold {ME} {self.secret('wrong')}"), ["no"])
+        self.assertEqual(self.t.ask(f"hold {ME} {self.secret(OLD)}"), ["ok"])
+        scans = [x for x in self.t.commands() if x.startswith("sensor auth N")]
+        self.enroll(11)
+        self.assertTrue(self.t.status().startswith("On:"), self.t.logged())
+        self.assertEqual([x for x in self.t.commands() if x.startswith("sensor auth N")], scans)        # no touch for it
+        self.opens(OLD)
+        self.opens(OLD, "finger 11")
+        self.enroll(12)                                 # it was good for one finger
+        self.assertTrue(self.t.status().startswith("Waiting"), f"{self.t.status()} {self.t.logged()}")
+        self.assertFalse(self.t.match())
+        self.refresh(OLD)                               # one login with the password
+        self.opens(OLD, "finger 12")
+
+    def test_an_old_finger_that_allowed_it(self):
+        self.enabled()
+        before = len(self.t.commands())
+        c = Client(self.dir + "/fpd-socket", "add " + ME)           # as the settings program
+        self.assertEqual((c.read(), c.read()), ("password", "finger"))
+        self.assertTrue(wait_for(lambda: "sensor auth N" in self.t.commands()[before:]))
+        self.t.touch("finger 7")
+        self.assertEqual(c.read(), "scan")
+        self.assertIsNone(self.t.take())                # not for a login
+        self.assertTrue(wait_for(lambda: "sensor enroll" in self.t.commands()[before:]))
+        self.t.touch("finger 11")
+        self.assertEqual((c.read(), c.read()), ("progress 1", "enrolled 11"))
+        self.assertTrue(wait_for(lambda: self.t.status().startswith("On:")), self.t.logged())
+        self.opens(OLD, "finger 11")
+
+    def test_the_first_finger_after_the_first_login(self):
+        self.assertEqual(self.wants(), "no")
+        self.t.ask("first " + ME)
+        self.assertEqual(self.wants(), "yes")
+        self.refresh("wrong")                           # ends it
+        self.enroll(11)
+        self.assertEqual(self.t.status(), "Off.")
+        self.t.ask("first " + ME)
+        self.refresh(OLD)
+        self.assertEqual(self.wants(), "no")
+        self.assertFalse(os.path.exists(self.t.record))
+        self.enroll(12)
+        self.assertTrue(self.t.status().startswith("On:"), self.t.logged())
+        self.opens(OLD)
+
+    def test_nothing_stays(self):
+        self.enabled()
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        self.t.ask("forget")
+        self.enroll(11)
+        self.assertTrue(self.t.status().startswith("Waiting"))
+        self.t.ask("disable " + ME)
+        self.t.ask("first " + ME)
+        self.refresh(OLD)
+        self.t.ask("forget")
+        self.enroll(12)
+        self.assertEqual(self.t.status(), "Off.")
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        time.sleep(3.1)
+        self.enroll(13)
+        self.assertEqual(self.t.status(), "Off.")       # the time is over
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        self.passwd(NEW)
+        self.enroll(14)
+        self.assertEqual(self.t.status(), "Off.")       # not the password now
+
+    def test_a_finger_of_another_user(self):
+        with open(self.dir + "/shadow", "a") as f:
+            f.write(f"{self.OTHER}:{crypt_shadow.hash(NEW)}:1::::::\n")
+        self.enabled()
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        self.enroll(11, self.OTHER)                     # the held password is not for this one
+        self.assertTrue(self.t.status().startswith("Waiting"))
+        self.assertEqual(self.t.ask("status " + self.OTHER), ["Off."])
+        self.refresh(OLD)
+        self.opens(OLD)
+
+    def test_no_id_or_no_key(self):
+        for fault in ("auth-id stock", "auth-id 0"):
+            self.enabled()
+            self.t.ask(f"hold {ME} {self.secret(OLD)}")
+            self.t.fault(fault)
+            self.enroll(random.randrange(20, 9999))
+            self.assertTrue(self.t.status().startswith("Off:"), fault)
+            self.t.fault("")
+            self.assertFalse(self.t.match())            # the login works, without the keyring
+        self.enabled()
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        self.t.fault("new -10")
+        self.enroll(12)
+        self.assertTrue(self.t.status().startswith("Waiting"), f"{self.t.status()} {self.t.logged()}")
+        self.t.fault("")
+        self.refresh(OLD)
+        self.opens(OLD)
+
+    def test_a_false_id_opens_nothing(self):
+        self.enabled()
+        self.t.ask(f"hold {ME} {self.secret(OLD)}")
+        self.enroll(11)
+        self.t.tee(auth=99)                             # a finger that nobody told: as from a thief
+        self.assertTrue(self.t.match())
+        self.assertIsNone(self.t.take())
+        self.assertTrue(self.t.status().startswith("Off:"))
+        self.refresh(OLD)
+        self.assertTrue(self.t.status().startswith("Off:"))     # the password alone does not make a new one
 
 
 class Timing(Keyring):

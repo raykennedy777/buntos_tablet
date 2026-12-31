@@ -30,6 +30,9 @@
 #define ALONE_MS 30000		/* without a terminal or a window, for example the command of an agent */
 #endif
 #define TYPE_MS 300000		/* the whole question */
+#ifndef PANEL_MS
+#define PANEL_MS 125000		/* somebody types the password in the panel; fpd allows 120 s */
+#endif
 
 static volatile sig_atomic_t caught;
 
@@ -142,6 +145,8 @@ static int event(int fd, char *line, size_t cap)
 		return -1;
 	if (!strcmp(line, "match"))
 		return 1;
+	if (!strcmp(line, "typing"))
+		return 2;
 	return !strcmp(line, "scan") || !strcmp(line, "nomatch") || !strncmp(line, "acquired ", 9) ? 0 : -1;
 }
 
@@ -221,7 +226,9 @@ static int in_terminal(pam_handle_t *pam, int fd, int tty, const char *user, con
 		if (fd >= 0 && p[1].revents) {
 			int e = event(fd, line, sizeof line);
 
-			if (e > 0) {
+			if (e == 2) {		/* the password goes into the panel: that alone allows nothing */
+				start = now_ms() + PANEL_MS - FINGER_MS;
+			} else if (e > 0) {
 				ret = PAM_SUCCESS;
 			} else if (e < 0) {
 				close(fd);
@@ -254,7 +261,8 @@ static int in_terminal(pam_handle_t *pam, int fd, int tty, const char *user, con
 	return ret;
 }
 
-/* The finger only. With PIPE, a line or the end there means: the window has the password, or it closed */
+/* The finger only. With PIPE, a line or the end there means: the window has the password, or it closed.
+ * The line stays there for pam_unix */
 static int alone(int fd, int pipe, int ms)
 {
 	int64_t end = now_ms() + ms;
@@ -267,10 +275,15 @@ static int alone(int fd, int pipe, int ms)
 
 		if (got < 0 && errno == EINTR)
 			continue;
+		if (got > 0 && p[1].revents & POLLIN && recv(pipe, line, 1, MSG_PEEK) == 1 && *line == '\n' &&
+		    recv(pipe, line, 1, 0) == 1)
+			return PAM_IGNORE;	/* OK without a password: the face can answer, or the question comes */
 		if (got <= 0 || p[1].revents)
 			return PAM_AUTHINFO_UNAVAIL;
 		e = event(fd, line, sizeof line);
-		if (e)
+		if (e == 2)
+			end = now_ms() + PANEL_MS;
+		else if (e)
 			return e > 0 ? PAM_SUCCESS : PAM_AUTHINFO_UNAVAIL;
 	}
 }
@@ -307,10 +320,12 @@ int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **arg
 	fd = dial(FPD_SOCKET);
 	if (fd < 0)
 		goto out;
-	if (snprintf(line, sizeof line, "approve %s %s\n", user, what) >= (int)sizeof line || put_line(fd, line) ||
+	if (snprintf(line, sizeof line, "approve %s %s%s\n", user, what, sudo && tty < 0 ? " alone" : "") >= (int)sizeof line || put_line(fd, line) ||
 	    get_line(fd, line, sizeof line, now_ms() + ANSWER_MS) < 0 || !strcmp(line, "none") || !strcmp(line, "denied") ||
 	    !strcmp(line, "error")) {
 		close(fd);
+		if (polkit && strcmp(line, "none"))	/* the window waits for a finger: no face without OK */
+			ret = PAM_AUTHINFO_UNAVAIL;
 		goto out;
 	}
 	if (strncmp(line, "ask ", 4)) {			/* blocked, away, busy */
@@ -324,7 +339,7 @@ int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **arg
 		if (polkit)				/* the window finds its request by the number */
 			pam_info(pam, "Touch the power button, or type the password. (finger %.20s)", line + 4);
 		else if (sudo)				/* not pam_info: that goes to stdout */
-			pam_error(pam, "Touch the power button of the tablet to allow this command. Waiting for 30 seconds.");
+			pam_error(pam, "The desktop asks for this command: touch the power button there, or use the password. Waiting for 30 seconds.");
 		ret = alone(fd, polkit ? 0 : -1, polkit ? TYPE_MS : ALONE_MS);
 		close(fd);
 	}

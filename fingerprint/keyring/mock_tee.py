@@ -118,6 +118,11 @@ class Sensor:
             state = tee()
             state["fingers"].remove(int(args[0]))
             store(state)
+        elif verb == "auth-id":
+            why = fault("auth-id")
+            if why == "stock":
+                return out("error -22")
+            out("auth-id", 0 if why else tee()["auth"])
         elif verb != "enroll-done":
             return out("error -22")
         out("ok")

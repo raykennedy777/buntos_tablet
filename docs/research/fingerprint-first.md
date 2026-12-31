@@ -1,6 +1,6 @@
 # Fingerprint first, password as the fallback
 
-State: **part 1 is written and tested in a throwaway system, nothing is installed** (2027-01-01).
+State: **parts 1 to 3 are written and tested without the real sensor, nothing is installed** (2027-01-01). Part 4 is open.
 The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`docs/issues/fingerprint.md`](../issues/fingerprint.md).
 
 "Finger" below means a finger of the account that the prompt asks about.
@@ -14,7 +14,7 @@ The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`
 | Finger card of the first login | Password again, then the finger | Finger only, for 10 minutes after the password login |
 | Lock screen | Finger, face or password | No change |
 | `sudo` in a terminal | Password (the face is off) | Finger or typed password, at the same time |
-| `sudo` of a program without a terminal, for example an agent | Fails: "a terminal is required" | A panel with the command, 30 s for a finger |
+| `sudo` of a program without a terminal, for example an agent | Fails: "a terminal is required" | A panel with the command, 30 s for a finger or for the button "Use Password…" |
 | `sudo -n`, `sudo -S` | No question, password on stdin | No change, no wait |
 | `sudo` over SSH | Password | Password at once: the person is not at the reader |
 | `su` | Password of the other account | Finger or password of that account |
@@ -50,7 +50,10 @@ sudo, su, polkit ─ PAM module (C, no thread) ─ fpd ─ sensor
   administrator rights installs something, the finger of the administrator approves it.
 - **Local only:** the process that asks must belong to the session on the screen. SSH, a dark screen and a locked screen give the password at once.
 - **Fallback:** in a terminal the module waits for the sensor and the keyboard together. A touch counts until Enter; then the typed line is the password. In the polkit window the field is open all the time. After 5 rejected scans, or without a finger, only the password is asked.
-- **Limits of the wait:** 60 s in a terminal, then the plain password question. 30 s without a terminal.
+  The panel has the button "Use Password…", for a person with gloves and for a program without a terminal. The password goes from the shell to `fppass`,
+  not to the program that asks. If `fpd` itself does not run, there is no panel: a terminal, the polkit window, login and lock take the password, and a
+  `sudo` without a terminal fails as before.
+- **Limits of the wait:** 60 s in a terminal, then the plain password question. 30 s without a terminal. An open password field in the panel adds 2 minutes.
 - **Finger and face:** the finger comes first. With a finger set up, `sudo` and polkit do not ask for the face, because a look at the screen is no consent.
   Without a finger the face works as before.
 - **`sudo` that hangs:** the module has no thread, and with a finger the threads of the face module do not start.
@@ -75,7 +78,8 @@ not against a hostile program in the session.
 
 ## Choices of the user (2027-01-01)
 
-1. `sudo` of a program without a terminal: **a panel with the command, 30 s for the touch**, then it fails as before.
+1. `sudo` of a program without a terminal: **a panel with the command, 30 s for the touch**, then it fails as before. Later the user asked for a way to
+   choose the password there too: gloves, or a reader that does not work.
 2. One more finger, a removed finger, a face: **an old finger is enough**, the password is the fallback. A finger gives `sudo`, and `sudo` can add a
    finger, so for an administrator the password adds no protection here.
 3. First login: **the password stays in locked memory for 10 minutes.** Android does the same with a value made from the PIN

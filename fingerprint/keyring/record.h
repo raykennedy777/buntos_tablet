@@ -17,7 +17,7 @@
 enum rec_state {
 	REC_OK = 1,
 	REC_RENEW,	/* no secret inside: the next password login makes a new one */
-	REC_OFF,	/* no secret inside: a finger was added, the owner must enable it again */
+	REC_OFF,	/* no secret inside: the fingers changed and nobody told the new ID. The owner must enable it again */
 };
 
 struct record {

@@ -30,6 +30,11 @@ greetd ─ PAM: claim ─ take ─ pam_gnome_keyring             │ the opened 
    takes the password and sets `PAM_AUTHTOK`, and `pam_gnome_keyring` opens the keyring.
 4. After a login with a typed password, the module offers it to `fpkeyd` if the record
    needs a new one. `fpkeyd` checks it against `/etc/shadow` before it seals it.
+5. A new finger ends the key. `fpkeyd` makes a new one without a question, if it has the password:
+   the person typed it for this finger (`hold`), an old finger opened the record for it (`prove`), or the
+   person has just logged in for the first time (`first`). It keeps the password in locked memory for at most
+   10 minutes. The new finger, a lock, a sleep and a logout delete it. After the enrolment `fpd` asks the sensor
+   for the new authenticator ID (`auth-id`, no touch) and says `enrolled USER ID`.
 
 The login screen itself does not change.
 
@@ -85,9 +90,12 @@ The password login never depends on this code.
 |---|---|
 | Not enabled, `fpkeyd` or KeyMint not running | Scan without a number |
 | KeyMint hangs | `fpd` waits 2 s, PAM 4 s. Then `fpkeyd` leaves KeyMint alone for 1 minute |
-| A finger was added | The secret is deleted. Off until the next `keyring enable` |
+| A finger was added, and `fpkeyd` has the password | A new key. The next touch opens the keyring |
+| The same without the password, or KeyMint makes no key | The secret is deleted. The next login with the password renews it |
+| The sensor does not tell its new authenticator ID | The secret is deleted. Off until the next `keyring enable` |
+| The sensor tells a false ID | KeyMint refuses each finger. The keyring asks |
 | The last finger of the user or the account was deleted | `fpd` deletes the record |
-| Another user of the tablet adds a finger | The same as above, for all users: they share one authenticator ID. Each one enables the link again |
+| Another user of the tablet adds a finger | All users share one authenticator ID. Each other user logs in with the password one time |
 | With several users, the finger is not of the user that the login screen shows | Login. The keyring asks |
 | The password changed | The old one is not offered. The next login with the password renews the record |
 | KeyMint refuses the key (`-33`, `-62`) | The secret is deleted. The next login with the password renews it |

@@ -13,13 +13,14 @@ A client that closes its connection cancels its request.
   remove USER N   root                             ok   (N of "list")
   link USER       root                             like verify, for "keyring enable"
   sync            root                             ok   (an account was added or deleted)
-  approve USER WHAT  root                          ask N, then like verify; or away, cancelled   (see below)
+  approve USER WHAT [alone]  root                  ask N, then like verify; or away, cancelled   (see below)
   typed USER      root                             ok   (USER gave the password to sudo or polkit)
   panel           the desktop on the screen        ok, then what it must show                    (see below)
+  answer N        the desktop on the screen        password, ok   (the password instead of the finger)
 
 For the settings program, where "an administrator" is a member of the group sudo:
 
-  fingers USER         USER or an administrator    max N, keyring STATE, finger N ID NAME ..., ok
+  fingers USER         USER or an administrator    max N, keyring STATE, perhaps first, finger N ID NAME ..., ok
   name USER ID NAME    USER or an administrator    ok
   add USER [NAME]      USER or an administrator    password, then like enroll
   delete USER ID       USER or an administrator    password, ok
@@ -29,6 +30,11 @@ For the settings program, where "an administrator" is a member of the group sudo
 "password" asks for one more line: the password of the CALLER. fppass reads it from the
 connection and checks it with PAM, so it never comes into this process. It is good for this one
 request. Answers: wrong, or "wait SECONDS" after too many wrong ones.
+For "add" and "delete" of the settings program, "finger" can come after "password": a finger that the caller
+already has does it too. Then "nomatch" for a strange one, and "typed" when only the password is left. Other
+programs get no "finger", because the person must see on the screen what the touch allows.
+"first" in the answer to "fingers": USER has no finger and logged in with the password a moment ago. Then "add"
+asks for nothing, for ten minutes, until a lock, a login screen or a sleep.
 "identify" is for a login screen with several users: whose finger is it? USER is the one it shows.
 A strange finger was a guess for each user that it could have opened, so it counts for all of them.
 After five a user has a pause, longer after each other one, but never for ever; an own match or
@@ -45,6 +51,9 @@ a KeyMint operation, and the token of the match goes to that service. Without it
 A scan has one number, and the number is for the sealed password of one user. The secure world does
 not know our users: the token of ANY finger would open it. So the token goes on only if the finger
 belongs to that user. With "identify" the others log in without the keyring, and it asks.
+A new finger ends all of these keys. The sensor program tells the new ID, and the keyring service seals the
+password again: the one that allowed this finger, or that an old finger opened, or of the first login. All other
+users need one login with the password.
 
 "approve" is for PAM (pam_tb375fc_fp.c): sudo, su, polkit or the face service asks for a finger of USER instead
 of the password. Nobody may touch the sensor without knowing what for, so the desktop shows it first. It holds
@@ -52,6 +61,9 @@ a connection with "panel" open, and hears "ask N WHAT USER PID COMMAND", "scan N
 answers "shown N", "no N" (it does not know this request) or "cancel N" (the user refuses). The number also
 goes to PAM: the window of polkit finds its own request by it. Only one prompt at a time gets the sensor,
 the others hear "busy" and ask for the password at once. So do prompts that are not on this screen: "away".
+The desktop also takes the password of USER for request N: "answer N" on a connection of its own. PAM hears "typing",
+then "match". The scan goes on meanwhile. "alone" says that there is no terminal: then this is the only way for the
+password, and a USER with too many wrong fingers still gets the question. The desktop hears "typed N": no scan.
 What the desktop shows comes from /proc, not from the caller. A program that runs as the user can pretend to be
 the desktop, as it can show a false password window: this protects against a touch for the wrong prompt, not against that.
 
@@ -82,10 +94,14 @@ SHADOW = "/etc/shadow"
 SEAT = "/run/systemd/seats/seat0"       # from systemd-logind
 PROC = "/proc"
 DESKTOP = "/usr/bin/bunt-shell"
+SETTINGS = "/usr/bin/bunt-settings"
 SHOWN = 2               # the desktop must show a prompt in this time
 GUARD = .7              # and then the sensor waits: the finger could be on its way for something else
 REFUSED = 10            # after "cancel" no other prompt for this time
 MAX_COMMAND = 2000
+TYPING, PROVING = 10, 120       # seconds for the password alone, and with a finger as the other way
+LIFT = 1.5              # from the old finger to the scan of the new one
+FIRST = 600             # after the first login, a finger without the password again
 PEOPLE = range(1000, 60000)     # the numbers of accounts for people
 ADMINISTRATORS = "sudo"
 FPPASS = "/usr/local/libexec/tb375fc-fp/fppass"
@@ -151,9 +167,9 @@ def on_seat(pid):
     return f"ACTIVE={place[2]}" in seat if place[2] else place[3] == place[1]
 
 
-def is_desktop(pid):
+def is_program(pid, path):
     try:
-        return os.readlink(f"{PROC}/{pid}/exe") in (DESKTOP, DESKTOP + " (deleted)")    # deleted: after an update
+        return os.readlink(f"{PROC}/{pid}/exe") in (path, path + " (deleted)")    # deleted: after an update
     except OSError:
         return False
 
@@ -217,12 +233,13 @@ class Client:
     def __init__(self, conn):
         self.conn, self.buf, self.user, self.op = conn, b"", None, None
         self.words, self.owner = [], None       # the request, the number of its user
-        self.proved = False     # the caller gave the password for this request
+        self.proved = False     # the caller gave the password for this request, or an old finger
+        self.proof, self.lift = None, 0
         self.turn = 0
         self.anyone = False     # identify
         self.key = None         # what to ask the keyring service for: begin, link
         self.key_user = None    # and for whom
-        self.number = None      # approve
+        self.number, self.blocked = None, False         # approve
         self.pid, self.uid, _ = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
 
     def send(self, text):
@@ -232,13 +249,34 @@ class Client:
             pass
 
 
+class Proof(Client):
+    """The scan for an old finger of a client that PROGRAM asks for the password at the same time"""
+    def __init__(self, asker, user, program):
+        a, self.other = socket.socketpair()
+        super().__init__(a)
+        self.asker, self.program, self.good = asker, program, False
+        self.op, self.user, self.key_user, self.uid, self.owner = "verify", user, user, asker.uid, asker.uid
+
+    def send(self, text):
+        if text == "match":
+            self.good = True
+            self.program.kill()         # "asked" goes on from here
+        elif text in ("scan", "nomatch"):
+            self.asker.send("finger" if text == "scan" else text)
+        elif not text.startswith("acquired"):
+            self.asker.send("typed")
+
+
 class Service:
     def __init__(self):
         self.sel = selectors.DefaultSelector()
         self.active = None      # the client that has the sensor
         self.rearm = None       # when to start the next scan
         self.asleep = False
-        self.unanswered, self.reply_by = 0, None
+        self.unanswered, self.reply_by = [], None       # commands
+        self.auth_id, self.added = "0", None    # for "auth-id": the answer, and who has a new finger
+        self.first = None       # user, until when, turn: the first login
+        self.holding = False
         self.key, self.key_by = None, None      # keyring service: connection of this scan, when to stop waiting
         self.keyed = False      # the scan has its number
         self.no_numbers = False # the sensor program is not the one from keyring/
@@ -306,7 +344,7 @@ class Service:
 
     # --- the HAL
     def tell(self, command):
-        self.unanswered += 1
+        self.unanswered.append(command)
         self.reply_by = time.monotonic() + REPLY_SECONDS
         self.hal.stdin.write(command.encode() + b"\n")
         self.hal.stdin.flush()
@@ -366,7 +404,7 @@ class Service:
     def signalled(self, sock):
         for sig in sock.recv(16):
             self.asleep = sig == signal.SIGUSR1
-            self.turn += 1
+            self.new_turn()
             self.end_approval("cancelled")
             self.grants.clear()         # who wakes the system is perhaps somebody else
             if not self.active:
@@ -390,15 +428,21 @@ class Service:
         for l in lines:
             word, *args = l.decode().split() or [""]
             if word in ("ok", "error"):
-                self.unanswered = max(0, self.unanswered - 1)
+                command = self.unanswered.pop(0) if self.unanswered else ""
                 self.reply_by = time.monotonic() + REPLY_SECONDS if self.unanswered else None
+                if command == "auth-id":        # an old sensor program does not know it: "error"
+                    self.key_tell("enrolled" if self.auth_id == "0" else f"enrolled {self.added} {self.auth_id}")
+                    self.auth_id = "0"
+                    continue
             self.event(word, args)
 
     def event(self, word, args):
         c = self.active
         if word == "enrolled" and (c is None or c.op != "enroll" or self.rearm is not None or self.unanswered):
             return self.discard(args[0])        # its client left at the last touch: not for the next client
-        if c is None or word in ("ok", "removed", "list"):
+        if word == "auth-id":
+            self.auth_id = args[0] if args[0].isdecimal() else "0"
+        if c is None or word in ("ok", "removed", "list", "auth-id"):
             return
         if word == "match" and self.asleep:
             return      # the cancel came too late. After the sleep the scan starts again
@@ -447,7 +491,8 @@ class Service:
                 return self.discard(args[0])
             self.tell("enroll-done")
             self.active = None
-            self.keys_changed()
+            self.keys_changed(c.user)
+            self.first = None
             self.fingers[args[0]] = {"user": c.user, "uid": c.owner, "name": c.name}
             if (accounts() or {}).get(c.user) != c.owner or not self.save():
                 self.discard(args[0])
@@ -472,15 +517,36 @@ class Service:
     def of(self, user):
         return [f for f, v in self.fingers.items() if v and v["user"] == user]
 
-    def keys_changed(self):
-        """A new finger ends the keyring link of all users: the secure world has one key for all fingers."""
-        s = self.key_send("enrolled")
+    def key_tell(self, text):
+        s = self.key_send(text)
         if s:
             s.close()
 
+    def keys_changed(self, user):
+        """A new finger ends the keyring key of all users: the secure world has one ID for all fingers.
+        The keyring service hears the new one as soon as the sensor program has answered."""
+        self.added = user
+        self.tell("auth-id")
+
+    def new_turn(self):
+        """Perhaps somebody else is at the sensor now: a password from before allows nothing."""
+        self.turn += 1
+        self.first = None
+        self.forget_password()
+
+    def forget_password(self):
+        """The keyring service perhaps holds a password for a new finger"""
+        if self.holding:
+            self.holding = False
+            self.key_tell("forget")
+
+    def is_first(self, c):
+        return bool(self.first) and self.first[0] == c.user and self.first[1] > Limit.now() and \
+            self.first[2] == self.turn and c.uid == c.owner and not self.of(c.user)
+
     def discard(self, f):
         """The sensor stored a finger that nobody may use."""
-        self.keys_changed()
+        self.keys_changed("root")
         self.fingers[f] = None
         self.save()
 
@@ -512,7 +578,7 @@ class Service:
             return
         a = self.active
         if marks or a and a.op == "enroll" and known.get(a.user) != a.owner:
-            self.turn += 1              # also a password that is on its way was for the old account
+            self.new_turn()             # also a password that is on its way was for the old account
             if a and a.op == "enroll" and (a.user in marks or known.get(a.user) != a.owner):
                 a.send("cancelled")
                 self.release(a)
@@ -661,6 +727,8 @@ class Service:
         self.settled = time.monotonic() + SETTLE
         if c.op == "enroll":
             self.tell("enroll-done")
+            if not self.first:
+                self.forget_password()
         self.drop(c)
 
     def client_ready(self, c):
@@ -695,6 +763,21 @@ class Service:
             self.drop(c)
 
     # --- the password of the caller
+    def ask_account(self, c):
+        """The password of the caller, or for the settings program one of his fingers."""
+        user = pwd.getpwuid(c.uid).pw_name
+        state = self.keyring_state(c.uid)
+        # The password that allows a finger is also what the new finger opens. Not if the user switched that off
+        hold = c.op == "add" and c.uid == c.owner and state != "none" and (state != "off" or not self.of(user))
+        finger = is_program(c.pid, SETTINGS) and self.of(user) and self.failures.get(user, 0) < MAX_FAILURES and \
+            on_screen(c.uid) and not (self.asleep or self.active or self.approval)
+        self.holding = self.holding or hold
+        p = self.ask(c, [FPPASS, user, str(PROVING if finger else TYPING), *["hold"] * hold])
+        if p and finger:
+            proof = c.proof = Proof(c, user, p)
+            proof.key = "prove" if hold and state == "on" else None
+            self.scan(proof)
+
     def ask(self, c, program):
         """PROGRAM reads the password from the connection. Its exit: 0 right, 2 none came, 3 cannot tell.
         All others count as a wrong one, also a signal: nobody may get a free try from a slow check."""
@@ -724,13 +807,21 @@ class Service:
         self.checks.add(c.uid)
         fd = os.pidfd_open(p.pid)
         self.sel.register(fd, selectors.EVENT_READ, lambda _: self.asked(fd, p, c, before))
+        return p
 
     def asked(self, fd, p, c, before):
         self.sel.unregister(fd)
         os.close(fd)
         code = p.wait()
+        good = c.proof and c.proof.good
+        if c.proof and c.proof is self.active:
+            self.release(c.proof)
+        c.proof = None
         self.checks.discard(c.uid)
         self.passwords.put(c.uid, None if code == 0 else before)
+        if good:                        # an old finger. It says nothing about wrong passwords
+            code = 0
+            c.lift = time.monotonic() + LIFT
         if code not in (0, 2, 3):
             self.passwords.failed(c.uid)        # again, so that a pause starts now
             log(f"wrong password from user {c.uid}")
@@ -740,7 +831,7 @@ class Service:
             c.send("error")
         else:
             self.save_tries()
-            if c.uid == c.owner:
+            if c.uid == c.owner and not good:
                 self.knows(c.user)
             c.proved = True
             self.sel.register(c.conn, selectors.EVENT_READ, c)
@@ -758,11 +849,12 @@ class Service:
             c.send(why)
             self.release(c) if c is self.active else self.drop(c)
 
-    def approve(self, c, what):
+    def approve(self, c, what, alone):
         c.what = what
+        c.blocked = self.failures.get(c.user, 0) >= MAX_FAILURES
         if not self.of(c.user) or not may_enter(c.user):
             c.send("none")
-        elif self.failures.get(c.user, 0) >= MAX_FAILURES:
+        elif c.blocked and not alone:
             c.send("blocked")
         # the helper of polkit is a system service: the desktop knows if the request is one of its own
         elif not self.panel or not on_screen(self.panel.uid) or \
@@ -784,6 +876,8 @@ class Service:
             return                      # it ended in the meantime
         if word == "shown" and self.shown_by:
             self.shown_by = None
+            if c.blocked:
+                return self.show("typed", c)
             c.op = "verify"
             if self.scan(c):
                 self.rearm = max(self.rearm, time.monotonic() + GUARD)
@@ -793,6 +887,25 @@ class Service:
         elif word == "cancel":
             self.refused = time.monotonic() + REFUSED
             self.end_approval("cancelled")
+
+    def answer(self, c, number):
+        """The desktop has the password for the prompt that is open."""
+        a = self.approval
+        if c.uid not in PEOPLE or not on_screen(c.uid) or not is_program(c.pid, DESKTOP):
+            c.send("denied")
+        elif not a or number != str(a.number) or self.shown_by:
+            c.send("cancelled")
+        elif not c.proved:
+            a.send("typing")
+            c.user, c.owner = a.user, a.owner
+            return self.ask(c, [FPPASS, a.user, str(PROVING)])
+        else:
+            self.forgive(a.user, False)
+            log(f"password for {a.user} ({a.what})")
+            self.show("match", a)
+            self.end_approval("match")
+            c.send("ok")
+        self.drop(c)
 
     # --- requests
     def request(self, c, words):
@@ -804,13 +917,15 @@ class Service:
             c.send("ok")
             return self.drop(c)
         if c.op == "panel":
-            if len(words) > 1 or c.uid not in PEOPLE or not on_screen(c.uid) or not is_desktop(c.pid):
+            if len(words) > 1 or c.uid not in PEOPLE or not on_screen(c.uid) or not is_program(c.pid, DESKTOP):
                 c.send("denied")
                 return self.drop(c)
             if self.panel:
                 self.drop(self.panel)
             self.panel, c.buf = c, b""
             return c.send("ok")
+        if c.op == "answer" and len(words) == 2:
+            return self.answer(c, words[1])
         if c.op == "identify" and c.uid in (0, self.greeter()) and len(words) < 3:
             return self.identify(c)
         try:
@@ -853,8 +968,8 @@ class Service:
             c.name = self.label(rest)
             if len(mine) >= MAX_FINGERS:
                 c.send("full")
-            elif c.op == "add" and c.uid and not c.proved:
-                return self.ask(c, [FPPASS, pwd.getpwuid(c.uid).pw_name])
+            elif c.op == "add" and c.uid and not c.proved and not self.is_first(c):
+                return self.ask_account(c)
             elif c.turn != self.turn:
                 c.send("cancelled")
             elif self.asleep or self.active and self.active.op == "enroll":
@@ -864,7 +979,7 @@ class Service:
                 return self.scan(c)
         elif c.op == "delete" and len(rest) == 1 and rest[0] in mine:
             if c.uid and not c.proved:
-                return self.ask(c, [FPPASS, pwd.getpwuid(c.uid).pw_name])
+                return self.ask_account(c)
             self.forget(rest)
             c.send("ok")
         elif c.op == "name" and len(rest) > 1 and rest[0] in mine:
@@ -878,8 +993,8 @@ class Service:
         elif c.op == "keyring" and rest == ["off"]:
             self.keyring_off(owner)
             c.send("ok")
-        elif c.op == "approve" and len(rest) == 1 and rest[0] in ("sudo", "su", "polkit", "face"):
-            return self.approve(c, rest[0])
+        elif c.op == "approve" and rest and rest[0] in ("sudo", "su", "polkit", "face") and rest[1:] in ([], ["alone"]):
+            return self.approve(c, rest[0], len(rest) > 1)
         elif c.op == "typed":
             self.forgive(c.user, False)
             c.send("ok")
@@ -887,12 +1002,15 @@ class Service:
             self.forgive(c.user, c.uid == 0)
             if c.uid == 0:                      # from PAM of the login screen
                 self.knows(c.user)
+                if not mine and owner in PEOPLE:
+                    self.first, self.holding = (c.user, Limit.now() + FIRST, self.turn), True
+                    self.key_tell("first " + c.user)
             c.send("ok")
         elif c.op == "claim":
             c.send("yes" if self.grants.pop(c.user, 0) > Limit.now() and may_enter(c.user) else "no")
         elif c.op in ("list", "fingers"):
             if c.op == "fingers":
-                c.send(f"max {MAX_FINGERS}\nkeyring {self.keyring_state(owner)}")
+                c.send(f"max {MAX_FINGERS}\nkeyring {self.keyring_state(owner)}" + "\nfirst" * self.is_first(c))
             for n, f in enumerate(mine):
                 c.send(f"finger {n + 1} {f} {self.fingers[f]['name']}".rstrip())
             c.send("ok")
@@ -909,7 +1027,7 @@ class Service:
 
     def stop_enrolment(self):
         """A lock or login screen is on: see "cancelled" above."""
-        self.turn += 1
+        self.new_turn()
         self.end_approval("busy")
         if self.active and self.active.op == "enroll":
             self.active.send("cancelled")
@@ -941,7 +1059,7 @@ class Service:
             self.release(old)
         self.active = c
         c.send("scan")
-        self.rearm = max(time.monotonic(), self.settled)
+        self.rearm = max(time.monotonic(), self.settled, c.lift)
         return True
 
     def save(self):
