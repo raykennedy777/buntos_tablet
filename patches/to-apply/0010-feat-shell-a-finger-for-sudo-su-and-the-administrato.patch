@@ -1,4 +1,4 @@
-From 1b261c9aaab1ad56ee022d12d776b48b1b065e52 Mon Sep 17 00:00:00 2001
+From 6f812e490d504664f741bd7643333de5f0f0c216 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 10:17:25 +1100
 Subject: [PATCH 10/11] feat(shell): a finger for sudo, su and the
@@ -12,20 +12,20 @@ complete command, and a button for the password.
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
- docs/design/DESIGN-SPEC.md  |  23 +-
- i18n/en/bunt-shell.ftl      |  13 +
- i18n/ko/bunt-shell.ftl      |  10 +
- i18n/zh-Hans/bunt-shell.ftl |  10 +
+ docs/design/DESIGN-SPEC.md  |  25 +-
+ i18n/en/bunt-shell.ftl      |  14 +
+ i18n/ko/bunt-shell.ftl      |  11 +
+ i18n/zh-Hans/bunt-shell.ftl |  11 +
  shell/data/style.css        |  28 ++
- shell/src/fingerprint.rs    | 905 ++++++++++++++++++++++++++++++++++++
+ shell/src/fingerprint.rs    | 916 ++++++++++++++++++++++++++++++++++++
  shell/src/main.rs           |   4 +
  shell/src/polkit_agent.rs   | 280 +++++++++--
  shell/src/service_dialog.rs |  23 +-
- 9 files changed, 1236 insertions(+), 60 deletions(-)
+ 9 files changed, 1252 insertions(+), 60 deletions(-)
  create mode 100644 shell/src/fingerprint.rs
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index 94ad3d1..e2c9a49 100644
+index 94ad3d1..780e272 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -42,7 +42,7 @@ index 94ad3d1..e2c9a49 100644
  - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
  - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
  - 목적
-@@ -1432,3 +1433,23 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+@@ -1432,3 +1433,25 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
  - 카메라는 한 번에 한 일만 쓴다. 다른 일이 쓰고 있으면 "다른 곳에서 카메라를 쓰고 있습니다."다.
  - 화면을 연 프로그램이 죽으면 서비스가 그 일을 그만두고 카메라를 끈다.
  - AI 에이전트는 확인 판, 인증 창, 잠금 화면을 읽지도 누르지도 못한다.
@@ -57,6 +57,8 @@ index 94ad3d1..e2c9a49 100644
 +- It hangs from the top of the screen in the middle, because the terminal in the middle still waits for the password. It takes no keyboard until its password field is open.
 +- From top to bottom: the icon of the app with the lock, its name, "Terminal wants to run this command as an administrator." (su: "Terminal wants to log in as …."), the command in a field of its own, a fingerprint of 32px in `--accent`, "Touch the fingerprint reader to allow this.", [Cancel] [Use Password…].
 +- [Use Password…] opens a password field below the line and becomes [OK]. This is for a person with gloves, and for the command of an agent, which has no terminal. The panel takes the keyboard now, and the line is "Touch the fingerprint reader or enter your password to allow this." A finger still works. A wrong password shakes the panel, with "The password is incorrect." After several wrong ones the line says how long to wait.
++- For a program without a terminal, a line below the command says "Also allows more administrator commands of the same program for the next 15 minutes.", because sudo then asks nothing for them.
++- A touch that goes on to press the power button allows nothing: the reader can be a part of that button. So "Verified" comes 0.5 s after the touch.
 +- After too many wrong fingers there is no fingerprint: the panel starts with the field and "Too many wrong fingerprints. Enter your password."
 +- The command is complete. A long one scrolls inside 120px, with a scroll bar that stays.
 +- A strange finger turns the fingerprint and the line `--red`, a match turns them `--green` with "Verified" for 0.7 s.
@@ -67,15 +69,16 @@ index 94ad3d1..e2c9a49 100644
 +- A finger has no typed name. A menu shows all ten: the right thumb, index, middle, ring and little finger, then the same of the left hand. The first one that is not set up is chosen.
 +- No text names the place of the reader. It is "the fingerprint reader" on each device.
 diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
-index 3490654..aeb1bd0 100644
+index 3490654..580b3c6 100644
 --- a/i18n/en/bunt-shell.ftl
 +++ b/i18n/en/bunt-shell.ftl
-@@ -396,6 +396,19 @@ face-hud-dark = Too Dark
+@@ -396,6 +396,20 @@ face-hud-dark = Too Dark
  auth-face-scanning = Checking your face…
  auth-face-match = Verified
  auth-face-no-match = Your face wasn’t recognized. Enter your password.
 +auth-hint-finger = Touch the fingerprint reader or enter your password to allow this.
 +finger-sudo = { $app } wants to run this command as an administrator.
++finger-sudo-more = Also allows more administrator commands of the same program for the next 15 minutes.
 +finger-su = { $app } wants to log in as { $user }.
 +finger-face = Allow a change to Face Recognition?
 +finger-touch = Touch the fingerprint reader to allow this.
@@ -91,15 +94,16 @@ index 3490654..aeb1bd0 100644
  ## Notification of the daily update check (shell/src/updates.rs). Clicking it opens Software Update in System Settings
  updates-title = Updates are available
 diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
-index 28c58bc..01469b9 100644
+index 28c58bc..42c9f1f 100644
 --- a/i18n/ko/bunt-shell.ftl
 +++ b/i18n/ko/bunt-shell.ftl
-@@ -392,6 +392,16 @@ face-hud-dark = 너무 어둡습니다
+@@ -392,6 +392,17 @@ face-hud-dark = 너무 어둡습니다
  auth-face-scanning = 얼굴을 확인하는 중…
  auth-face-match = 확인했습니다
  auth-face-no-match = 얼굴을 인식하지 못했습니다. 암호를 입력하십시오.
 +auth-hint-finger = 허용하려면 지문 판독기에 손가락을 대거나 암호를 입력하십시오.
 +finger-sudo = 이 명령을 관리자 권한으로 실행하려고 합니다.
++finger-sudo-more = 같은 프로그램이 앞으로 15분 동안 실행하는 다른 관리자 명령도 허용합니다.
 +finger-su = { $user } 사용자로 로그인하려고 합니다.
 +finger-face = 얼굴 인식을 바꾸도록 허용하시겠습니까?
 +finger-touch = 허용하려면 지문 판독기에 손가락을 대십시오.
@@ -112,15 +116,16 @@ index 28c58bc..01469b9 100644
  ## 하루 한 번 업데이트 확인의 알림 (shell/src/updates.rs). 누르면 시스템 설정의 소프트웨어 업데이트를 연다
  updates-title = 업데이트가 있습니다
 diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
-index 77fb958..50c8b35 100644
+index 77fb958..b83338a 100644
 --- a/i18n/zh-Hans/bunt-shell.ftl
 +++ b/i18n/zh-Hans/bunt-shell.ftl
-@@ -393,6 +393,16 @@ face-hud-dark = 太暗
+@@ -393,6 +393,17 @@ face-hud-dark = 太暗
  auth-face-scanning = 正在检查你的面孔…
  auth-face-match = 已验证
  auth-face-no-match = 未能识别你的面孔。请输入你的密码。
 +auth-hint-finger = 触摸指纹读取器或输入你的密码以允许此操作。
 +finger-sudo = { $app }想要以管理员身份运行此命令。
++finger-sudo-more = 还会允许同一程序在接下来 15 分钟内运行的其他管理员命令。
 +finger-su = { $app }想要以 { $user } 的身份登录。
 +finger-face = 是否允许更改面部识别？
 +finger-touch = 触摸指纹读取器以允许此操作。
@@ -173,10 +178,10 @@ index 9f7f485..16aa2f3 100644
  }
 diff --git a/shell/src/fingerprint.rs b/shell/src/fingerprint.rs
 new file mode 100644
-index 0000000..8e28dec
+index 0000000..0d7bacf
 --- /dev/null
 +++ b/shell/src/fingerprint.rs
-@@ -0,0 +1,905 @@
+@@ -0,0 +1,916 @@
 +// SPDX-FileCopyrightText: 2026 buntOS contributors
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
@@ -248,6 +253,8 @@ index 0000000..8e28dec
 +enum What {
 +    Polkit,
 +    Sudo,
++    /// Without a terminal. After it, sudo asks nothing for more commands of the same program for some time
++    SudoAlone,
 +    Su,
 +    Face,
 +}
@@ -266,6 +273,8 @@ index 0000000..8e28dec
 +#[derive(Clone, Debug, PartialEq, Eq)]
 +enum Event {
 +    Ready,
++    /// Another program says that it is the shell
++    Rival,
 +    Ask(Ask),
 +    Step(u64, Step),
 +}
@@ -275,6 +284,7 @@ index 0000000..8e28dec
 +    let step = |step| rest.parse().ok().map(|number| Event::Step(number, step));
 +    match word {
 +        "ok" => Some(Event::Ready),
++        "busy" => Some(Event::Rival),
 +        "scan" => step(Step::Scan),
 +        "typed" => step(Step::Typed),
 +        "nomatch" => step(Step::NoMatch),
@@ -287,6 +297,7 @@ index 0000000..8e28dec
 +                what: match words.next()? {
 +                    "polkit" => What::Polkit,
 +                    "sudo" => What::Sudo,
++                    "sudo-alone" => What::SudoAlone,
 +                    "su" => What::Su,
 +                    "face" => What::Face,
 +                    _ => return None,
@@ -422,18 +433,10 @@ index 0000000..8e28dec
 +    if service().is_none_or(|service| service.output.borrow().is_none() || service.hidden()) {
 +        return false;
 +    }
-+    let Some(link) = Link::open(format!("fingers {login}\n")).await else {
++    let Some(link) = Link::open(format!("has {login}\n")).await else {
 +        return false;
 +    };
-+    while let Some(line) = link.line().await {
-+        if line.starts_with("finger ") {
-+            return true;
-+        }
-+        if line == "ok" {
-+            break;
-+        }
-+    }
-+    false
++    link.line().await.as_deref() == Some("yes")
 +}
 +
 +/// The polkit window waits for this request. The scan starts when the window is on the screen
@@ -460,6 +463,11 @@ index 0000000..8e28dec
 +                Some(Event::Ready) => {
 +                    ready = true;
 +                    self.output.replace(Some(link.connection.output_stream()));
++                }
++                // Again soon: while this shell tries too, the service gives no finger to the other one
++                Some(Event::Rival) => {
++                    eprintln!("another program shows the questions of the fingerprint service");
++                    return true;
 +                }
 +                Some(Event::Ask(ask)) => self.ask(ask),
 +                Some(Event::Step(number, step)) => self.step(number, step),
@@ -823,13 +831,16 @@ index 0000000..8e28dec
 +        );
 +        args.set("user", ask.user.clone());
 +        let message = match ask.what {
-+            What::Sudo => "finger-sudo",
++            What::Sudo | What::SudoAlone => "finger-sudo",
 +            What::Su => "finger-su",
 +            What::Face | What::Polkit => "finger-face",
 +        };
 +        panel.append(&text(&tr.get_with(message, &args), "auth-message"));
 +        if !ask.command.is_empty() {
 +            panel.append(&command_view(&ask.command));
++        }
++        if ask.what == What::SudoAlone {
++            panel.append(&text(&tr.get("finger-sudo-more"), "auth-message"));
 +        }
 +        let icon = gtk::Image::from_icon_name(ICON);
 +        icon.set_pixel_size(32);
@@ -1015,6 +1026,7 @@ index 0000000..8e28dec
 +    #[test]
 +    fn reads_the_lines_of_the_service() {
 +        assert_eq!(event("ok"), Some(Event::Ready));
++        assert_eq!(event("busy"), Some(Event::Rival));
 +        assert_eq!(event("scan 3"), Some(Event::Step(3, Step::Scan)));
 +        assert_eq!(event("typed 3"), Some(Event::Step(3, Step::Typed)));
 +        assert_eq!(event("nomatch 3"), Some(Event::Step(3, Step::NoMatch)));
@@ -1034,6 +1046,10 @@ index 0000000..8e28dec
 +            ask(What::Sudo, "sudo sh -c 'a  b'")
 +        );
 +        assert_eq!(event("ask 7 polkit ann 42"), ask(What::Polkit, ""));
++        assert_eq!(
++            event("ask 7 sudo-alone ann 42 sudo id"),
++            ask(What::SudoAlone, "sudo id")
++        );
 +        // A purpose that this shell does not know is not shown as another one
 +        for line in [
 +            "denied",

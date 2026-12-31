@@ -17,6 +17,7 @@ import time
 import unittest
 import check
 import probe
+import window
 from simulator import Client, PROGRAMS, Tablet, wait_for
 
 ME = pwd.getpwuid(os.getuid()).pw_name
@@ -693,7 +694,7 @@ class Attended(unittest.TestCase):
     def report(self, text):
         """Each prompt gets its finger, as soon as the sensor is on."""
         self.said.append(text)
-        if "ouch" in text and "Restart" not in text:
+        if text.startswith(("Touch", "Lift", "Now touch")):
             finger = "finger 11" if "NEW" in text else self.finger
 
             def touch():
@@ -737,6 +738,43 @@ class Attended(unittest.TestCase):
         self.write()
         check.refused(self.fp, self.km, self.report)
         self.assertTrue(check.result(self.said.append))
+
+    def later(self, seconds):
+        """The clock of the pretend secure world is the real one, so its window is 1 second here."""
+        time.sleep(min(seconds, 1.2))
+
+    def test_window(self):
+        def run():
+            return window.trial(self.fp, self.km, self.report, self.later)
+
+        def fault(text):
+            with open(self.dir + "/fault", "w") as f:
+                f.write(text)
+        self.addCleanup(setattr, window, "WINDOW", window.WINDOW)
+        window.WINDOW = 1
+        self.assertTrue(run())
+        self.assertIn("YES, and it is the right one", " ".join(self.said))
+        self.assertIn("PASSED", self.said[-1])
+        fault("auth-id 0")                              # a sensor that does not tell its ID
+        self.said.clear()
+        self.assertFalse(run())
+        self.assertIn("the sensor tells none", " ".join(self.said))
+        self.assertIn("PASSED", self.said[-1])
+        fault("window -38")
+        with self.assertRaisesRegex(probe.Failure, "NO: KeyMint makes no key.*error 2 -38"):
+            run()
+        fault("open -28")
+        with self.assertRaisesRegex(probe.Failure, "another answer than -26"):
+            run()
+        fault("open -26")
+        with self.assertRaisesRegex(probe.Failure, "did not open key 1"):
+            run()
+        fault("none 0")
+        window.WINDOW = 60                              # a window that does not end
+        with self.assertRaisesRegex(probe.Failure, "FAILED: an old touch opens the key"):
+            run()
+        for line in self.said:
+            self.assertNotRegex(line, "[0-9a-f]{16}")
 
 
 if __name__ == "__main__":

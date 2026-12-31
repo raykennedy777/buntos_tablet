@@ -6,7 +6,7 @@ number of seconds differ. fppass and fpkey are pretended here; test-host.sh runs
 
   test-fpd.py             all parts at the same time
   test-fpd.py PART        one part, with all of its checks"""
-import atexit, json, os, shutil, signal, socket, subprocess, sys, tempfile, threading, time
+import atexit, json, os, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 UID = {"root": 0, "_greetd": 990, "ann": 1001, "bob": 1002, "eve": 1003, "svc": 200}    # ann: administrator
@@ -89,6 +89,10 @@ def build():
     put('SHADOW = "/etc/shadow"', f'SHADOW = "{d}/shadow"')
     put('"/run/systemd/seats/seat0"', f'"{d}/seat"')
     put('PROC = "/proc"', f'PROC = "{d}/proc"')
+    put('"/sys/class/input", "/dev/input"', f'"{d}/input", "{d}/dev"')
+    put('SCREENS = "/sys/class/drm"', f'SCREENS = "{d}/drm"')
+    put("\nHOLD = .5 ", "\nHOLD = .3 ")
+    put("\nRIVAL = 10 ", "\nRIVAL = 1 ")
     put("\nFIRST = 600 ", "\nFIRST = 3 ")
     put("\nSHOWN = 2 ", "\nSHOWN = .6 ")
     put("\nREFUSED = 10 ", "\nREFUSED = 1 ")
@@ -455,13 +459,19 @@ def first():
             except BlockingIOError:
                 return got
     def state(): return "first" in C("ann", "fingers ann").rest()
-    def login(): eq((one("root", "password ann"), heard()), ("ok", ["first ann"]), "a login with the password")
+    def login():
+        people(**{u: i for u, i in UID.items() if u != "ann"}); one("root", "sync"); people(**UID); heard()     # a new account
+        eq((one("root", "password ann"), heard()), ("ok", ["first ann"]), "the first login with the password")
     eq(one("ann", "add ann"), "password", "before a login: the password"); time.sleep(.3); eq(one("ann", "password ann"), "ok", "the user says that there was a password"); eq((state(), heard()), (False, []), "that is no login")
     login(); eq((state(), "first" in C("ann", "fingers bob").rest()), (True, False), "ann can add a finger now"); eq(one("bob", "add bob"), "password", "bob not"); time.sleep(.3); eq(one("ann", "add bob"), "password", "nor ann for bob"); time.sleep(.3)
     c = C("ann", "add ann"); eq(c.r(), "scan", "no question"); c.close(); time.sleep(.3); eq((state(), heard()), (True, []), "a second try"); c = C("ann", "add ann"); c.r(); time.sleep(.2); touch("enrolled 7"); eq(c.rest(), ["enrolled 7"], "stored"); time.sleep(.2); eq((heard(), state()), (["enrolled ann 4711"], False), "one finger only"); eq(one("ann", "add ann"), "password", "the next one asks"); time.sleep(.3)
     ask("ann", "delete ann 7", "pw-ann"); heard(); login(); one("_greetd", "verify ann"); eq((state(), heard()), (False, ["forget"]), "a login or lock screen ends it")
     login(); p.send_signal(signal.SIGUSR1); time.sleep(.1); p.send_signal(signal.SIGUSR2); time.sleep(.1); eq((state(), heard()), (False, ["forget"]), "a sleep too")
-    login(); time.sleep(3.2); eq(state(), False, "and the time"); eq(one("ann", "add ann"), "password", "then it asks")
+    login(); time.sleep(3.2); eq(state(), False, "and the time"); eq(one("ann", "add ann"), "password", "then it asks"); time.sleep(.3); heard()
+    eq((one("root", "password ann"), state(), heard()), ("ok", False, []), "a later login allows no finger: somebody else could have the tablet by then")
+    login(); stop(); start(); eq((one("root", "password ann"), state()), ("ok", False), "nor one after a restart")
+    # a lock while somebody types: the keyring service must not keep the password that comes after it
+    c = C("ann", "add ann"); c.r(); one("_greetd", "verify ann"); eq(heard(), ["forget"], "a lock during the question"); c.say("pw-ann"); eq((c.rest(), heard()), (["cancelled"], ["forget"]), "and again when the password was checked")
 
 
 def deleted():
@@ -681,8 +691,9 @@ def approve():
     caller(cgroup="../system.slice/polkit-agent-helper@1.service"); c, no = ask("ann", "polkit"); touch("match 7"); eq(c.r(), "match", "polkit: its helper is a system service, and the desktop knows the request"); w.r(); w.r(); caller()
     c, no = ask(); seat(1002, "c2"); touch("match 7"); eq((c.rest(), w.r()), (["cancelled"], "end " + no), "another user came on the screen"); seat()
     # what it says
-    caller("sudo\0sh\0-c\0echo a\nask 9 sudo ann 1 x\x1b[2J\u202e\0" + "y" * 9000 + "\0"); c = C("root", "approve ann sudo"); c.r(); a = w.r(); c.close(); w.r()
-    eq(("\x1b" in a, "\u202e" in a, len(a) < 2200, "…" in a, a.count("ask")), (False, False, True, True, 2), "a command cannot make lines of its own, and a long one shows that it is cut"); caller()
+    caller("sudo\0sh\0-c\0echo a\nask 9 sudo ann 1 x\x1b[2J\u202e\0" + "y" * 1500 + "\0"); c = C("root", "approve ann sudo"); c.r(); a = w.r(); c.close(); w.r()
+    eq(("\x1b" in a, "\u202e" in a, a.count("ask")), (False, False, 2), "a command cannot make lines of its own")
+    caller("sudo\0sh\0-c\0" + "y" * 9000 + "\0"); eq((one("root", "approve ann sudo"), one("root", "approve ann sudo alone"), w.r(.2)), ("away", "away", ""), "one that is too long to show gets no finger"); caller()
     for q in ("approve ann", "approve ann sudo x", "approve ann other"):
         eq(one("root", q), "error", "refused: " + q)
     eq((one("root", "approve eve sudo"), one("root", "approve no-such sudo")), ("none", "denied"), "no finger")
@@ -695,7 +706,47 @@ def approve():
     eq((one("ann", "typed ann"), one("root", "typed ann")), ("denied", "ok"), "sudo saw the password"); c, no = ask(); eq(json.load(open(d + "/tries.json"))["failures"], {}, "that ends it"); c.close(); w.r()
     # the desktop ends
     c, no = ask(); w.close(); eq(c.rest(), ["cancelled"], "without the desktop there is no prompt"); time.sleep(.2); eq((cmds()[-1], one("root", "approve ann sudo")), ("cancel", "away"), "and no scan")
-    a = panel(); b = panel(); eq(a.rest(), [], "a new desktop takes the place of the old one"); c = C("root", "approve ann sudo"); c.r(); eq(b.r()[:4], "ask ", "and hears the prompts"); b.say("x" * 5000); eq(c.rest(), ["cancelled"], "a desktop that sends nonsense goes")
+    a = panel(); a.close(); b = panel(); c = C("root", "approve ann sudo"); c.r(); eq(b.r()[:4], "ask ", "a new desktop after the old one hears the prompts"); b.say("x" * 5000); eq(c.rest(), ["cancelled"], "a desktop that sends nonsense goes")
+
+
+def tricks():
+    """A touch that was for something else, and a program that says it is the desktop"""
+    os.makedirs(d + "/input/event1/device/capabilities"); os.makedirs(d + "/input/event2/device/capabilities"); os.makedirs(d + "/dev"); os.makedirs(d + "/drm/card1-A"); os.makedirs(d + "/drm/version")
+    write("input/event1/device/capabilities/key", "18000000000000 0\n"); write("input/event2/device/capabilities/key", "400 0 0 0 0 0\n")
+    for x in "12": os.mkfifo(d + "/dev/event" + x)
+    def screen(dpms, enabled="enabled"): write("drm/card1-A/enabled", enabled + "\n"); write("drm/card1-A/dpms", dpms + "\n")
+    screen("On"); seat(); caller(); w = panel()
+    def press(code=116, value=1):
+        f = os.open(d + "/dev/event1", os.O_WRONLY | os.O_NONBLOCK); os.write(f, struct.pack("@llHHi", 1, 2, 1, code, value) + struct.pack("@llHHi", 1, 2, 0, 0, 0)); os.close(f)
+    def ask(more="", wait=.9):
+        c = C("root", "approve ann sudo" + more); no = c.r().split()[-1]; w.r(); w.say("shown " + no); eq((c.r(), w.r()), ("scan", "scan " + no), "a prompt"); time.sleep(wait)
+        return c, no
+    # the power button
+    c, no = ask(); touch("match 7"); eq(c.r(.1), "", "a match waits a moment"); eq((c.rest(), w.r(), w.r()), (["match"], "match " + no, "end " + no), "without the button it counts")
+    c, no = ask(); k = len(cmds()); touch("match 7"); press(); eq((c.r(.6), w.r(.1)), ("", ""), "the finger that then presses the button allows nothing"); time.sleep(1); eq(cmds()[k:], ["auth"], "the scan starts again")
+    press(value=0); touch("match 7"); eq(c.r(), "match", "the next touch counts"); w.r(); w.r()
+    c, no = ask(); press(); touch("match 7"); eq(c.r(.6), "", "nor one that pressed it before"); c.close(); w.r(); time.sleep(.2)
+    c, no = ask(); press(115); touch("match 7"); eq(c.r(), "match", "another key does not matter"); w.r(); w.r()
+    c, no = ask(); touch("match 7"); c.close(); eq(w.r(), "end " + no, "the program leaves in that moment"); time.sleep(.4); eq((p.poll(), "match for ann" in log().split("\n")[-2]), (None, True), "no match for it")
+    c, no = ask(); touch("match 7"); w.say("cancel " + no); eq((c.rest(), w.r()), (["cancelled"], "end " + no), "refused in that moment"); time.sleep(1.1)
+    c, no = ask(); touch("match 7"); seat(1002, "c2"); eq(c.rest(), ["cancelled"], "another user comes in that moment"); seat(); w.r()
+    v = begin("ann", "verify ann"); press_free = not any("event1" in os.readlink(f"/proc/{p.pid}/fd/{f}") for f in os.listdir(f"/proc/{p.pid}/fd")); touch("match 7"); eq((v.r(), press_free), ("match", True), "the lock screen waits for nothing: there the button is a normal way")
+    # screens
+    c, no = ask(); screen("Off"); touch("match 7"); eq(c.r(.6), "", "all screens are off: a touch allows nothing"); screen("Off", "disabled"); time.sleep(.9); touch("match 7"); eq(c.r(), "match", "a screen that is not in use says nothing"); w.r(); w.r(); screen("On")
+    # a match from the scan before
+    c, no = ask(wait=0); time.sleep(.15); touch("match 7"); eq((c.r(.5), w.r(.1)), ("", ""), "a match before the scan of this prompt starts is not for it"); time.sleep(.4); touch("match 7"); eq(c.r(), "match", "one after it is"); w.r(); w.r()
+    c, no = ask(wait=0); [touch("nomatch") for _ in range(3)]; eq(c.r(.2), "", "the same for a wrong one"); c.close(); w.r(); time.sleep(.2)
+    # wrong fingers at an open session
+    c, no = ask()
+    for i in range(5):
+        touch("nomatch"); a = c.r(); w.r(); eq(one("ann", "password ann"), "ok", "a program of the user says that there was a password")
+    eq((a, one("root", "approve ann sudo")), ("blocked", "blocked"), "that gives no more tries at a prompt"); v = begin("ann", "verify ann"); eq(v.r(.1), "", "only at the lock screen"); v.close(); time.sleep(.2)
+    stop(); start(); w = panel(); eq(one("root", "approve ann sudo"), "blocked", "also after a restart"); eq((one("ann", "has ann"), one("root", "typed ann"), one("ann", "has ann")), ("no", "ok", "yes"), "a password that root saw does")
+    c, no = ask(); [(touch("nomatch"), c.r(), w.r()) for _ in range(5)]; v = C("ann", "verify ann"); eq(v.r(), "blocked", "the lock screen counts them too"); one("ann", "password ann"); v = begin("ann", "verify ann"); touch("match 7"); eq(v.r(), "match", "a finger of the user"); c, no = ask(); eq(c.r(.1), "", "clears both"); c.close(); w.r(); time.sleep(.2)
+    # two desktops
+    c, no = ask(); eq(one("ann", "panel"), "busy", "a second desktop gets nothing"); eq((c.rest(), w.r()), (["away"], "end " + no), "and the prompt that is open ends"); eq(one("root", "approve ann sudo"), "away", "the next one too"); time.sleep(1.1); c, no = ask(); touch("match 7"); eq(c.r(), "match", "when it stops, the first one goes on"); w.r(); w.r()
+    # whose finger
+    eq([one(*q) for q in (("bob", "has ann"), ("ann", "has bob"), ("ann", "has eve"), ("_greetd", "has ann"), ("ann", "has root"))], ["denied"] * 5, "who may ask for a finger"); seat(1002, "c2"); eq((one("bob", "has ann"), one("bob", "has bob"), one("bob", "has eve"), one("ann", "has ann")), ("yes", "yes", "denied", "denied"), "the user on the screen may, for an administrator")
 
 
 def answer():
@@ -774,6 +825,7 @@ PARTS = {
     "screen": (screen, BOTH),
     "full_disk": (full_disk, BOTH),
     "approve": (approve, BOTH),
+    "tricks": (tricks, BOTH),
     "answer": (answer, BOTH),
     "stale_answer": (stale_answer, ANN),
     "first_start": (first_start, ANN),

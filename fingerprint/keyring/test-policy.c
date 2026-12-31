@@ -10,6 +10,7 @@ int main(void)
 	const struct param type = { TAG_USER_AUTH_TYPE, V_AUTH_TYPE, FINGERPRINT };
 	const struct param password = { TAG_USER_AUTH_TYPE, V_AUTH_TYPE, 1 };
 	const struct param timeout = { TAG_AUTH_TIMEOUT, V_INT, 0 };
+	const struct param ten = { TAG_AUTH_TIMEOUT, V_INT, 10 };
 	const struct param none = { TAG_NO_AUTH_REQUIRED, V_BOOL, 1 };
 	int8_t raw[2];
 	const char *s = " 00ff 11";
@@ -26,6 +27,13 @@ int main(void)
 	assert(check(&p, &type, IN_THE_TEE, 23));
 	assert(check(&p, &timeout, IN_THE_TEE, 23));
 	assert(check(&p, &none, 0, 23));
+	p = (struct policy){ .window = 10 };		/* a key with a window: exactly the one asked for, one time */
+	assert(check(&p, &timeout, IN_THE_TEE, 23));
+	assert(check(&p, &ten, 0, 23) && !p.timed);
+	assert(!check(&p, &ten, IN_THE_TEE, 23) && p.timed);
+	assert(check(&p, &ten, IN_THE_TEE, 23));
+	p = (struct policy){0};
+	assert(check(&p, &ten, IN_THE_TEE, 23) && !p.timed);
 	assert(unhex(&s, raw, 2) == 2 && !raw[0] && raw[1] == -1);
 	assert(unhex(&s, raw, 2) == 1 && raw[0] == 17 && !*s);
 	s = "0";

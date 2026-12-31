@@ -76,6 +76,17 @@ sudo, su, polkit ─ PAM module (C, no thread) ─ fpd ─ sensor
 It can show a false window or replace `sudo` in the shell of the user, as with a password today. The panel protects against a touch for the wrong prompt,
 not against a hostile program in the session.
 
+**One thing is worse than with a password:** the reader is in the power button, so people touch it many times each day without a question on the screen. A
+program that pretends to be the desktop can wait for such a touch. What the service does against it:
+
+- A match for a prompt waits 0.5 s. It does not count if the power button is pressed, or if all screens are off.
+- While two programs say that they are the desktop, no prompt gets a finger.
+- It cannot stop a hostile program that ends the real desktop, or draws a false panel and gets a deliberate touch.
+
+**More commands without a terminal:** `sudo` remembers a permission for 15 minutes, for the same terminal, or without one for the same parent program. So
+`sh -c 'sudo a; sudo b'` needs one touch, and the panel says that. `Defaults timestamp_timeout=0` would end it, but then each `sudo` in a terminal and over
+SSH asks too.
+
 ## Choices of the user (2027-01-01)
 
 1. `sudo` of a program without a terminal: **a panel with the command, 30 s for the touch**, then it fails as before. Later the user asked for a way to
@@ -83,7 +94,8 @@ not against a hostile program in the session.
 2. One more finger, a removed finger, a face: **an old finger is enough**, the password is the fallback. A finger gives `sudo`, and `sudo` can add a
    finger, so for an administrator the password adds no protection here.
 3. First login: **the password stays in locked memory for 10 minutes.** Android does the same with a value made from the PIN
-   (`GK_PW_HANDLE_STORE_DURATION_MS` in `LockSettingsService`); `fprintd` asks again.
+   (`GK_PW_HANDLE_STORE_DURATION_MS` in `LockSettingsService`); `fprintd` asks again. Only after the very first login: later somebody else could have the
+   tablet, and a finger stays for ever.
 4. One touch for the keyring of each user: **prepare the hardware test.** It needs one more yes before it runs.
 
 ## Order of the work

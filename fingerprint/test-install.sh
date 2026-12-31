@@ -17,15 +17,17 @@ if sys.argv[1:] == ["restart", "tb375fc-fp"]:
     if not (os.path.exists("/broken") and "first line" not in open("/usr/local/libexec/tb375fc-fp/fpd").read() and open("/usr/local/libexec/tb375fc-fp/fpd").read() != "old\n"):
         socket.socket(socket.AF_UNIX).bind("/run/tb375fc-fp/socket")
 X
-printf '#!/bin/sh\necho "run $*" >> /calls\n' > /usr/bin/systemd-run; chmod +x /usr/bin/system{ctl,d-run}
+chmod +x /usr/bin/systemctl; U=/etc/systemd/system/tb375fc-fp-pam-undo; mkdir -p ${U%/*}
 ln -sf /bin/true /usr/local/bin/sleep; export PATH=/usr/local/bin:$PATH
 state() { cat /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} $L/{fpd,fppass,fpkeyd,fpkey} $P/root/vendor/bin/fphal; ls $L /etc/pam.d; }
 before=$(state)
 touch /broken; bash $I apply >/dev/null 2>&1; ok "a reader that does not start: an error" $? 1; rm /broken
 ok "and no PAM file changed" "$(grep -l pam_tb375fc_fp /etc/pam.d/* | wc -l)" 0; ok "the old files are back" "$(cat $L/{fpd,fpkeyd,fppass} | sort -u)" old
 rm -f /calls; bash $I apply >/dev/null; ok "apply" $? 0; ok "five PAM files" "$(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" 5
-ok "the timer comes before the lines, and it removes them" "$(grep -c 'run -q .*--on-active=15min .*pam-lines remove /etc/pam.d/sudo /etc/pam.d/sudo-i' /calls)" 1
+ok "the timer starts, and at a restart it happens at once" "$(tail -2 /calls | tr '\n' ' ')" "enable tb375fc-fp-pam-undo.service start tb375fc-fp-pam-undo.timer "; ok "before the login screen" "$(grep -c 'Before=greetd\|WantedBy=multi-user' $U.service)$(grep -c 15min $U.timer)" 21
+ok "the face service gets its file" "$(cmp /etc/pam.d/buntos-face-finger ${I%/*}/host/face.pam && ls /etc/pam.d | grep -c 'new$')" 0
 ok "the module is there" "$(cat $L/pam_tb375fc_fp.so)" new; bash $I apply >/dev/null; ok "a second time keeps the first state" "$(cat $P/before-approve/fppass)" old
-sh -c "$(grep '^run' /calls | tail -1 | sed 's/.*15min //')"; ok "what the timer does" "$(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" 0
-bash $I apply >/dev/null; bash $I undo >/dev/null; ok "undo" "$(state)" "$before"
+sh -c "$(sed -n 's/^ExecStart=//p' $U.service)"; ok "what the timer does" "$(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" 0
+bash $I apply >/dev/null; bash $I keep >/dev/null; ok "keep: no timer, and the lines stay" "$(ls $U.* 2>/dev/null | wc -l) $(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" "0 5"
+bash $I apply >/dev/null; bash $I undo >/dev/null; ok "undo" "$(state)" "$before"; ok "and no timer" "$(ls $U.* 2>/dev/null | wc -l)" 0
 exit $bad

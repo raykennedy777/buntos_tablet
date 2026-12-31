@@ -142,7 +142,7 @@ class KeyMint:
                                   input=data, pass_fds=(f.fileno(),), stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, check=True).stdout
 
-    def new(self, auth):
+    def new(self, auth, window=0):
         with os.fdopen(os.memfd_create("k"), "w+b") as f:
             cert = subprocess.run(
                 ["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-subj", "/CN=mock",
@@ -152,15 +152,38 @@ class KeyMint:
             pem = f.read()
         der = subprocess.run(["openssl", "pkey", "-outform", "DER"], input=pem,
                              stdout=subprocess.PIPE, check=True).stdout
-        body = struct.pack("<Q", int(auth)) + der
+        body = struct.pack("<QI", int(auth), int(window)) + der
         out("key", (mac(b"key", body) + body).hex(), cert.hex())
 
-    def begin(self, blob):
+    @staticmethod
+    def key(blob):
         blob = bytes.fromhex(blob)
-        if not hmac.compare_digest(mac(b"key", blob[32:]), blob[:32]):
-            return out("error 2 -33")       # INVALID_KEY_BLOB
-        self.op = (secrets.randbits(63) + 1, struct.unpack_from("<Q", blob, 32)[0], blob[40:])
+        if hmac.compare_digest(mac(b"key", blob[32:]), blob[:32]):
+            return (*struct.unpack_from("<QI", blob, 32), blob[44:])
+        out("error 2 -33")                  # INVALID_KEY_BLOB
+
+    def begin(self, blob):
+        key = self.key(blob)
+        if not key:
+            return
+        if key[1]:
+            return out("error 2 -26")       # its token must come now
+        self.op = (secrets.randbits(63) + 1, key[0], key[2])
         out("challenge", self.op[0])
+
+    def open(self, token, blob, data, test):
+        """A key with a window: any challenge, but not an old token."""
+        key = self.key(blob)
+        if not key:
+            return
+        sid, window, der = key
+        token = b"" if token == "-" else bytes.fromhex(token)
+        if len(token) != 69 or not hmac.compare_digest(mac(b"token", token[:37]), token[37:]) or \
+                token[25:29] != b"\0\0\0\2" or sid not in struct.unpack_from("<QQ", token, 9) or \
+                time.monotonic_ns() // 1000000 > struct.unpack_from(">Q", token, 29)[0] + 1000 * window:
+            return out("error 2 -26")
+        plain = self.openssl(["pkeyutl", "-decrypt"], bytes.fromhex(data), der)
+        out("same" if plain.hex() == test else "error 7 -1")
 
     def use(self, token, data):
         """Any try ends the operation."""
@@ -181,8 +204,10 @@ class KeyMint:
         code = fault(verb)
         if code:
             return out("error 2", code)
-        if verb == "new":
+        if verb in ("new", "window"):
             self.new(*args)
+        elif verb == "open":
+            self.open(*args)
         elif verb == "begin":
             self.begin(*args)
         elif verb == "unwrap":

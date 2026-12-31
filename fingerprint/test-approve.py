@@ -234,6 +234,8 @@ def sudo():
     t = Term(SUDO); t.read(FINGER); echo = termios.tcgetattr(t.fd)[3] & termios.ECHO; t.say("pw-ann\n"); eq((echo, "pw-ann" in t.end()[1]), (0, False), "the password does not show")
     for key, what in (("\x03", "Ctrl-C"), ("\x04", "Ctrl-D")):
         t = Term(f"trap : INT; {SUDO}; echo r=$?; stty -a | grep -o ' echo '"); t.read(FINGER); t.say(key); a = t.end(); eq((a[0], "r=0" in a[1], "echo" in a[1]), (0, False, True), what + " ends it, and the terminal shows letters again")
+    for sig in ("TERM", "HUP"):
+        t = Term(f"{SUDO}; echo r=$?"); t.read(FINGER); sh(f"pkill -{sig} -x sudo"); eq(t.read(FINGER, 1, True), False, f"SIG{sig}: it does not ask again"); a = t.end(); eq((a[0], "r=0" in a[1]), (0, False), "and ends")
     time.sleep(.2); eq((sh("tail -1 /panel-log")[:4], sh("tail -1 /cmd")), ("end ", "cancel"), "and nothing scans")
     t = Term(SUDO); t.read(FINGER); eq(t.read(ONLY, 5), True, "after some time only the password"); t.say("pw-ann\n"); eq(t.end()[0], 0, "which works")
 
@@ -390,7 +392,7 @@ def polkit():
     write("/face-ok", ""); k = faces(); h = Helper(); no = h.number(); show(no); time.sleep(.2); h.say(""); eq((h.ok(), faces() - k), (True, 1), "which can answer then")
     k = faces(); os.kill(fpd.pid, signal.SIGSTOP); h = Helper(); eq((h.line()[:20], faces() - k), ("PAM_PROMPT_ECHO_OFF ", 0), "no answer of the service: no face without OK"); os.kill(fpd.pid, signal.SIGCONT); h.say("pw-ann"); eq(h.ok(), True, "but the password")
     os.unlink("/face-ok")
-    h = Helper("bob"); no = h.number(); show(no); touch("match 7"); time.sleep(.2); eq(h.p.poll(), None, "for bob the finger of ann is wrong"); touch("match 12", 0); eq(h.ok(), True, "and that of bob is right")
+    h = Helper("bob"); no = h.number(); show(no); touch("match 7"); time.sleep(.8); eq(h.p.poll(), None, "for bob the finger of ann is wrong"); touch("match 12", 0); eq(h.ok(), True, "and that of bob is right")
     h = Helper(); no = h.number(); show(no); time.sleep(.9); h.f.close(); h.s.close(); t = time.time(); h.p.wait(); time.sleep(.2); eq((time.time() - t < 1.5, sh("tail -1 /cmd")), (True, "cancel"), "the window closes: no scan stays")
     h = Helper(); no = h.number(); show(no); t = Term(SUDO); eq(t.read(ONLY, 2), True, "sudo meanwhile gets the password"); touch("match 7"); eq((h.ok(), t.read("0", 1, True)), (True, False), "and the finger is for the window"); t.say("\x03"); t.end()
 

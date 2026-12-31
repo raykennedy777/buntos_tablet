@@ -1,13 +1,13 @@
 #!/bin/bash
 # install-approve.sh apply|keep|undo: a finger for sudo, su, polkit and the face service (docs/research/fingerprint-first.md).
 # Needs root, an installed reader and the output of build.sh and keyring/Makefile. The desktop programs are a separate step.
-# "apply" sets a timer: without "keep" in 15 minutes the PAM files go back by themselves. Test sudo in a second terminal first.
+# Without "keep" the PAM files go back by themselves: after 15 minutes, and at each start of the tablet. Test sudo in a second terminal first.
 set -e
 [ "$(id -u)" = 0 ] || { echo "This needs root." >&2; exit 1; }
 cd "$(dirname "$(readlink -f "$0")")"
 B=${BUILD:-$(getent passwd "${SUDO_USER:-root}" | cut -d: -f6)/buntos-build}; O=$B/out/fingerprint/user K=$B/out/keyring/login
 P=/var/lib/tb375fc-fp L=/usr/local/libexec/tb375fc-fp S=$P/before-approve
-PAM=(/etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1}) FACE=/etc/pam.d/buntos-face-finger TIMER=tb375fc-fp-pam-undo
+PAM=(/etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1}) FACE=/etc/pam.d/buntos-face-finger TIMER=tb375fc-fp-pam-undo U=/etc/systemd/system
 files=($L/fpd $L/fppass)
 [ ! -e $L/fpkeyd ] || files+=($L/fpkeyd $L/fpkey $P/root/vendor/bin/fphal)	# the keyring link is installed
 
@@ -17,6 +17,27 @@ restart() {
 	systemctl restart tb375fc-fp
 	for _ in $(seq 60); do [ -S /run/tb375fc-fp/socket ] && return; sleep .5; done
 	echo "The reader does not start: journalctl -u tb375fc-fp" >&2; return 1
+}
+no_timer() {
+	systemctl disable --now $TIMER.timer $TIMER.service 2>/dev/null || true
+	rm -f $U/$TIMER.{timer,service}; systemctl daemon-reload
+}
+# on the disk: who has a problem restarts the tablet first, and a timer in memory would be gone then
+timer() {
+	no_timer
+	cat > $U/$TIMER.service <<-E
+		[Unit]
+		Description=Take the finger out of the PAM files, because nobody said "keep"
+		Before=greetd.service
+		[Service]
+		Type=oneshot
+		ExecStart=$L/pam-lines remove ${PAM[*]}
+		[Install]
+		WantedBy=multi-user.target
+	E
+	printf '[Timer]\nOnActiveSec=15min\nAccuracySec=1s\n' > $U/$TIMER.timer
+	sync $U/$TIMER.{service,timer}
+	systemctl daemon-reload; systemctl enable $TIMER.service; systemctl start $TIMER.timer
 }
 undo_files() { for f in "${files[@]}"; do [ -e $S/${f##*/} ] || continue; cp -a $S/${f##*/} "$f.new"; mv "$f.new" "$f"; done; }
 
@@ -35,19 +56,18 @@ apply)
 	fi
 	swap host/fpd $L/fpd; swap $O/fppass $L/fppass; swap host/pam-lines $L/pam-lines
 	if [ -e $L/fpkeyd ]; then swap $K/fpkeyd $L/fpkeyd; swap $K/fpkey $L/fpkey; swap $K/fphal $P/root/vendor/bin/fphal; fi
-	install -m644 $O/pam_tb375fc_fp.so $L/pam_tb375fc_fp.so.new; mv $L/pam_tb375fc_fp.so.new $L/pam_tb375fc_fp.so
+	install -m644 $O/pam_tb375fc_fp.so $L/pam_tb375fc_fp.so.new; sync $L/pam_tb375fc_fp.so.new; mv $L/pam_tb375fc_fp.so.new $L/pam_tb375fc_fp.so
 	restart || { undo_files; restart; exit 1; }
 	# from here on a mistake could lock everybody out
-	systemctl stop $TIMER.timer 2>/dev/null || true
-	systemd-run -q --unit=$TIMER --on-active=15min $L/pam-lines remove "${PAM[@]}"
-	install -m644 host/face.pam $FACE
+	timer
+	install -m644 host/face.pam $FACE.new; sync $FACE.new; mv $FACE.new $FACE		# an empty one would mean "other"
 	$L/pam-lines add "${PAM[@]}"
-	echo "On. Test sudo now, with a finger and with the password. Then: sudo $0 keep. Without it, the PAM files go back at $(date -d '+15 min' +%H:%M)." ;;
+	echo "On. Test sudo now, with a finger and with the password. Then: sudo $0 keep. Without it, the PAM files go back at $(date -d '+15 min' +%H:%M), or at a restart." ;;
 keep)
-	systemctl stop $TIMER.timer; echo "The PAM files stay." ;;
+	no_timer; echo "The PAM files stay." ;;
 undo)
-	systemctl stop $TIMER.timer 2>/dev/null || true
 	[ ! -x $L/pam-lines ] || $L/pam-lines remove "${PAM[@]}"
+	no_timer
 	rm -f $FACE; undo_files; restart
 	rm -f $L/pam_tb375fc_fp.so $L/pam-lines
 	echo "Undone. The first state is still in $S." ;;

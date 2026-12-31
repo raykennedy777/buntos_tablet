@@ -1,4 +1,4 @@
-From 8679f749b7a6fca7e99a69009b0cfb07781d2eed Mon Sep 17 00:00:00 2001
+From e8f7c9bff2d344f5657b0a34686b195eec5ff1b5 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 10:17:25 +1100
 Subject: [PATCH 11/11] feat(settings): a known finger allows another one

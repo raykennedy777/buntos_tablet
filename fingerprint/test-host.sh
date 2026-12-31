@@ -73,7 +73,7 @@ u = pwd.getpwnam("ann"); os.setgid(u.pw_gid); os.setuid(u.pw_uid)
 s = socket.socket(socket.AF_UNIX); s.connect("/run/tb375fc-fp/socket"); s.sendall(b"add ann\n"); s.recv(99); s.sendall(b"pw-an"); time.sleep(1.5)
 A
 screen ann; wait $w; wait $! || :
-is "command line" "$(sed 's/ VmLck.*//' /seen)" "/usr/local/libexec/tb375fc-fp/fppass ann"
+is "command line" "$(sed 's/ VmLck.*//' /seen)" "/usr/local/libexec/tb375fc-fp/fppass ann 10"
 is "the password does not go to the swap" "$(grep -c 'VmLck: [1-9]' /seen)" "1"
 # numbers without an account: one user can have thousands of them (newuidmap)
 is "strange numbers do not use up the files" "$(python3 -I - <<'A'

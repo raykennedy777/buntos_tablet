@@ -174,13 +174,14 @@ def trial(fp, km, report):
     report("KeyMint rejected the previous token for a new challenge.")
 
 
-def prepare():
+def prepare(files=(KM, FP, SHIM, HOOK), services=("tb375fc-fp",)):
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    if not all(os.path.isfile(ROOT + p) for p in (KM, FP, SHIM, HOOK)):
+    if not all(os.path.isfile(ROOT + p) for p in files):
         raise Failure("The probe is not staged.")
-    if subprocess.check_output(["/usr/bin/systemctl", "show", "-p", "ActiveState",
-                                "--value", "tb375fc-fp"], timeout=5).strip() != b"inactive":
-        raise Failure("The fingerprint service must be inactive.")
+    for name in services:
+        if subprocess.check_output(["/usr/bin/systemctl", "show", "-p", "ActiveState",
+                                    "--value", name], timeout=5).strip() != b"inactive":
+            raise Failure("The fingerprint service must be inactive.")
 
 
 def main():

@@ -1,4 +1,4 @@
-From 4212d844673dd5d1f952311657c7c69e4da26ec8 Mon Sep 17 00:00:00 2001
+From f4aa825890f8196fb61c9a03fde90d41d43c6aac Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 10:17:25 +1100
 Subject: [PATCH 09/11] feat(faced): a finger allows a change to the face
@@ -11,8 +11,8 @@ Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
  face/faced/src/api.rs | 55 +++++++++++++++++++++++++++++--------------
- face/faced/src/pam.rs | 18 +++++++++++++-
- 2 files changed, 54 insertions(+), 19 deletions(-)
+ face/faced/src/pam.rs | 19 ++++++++++++++-
+ 2 files changed, 55 insertions(+), 19 deletions(-)
 
 diff --git a/face/faced/src/api.rs b/face/faced/src/api.rs
 index 37c483b..7bfec51 100644
@@ -101,7 +101,7 @@ index 37c483b..7bfec51 100644
          self.inner
              .store
 diff --git a/face/faced/src/pam.rs b/face/faced/src/pam.rs
-index 926087b..3ae2551 100644
+index 926087b..2aa1d0f 100644
 --- a/face/faced/src/pam.rs
 +++ b/face/faced/src/pam.rs
 @@ -4,15 +4,20 @@
@@ -125,7 +125,7 @@ index 926087b..3ae2551 100644
  
  // Linux-PAM의 값 (security/_pam_types.h)
  const PAM_SUCCESS: c_int = 0;
-@@ -150,7 +155,18 @@ pub fn authenticate(user: &str, password: &Secret) -> Outcome {
+@@ -150,7 +155,19 @@ pub fn authenticate(user: &str, password: &Secret) -> Outcome {
      if password.0.is_empty() || password.0.contains(&0) {
          return Outcome::Rejected;
      }
@@ -135,8 +135,9 @@ index 926087b..3ae2551 100644
 +
 +/// Whether a finger of `user` allows it. This waits for the touch
 +pub fn finger(user: &str) -> bool {
-+    // Without this file PAM would use "other", which can hold anything
-+    Path::new("/etc/pam.d").join(FINGER_SERVICE).is_file()
++    // Without this file, or with an empty one, PAM would use "other", which can hold anything
++    std::fs::metadata(Path::new("/etc/pam.d").join(FINGER_SERVICE))
++        .is_ok_and(|file| file.is_file() && file.len() > 0)
 +        && ask(FINGER_SERVICE, user, &Secret::new("")) == Outcome::Accepted
 +}
 +

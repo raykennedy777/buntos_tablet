@@ -121,7 +121,7 @@ sees the difference from the authenticator ID in the token.
 | `fpkey.h` | The requests on the socket |
 | `kmd.c` | Drives the stock KeyMint. `unwrap` is only in the build for `fpkeyd` |
 | `../user/fphal.c`, `../host/fpd` | `auth N` and `link`. Without `fpkeyd` they work as before |
-| `check.py`, `probe.py`, `attended.sh`, `prepare.sh` | Tests with the owner on the tablet |
+| `check.py`, `probe.py`, `window.py`, `attended.sh`, `window.sh`, `prepare.sh` | Tests with the owner on the tablet |
 | `mock_tee.py`, `simulator.py`, `test*` | Tests without a tablet |
 
 ## Tests without a tablet
@@ -188,6 +188,30 @@ keycheck() (
 
 If a check says FAILED, do not install. If `refused` says that the new finger opens the key,
 a thief can do the same, and this design gives no protection.
+
+## One touch for each keyring
+
+- **State:** not run on the tablet. Each run needs a yes of the owner, who must be there.
+- **Question 1:** does the sensor tell the ID of the stored fingers without a touch, and is it the right one?
+  `fpkeyd` needs that ID to seal a password again after a new finger.
+- **Question 2:** can one touch open two keys? A scan carries the number of one KeyMint operation, so today it opens
+  the keyring of one user. A key with a window of 10 seconds takes each match of that time.
+- **Test:** `window.py`, through `window.sh`. Three touches, a made-up secret, no password, no saved key, no change to
+  the stored fingers. It works over the installed link. Only the test build of `kmd.c` knows `window` and `open`.
+- **It must also show** that no touch, a false token and an old touch open nothing.
+
+```bash
+O=$HOME/buntos-build/out/keyring        # from "make all login"
+(
+    set -e
+    sudo systemctl stop tb375fc-fp tb375fc-keyring
+    trap 'sudo systemctl start tb375fc-keyring tb375fc-fp' EXIT
+    sudo fingerprint/keyring/window.sh --attended "$O"
+)
+```
+
+A yes to question 2 is not a decision to use it: such a key opens for each token of the last 10 seconds, so a program
+of root could use one touch several times. Root can already read the memory of `fpkeyd`.
 
 ## Install
 

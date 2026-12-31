@@ -155,14 +155,15 @@ class Login(unittest.TestCase):
         self.t.start_keyd()
         both()
 
-    def test_new_finger(self):
+    def test_new_finger_behind_our_back(self):
+        """The fingers changed without fpd: no login renews the record, the person must switch it on again."""
         self.ready()
         self.t.tee(auth=999, fingers=[7, 11])
         self.finger()
         self.assertEqual(self.login(), (self.BY_FINGER, False))
-        self.assertTrue(self.t.status().startswith("Off: a finger was added"))
+        self.assertTrue(self.t.status().startswith("Off: the fingers changed"), self.t.status())
         self.assertEqual(self.login(OLD), (self.BY_PASSWORD, True))
-        self.assertTrue(self.t.status().startswith("Off: a finger was added"))
+        self.assertTrue(self.t.status().startswith("Off: the fingers changed"), self.t.status())
 
     def test_password_changed_by_root(self):
         """The keyring still has the old password, so it stays closed: no lockout, no loop. After its
@@ -198,6 +199,8 @@ class Login(unittest.TestCase):
         self.assertNotIn("secret", p.stdout)
         self.assertEqual(self.t.take(), OLD)            # root, as the PAM module
         # a scan by a program of the user gives yes or no, and no KeyMint operation
+        with open(self.dir + "/seat", "w") as f:        # the user is in front of the screen
+            f.write(f"ACTIVE_UID={uid}\n")
         before = len(self.t.commands())
         p = subprocess.Popen(["setpriv", f"--reuid={uid}", "--clear-groups", "env", "PAM_USER=" + USER,
                               self.dir + "/tb375fc-fp", "verify"], stdout=subprocess.PIPE, text=True)

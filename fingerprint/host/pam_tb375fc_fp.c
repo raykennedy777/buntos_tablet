@@ -256,6 +256,8 @@ static int in_terminal(pam_handle_t *pam, int fd, int tty, const char *user, con
 	explicit_bzero(password, sizeof password);
 	if (sig && ret != PAM_SUCCESS) {
 		kill(getpid(), sig);
+		if (!strcmp(name, "sudo") && sig != SIGINT)
+			kill(getpid(), SIGINT);	/* sudo asks again after other signals */
 		ret = PAM_AUTH_ERR;
 	}
 	return ret;

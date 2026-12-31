@@ -8,6 +8,8 @@
  *   begin BLOB        -> challenge N      N goes into the scan
  *   finish TOKEN DATA TEST -> same        compare with the 32-byte test value
  *   unwrap TOKEN DATA -> value HEX        only in the build for fpkeyd (KEYRING)
+ *   window ID SECONDS -> key BLOB CERT    only in the build for the tests: a match opens it for SECONDS
+ *   open TOKEN BLOB DATA TEST -> same     the same build: "begin" and "finish" on such a key. TOKEN -: none
  *   abort             -> ok
  *   all commands      -> error WHERE CODE KeyMint error, or -1
  *
@@ -194,15 +196,19 @@ static int get_param(const AParcel *p, struct param *q)
 	return 0;
 }
 
-/* Reject additional IDs, an authentication window or a software-only check. */
-struct policy { int id, type; };
+/* Reject additional IDs, another authentication window than asked for (0: none) or a software-only check. */
+struct policy { int id, type, timed, window; };
 
 static int check(struct policy *got, const struct param *q, int level, int64_t id)
 {
 	switch (q->tag) {
 	case TAG_NO_AUTH_REQUIRED:
-	case TAG_AUTH_TIMEOUT:
 		return -1;
+	case TAG_AUTH_TIMEOUT:
+		if (!got->window || got->timed || level != IN_THE_TEE || q->member != V_INT || q->value != got->window)
+			return -1;
+		got->timed = 1;
+		return 0;
 	case TAG_USER_SECURE_ID:
 		if (got->id || level != IN_THE_TEE || q->member != V_LONG || q->value != id)
 			return -1;
@@ -218,25 +224,26 @@ static int check(struct policy *got, const struct param *q, int level, int64_t i
 	}
 }
 
-static int new_key(int64_t id, struct bytes *key, struct bytes *crt)
+/* window: seconds that a match opens the key. 0: each use needs its own match */
+static int new_key(int64_t id, int window, struct bytes *key, struct bytes *crt)
 {
 	const struct param want[] = {
 		{ TAG_ALGORITHM, V_ALGORITHM, RSA }, { TAG_KEY_SIZE, V_INT, 8 * KEY_BYTES },
 		{ TAG_RSA_EXPONENT, V_LONG, 65537 }, { TAG_PURPOSE, V_PURPOSE, DECRYPT },
 		{ TAG_PADDING, V_PADDING, OAEP }, { TAG_DIGEST, V_DIGEST, SHA256 },
 		{ TAG_OAEP_MGF_DIGEST, V_DIGEST, SHA256 },
-		/* no TAG_AUTH_TIMEOUT: each use needs its own match */
 		{ TAG_USER_SECURE_ID, V_LONG, id }, { TAG_USER_AUTH_TYPE, V_AUTH_TYPE, FINGERPRINT },
 		{ TAG_NOT_BEFORE, V_DATE, 0 }, { TAG_NOT_AFTER, V_DATE, 253402300799000 },
+		{ TAG_AUTH_TIMEOUT, V_INT, window },	/* the last one: left out without a window */
 	};
 	int32_t lists, level, n, i;
-	struct policy got = {0};
+	struct policy got = { .window = window };
 	struct param q;
 	AParcel *p;
 
 	if (AIBinder_prepareTransaction(device, &p))
 		return fail(3, -1);
-	put_params(p, want, sizeof want / sizeof *want);
+	put_params(p, want, sizeof want / sizeof *want - !window);
 	AParcel_writeInt32(p, 0);		/* no attestation key */
 	p = call(device, KM_GENERATE_KEY, p);
 	if (!p)
@@ -257,7 +264,7 @@ static int new_key(int64_t id, struct bytes *key, struct bytes *crt)
 		goto bad;
 	AParcel_delete(p);
 	/* the secure world itself must enforce the match */
-	return got.id && got.type && key->len && crt->len ? 0 : fail(5, -1);
+	return got.id && got.type && got.timed == !!window && key->len && crt->len ? 0 : fail(5, -1);
 bad:
 	AParcel_delete(p);
 	return fail(4, -1);
@@ -275,7 +282,31 @@ static void drop_operation(void)
 	operation = 0;
 }
 
-static int begin(const struct bytes *key, int64_t *challenge)
+/* the signed token of a match, or none */
+static void put_token(AParcel *p, const uint8_t *token)
+{
+	int64_t f[3], ms;
+	int32_t type;
+
+	AParcel_writeInt32(p, !!token);
+	if (!token)
+		return;
+	memcpy(f, token + 1, 24);
+	memcpy(&type, token + 25, 4);
+	memcpy(&ms, token + 29, 8);
+	AParcel_writeInt32(p, 84);
+	AParcel_writeInt64(p, f[0]);		/* challenge, user, authenticator */
+	AParcel_writeInt64(p, f[1]);
+	AParcel_writeInt64(p, f[2]);
+	AParcel_writeInt32(p, __builtin_bswap32(type));
+	AParcel_writeInt32(p, 1);
+	AParcel_writeInt32(p, 12);
+	AParcel_writeInt64(p, __builtin_bswap64(ms));
+	AParcel_writeByteArray(p, (const int8_t *)token + 37, 32);
+}
+
+/* token: only for a key with a window. For the others it comes with "finish" */
+static int begin(const struct bytes *key, const uint8_t *token, int64_t *challenge)
 {
 	const struct param use[] = {
 		{ TAG_PADDING, V_PADDING, OAEP }, { TAG_DIGEST, V_DIGEST, SHA256 },
@@ -291,7 +322,7 @@ static int begin(const struct bytes *key, int64_t *challenge)
 	AParcel_writeInt32(p, DECRYPT);
 	AParcel_writeByteArray(p, key->p, key->len);
 	put_params(p, use, sizeof use / sizeof *use);
-	AParcel_writeInt32(p, 0);		/* no token yet */
+	put_token(p, token);
 	p = call(device, KM_BEGIN, p);
 	if (!p)
 		return -1;
@@ -312,8 +343,6 @@ bad:
 
 static int finish(const uint8_t *token, const struct bytes *in, struct bytes *plain)
 {
-	int64_t f[3], ms;
-	int32_t type;
 	AIBinder *op = operation;
 	AParcel *p;
 	int ret;
@@ -321,25 +350,13 @@ static int finish(const uint8_t *token, const struct bytes *in, struct bytes *pl
 	if (!op)
 		return fail(6, -1);
 	operation = 0;				/* a try ends it, also a bad one */
-	memcpy(f, token + 1, 24);
-	memcpy(&type, token + 25, 4);
-	memcpy(&ms, token + 29, 8);
 	if (AIBinder_prepareTransaction(op, &p)) {
 		AIBinder_decStrong(op);
 		return fail(3, -1);
 	}
 	AParcel_writeByteArray(p, in->p, in->len);
 	AParcel_writeByteArray(p, 0, -1);	/* no signature */
-	AParcel_writeInt32(p, 1);
-	AParcel_writeInt32(p, 84);
-	AParcel_writeInt64(p, f[0]);		/* challenge, user, authenticator */
-	AParcel_writeInt64(p, f[1]);
-	AParcel_writeInt64(p, f[2]);
-	AParcel_writeInt32(p, __builtin_bswap32(type));
-	AParcel_writeInt32(p, 1);
-	AParcel_writeInt32(p, 12);
-	AParcel_writeInt64(p, __builtin_bswap64(ms));
-	AParcel_writeByteArray(p, (const int8_t *)token + 37, 32);
+	put_token(p, token);
 	AParcel_writeInt32(p, 0);		/* no timestamp token */
 	AParcel_writeByteArray(p, 0, -1);	/* no confirmation token */
 	p = call(op, OP_FINISH, p);
@@ -349,6 +366,18 @@ static int finish(const uint8_t *token, const struct bytes *in, struct bytes *pl
 	ret = AParcel_readByteArray(p, plain, alloc);
 	AParcel_delete(p);
 	return ret ? fail(4, ret) : 0;
+}
+
+static int show_key(const struct bytes *key, const struct bytes *crt)
+{
+	int n = 4;
+
+	memcpy(text, "key ", 4);
+	n += hex(text + n, key->p, key->len);
+	text[n++] = ' ';
+	n += hex(text + n, crt->p, crt->len);
+	text[n++] = '\n';
+	return n;
 }
 
 static void command(const char *c)
@@ -364,17 +393,12 @@ static void command(const char *c)
 	if (!strncmp(c, "new ", 4)) {
 		uint64_t id = strtoull(c + 4, &end, 10);
 
-		if (id && !*end && !new_key(id, &b, &x)) {
-			memcpy(text, "key ", 4);
-			n = 4 + hex(text + 4, blob, b.len);
-			text[n++] = ' ';
-			n += hex(text + n, cert, x.len);
-			text[n++] = '\n';
-		}
+		if (id && !*end && !new_key(id, 0, &b, &x))
+			n = show_key(&b, &x);
 	} else if (!strncmp(c, "begin ", 6)) {
 		c += 6;
 		b.len = unhex(&c, blob, sizeof blob);
-		if (b.len > 0 && !*c && !begin(&b, &challenge) && challenge)
+		if (b.len > 0 && !*c && !begin(&b, 0, &challenge) && challenge)
 			n = snprintf(text, sizeof text, "challenge %llu\n", (unsigned long long)challenge);
 	} else if (!strncmp(c, "finish ", 7)) {
 		c += 7;
@@ -396,6 +420,27 @@ static void command(const char *c)
 			n = 6 + hex(text + 6, cert, x.len);
 			text[n++] = '\n';
 		}
+		drop_operation();
+		memset(cert, 0, sizeof cert);
+#endif
+#ifdef KEYRING_PROBE
+	} else if (!strncmp(c, "window ", 7)) {
+		uint64_t id = strtoull(c + 7, &end, 10), seconds = *end == ' ' ? strtoull(end + 1, &end, 10) : 0;
+
+		if (id && seconds && seconds <= 60 && !*end && !new_key(id, seconds, &b, &x))
+			n = show_key(&b, &x);
+	} else if (!strncmp(c, "open ", 5)) {
+		struct bytes in = { data, sizeof data, 0 };
+		int none = c[5] == '-';
+
+		c += 5 + none;
+		if ((none || (unhex(&c, token, TOKEN) == TOKEN && !token[0])) &&
+		    (b.len = unhex(&c, blob, sizeof blob)) > 0 &&
+		    !begin(&b, none ? 0 : (uint8_t *)token, &challenge) &&
+		    (in.len = unhex(&c, data, sizeof data)) == KEY_BYTES &&
+		    unhex(&c, test, sizeof test) == sizeof test && !*c &&
+		    !finish(0, &in, &x) && x.len == sizeof test && !memcmp(test, cert, sizeof test))
+			n = snprintf(text, sizeof text, "same\n");
 		drop_operation();
 		memset(cert, 0, sizeof cert);
 #endif
