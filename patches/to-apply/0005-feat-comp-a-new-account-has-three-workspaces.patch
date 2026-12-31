@@ -1,0 +1,94 @@
+From 829f74a54a815f64dd5a19ed4ac105f02e417136 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:37:36 +1100
+Subject: [PATCH 5/5] feat(comp): a new account has three workspaces
+
+The menu bar still shows nothing until another one than the first is in use.
+Then it shows a dot for each workspace, also for an empty one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/workspaces.rs     | 11 ++++++-----
+ docs/design/DESIGN-SPEC.md |  8 ++++----
+ 2 files changed, 10 insertions(+), 9 deletions(-)
+
+diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
+index d94cfbda..e5da1718 100644
+--- a/comp/src/workspaces.rs
++++ b/comp/src/workspaces.rs
+@@ -12,8 +12,8 @@
+ //! - A window that comes along (⇧⌘1…, or one that is dragged while the person goes to another workspace) does not slide.
+ //!
+ //! The number of workspaces is in the saved settings. The one that is shown is not: a login starts on the first. A new
+-//! account has two, but nothing says so until the second one is in use (`workspaces_in_use`): a person who works on one
+-//! workspace sees none of this, and one who got to the empty second one by a swipe sees the way back.
++//! account has all of them, but nothing says so until another one than the first is in use (`workspaces_in_use`): a person who works on one
++//! workspace sees none of this, and one who got to an empty one by a swipe sees all of them and the way back.
+ 
+ use std::{
+     collections::HashSet,
+@@ -47,8 +47,9 @@ use crate::{
+ pub const FEWEST: u32 = 1;
+ /// ⇧⌘4 and ⇧⌘5 take a screenshot, so a fourth workspace would have no shortcut
+ pub const MOST: u32 = 3;
+-/// A new account can swipe to a second one. The menu bar says nothing of it until it is in use (BuntState::workspaces_in_use)
+-pub const DEFAULT: u32 = 2;
++/// A new account can swipe to all of them. The menu bar says nothing until another one than the first is in use
++/// (BuntState::workspaces_in_use), and then shows all
++pub const DEFAULT: u32 = MOST;
+ 
+ /// How far a swipe has to come until the other workspace stays, as a part of the width of the screen
+ const STAYS_AT: f64 = 0.35;
+@@ -610,7 +611,7 @@ mod tests {
+ 
+     #[test]
+     fn the_number_stays_in_its_range() {
+-        assert_eq!(Workspaces::new(None).count, 2);
++        assert_eq!(Workspaces::new(None).count, 3);
+         assert_eq!(Workspaces::new(Some(1)).count, 1);
+         assert_eq!(Workspaces::new(Some(0)).count, FEWEST);
+         assert_eq!(Workspaces::new(Some(2)).count, 2);
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 6561691a..05c8f9c6 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -62,7 +62,7 @@
+   - v0.6.55 (2026-12-27): The agent terminal has one size on all screens (section 11)
+   - v0.6.56 (2026-12-27): The battery level on the lock screen when a charger is plugged in during a sleep (section 8)
+   - v0.6.57 (2027-01-01): The tile of the app icons, and the icon of the terminal in the same size (section 13)
+-  - v0.6.58 (2027-01-01): Start values of a new account: two workspaces that the menu bar shows only when in use (section 4, 11), the swipes with three fingers, a plain terminal in the agent terminal (section 9), screen off after 2 minutes and sleep on battery after 5 (section 9), automatic brightness on
++  - v0.6.58 (2027-01-01): Start values of a new account: three workspaces that the menu bar shows only when in use (section 4, 11), the swipes with three fingers, a plain terminal in the agent terminal (section 9), screen off after 2 minutes and sleep on battery after 5 (section 9), automatic brightness on
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -297,7 +297,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
+ **Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). A click goes to that workspace. With one workspace there is nothing.
+-- "When in Use" (the default) shows dots only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces. A new account so looks as if it had one, and a person who swipes to the empty second one sees where they are and how to go back.
++- "When in Use" (the default) shows the dots, one for each workspace, also an empty one, only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces. A new account so looks as if it had one, and a person who swipes to an empty one sees where they are and how to go back.
+ - Each takes 20px and the whole height of the bar. A dot is 8px. The one that is shown has the full colour of the text, the others 42%. A number is 12px, 600, on a 20×18px capsule; the one that is shown has the background of a hover, the others 70%.
+ - They are on the menu bar of each screen. The Window menu has then "Move to Workspace n" for each; the one that is shown is grey.
+ 
+@@ -889,7 +889,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - "Dock" 묶음: 크기(작게 ↔ 크게), 투명도(불투명 ↔ 투명), 최소화된 윈도우 애니메이션(지니 효과, 크기 조절 효과), 자동으로 Dock 가리기(항상, 전체 화면일 때, 안 함. 전체 화면일 때는 최대화한 창도 포함한다), 열린 응용 프로그램에 대한 표시기 보기.
+ - 투명도는 macOS에 없고 buntOS에서 더했다. 슬라이더를 끄는 동안 Dock이 바로 따라 바뀐다.
+ - "데스크탑" 묶음: 항목 보기(☑ 데스크탑에서). macOS의 "데스크탑 및 스테이지 매니저" 묶음에서 스테이지 매니저를 뺐다.
+-- "Workspaces": the number (1 to 3, default 2) and "Show in Menu Bar" (When in Use, Dots, Numbers. Default When in Use), grey while the number is 1 (sections 4, 11).
++- "Workspaces": the number (1 to 3, default 3) and "Show in Menu Bar" (When in Use, Dots, Numbers. Default When in Use), grey while the number is 1 (sections 4, 11).
+ - 그 아래 "기본 웹 브라우저" 행과, 기본 앱 페이지로 가는 "기본 앱…" 단추.
+ 
+ **모든 앱 페이지.** macOS 26의 Spotlight 설정에 해당한다(사이드바의 같은 자리: 데스크탑 및 Dock 다음). 묶음 "클립보드": 클립보드 기록(스위치), 모든 앱에서 클립보드 기록을 사용할 수 있음(30분, 8시간, 7일. 기본 8시간), 설명("…민감한 정보가 클립보드에 나타날 수 있습니다…"). 아래에 [클립보드 기록 지우기…]가 있고 시트에서 한 번 더 묻는다. 끄면 기록을 지운다.
+@@ -1029,7 +1029,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - No swipes on the lock screen, on the login screen, or while a person picks the area of a screenshot.
+ 
+ **Workspaces.** A fixed number of places for windows, next to each other (`comp/src/workspaces.rs`). All screens show the same one. A login starts on the first.
+-- There are two at first, but the menu bar says nothing until the second one is in use (section 4). With one the desktop is as without them: no dots, and the swipe and the keys below stay with the app. Three at most, because ⇧⌘4 and ⇧⌘5 take a screenshot.
++- There are three at first, but the menu bar says nothing until another one than the first is in use (section 4). With one the desktop is as without them: no dots, and the swipe and the keys below stay with the app. Three at most, because ⇧⌘4 and ⇧⌘5 take a screenshot.
+ - Ways to go there: the swipe, a click in the menu bar (section 4), and ⌘1 to ⌘3. ⇧⌘1 to ⇧⌘3 move the window in front with its dialogs, and the person goes with it, as in Omarchy. A window that is dragged while the workspace changes comes along. The shortcuts are off at first, because apps get these keys as Ctrl shortcuts.
+ - Only the windows slide. When the fingers lift, the windows go on at the speed of the fingers and get slower until they are at their place, without a swing (`comp/src/spring.rs`). Without fingers they start softly; most of the way takes about 250ms. The wallpaper, the bars and the agent terminal stay. The other workspace counts at once, so a quick click goes to the right window.
+ - The Dock and ⌘⇥ show the apps of all workspaces. An app on another workspace brings its workspace with it. A minimized window comes back on the one that is shown.
+-- 
+2.53.0
+

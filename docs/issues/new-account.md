@@ -5,7 +5,7 @@ home folders. The rule: a value that belongs to everyone has a place in the syst
 folder gets a file only where a program has no other place.
 
 - **State:** built and tested, **not installed** (2027-01-01). The coloured buttons, the start values and the system parts count from the next login after the install.
-- **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account".
+- **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account", "a new account has three workspaces".
 - **Install and undo:** `scripts/all-accounts/install.sh` (root), see [tablet-state.md](../tablet-state.md).
 
 ## For everyone
@@ -21,7 +21,7 @@ folder gets a file only where a program has no other place.
 | Automatic brightness | Off | On. The session script writes the switch one time, only while `~/.config/buntos` does not exist |
 | Swipes with three fingers | Switch apps, Apps, minimize | Workspaces, overview, drop-down terminal |
 | Drop-down terminal ("Agent Terminal") | Starts `claude` in `~/Projects` | A plain shell in the home folder |
-| Workspaces | One | Two, but the menu bar shows nothing until the second one is in use, see below |
+| Workspaces | One | Three, but the menu bar shows nothing until another one than the first is in use, see below |
 | Files stays loaded | The timer was for all, its `files-ready.service` only in one home folder | `/etc/systemd/user/files-ready.service` and `/usr/local/share/dbus-1/services/` |
 | 60 Hz in the power mode "saver" | Only the first user | `/usr/local/bin/saver-rate` and its user service, not for the login screen |
 | Videos open in mpv, in hardware | Only the first user | `/etc/mpv/mpv.conf`, `/etc/xdg/mimeapps.list` |
@@ -50,7 +50,8 @@ those who know it.
 - **Rule:** the menu bar shows the dots when another workspace than the first is shown, when a window is on one that is not shown, or when the person chose the number in Settings. So one accidental swipe shows an empty desktop **and** the dots: a click on the first one goes back, and so does a click on the app in the Dock.
 - **A minimized window** counts for no workspace: it comes back on the one that is shown.
 - **Where:** `workspaces_in_use` in `comp/src/workspaces.rs`, D-Bus `GetWorkspacesInUse` and `WorkspacesInUseChanged`, the look `automatic` ("When in Use") of the GSettings key `menu-bar-workspaces`. "Dots" shows them always.
-- **The overview** shows its row of workspaces from two on, also for a new account: the person asked for that view, and it teaches that there are two.
+- **The overview** shows its row of workspaces from two on, also for a new account: the person asked for that view, and it teaches that there are more. The Window menu has "Move to Workspace n" for the same reason.
+- **All or nothing** (the user, 2027-01-01): once the dots show, there is one for each workspace, also for an empty one. Three is the number for a new account.
 
 ## Limits
 
@@ -63,6 +64,7 @@ those who know it.
 
 - 472 tests of `bunt-comp`, 193 of `bunt-shell`, 101 of `bunt-settings`, 6 of `browser-buttons`, `tools/package/test.sh` on `up105b` (104).
 - Real programs with an empty home on a `sway` without a screen: Files, Text Editor, T3 Code, Helium and Firefox show the coloured buttons.
+- The real shell with a stand-in for the compositor (`~/buntos-build/new-user/shellrig/run.sh`): no dots at first, all dots after a swipe or with a window elsewhere, none after the way back.
 - The session script with an empty home: the switch of the automatic brightness is written one time, and "off" stays off.
 - `install.sh system` two times and `undo-system` in a copy of the present files: all files are as before.
 - **Not tested:** the buttons of Firefox with a real pointer and in a background window; the compositor part on the screen.

@@ -1,7 +1,7 @@
 From 1ff75d78da8020e8bfe699d3ff18ef8e35b10f92 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 09:24:53 +1100
-Subject: [PATCH 3/4] feat(session): automatic brightness is on for a new
+Subject: [PATCH 3/5] feat(session): automatic brightness is on for a new
  account
 
 The switch is a file in the home folder, so each new account started without
