@@ -1,0 +1,1943 @@
+From fd013912c4c77640051b922cca7f23df9658b43f Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:38:16 +1100
+Subject: [PATCH] feat(comp): dragging a window to a screen edge places it
+
+A window that is dragged with the mouse, a pen or a finger to the left or
+right edge goes on that half when it is let go. The top edge maximizes it,
+the bottom edge minimizes it, and then it comes back at its old place.
+
+A blue pane shows where the window goes while it is held at the edge. At the
+bottom the Dock opens an empty slot. Away from the edge nothing happens, and
+Escape puts the window back. Where another screen is behind the edge, the
+mouse must wait there for a moment.
+
+A switch in Desktop & Dock turns it off (GetDragToEdges, SetDragToEdges).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs                   |   20 +
+ comp/src/grabs.rs                  |   19 +-
+ comp/src/input.rs                  |    6 +
+ comp/src/main.rs                   |    1 +
+ comp/src/minimize.rs               |    4 +-
+ comp/src/prefs.rs                  |   12 +
+ comp/src/state.rs                  |   34 +-
+ comp/src/udev.rs                   |   28 +-
+ comp/src/window_edges.rs           | 1151 ++++++++++++++++++++++++++++
+ comp/src/windows.rs                |   46 +-
+ docs/design/DESIGN-SPEC.md         |   10 +
+ i18n/en/bunt-settings.ftl          |    6 +-
+ i18n/ko/bunt-settings.ftl          |    6 +-
+ i18n/zh-Hans/bunt-settings.ftl     |    6 +-
+ settings/src/pages/desktop_dock.rs |   94 +++
+ shell/src/dock.rs                  |   11 +
+ shell/src/minimized.rs             |    7 +
+ 17 files changed, 1440 insertions(+), 21 deletions(-)
+ create mode 100644 comp/src/window_edges.rs
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index fe47f4d..270c127 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -192,6 +192,8 @@ pub struct Snapshot {
+     pub repeat_rate: u32,
+     /// The Back key works as Escape (keyboard_kind.rs)
+     pub back_is_escape: bool,
++    /// Windows go to the edges of the screen (window_edges.rs)
++    pub drag_to_edges: bool,
+     pub pointer: PointerPrefs,
+     pub touchpad: TouchpadPrefs,
+     /// Pinch and the swipes with three fingers (gestures.rs)
+@@ -618,6 +620,7 @@ pub enum Request {
+     },
+     /// The switch for the Back key in System Settings (keyboard_kind.rs)
+     BackIsEscape(bool),
++    DragToEdges(bool),
+     Panels(Panels),
+     Pointer(PointerPrefs),
+     /// 트랙패드 설정. 자연스러운 스크롤은 마우스와 같은 값이다
+@@ -1932,6 +1935,16 @@ impl Api {
+         self.request(Request::BackIsEscape(enabled))
+     }
+ 
++    /// A window that is dragged to an edge of the screen goes on a half, is maximized or is minimized
++    fn get_drag_to_edges(&self) -> bool {
++        self.snapshot.lock().unwrap().drag_to_edges
++    }
++
++    /// Turn that on or off. It stays for the next login
++    fn set_drag_to_edges(&self, enabled: bool) -> fdo::Result<()> {
++        self.request(Request::DragToEdges(enabled))
++    }
++
+     /// 마우스 설정: (이동 속도 -1~1, 자연스러운 스크롤, 보조 클릭을 왼쪽 단추로, 스크롤 속도 배수,
+     /// 커서 크기 논리 픽셀)
+     fn get_pointer(&self) -> (f64, bool, bool, f64, u32) {
+@@ -3237,6 +3250,13 @@ mod tests {
+         proxy.call::<_, _, ()>("SetBackIsEscape", &(true,)).unwrap();
+         assert!(matches!(next(), Request::BackIsEscape(true)));
+ 
++        // Windows dragged to the edges: the copy and the switch
++        service.update(|snapshot| snapshot.drag_to_edges = true);
++        let on: bool = proxy.call("GetDragToEdges", &()).unwrap();
++        assert!(on);
++        proxy.call::<_, _, ()>("SetDragToEdges", &(false,)).unwrap();
++        assert!(matches!(next(), Request::DragToEdges(false)));
++
+         // The gestures: the defaults, a change, and a name that does not exist
+         type Gestures = (bool, bool, String, String, String);
+         let (pinch, touch_screen, sideways, up, down) =
+diff --git a/comp/src/grabs.rs b/comp/src/grabs.rs
+index f60a50a..d94227a 100644
+--- a/comp/src/grabs.rs
++++ b/comp/src/grabs.rs
+@@ -169,6 +169,8 @@ macro_rules! forward_other_touch_events {
+         ) {
+             handle.up(data, event, seq);
+             if event.slot == self.start_data.slot {
++                // Nothing for a resize: only a window that is moved is near an edge (window_edges.rs)
++                data.release_at_edge();
+                 handle.unset_grab(self, data);
+             }
+         }
+@@ -242,6 +244,13 @@ impl PointerGrab<BuntState> for MoveSurfaceGrab {
+             event.location - self.start_data.location,
+             event.location,
+         );
++        data.drag_near_edge(
++            &self.window,
++            self.start_data.location,
++            event.location,
++            // A pen gets no nearer to the last pixel than a finger
++            data.pen.is_near(),
++        );
+     }
+ 
+     fn button(
+@@ -252,13 +261,16 @@ impl PointerGrab<BuntState> for MoveSurfaceGrab {
+     ) {
+         handle.button(data, event);
+         if !handle.current_pressed().contains(&BTN_LEFT) {
++            data.release_at_edge();
+             handle.unset_grab(self, data, event.serial, event.time, true);
+         }
+     }
+ 
+     forward_other_events!();
+ 
+-    fn unset(&mut self, _data: &mut BuntState) {}
++    fn unset(&mut self, data: &mut BuntState) {
++        data.end_edge_drag();
++    }
+ }
+ 
+ /// 손가락으로 창을 옮기는 그랩 (앱이 터치 serial로 xdg_toplevel.move를 청했다, touch.rs). 그랩을 연 손가락만 창을 옮긴다
+@@ -288,11 +300,14 @@ impl TouchGrab<BuntState> for TouchMoveSurfaceGrab {
+             event.location - self.start_data.location,
+             event.location,
+         );
++        data.drag_near_edge(&self.window, self.start_data.location, event.location, true);
+     }
+ 
+     forward_other_touch_events!();
+ 
+-    fn unset(&mut self, _data: &mut BuntState) {}
++    fn unset(&mut self, data: &mut BuntState) {
++        data.end_edge_drag();
++    }
+ }
+ 
+ /// 창을 처음 자리(`initial`)에서 끈 만큼(`delta`) 옮긴다. 포인터와 손가락의 옮기기가 함께 쓴다. 전에는
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index 785c342..97bd54b 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -326,6 +326,12 @@ impl BuntState {
+                     state.suppressed_keys.push(code.raw());
+                     return FilterResult::Intercept(Some((Hit::Run(Builtin::CloseOverview), code)));
+                 }
++                // While the pane at an edge of the screen is shown, Escape ends the drag (window_edges.rs)
++                if state.window_edges.is_armed() && handle.modified_sym() == Keysym::Escape {
++                    state.suppressed_keys.push(code.raw());
++                    state.cancel_edge_drag();
++                    return FilterResult::Intercept(Some((Hit::Swallow, code)));
++                }
+                 // 잠긴 동안에는 몇 가지 단축키만 하고, 나머지 키는 옮기지 않고 잠금 화면에 그대로 보낸다
+                 // (session_lock.rs)
+                 match state
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 773d37f..8229fd3 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -59,6 +59,7 @@ mod testing;
+ mod texture_shader;
+ mod toplevels;
+ mod udev;
++mod window_edges;
+ mod windows;
+ mod workspaces;
+ // 세션: 화면 잠금, 로그아웃, 강제 종료, logind
+diff --git a/comp/src/minimize.rs b/comp/src/minimize.rs
+index 24264cf..333664d 100644
+--- a/comp/src/minimize.rs
++++ b/comp/src/minimize.rs
+@@ -588,7 +588,7 @@ impl BuntState {
+ 
+     /// 최소화 칸 (화면 좌표). 셸이 알린 칸이 먼저고, 아직이면 Dock 오른쪽 끝, Dock이 없으면 창이 있는
+     /// 화면의 아래 가운데로 어림한다
+-    fn slot_area(
++    pub(crate) fn slot_area(
+         &self,
+         minimized: u32,
+         window: Rectangle<i32, Logical>,
+@@ -801,7 +801,7 @@ impl RenderElement<GlesRenderer> for EffectElement {
+ }
+ 
+ /// 창의 표면과 하위 표면, 팝업의 렌더 요소 ID
+-fn window_surfaces(window: &Window) -> Vec<Id> {
++pub(crate) fn window_surfaces(window: &Window) -> Vec<Id> {
+     window
+         .toplevel()
+         .map(|toplevel| screenshot::surface_ids(toplevel.wl_surface()))
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 8c6e11c..b61b8cb 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -42,6 +42,10 @@ pub struct Prefs {
+     /// 와야 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub lock_after_blank_secs: Option<u32>,
++    /// A window that is dragged to an edge of the screen goes on a half, is maximized or is minimized (window_edges.rs). On
++    /// if missing. Must stand before the tables
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub drag_to_edges: Option<bool>,
+     /// How many workspaces there are (workspaces.rs). Must stand before the tables
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub workspaces: Option<u32>,
+@@ -462,6 +466,14 @@ mod tests {
+             text.find("back_is_escape").unwrap() < text.find("[[output]]").unwrap(),
+             "{text}"
+         );
++        // And for windows dragged to the edges of the screen
++        assert_eq!(prefs.drag_to_edges, None);
++        prefs.drag_to_edges = Some(false);
++        let text = toml::to_string(&prefs).unwrap();
++        assert!(
++            text.find("drag_to_edges").unwrap() < text.find("[[output]]").unwrap(),
++            "{text}"
++        );
+         // 미러 칸이 없어도 다른 칸(배율, 자리)은 그대로 남는다
+         assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs);
+     }
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 3998ee9..b93013e 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -225,6 +225,8 @@ pub struct BuntState {
+     pub screenshot_last_area: Option<Rectangle<i32, Logical>>,
+     /// 창 최소화 효과 (minimize.rs)
+     pub minimize_effects: minimize::Effects,
++    /// A window that is dragged to an edge of the screen (window_edges.rs)
++    pub window_edges: crate::window_edges::WindowEdges,
+     /// 화면 기록 (recording.rs)
+     pub recording: Option<Recording>,
+ 
+@@ -368,6 +370,7 @@ impl BuntState {
+             snapshot.repeat_delay = repeat.delay;
+             snapshot.repeat_rate = repeat.rate;
+             snapshot.back_is_escape = back_is_escape;
++            snapshot.drag_to_edges = prefs.drag_to_edges.unwrap_or(true);
+             snapshot.gestures = prefs.gestures.unwrap_or_default();
+             snapshot.agent_terminal = prefs.agent_terminal.clone().unwrap_or_default();
+             snapshot.workspaces = (workspaces.count, workspaces.current + 1);
+@@ -465,6 +468,7 @@ impl BuntState {
+             screenshot_options: screenshots::Options::default(),
+             screenshot_last_area: None,
+             minimize_effects: minimize::Effects::default(),
++            window_edges: crate::window_edges::WindowEdges::default(),
+             recording: None,
+             prefs,
+             panels: Panels::default(),
+@@ -1355,7 +1359,9 @@ impl BuntState {
+                     inside: pointer_active && geo.to_f64().contains(pointer),
+                     // 최소화 효과가 도는 동안과 가장자리에서 밀어 꺼낸 동안(touch.rs)에는 숨은 막대를 꺼내 둔다 (minimize.rs)
+                     menu_open: menu_open
+-                        || (bar == Bar::Dock && self.minimize_effects.reveals_dock())
++                        || (bar == Bar::Dock
++                            && (self.minimize_effects.reveals_dock()
++                                || self.window_edges.reveals_dock()))
+                         || self.touch.keeps_bar(bar, covered)
+                         || self.overview_takes_input(),
+                 };
+@@ -1616,6 +1622,16 @@ impl BuntState {
+         &mut self,
+         surface: &ToplevelSurface,
+         change: impl FnOnce(&mut ToplevelStateSet),
++    ) {
++        self.change_placement_on(surface, None, change);
++    }
++
++    /// The same on `output`, and not on the screen with the largest part of the window
++    pub(crate) fn change_placement_on(
++        &mut self,
++        surface: &ToplevelSurface,
++        output: Option<&Output>,
++        change: impl FnOnce(&mut ToplevelStateSet),
+     ) {
+         let Some(window) = self.window_for_surface(surface.wl_surface()) else {
+             return;
+@@ -1642,8 +1658,9 @@ impl BuntState {
+ 
+         // 사람의 창 뒤에 뜬 새 창(R3)이 처음부터 최대화를 청해도 활성화하거나 사람의 창 위로 올리지 않는다
+         let behind = Self::opened_behind(&window);
+-        let filled = self
+-            .window_screen(&window)
++        let filled = output
++            .cloned()
++            .or_else(|| self.window_screen(&window))
+             .and_then(|output| self.filled_area(&output, surface));
+         match filled {
+             Some(area) => {
+@@ -1684,13 +1701,16 @@ impl BuntState {
+             return None;
+         }
+         let mut initial_window_location = self.space.element_location(window)?;
++        // Where the window goes back to if this drag ends at an edge of the screen (window_edges.rs)
++        let mut before = self.window_geometry(window);
+         if Self::has_state(surface, xdg_toplevel::State::Maximized) || Side::of(surface).is_some() {
+             let maximized_width = window.geometry().size.w.max(1);
+-            let restored_width = window
++            let restored = window
+                 .user_data()
+                 .get::<RestoreGeometry>()
+-                .and_then(|restore| *restore.0.borrow())
+-                .map_or(maximized_width, |geo| geo.size.w);
++                .and_then(|restore| *restore.0.borrow());
++            let restored_width = restored.map_or(maximized_width, |geo| geo.size.w);
++            before = restored;
+             self.change_placement(surface, |states| {
+                 states.unset(xdg_toplevel::State::Maximized);
+                 Side::unset(states);
+@@ -1701,6 +1721,7 @@ impl BuntState {
+             self.space
+                 .map_element(window.clone(), initial_window_location, true);
+         }
++        self.begin_edge_drag(window, before);
+         Some(initial_window_location)
+     }
+ }
+@@ -2738,6 +2759,7 @@ impl BuntState {
+             Request::LockAfter(secs) => self.set_lock_after(secs),
+             Request::KeyboardRepeat { delay, rate } => self.set_keyboard_repeat(delay, rate),
+             Request::BackIsEscape(on) => self.set_back_is_escape(on),
++            Request::DragToEdges(on) => self.set_drag_to_edges(on),
+             Request::ToggleCapsLock => self.toggle_caps_lock(),
+             Request::Panels(panels) => self.set_panels(panels),
+             Request::Pointer(pointer) => self.set_pointer_prefs(pointer),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 2325a7d..abedfcd 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -3743,6 +3743,10 @@ impl BuntState {
+         let blur_targets: Vec<BlurTarget> = match blur_output {
+             Some(output) => {
+                 let glass = self.blur_surfaces(&output);
++                let gliding = self
++                    .window_edges
++                    .gliding()
++                    .map(crate::minimize::window_surfaces);
+                 let apps = self.backend.background_effects.targets();
+                 glass
+                     .iter()
+@@ -3752,6 +3756,12 @@ impl BuntState {
+                         apps.into_iter()
+                             // Its place in the window is for the full size (overview.rs)
+                             .filter(|_| !self.overview_visible())
++                            // The same for a window on its way from an edge (window_edges.rs)
++                            .filter(|target| {
++                                !gliding.as_ref().is_some_and(|surfaces| {
++                                    surfaces.contains(&Id::from_wayland_resource(&target.surface))
++                                })
++                            })
+                             .filter(|target| !glass.contains(&target.surface)),
+                     )
+                     .collect()
+@@ -3763,6 +3773,7 @@ impl BuntState {
+         // 숨기고 꺼낼 때의 미끄러짐은 이 렌더 루프가 프레임마다 그린다. 최소화 효과는 칸의 자리를 새로 본다
+         self.update_bars(None);
+         self.update_minimize_effects();
++        self.update_window_edges();
+         self.update_agent_terminal();
+         self.update_workspaces();
+         self.update_overview();
+@@ -3790,6 +3801,7 @@ impl BuntState {
+             .get(&crtc)
+             .filter(|_| !self.session_lock.is_locked())
+             .and_then(|surface| self.overview_scene(&surface.output));
++        let glide = self.glide_rect().filter(|_| workspace_scene.is_none());
+         // AI 대상 강조 (agent_target.rs): 창의 지금 자리를 따르고, 그 창의 쌓인 자리에 그린다. 잠긴 동안에는 그리지 않는다
+         let agent_target = if self.session_lock.is_locked() || overview_scene.is_some() {
+             None
+@@ -3988,6 +4000,19 @@ impl BuntState {
+             }
+             Err(err) => tracing::warn!("failed to collect windows: {err:?}"),
+         }
++        // The pane at an edge of the screen, and a window on its way from there (window_edges.rs)
++        let glides = glide.is_some();
++        if !locked && overview_scene.is_none() {
++            self.window_edges.place(
++                renderer,
++                &mut elements,
++                space_start,
++                glide,
++                &output,
++                output_geo,
++                scale,
++            );
++        }
+         if let Some(window) = agent_terminal.filter(|_| !locked) {
+             self.agent_terminal.draw(
+                 renderer,
+@@ -4032,7 +4057,7 @@ impl BuntState {
+         // 복사에서 빠지므로, 흐릴 때는 오버레이 평면에 내보내지 않는다
+         let blurred = blur.insert(renderer, &mut elements, &blur_targets, &output, scale);
+         // The small windows of the overview stay on the main plane too: not each driver makes a plane smaller
+-        let flags = if blurred || overview_scene.is_some() {
++        let flags = if blurred || overview_scene.is_some() || glides {
+             FrameFlags::DEFAULT.difference(FrameFlags::ALLOW_OVERLAY_PLANE_SCANOUT)
+         } else {
+             FrameFlags::DEFAULT
+@@ -4707,6 +4732,7 @@ impl BuntState {
+     pub fn is_animating(&self) -> bool {
+         self.bars_sliding()
+             || self.minimize_effects.is_running()
++            || self.window_edges.moves()
+             || self.agent_terminal_slides()
+             || self.workspaces_slide()
+             || self.overview_moves()
+diff --git a/comp/src/window_edges.rs b/comp/src/window_edges.rs
+new file mode 100644
+index 0000000..dca6093
+--- /dev/null
++++ b/comp/src/window_edges.rs
+@@ -0,0 +1,1151 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! A window that the person drags to an edge of the screen: left and right put it on that half, the top maximizes it, the
++//! bottom minimizes it.
++//!
++//! - At the edge a blue pane shows where the window goes. It is the drop color of the overview (overview_scene.rs). For the
++//!   bottom the Dock opens an empty slot, and the pane is around it. Letting go does it; away from the edge, or with
++//!   Escape, nothing happens.
++//! - The mouse must touch the edge, a finger must be near it, because it cannot get to the last pixel. Between two screens
++//!   the mouse goes on to the other one, so there it must wait in a strip for a moment.
++//! - The grabs (grabs.rs) only say where the drag is. What changes the window is done after the grab is gone: smithay
++//!   calls a grab with the lock of the pointer held (see window_top in state.rs).
++//! - The window glides to its new place with the spring of the workspaces. Until the app has drawn the new size its last
++//!   picture is stretched.
++
++use std::{
++    collections::{HashMap, HashSet},
++    time::{Duration, Instant},
++};
++
++use smithay::{
++    backend::renderer::{
++        element::{
++            AsRenderElements, Element, Id, Kind, surface::WaylandSurfaceRenderElement,
++            utils::RescaleRenderElement,
++        },
++        gles::{
++            GlesPixelProgram, GlesRenderer, Uniform, UniformName, UniformType,
++            element::PixelShaderElement,
++        },
++    },
++    desktop::{Window, space::SpaceRenderElements},
++    output::Output,
++    reexports::{
++        calloop::{
++            RegistrationToken,
++            timer::{TimeoutAction, Timer},
++        },
++        wayland_protocols::xdg::shell::server::xdg_toplevel,
++    },
++    utils::{IsAlive, Logical, Physical, Point, Rectangle, SERIAL_COUNTER, Scale, Size},
++};
++
++use crate::{
++    grabs::size_limits,
++    minimize,
++    panels::Fill,
++    render::OutputRenderElements,
++    spring::Spring,
++    state::BuntState,
++    windows::{self, Side},
++};
++
++type Rect = Rectangle<f64, Logical>;
++
++/// How near the drag must be to an edge, in logical pixels. The mouse stops at the edge
++const MOUSE: f64 = 2.0;
++/// The same as for the bars that a finger pulls in (touch.rs)
++const FINGER: f64 = 20.0;
++const FINGER_TOP: f64 = 24.0;
++/// An edge with another screen behind it, for the mouse, and how long it must stay there
++const SHARED: f64 = 20.0;
++const HOLD: Duration = Duration::from_millis(300);
++/// The pane stays until the drag is this much farther away, so it does not flicker
++const KEEP: f64 = 10.0;
++
++/// The pane is this much smaller than the place of the window on each side
++const INSET: f64 = 8.0;
++/// Around the picture in the slot of the Dock
++const AROUND_SLOT: f64 = 3.0;
++/// It starts a little smaller than the window
++const START: f64 = 0.94;
++const CORNER: f64 = 14.0;
++const SLOT_CORNER: f64 = 8.0;
++const RING: f32 = 3.0;
++/// --blue of the shell (theme/tokens.css). The compositor does not know light and dark, so it is always the light one
++const COLOR: [f32; 3] = [0.0, 0.533, 1.0];
++const FILL: f32 = 0.22;
++/// --duration-fast, and the time to go away (docs/design/DESIGN-SPEC.md, 2.5)
++const APPEAR: Duration = Duration::from_millis(120);
++const VANISH: Duration = Duration::from_millis(140);
++/// An app that does not draw its new size in this time keeps the old one
++const SLOW_APP: Duration = Duration::from_millis(600);
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Edge {
++    Left,
++    Right,
++    Top,
++    Bottom,
++}
++
++impl Edge {
++    /// In a corner the sides come first
++    const ALL: [Self; 4] = [Self::Left, Self::Right, Self::Top, Self::Bottom];
++
++    /// How far `at` is from this edge of `screen`. Negative behind it
++    fn distance(self, screen: Rect, at: Point<f64, Logical>) -> f64 {
++        match self {
++            Self::Left => at.x - screen.loc.x,
++            Self::Right => screen.loc.x + screen.size.w - at.x,
++            Self::Top => at.y - screen.loc.y,
++            Self::Bottom => screen.loc.y + screen.size.h - at.y,
++        }
++    }
++
++    /// The point next to `at` behind this edge
++    fn behind(self, screen: Rect, at: Point<f64, Logical>) -> Point<f64, Logical> {
++        let (right, bottom) = (screen.loc.x + screen.size.w, screen.loc.y + screen.size.h);
++        match self {
++            Self::Left => (screen.loc.x - 1.0, at.y).into(),
++            Self::Right => (right + 1.0, at.y).into(),
++            Self::Top => (at.x, screen.loc.y - 1.0).into(),
++            Self::Bottom => (at.x, bottom + 1.0).into(),
++        }
++    }
++}
++
++/// The edge that the drag is at. `shared` says whether another screen is behind an edge, `now` is the edge until now
++fn edge_at(
++    screen: Rect,
++    at: Point<f64, Logical>,
++    finger: bool,
++    shared: impl Fn(Edge) -> bool,
++    now: Option<Edge>,
++) -> Option<Edge> {
++    Edge::ALL.into_iter().find(|&edge| {
++        let reach = match (finger, edge) {
++            (true, Edge::Top) => FINGER_TOP,
++            (true, _) => FINGER,
++            (false, _) if shared(edge) => SHARED,
++            (false, _) => MOUSE,
++        };
++        let keep = if now == Some(edge) { KEEP } else { 0.0 };
++        edge.distance(screen, at) <= reach + keep
++    })
++}
++
++struct Waiting {
++    edge: Edge,
++    output: Output,
++    timer: RegistrationToken,
++}
++
++/// The window that a pointer or a finger moves
++struct Drag {
++    window: Window,
++    /// Its place before the drag. After a maximized window or a half: the place that it remembers
++    before: Option<Rectangle<i32, Logical>>,
++    /// The edge where the drag began does nothing until the drag has left it once
++    began_at: Option<Edge>,
++    moved: bool,
++    armed: Option<(Edge, Output)>,
++    waiting: Option<Waiting>,
++}
++
++/// The blue pane
++struct Pane {
++    window: Window,
++    edge: Edge,
++    output: Output,
++    from: Rect,
++    to: Rect,
++    corners: (f64, f64),
++    since: Instant,
++    /// How visible it was, whether it comes or goes, and since when
++    fade: (f64, bool, Instant),
++}
++
++impl Pane {
++    fn way(&self, now: Instant) -> f64 {
++        1.0 - Spring::new(1.0, 0.0, self.since).left(now)
++    }
++
++    fn rect(&self, now: Instant) -> Rect {
++        mix(self.from, self.to, self.way(now))
++    }
++
++    fn corner(&self, now: Instant) -> f64 {
++        self.corners.0 + (self.corners.1 - self.corners.0) * self.way(now)
++    }
++
++    fn alpha(&self, now: Instant) -> f64 {
++        let (from, comes, since) = self.fade;
++        let gone = now.saturating_duration_since(since).as_secs_f64();
++        if comes {
++            (from + gone / APPEAR.as_secs_f64()).min(1.0)
++        } else {
++            (from - gone / VANISH.as_secs_f64()).max(0.0)
++        }
++    }
++
++    fn go(&mut self, to: Rect, corner: f64, now: Instant) {
++        self.corners = (self.corner(now), corner);
++        self.from = self.rect(now);
++        self.to = to;
++        self.since = now;
++    }
++
++    fn fade(&mut self, comes: bool, now: Instant) {
++        if self.fade.1 != comes {
++            self.fade = (self.alpha(now), comes, now);
++        }
++    }
++
++    fn gone(&self, now: Instant) -> bool {
++        !self.fade.1 && self.alpha(now) == 0.0
++    }
++
++    fn moves(&self, now: Instant) -> bool {
++        self.way(now) < 1.0 || !self.fade.1 || self.alpha(now) < 1.0
++    }
++}
++
++/// The window on its way to its new place
++struct Glide {
++    window: Window,
++    from: Rect,
++    /// The size that the window gets, and the one that it had
++    size: Size<i32, Logical>,
++    old: Size<i32, Logical>,
++    since: Instant,
++}
++
++struct Drawn {
++    rect: Rect,
++    corner: f64,
++    alpha: f64,
++    scale: f64,
++    element: PixelShaderElement,
++}
++
++#[derive(Default)]
++pub struct WindowEdges {
++    drag: Option<Drag>,
++    pane: Option<Pane>,
++    glide: Option<Glide>,
++    /// The window that would go into the empty slot of the Dock, and the number of that slot
++    slot: Option<(Window, u32)>,
++    /// None before the first use, Some(None) if the driver refused it
++    program: Option<Option<GlesPixelProgram>>,
++    /// By the name of the screen. A pane that rests is the same element, so nothing is drawn again
++    drawn: HashMap<String, Drawn>,
++}
++
++impl WindowEdges {
++    /// The renderer draws frame after frame
++    pub fn moves(&self) -> bool {
++        let now = Instant::now();
++        self.glide.is_some() || self.pane.as_ref().is_some_and(|pane| pane.moves(now))
++    }
++
++    /// A pane shows what letting go does
++    pub fn is_armed(&self) -> bool {
++        self.drag.as_ref().is_some_and(|drag| drag.armed.is_some())
++    }
++
++    /// A hidden Dock comes out for its slot
++    pub fn reveals_dock(&self) -> bool {
++        self.slot.is_some()
++    }
++
++    /// The number of the empty slot in the Dock (publish_minimized)
++    pub fn empty_slot(&self) -> Option<u32> {
++        self.slot.as_ref().map(|(_, id)| *id)
++    }
++
++    /// The window goes into the slot that is open for it
++    pub fn take_slot(&mut self, window: &Window) -> Option<u32> {
++        self.slot
++            .take_if(|(other, _)| other == window)
++            .map(|(_, id)| id)
++    }
++
++    /// The window that glides now. Its picture is not where the space has it
++    pub fn gliding(&self) -> Option<&Window> {
++        self.glide.as_ref().map(|glide| &glide.window)
++    }
++
++    /// The pane as an element of one screen
++    fn pane_on(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        output: &Output,
++        screen: Rectangle<i32, Logical>,
++        scale: f64,
++    ) -> Option<PixelShaderElement> {
++        let now = Instant::now();
++        let name = output.name();
++        let shown = self.pane.as_ref().and_then(|pane| {
++            let mut rect = pane.rect(now);
++            rect.loc -= screen.loc.to_f64();
++            let alpha = pane.alpha(now);
++            let on_screen = rect.overlaps(Rect::from_size(screen.size.to_f64()));
++            (on_screen && alpha > 0.0).then_some((rect, pane.corner(now), alpha))
++        });
++        let Some((rect, corner, alpha)) = shown else {
++            self.drawn.remove(&name);
++            return None;
++        };
++        if let Some(old) = self.drawn.get(&name).filter(|old| {
++            old.rect == rect && old.corner == corner && old.alpha == alpha && old.scale == scale
++        }) {
++            return Some(old.element.clone());
++        }
++        let program = self
++            .program
++            .get_or_insert_with(|| compile(renderer))
++            .clone()?;
++        let element = pane_element(program, rect, corner, alpha, scale);
++        self.drawn.insert(
++            name,
++            Drawn {
++                rect,
++                corner,
++                alpha,
++                scale,
++                element: element.clone(),
++            },
++        );
++        Some(element)
++    }
++
++    /// Puts the pane right under the dragged window, or over the Dock, and draws a window that glides on its way.
++    /// `glide` is glide_rect. The windows are in `elements` from `start` on
++    pub fn place(
++        &mut self,
++        renderer: &mut GlesRenderer,
++        elements: &mut Vec<OutputRenderElements>,
++        start: usize,
++        glide: Option<(Window, Rect)>,
++        output: &Output,
++        screen: Rectangle<i32, Logical>,
++        scale: Scale<f64>,
++    ) {
++        if let Some((window, mut rect)) = glide {
++            rect.loc -= screen.loc.to_f64();
++            let ids = surfaces(&window);
++            if let Some(at) = position(elements, start, &ids) {
++                let mut index = 0;
++                elements.retain(|element| {
++                    index += 1;
++                    index <= start || !ids.contains(element.id())
++                });
++                elements.splice(at..at, stretched(renderer, &window, rect, scale));
++            }
++        }
++        let Some(element) = self.pane_on(renderer, output, screen, scale.x) else {
++            return;
++        };
++        let Some(pane) = &self.pane else {
++            return;
++        };
++        let at = if pane.edge == Edge::Bottom {
++            start
++        } else {
++            let ids = surfaces(&pane.window);
++            elements[start..]
++                .iter()
++                .rposition(|element| ids.contains(element.id()))
++                .map(|index| start + index + 1)
++                .or_else(|| {
++                    // The window is not on this screen: over the other windows, under the bars
++                    elements
++                        .iter()
++                        .skip(start)
++                        .position(is_window)
++                        .map(|i| start + i)
++                })
++                .unwrap_or(elements.len())
++        };
++        elements.insert(at, OutputRenderElements::Highlight(element));
++    }
++}
++
++fn pane_element(
++    program: GlesPixelProgram,
++    rect: Rect,
++    corner: f64,
++    alpha: f64,
++    scale: f64,
++) -> PixelShaderElement {
++    // The element has whole pixels, the pane in it moves smoothly
++    let area = around(rect);
++    let inner = rect.loc - area.loc.to_f64();
++    PixelShaderElement::new(
++        program,
++        area,
++        None,
++        alpha as f32,
++        vec![
++            Uniform::new(
++                "rect",
++                [
++                    inner.x as f32,
++                    inner.y as f32,
++                    rect.size.w as f32,
++                    rect.size.h as f32,
++                ],
++            ),
++            Uniform::new("corner", corner as f32),
++            Uniform::new("ring", RING),
++            Uniform::new("fill", FILL),
++            Uniform::new("scale", scale as f32),
++            Uniform::new("color", COLOR),
++        ],
++        Kind::Unspecified,
++    )
++}
++
++fn is_window(element: &OutputRenderElements) -> bool {
++    matches!(
++        element,
++        OutputRenderElements::Space(SpaceRenderElements::Element(_))
++    )
++}
++
++fn position(elements: &[OutputRenderElements], start: usize, ids: &HashSet<Id>) -> Option<usize> {
++    elements
++        .iter()
++        .skip(start)
++        .position(|element| ids.contains(element.id()))
++        .map(|index| start + index)
++}
++
++fn surfaces(window: &Window) -> HashSet<Id> {
++    minimize::window_surfaces(window).into_iter().collect()
++}
++
++/// The surfaces of the window, with its frame in `rect` of the screen
++fn stretched(
++    renderer: &mut GlesRenderer,
++    window: &Window,
++    rect: Rect,
++    scale: Scale<f64>,
++) -> Vec<OutputRenderElements> {
++    let frame = window.geometry();
++    if frame.is_empty() {
++        return Vec::new();
++    }
++    let by = Scale::from((
++        rect.size.w / f64::from(frame.size.w),
++        rect.size.h / f64::from(frame.size.h),
++    ));
++    let corner: Point<i32, Physical> = rect.loc.to_physical(scale).to_i32_round();
++    let shadow: Point<i32, Physical> = frame.loc.to_physical_precise_round(scale);
++    window
++        .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
++            renderer,
++            corner - shadow,
++            scale,
++            1.0,
++        )
++        .into_iter()
++        .map(|element| {
++            OutputRenderElements::Smaller(RescaleRenderElement::from_element(element, corner, by))
++        })
++        .collect()
++}
++
++fn mix(from: Rect, to: Rect, way: f64) -> Rect {
++    let part = |from: f64, to: f64| from + (to - from) * way;
++    Rect::new(
++        (part(from.loc.x, to.loc.x), part(from.loc.y, to.loc.y)).into(),
++        (part(from.size.w, to.size.w), part(from.size.h, to.size.h)).into(),
++    )
++}
++
++/// `by` smaller on each side, or larger if it is negative
++fn inset(rect: Rect, by: f64) -> Rect {
++    Rect::new(
++        (rect.loc.x + by, rect.loc.y + by).into(),
++        (
++            (rect.size.w - 2.0 * by).max(0.0),
++            (rect.size.h - 2.0 * by).max(0.0),
++        )
++            .into(),
++    )
++}
++
++/// Whole logical pixels around `rect`, with one more for the smooth line
++fn around(rect: Rect) -> Rectangle<i32, Logical> {
++    let (left, top) = (rect.loc.x.floor() - 1.0, rect.loc.y.floor() - 1.0);
++    let right = (rect.loc.x + rect.size.w).ceil() + 1.0;
++    let bottom = (rect.loc.y + rect.size.h).ceil() + 1.0;
++    Rectangle::new(
++        (left as i32, top as i32).into(),
++        ((right - left) as i32, (bottom - top) as i32).into(),
++    )
++}
++
++/// `size` in the middle of `area`, not larger than it
++fn centered(size: Size<i32, Logical>, area: Rectangle<i32, Logical>) -> Rectangle<i32, Logical> {
++    let size = Size::from((size.w.min(area.size.w), size.h.min(area.size.h)));
++    Rectangle::new(
++        (
++            area.loc.x + (area.size.w - size.w) / 2,
++            area.loc.y + (area.size.h - size.h) / 2,
++        )
++            .into(),
++        size,
++    )
++}
++
++const SHADER: &str = r#"
++#ifdef GL_FRAGMENT_PRECISION_HIGH
++precision highp float;
++#else
++precision mediump float;
++#endif
++
++varying vec2 v_coords;
++uniform vec2 size;
++uniform float alpha;
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++
++uniform vec4 rect;
++uniform float corner;
++uniform float ring;
++uniform float fill;
++uniform float scale;
++uniform vec3 color;
++
++void main() {
++    vec2 half_size = rect.zw * 0.5;
++    float r = min(corner, min(half_size.x, half_size.y));
++    vec2 q = abs(v_coords * size - rect.xy - half_size) - half_size + vec2(r);
++    float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
++    float outer = clamp(0.5 - d * scale, 0.0, 1.0);
++    float inner = clamp(0.5 - (d + ring) * scale, 0.0, 1.0);
++    float a = ((outer - inner) + inner * fill) * alpha;
++    gl_FragColor = vec4(color * a, a);
++#if defined(DEBUG_FLAGS)
++    if (tint == 1.0)
++        gl_FragColor = vec4(0.0, 0.2, 0.0, 0.2) + gl_FragColor * 0.8;
++#endif
++}
++"#;
++
++fn compile(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
++    renderer
++        .compile_custom_pixel_shader(
++            SHADER,
++            &[
++                UniformName::new("rect", UniformType::_4f),
++                UniformName::new("corner", UniformType::_1f),
++                UniformName::new("ring", UniformType::_1f),
++                UniformName::new("fill", UniformType::_1f),
++                UniformName::new("scale", UniformType::_1f),
++                UniformName::new("color", UniformType::_3f),
++            ],
++        )
++        .inspect_err(|err| tracing::warn!("no pane at the edges of the screen: {err}"))
++        .ok()
++}
++
++impl BuntState {
++    pub fn set_drag_to_edges(&mut self, on: bool) {
++        self.prefs.drag_to_edges = Some(on);
++        self.prefs.save();
++        self.dbus.update(|snapshot| snapshot.drag_to_edges = on);
++        tracing::info!("windows dragged to the edges of the screen: {on}");
++    }
++
++    /// The person starts to move the window (start_moving). `before` is where it goes back to
++    pub(crate) fn begin_edge_drag(
++        &mut self,
++        window: &Window,
++        before: Option<Rectangle<i32, Logical>>,
++    ) {
++        self.end_edge_drag();
++        self.window_edges
++            .glide
++            .take_if(|glide| glide.window == *window);
++        self.window_edges.drag = Some(Drag {
++            window: window.clone(),
++            before,
++            began_at: None,
++            moved: false,
++            armed: None,
++            waiting: None,
++        });
++    }
++
++    /// The drag that began at `start` is at `at`. The grabs call this with the lock of the pointer held
++    pub(crate) fn drag_near_edge(
++        &mut self,
++        window: &Window,
++        start: Point<f64, Logical>,
++        at: Point<f64, Logical>,
++        finger: bool,
++    ) {
++        let now = match &self.window_edges.drag {
++            Some(drag) if drag.window == *window => drag.armed.clone(),
++            _ => return,
++        };
++        let found = self
++            .space
++            .output_under(at)
++            .next()
++            .cloned()
++            .and_then(|output| {
++                let on_it = now.as_ref().filter(|(_, other)| *other == output);
++                let edge = self.edge_of(&output, at, finger, on_it.map(|(edge, _)| *edge))?;
++                Some((edge, output))
++            });
++        let began = self
++            .window_edges
++            .drag
++            .as_ref()
++            .is_some_and(|drag| !drag.moved);
++        let start_edge = began
++            .then(|| self.space.output_under(start).next().cloned())
++            .flatten()
++            .and_then(|output| self.edge_of(&output, start, finger, None));
++        let Some(drag) = &mut self.window_edges.drag else {
++            return;
++        };
++        if began {
++            drag.moved = true;
++            drag.began_at = start_edge;
++        }
++        let edge = found.as_ref().map(|(edge, _)| *edge);
++        if drag.began_at.is_some() && drag.began_at != edge {
++            drag.began_at = None;
++        }
++        let found = found
++            .filter(|_| drag.began_at.is_none())
++            .filter(|(edge, _)| self.may_go_to(window, *edge));
++        let Some((edge, output)) = found else {
++            self.stop_waiting();
++            self.disarm_edge();
++            return;
++        };
++        if now.as_ref() == Some(&(edge, output.clone())) {
++            return;
++        }
++        if !finger && self.is_shared(&output, edge, at) {
++            self.wait_at_edge(edge, output);
++        } else {
++            self.stop_waiting();
++            self.arm_edge(edge, output);
++        }
++    }
++
++    fn edge_of(
++        &self,
++        output: &Output,
++        at: Point<f64, Logical>,
++        finger: bool,
++        now: Option<Edge>,
++    ) -> Option<Edge> {
++        let screen = self.space.output_geometry(output)?.to_f64();
++        let shared = |edge: Edge| self.is_shared(output, edge, at);
++        edge_at(screen, at, finger, shared, now)
++    }
++
++    /// Another screen is behind this edge, next to `at`
++    fn is_shared(&self, output: &Output, edge: Edge, at: Point<f64, Logical>) -> bool {
++        self.space.output_geometry(output).is_some_and(|screen| {
++            let behind = edge.behind(screen.to_f64(), at);
++            self.space.output_under(behind).any(|other| other != output)
++        })
++    }
++
++    fn may_go_to(&self, window: &Window, edge: Edge) -> bool {
++        let Some(toplevel) = window.toplevel() else {
++            return false;
++        };
++        let (min, max) = size_limits(toplevel);
++        let fixed = !max.is_empty() && min == max;
++        self.prefs.drag_to_edges.unwrap_or(true)
++            && !self.session_lock.is_locked()
++            && !self.overview_visible()
++            && !Self::has_state(toplevel, xdg_toplevel::State::Fullscreen)
++            && (edge == Edge::Bottom || !fixed)
++    }
++
++    /// The mouse is at an edge between two screens
++    fn wait_at_edge(&mut self, edge: Edge, output: Output) {
++        let waits = self
++            .window_edges
++            .drag
++            .as_ref()
++            .and_then(|drag| drag.waiting.as_ref())
++            .is_some_and(|waiting| waiting.edge == edge && waiting.output == output);
++        if waits {
++            return;
++        }
++        self.stop_waiting();
++        self.disarm_edge();
++        let timer = self
++            .loop_handle
++            .insert_source(Timer::from_duration(HOLD), |_, _, state| {
++                let waiting = state
++                    .window_edges
++                    .drag
++                    .as_mut()
++                    .and_then(|drag| drag.waiting.take());
++                if let Some(waiting) = waiting {
++                    state.arm_edge(waiting.edge, waiting.output);
++                }
++                TimeoutAction::Drop
++            });
++        match (timer, &mut self.window_edges.drag) {
++            (Ok(timer), Some(drag)) => {
++                drag.waiting = Some(Waiting {
++                    edge,
++                    output,
++                    timer,
++                });
++            }
++            (Ok(timer), None) => self.loop_handle.remove(timer),
++            (Err(err), _) => tracing::warn!("cannot wait at the edge: {}", err.error),
++        }
++    }
++
++    fn stop_waiting(&mut self) {
++        if let Some(waiting) = self
++            .window_edges
++            .drag
++            .as_mut()
++            .and_then(|drag| drag.waiting.take())
++        {
++            self.loop_handle.remove(waiting.timer);
++        }
++    }
++
++    /// Letting go here does something from now on: the pane comes
++    fn arm_edge(&mut self, edge: Edge, output: Output) {
++        let Some(drag) = &mut self.window_edges.drag else {
++            return;
++        };
++        drag.armed = Some((edge, output.clone()));
++        let window = drag.window.clone();
++        if edge == Edge::Bottom {
++            self.open_dock_slot(&window);
++        } else {
++            self.close_dock_slot();
++        }
++        let (Some(to), Some(frame)) = (
++            self.pane_place(&window, edge, &output),
++            self.space.element_geometry(&window),
++        ) else {
++            return;
++        };
++        let now = Instant::now();
++        let corner = corner_for(edge);
++        match &mut self.window_edges.pane {
++            Some(pane) if pane.window == window => {
++                pane.go(to, corner, now);
++                pane.fade(true, now);
++                (pane.edge, pane.output) = (edge, output);
++            }
++            pane => {
++                let frame = frame.to_f64();
++                let small = (
++                    frame.size.w * (1.0 - START) / 2.0,
++                    frame.size.h * (1.0 - START) / 2.0,
++                );
++                let from = Rect::new(
++                    (frame.loc.x + small.0, frame.loc.y + small.1).into(),
++                    (frame.size.w * START, frame.size.h * START).into(),
++                );
++                *pane = Some(Pane {
++                    window,
++                    edge,
++                    output,
++                    from,
++                    to,
++                    corners: (CORNER, corner),
++                    since: now,
++                    fade: (0.0, true, now),
++                });
++            }
++        }
++        self.queue_redraw_all();
++    }
++
++    /// The drag left the edge: letting go only leaves the window where it is
++    fn disarm_edge(&mut self) {
++        let armed = self
++            .window_edges
++            .drag
++            .as_mut()
++            .and_then(|drag| drag.armed.take());
++        if armed.is_some() {
++            self.close_dock_slot();
++            self.fade_pane();
++        }
++    }
++
++    fn fade_pane(&mut self) {
++        if let Some(pane) = &mut self.window_edges.pane {
++            pane.fade(false, Instant::now());
++            self.queue_redraw_all();
++        }
++    }
++
++    fn open_dock_slot(&mut self, window: &Window) {
++        if self.window_edges.slot.is_none() {
++            self.window_edges.slot = Some((window.clone(), windows::next_minimized_id()));
++            self.publish_minimized();
++        }
++    }
++
++    fn close_dock_slot(&mut self) {
++        if self.window_edges.slot.take().is_some() {
++            self.publish_minimized();
++        }
++    }
++
++    /// Where the pane goes (global coordinates)
++    fn pane_place(&self, window: &Window, edge: Edge, output: &Output) -> Option<Rect> {
++        if edge == Edge::Bottom {
++            let id = self.window_edges.empty_slot()?;
++            let frame = self.space.element_geometry(window)?;
++            let picture = minimize::fit(frame, self.slot_area(id, frame));
++            return Some(inset(picture, -AROUND_SLOT));
++        }
++        let place = self.place_at_edge(window, edge, output)?;
++        Some(inset(place.to_f64(), INSET))
++    }
++
++    /// Where the window goes, for all edges but the bottom
++    fn place_at_edge(
++        &self,
++        window: &Window,
++        edge: Edge,
++        output: &Output,
++    ) -> Option<Rectangle<i32, Logical>> {
++        let half = |side| {
++            let area = self.window_area_on(output, Fill::Normal)?;
++            let limits = size_limits(window.toplevel()?);
++            Some(windows::half(area, side, limits))
++        };
++        match edge {
++            Edge::Left => half(Side::Left),
++            Edge::Right => half(Side::Right),
++            Edge::Top => self.window_area_on(output, Fill::Maximized),
++            Edge::Bottom => None,
++        }
++    }
++
++    /// The button or the finger is up. The grab still has the lock of the pointer, so the rest comes after it
++    pub(crate) fn release_at_edge(&mut self) {
++        self.stop_waiting();
++        let Some(drag) = self.window_edges.drag.take() else {
++            return;
++        };
++        let Some((edge, output)) = drag.armed else {
++            return;
++        };
++        self.fade_pane();
++        self.loop_handle.insert_idle(move |state| {
++            state.go_to_edge(&drag.window, edge, &output, drag.before);
++            state.close_dock_slot();
++            state.queue_redraw_all();
++        });
++    }
++
++    /// The drag ended without letting go: the screen was locked, a finger was taken away
++    pub(crate) fn end_edge_drag(&mut self) {
++        self.stop_waiting();
++        self.disarm_edge();
++        self.window_edges.drag = None;
++    }
++
++    /// Escape while a pane is shown: the window goes back to where it was. The keyboard has its lock, so later
++    pub(crate) fn cancel_edge_drag(&mut self) {
++        let Some(drag) = &self.window_edges.drag else {
++            return;
++        };
++        let (window, before) = (drag.window.clone(), drag.before);
++        self.end_edge_drag();
++        self.loop_handle.insert_idle(move |state| {
++            if state.dragged_window().as_ref() == Some(&window) {
++                if let Some(touch) = state.seat.get_touch() {
++                    touch.unset_grab(state);
++                }
++                if let Some(pointer) = state.seat.get_pointer()
++                    && pointer.is_grabbed()
++                {
++                    let time = state.start_time.elapsed().as_millis() as u32;
++                    pointer.unset_grab(state, SERIAL_COUNTER.next_serial(), time);
++                }
++            }
++            if let Some(before) = before
++                && state.space.element_location(&window).is_some()
++            {
++                state.space.map_element(window, before.loc, true);
++            }
++            state.queue_redraw_all();
++        });
++    }
++
++    fn go_to_edge(
++        &mut self,
++        window: &Window,
++        edge: Edge,
++        output: &Output,
++        before: Option<Rectangle<i32, Logical>>,
++    ) {
++        let (Some(frame), Some(toplevel)) = (
++            self.space.element_geometry(window),
++            window
++                .toplevel()
++                .filter(|toplevel| toplevel.alive())
++                .cloned(),
++        ) else {
++            return;
++        };
++        if !self.may_go_to(window, edge) {
++            return;
++        }
++        let home = self.home_on(output, before.unwrap_or(frame));
++        if edge == Edge::Bottom {
++            self.minimize(window);
++            if let Some(home) = home {
++                self.return_hidden_to(window, home.loc);
++            }
++            return;
++        }
++        let Some(place) = self.place_at_edge(window, edge, output) else {
++            return;
++        };
++        self.change_placement_on(&toplevel, Some(output), |states| {
++            Side::unset(states);
++            states.unset(xdg_toplevel::State::Maximized);
++            match edge {
++                Edge::Left => Side::Left.set(states),
++                Edge::Right => Side::Right.set(states),
++                _ => {
++                    states.set(xdg_toplevel::State::Maximized);
++                }
++            }
++        });
++        if let Some(home) = home {
++            Self::remember_place(window, home);
++        }
++        self.window_edges.glide = Some(Glide {
++            window: window.clone(),
++            from: frame.to_f64(),
++            size: place.size,
++            old: frame.size,
++            since: Instant::now(),
++        });
++    }
++
++    /// Where a window from `before` goes back to on this screen. If it came from another one: in the middle
++    fn home_on(
++        &self,
++        output: &Output,
++        before: Rectangle<i32, Logical>,
++    ) -> Option<Rectangle<i32, Logical>> {
++        if self.output_for(before).as_ref() == Some(output) {
++            return Some(before);
++        }
++        let area = self.window_area_on(output, Fill::Normal)?;
++        Some(centered(before.size, area))
++    }
++
++    /// Before each frame (udev.rs): the Dock may have moved its slot, and what is done goes away
++    pub fn update_window_edges(&mut self) {
++        let now = Instant::now();
++        let place = self
++            .window_edges
++            .pane
++            .as_ref()
++            .filter(|pane| pane.fade.1)
++            .and_then(|pane| self.pane_place(&pane.window, pane.edge, &pane.output));
++        if let (Some(pane), Some(place)) = (&mut self.window_edges.pane, place)
++            && pane.to != place
++        {
++            pane.go(place, corner_for(pane.edge), now);
++        }
++        if self
++            .window_edges
++            .pane
++            .take_if(|pane| pane.gone(now) || !pane.window.alive())
++            .is_some()
++        {
++            self.queue_redraw_all();
++        }
++        let ends = self.window_edges.glide.as_ref().is_some_and(|glide| {
++            let arrived = Spring::new(1.0, 0.0, glide.since).arrived(now);
++            let drew = glide.window.geometry().size != glide.old || glide.size == glide.old;
++            let slow = now.saturating_duration_since(glide.since) > SLOW_APP;
++            (arrived && (drew || slow))
++                || self.space.element_location(&glide.window).is_none()
++                || self.overview_visible()
++        });
++        if ends {
++            self.window_edges.glide = None;
++            self.queue_redraw_all();
++        }
++    }
++
++    /// The window that glides, and where its picture is now (global coordinates)
++    pub fn glide_rect(&self) -> Option<(Window, Rect)> {
++        let glide = self.window_edges.glide.as_ref()?;
++        let real = self.space.element_geometry(&glide.window)?;
++        // As soon as the app drew its new size, that one counts: a terminal can be a little smaller
++        let size = if real.size == glide.old {
++            glide.size
++        } else {
++            real.size
++        };
++        let to = Rectangle::new(real.loc, size).to_f64();
++        let way = 1.0 - Spring::new(1.0, 0.0, glide.since).left(Instant::now());
++        Some((glide.window.clone(), mix(glide.from, to, way)))
++    }
++}
++
++fn corner_for(edge: Edge) -> f64 {
++    if edge == Edge::Bottom {
++        SLOT_CORNER
++    } else {
++        CORNER
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::testing;
++
++    fn rect(x: f64, y: f64, w: f64, h: f64) -> Rect {
++        Rect::new((x, y).into(), (w, h).into())
++    }
++
++    /// The tablet in landscape, with a monitor above it
++    fn tablet(x: f64, y: f64, finger: bool, now: Option<Edge>) -> Option<Edge> {
++        let at = Point::from((x, 1000.0 + y));
++        let screen = rect(0.0, 1000.0, 1309.0, 818.0);
++        edge_at(screen, at, finger, |edge| edge == Edge::Top, now)
++    }
++
++    #[test]
++    fn the_mouse_must_touch_the_edge() {
++        assert_eq!(tablet(0.0, 400.0, false, None), Some(Edge::Left));
++        assert_eq!(tablet(3.0, 400.0, false, None), None);
++        // The pointer stops one pixel before the right and the lower end
++        assert_eq!(tablet(1308.0, 400.0, false, None), Some(Edge::Right));
++        assert_eq!(tablet(600.0, 817.0, false, None), Some(Edge::Bottom));
++        assert_eq!(tablet(600.0, 810.0, false, None), None);
++        // Behind the upper edge is the monitor: a strip
++        assert_eq!(tablet(600.0, 20.0, false, None), Some(Edge::Top));
++        assert_eq!(tablet(600.0, 21.0, false, None), None);
++    }
++
++    #[test]
++    fn a_finger_is_enough_near_the_edge() {
++        assert_eq!(tablet(20.0, 400.0, true, None), Some(Edge::Left));
++        assert_eq!(tablet(21.0, 400.0, true, None), None);
++        assert_eq!(tablet(1290.0, 400.0, true, None), Some(Edge::Right));
++        assert_eq!(tablet(600.0, 24.0, true, None), Some(Edge::Top));
++        assert_eq!(tablet(600.0, 799.0, true, None), Some(Edge::Bottom));
++    }
++
++    #[test]
++    fn the_sides_win_in_a_corner() {
++        assert_eq!(tablet(0.0, 0.0, false, None), Some(Edge::Left));
++        assert_eq!(tablet(1308.0, 817.0, false, None), Some(Edge::Right));
++        assert_eq!(tablet(5.0, 815.0, true, None), Some(Edge::Left));
++    }
++
++    /// A hand that shakes at the border does not make the pane flicker
++    #[test]
++    fn the_edge_stays_a_little_longer_than_it_takes_to_get_there() {
++        assert_eq!(
++            tablet(25.0, 400.0, true, Some(Edge::Left)),
++            Some(Edge::Left)
++        );
++        assert_eq!(tablet(31.0, 400.0, true, Some(Edge::Left)), None);
++        assert_eq!(tablet(25.0, 400.0, true, Some(Edge::Right)), None);
++    }
++
++    #[test]
++    fn behind_an_edge_is_the_other_screen() {
++        let screen = rect(0.0, 1000.0, 1309.0, 818.0);
++        let at = Point::from((600.0, 1005.0));
++        assert_eq!(Edge::Top.behind(screen, at), (600.0, 999.0).into());
++        assert_eq!(Edge::Bottom.behind(screen, at), (600.0, 1819.0).into());
++        assert_eq!(Edge::Left.behind(screen, at), (-1.0, 1005.0).into());
++        assert_eq!(Edge::Right.behind(screen, at), (1310.0, 1005.0).into());
++    }
++
++    #[test]
++    fn places_are_mixed_made_smaller_and_centered() {
++        let (from, to) = (rect(0.0, 0.0, 100.0, 50.0), rect(10.0, 20.0, 200.0, 100.0));
++        assert_eq!(mix(from, to, 0.0), from);
++        assert_eq!(mix(from, to, 0.5), rect(5.0, 10.0, 150.0, 75.0));
++        assert_eq!(mix(from, to, 1.0), to);
++        assert_eq!(inset(to, 8.0), rect(18.0, 28.0, 184.0, 84.0));
++        assert_eq!(inset(to, -3.0), rect(7.0, 17.0, 206.0, 106.0));
++        assert_eq!(
++            inset(rect(0.0, 0.0, 10.0, 10.0), 8.0).size,
++            (0.0, 0.0).into()
++        );
++        assert_eq!(
++            around(rect(10.5, 20.0, 30.0, 40.0)),
++            Rectangle::new((9, 19).into(), (33, 42).into())
++        );
++        let area = Rectangle::new((0, 28).into(), (1000, 700).into());
++        assert_eq!(
++            centered((600, 500).into(), area),
++            Rectangle::new((200, 128).into(), (600, 500).into())
++        );
++        // A window from a larger screen
++        assert_eq!(centered((1600, 900).into(), area), area);
++    }
++
++    /// The ring and the light fill, in the real shader. Skipped without a software EGL device
++    #[test]
++    fn the_pane_is_a_blue_ring_with_a_light_fill() {
++        let _gl = testing::gl_lock();
++        let Some(mut renderer) = testing::software_renderer() else {
++            eprintln!("no software EGL device; skipping");
++            return;
++        };
++        let size = (120, 80);
++        let mut frames = testing::Frames::new(&mut renderer, size.into(), 1.0);
++        let program = compile(&mut renderer).expect("the shader of the pane compiles");
++        let mut draw = |alpha| {
++            let pane = rect(20.0, 20.0, 80.0, 40.0);
++            let element = pane_element(program.clone(), pane, CORNER, alpha, 1.0);
++            let pixels = frames.render(&mut renderer, &[OutputRenderElements::Highlight(element)]);
++            move |x, y| testing::pixel(&pixels, size.0 as usize, x, y)
++        };
++        let near = |got: [u8; 4], want: [u8; 3]| {
++            let close = got
++                .iter()
++                .zip(want)
++                .all(|(got, want)| got.abs_diff(want) <= 4);
++            assert!(close, "{got:?}, not {want:?}");
++        };
++        let at = draw(1.0);
++        near(at(60, 21), [0, 136, 255]);
++        near(at(21, 40), [0, 136, 255]);
++        near(at(60, 40), [0, 30, 56]);
++        // Outside, and in the round corner
++        near(at(60, 17), [0, 0, 0]);
++        near(at(20, 20), [0, 0, 0]);
++        // Half visible
++        near(draw(0.5)(60, 21), [0, 68, 128]);
++    }
++}
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index d25c896..78bfe88 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -46,6 +46,10 @@ const TRANSPARENT: [f32; 4] = [0.0, 0.0, 0.0, 0.0];
+ /// 최소화한 창의 번호. 셸이 이 번호로 되돌려 달라고 한다
+ static NEXT_MINIMIZED_ID: AtomicU32 = AtomicU32::new(1);
+ 
++pub fn next_minimized_id() -> u32 {
++    NEXT_MINIMIZED_ID.fetch_add(1, Ordering::Relaxed)
++}
++
+ /// 창을 공간에서 내린 까닭
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum Hidden {
+@@ -133,15 +137,19 @@ impl Side {
+         }
+     }
+ 
++    pub fn set(self, states: &mut ToplevelStateSet) {
++        for state in self.tiled() {
++            states.set(state);
++        }
++    }
++
+     /// The shortcut of this half: puts the window there, or takes it off when it is there already
+     fn toggle(self, states: &mut ToplevelStateSet) {
+         let on = Self::in_states(states) != Some(self);
+         Self::unset(states);
+         if on {
+             states.unset(xdg_toplevel::State::Maximized);
+-            for state in self.tiled() {
+-                states.set(state);
+-            }
++            self.set(states);
+         }
+     }
+ }
+@@ -331,6 +339,13 @@ impl BuntState {
+ 
+     /// 최소화한 창 목록을 D-Bus 사본에 적고 셸에 알린다 (먼저 내린 창이 앞)
+     pub fn publish_minimized(&self) {
++        // The empty slot for a window at the lower edge of the screen: no app, no picture (window_edges.rs)
++        let empty = self.window_edges.empty_slot().map(|id| MinimizedInfo {
++            id,
++            app_id: String::new(),
++            title: String::new(),
++            thumbnail: None,
++        });
+         let minimized: Vec<MinimizedInfo> = self
+             .hidden
+             .iter()
+@@ -344,6 +359,7 @@ impl BuntState {
+                     thumbnail,
+                 })
+             })
++            .chain(empty)
+             .collect();
+         self.dbus.update(|snapshot| snapshot.minimized = minimized);
+         self.dbus.send(Command::MinimizedWindowsChanged);
+@@ -367,10 +383,9 @@ impl BuntState {
+         };
+         // 팝업을 닫고 비활성으로 바꾸기 전, 화면에 보이던 그대로 뜬다
+         let minimized = (kind == Hidden::Minimized).then(|| {
+-            (
+-                NEXT_MINIMIZED_ID.fetch_add(1, Ordering::Relaxed),
+-                self.thumbnail(window),
+-            )
++            // A window from the lower edge goes into the slot that is open for it (window_edges.rs)
++            let id = self.window_edges.take_slot(window);
++            (id.unwrap_or_else(next_minimized_id), self.thumbnail(window))
+         });
+         // 최소화 효과도 같은 모습에서 칸으로 빨려 든다 (minimize.rs)
+         if let Some((id, _)) = &minimized {
+@@ -442,6 +457,23 @@ impl BuntState {
+         self.focus_next_shown(client_of(window));
+     }
+ 
++    /// A window that is not on the screen comes back at `location`
++    pub(crate) fn return_hidden_to(&mut self, window: &Window, location: Point<i32, Logical>) {
++        if let Some(hidden) = self
++            .hidden
++            .iter_mut()
++            .find(|hidden| hidden.window == *window)
++        {
++            hidden.location = location;
++        }
++    }
++
++    /// Where a window that is maximized or on a half goes back to
++    pub(crate) fn remember_place(window: &Window, place: Rectangle<i32, Logical>) {
++        let restore = window.user_data().get_or_insert(RestoreGeometry::default);
++        *restore.0.borrow_mut() = Some(place);
++    }
++
+     pub fn minimize_active(&mut self) {
+         if let Some(window) = self.active_window() {
+             self.minimize(&window);
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 05c8f9c..7dabb98 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -890,6 +890,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 투명도는 macOS에 없고 buntOS에서 더했다. 슬라이더를 끄는 동안 Dock이 바로 따라 바뀐다.
+ - "데스크탑" 묶음: 항목 보기(☑ 데스크탑에서). macOS의 "데스크탑 및 스테이지 매니저" 묶음에서 스테이지 매니저를 뺐다.
+ - "Workspaces": the number (1 to 3, default 3) and "Show in Menu Bar" (When in Use, Dots, Numbers. Default When in Use), grey while the number is 1 (sections 4, 11).
++- "Windows": "Drag windows to screen edges" (a switch, on at first), with one line that says what each edge does (section 11).
+ - 그 아래 "기본 웹 브라우저" 행과, 기본 앱 페이지로 가는 "기본 앱…" 단추.
+ 
+ **모든 앱 페이지.** macOS 26의 Spotlight 설정에 해당한다(사이드바의 같은 자리: 데스크탑 및 Dock 다음). 묶음 "클립보드": 클립보드 기록(스위치), 모든 앱에서 클립보드 기록을 사용할 수 있음(30분, 8시간, 7일. 기본 8시간), 설명("…민감한 정보가 클립보드에 나타날 수 있습니다…"). 아래에 [클립보드 기록 지우기…]가 있고 시트에서 한 번 더 묻는다. 끄면 기록을 지운다.
+@@ -1020,6 +1021,15 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+ **창 옮기기.** 창의 위쪽 끝(제목 막대)은 메뉴 막대 아래 끝을 넘지 못한다. 옮길 때도, 위쪽 가장자리로 크기를 바꿀 때도 같다(macOS와 같다). 메뉴 막대 밑으로 들어간 제목 막대는 다시 잡을 수 없기 때문이다. 아래쪽 Dock 쪽과 왼쪽·오른쪽은 화면 밖으로 넘어가도 된다. 메뉴 막대가 늘 숨으면 화면 위 끝까지 올라간다.
+ 
++**Windows at the edges of the screen.** A window that is dragged to an edge goes there when the person lets go (`comp/src/window_edges.rs`).
++- Left and right: that half, as with ⌃⌘← and ⌃⌘→. Also in portrait. Top: maximized, as with the green button. Bottom: minimized; it comes back at its place from before the drag. In a corner the sides come first. There are no quarters.
++- While the window is held there, a pane shows its new place: `#0088ff` at 22% with a ring of 3px, 8px inside the place, corners of 14px. It is under the dragged window and grows out of it. It appears in 120ms and goes in 140ms. It is the blue ring of the overview, so blue always means "it goes here".
++- At the bottom the Dock opens an empty slot, and the pane is around that (corners of 8px). A hidden Dock comes out for it.
++- Away from the edge the pane goes and letting go only leaves the window there. Escape also puts the window back.
++- The mouse must touch the edge. A finger is enough within 20px, 24px at the top. Where another screen is behind the edge, the mouse must wait there for 0.3s, because it goes on to that screen.
++- The window goes to its place with the spring of the workspaces. Dragging it away gives it its old size, as before.
++- A window with a fixed size only goes to the bottom. A full screen window stays.
++
+ **드래그.** 앱이 드래그를 시작하며 준 그림(데스크탑 항목, 파일 앱의 파일, Dock 아이콘)이 드래그가 끝날 때까지 포인터나 손가락을 따라온다. 커서는 그 그림 위에 보이고, 앱이 정한 잡는 점(아이콘 가운데 등)이 포인터에 온다. 컴포지터가 그린다(`comp/src/dnd.rs`). 스크린샷에는 커서처럼 넣지 않는다.
+ 
+ **Swipes with three fingers.** The same on the trackpad and the touch screen. System Settings > Trackpad picks what they do (section 9).
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index a1c414b..2e221af 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -24,7 +24,7 @@ page-appearance-keywords = light dark mode theme
+ page-menu-bar = Menu Bar
+ page-menu-bar-keywords = status icons control center top bar autohide hide background full screen maximize swipe down touch agent terminal claude command
+ page-desktop-dock = Desktop & Dock
+-page-desktop-dock-keywords = dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
++page-desktop-dock-keywords = dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators tile snap screen edges default web browser
+ page-launcher = Apps
+ page-launcher-keywords = applications apps panel spotlight clipboard copy paste history launcher
+ page-wallpaper = Wallpaper
+@@ -306,6 +306,10 @@ workspaces-in-menu-bar-automatic = When in Use
+ workspaces-in-menu-bar-dots = Dots
+ workspaces-in-menu-bar-numbers = Numbers
+ workspaces-error = Couldn’t change the workspaces: { $error }
++desktop-dock-windows = Windows
++desktop-dock-drag-to-edges = Drag windows to screen edges
++desktop-dock-drag-to-edges-description = Left or right edge: half of the screen. Top edge: maximize. Bottom edge: minimize.
++desktop-dock-drag-to-edges-error = Couldn’t change dragging to screen edges: { $error }
+ desktop-dock-browser = Default web browser
+ desktop-dock-default-apps = Default Apps…
+ desktop-dock-unavailable-title = Dock Settings Are Unavailable
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index a28badd..5639716 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -24,7 +24,7 @@ page-appearance-keywords = 모양 밝게 어둡게 다크 모드 테마 appearan
+ page-menu-bar = 메뉴 막대
+ page-menu-bar-keywords = 상단바 메뉴바 아이콘 제어 센터 자동 가리기 숨기기 배경 전체 화면 최대화 menu bar autohide 쓸어내리기 swipe 에이전트 터미널 명령어 agent terminal claude
+ page-desktop-dock = 데스크탑 및 Dock
+-page-desktop-dock-keywords = 독 데스크탑 항목 보기 크기 투명도 투명 최소화 윈도우 애니메이션 효과 지니 크기 조절 자동 가리기 숨기기 전체 화면 표시기 기본 웹 브라우저 desktop dock size transparency minimize genie scale hide
++page-desktop-dock-keywords = 독 데스크탑 항목 보기 크기 투명도 투명 최소화 윈도우 애니메이션 효과 지니 크기 조절 자동 가리기 숨기기 전체 화면 표시기 기본 웹 브라우저 가장자리 절반 정렬 desktop dock size transparency minimize genie scale hide
+ page-launcher = 모든 앱
+ page-launcher-keywords = 응용 프로그램 앱 패널 스포트라이트 클립보드 복사 붙여넣기 기록 spotlight clipboard launcher
+ page-wallpaper = 배경화면
+@@ -300,6 +300,10 @@ workspaces-in-menu-bar-automatic = 사용 중일 때
+ workspaces-in-menu-bar-dots = 점
+ workspaces-in-menu-bar-numbers = 숫자
+ workspaces-error = 작업공간을 바꾸지 못했습니다: { $error }
++desktop-dock-windows = 윈도우
++desktop-dock-drag-to-edges = 윈도우를 화면 가장자리로 드래그
++desktop-dock-drag-to-edges-description = 왼쪽이나 오른쪽 가장자리: 화면의 절반. 위쪽 가장자리: 최대화. 아래쪽 가장자리: 최소화.
++desktop-dock-drag-to-edges-error = 화면 가장자리로 드래그하는 설정을 바꾸지 못했습니다: { $error }
+ desktop-dock-browser = 기본 웹 브라우저
+ desktop-dock-default-apps = 기본 앱…
+ desktop-dock-unavailable-title = Dock 설정을 사용할 수 없습니다
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 735191f..9379d52 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -24,7 +24,7 @@ page-appearance-keywords = 外观 浅色 深色 模式 主题 light dark mode th
+ page-menu-bar = 菜单栏
+ page-menu-bar-keywords = 菜单栏 状态 图标 控制中心 顶栏 自动隐藏 隐藏 背景 全屏 最大化 status icons control center top bar autohide hide background full screen maximize 向下轻扫 swipe 智能体 终端 命令 agent terminal claude
+ page-desktop-dock = 桌面与程序坞
+-page-desktop-dock-keywords = 程序坞 桌面 显示项目 大小 透明度 透明 最小化 窗口 动画 效果 神奇效果 缩放效果 自动隐藏 隐藏 全屏 指示灯 默认 网页浏览器 dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
++page-desktop-dock-keywords = 程序坞 桌面 显示项目 大小 透明度 透明 最小化 窗口 动画 效果 神奇效果 缩放效果 自动隐藏 隐藏 全屏 指示灯 边缘 半屏 拖移 默认 网页浏览器 dock desktop show items size transparency minimized windows animation effect genie scale hide autohide full screen indicators default web browser
+ page-launcher = 应用
+ page-launcher-keywords = 应用程序 应用 面板 聚焦 剪贴板 复制 粘贴 历史记录 启动器 applications apps panel spotlight clipboard copy paste history launcher
+ page-wallpaper = 墙纸
+@@ -300,6 +300,10 @@ workspaces-in-menu-bar-automatic = 使用时
+ workspaces-in-menu-bar-dots = 圆点
+ workspaces-in-menu-bar-numbers = 数字
+ workspaces-error = 无法更改工作区：{ $error }
++desktop-dock-windows = 窗口
++desktop-dock-drag-to-edges = 将窗口拖到屏幕边缘
++desktop-dock-drag-to-edges-description = 左边缘或右边缘：占半个屏幕。上边缘：最大化。下边缘：最小化。
++desktop-dock-drag-to-edges-error = 无法更改“拖到屏幕边缘”设置：{ $error }
+ desktop-dock-browser = 默认网页浏览器
+ desktop-dock-default-apps = 默认应用…
+ desktop-dock-unavailable-title = 程序坞设置不可用
+diff --git a/settings/src/pages/desktop_dock.rs b/settings/src/pages/desktop_dock.rs
+index 9be5ad7..4c31282 100644
+--- a/settings/src/pages/desktop_dock.rs
++++ b/settings/src/pages/desktop_dock.rs
+@@ -9,6 +9,9 @@
+ //!
+ //! "Workspaces": how many there are (the compositor, GetWorkspaces and SetWorkspaceCount), and how the menu bar shows them
+ //! (org.buntos.shell)
++//!
++//! "Windows": whether a window goes to an edge of the screen that it is dragged to (the compositor, GetDragToEdges and
++//! SetDragToEdges)
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -132,6 +135,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         )),
+     }
+ 
++    drag_to_edges(context, &scroller, &column);
++
+     // macOS처럼 기본 웹 브라우저를 여기에 두고, 나머지 종류는 기본 앱 페이지로 보낸다
+     if let Some(row) =
+         default_apps::category_row(context, &default_apps::DEFAULT_WEB_BROWSER, false)
+@@ -260,6 +265,95 @@ impl WorkspaceCount {
+     }
+ }
+ 
++/// The switch for windows that are dragged to an edge of the screen
++struct DragToEdges {
++    context: Rc<Context>,
++    compositor: RefCell<Option<Remote>>,
++    switch: gtk::Switch,
++    /// While the state of the compositor goes into the switch, it is not sent back
++    loading: Cell<bool>,
++}
++
++/// The group "Windows"
++fn drag_to_edges(context: &Rc<Context>, page: &gtk::ScrolledWindow, column: &gtk::Box) {
++    let tr = &context.tr;
++    let group = widgets::group(column, Some(&tr.get("desktop-dock-windows")), None);
++    let (row, switch) = widgets::switch_row(
++        &tr.get("desktop-dock-drag-to-edges"),
++        Some(&tr.get("desktop-dock-drag-to-edges-description")),
++    );
++    // The compositor may be older than this program
++    switch.set_sensitive(false);
++    group.append(&row);
++
++    let edges = Rc::new(DragToEdges {
++        context: context.clone(),
++        compositor: RefCell::new(None),
++        switch: switch.clone(),
++        loading: Cell::new(false),
++    });
++    let weak = Rc::downgrade(&edges);
++    switch.connect_active_notify(move |_| {
++        if let Some(edges) = weak.upgrade() {
++            edges.apply();
++        }
++    });
++    let weak = Rc::downgrade(&edges);
++    widgets::while_mapped(
++        page,
++        move || {
++            if let Some(edges) = weak.upgrade() {
++                glib::spawn_future_local(async move { edges.refresh().await });
++            }
++        },
++        || {},
++    );
++    widgets::keep_alive(page, edges);
++}
++
++impl DragToEdges {
++    async fn refresh(&self) {
++        let Ok(bus) = dbus::session().await else {
++            return;
++        };
++        let compositor = Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH);
++        let on = compositor
++            .call(COMPOSITOR_INTERFACE, "GetDragToEdges", None)
++            .await
++            .ok()
++            .and_then(|reply| reply.get::<(bool,)>());
++        self.switch.set_sensitive(on.is_some());
++        let Some((on,)) = on else {
++            return;
++        };
++        self.compositor.replace(Some(compositor));
++        self.loading.set(true);
++        self.switch.set_active(on);
++        self.loading.set(false);
++    }
++
++    fn apply(self: &Rc<Self>) {
++        if self.loading.get() {
++            return;
++        }
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        let (args, this) = ((self.switch.is_active(),).to_variant(), self.clone());
++        glib::spawn_future_local(async move {
++            if let Err(err) = compositor
++                .call(COMPOSITOR_INTERFACE, "SetDragToEdges", Some(args))
++                .await
++            {
++                this.context
++                    .notify_error("desktop-dock-drag-to-edges-error", dbus::message(&err));
++                // The switch shows the state of the compositor again
++                this.refresh().await;
++            }
++        });
++    }
++}
++
+ /// 너비는 widgets::slider_row가 정한다
+ fn slider((low, high): (f64, f64), step: f64) -> gtk::Scale {
+     let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, step);
+diff --git a/shell/src/dock.rs b/shell/src/dock.rs
+index bd4815d..04f37ec 100644
+--- a/shell/src/dock.rs
++++ b/shell/src/dock.rs
+@@ -847,6 +847,13 @@ fn minimized_button(window: &Minimized, icon_size: i32) -> (gtk::Button, gtk::Im
+             overlay.add_overlay(&badge);
+             picture
+         }
++        // The compositor draws a pane around it (comp/src/window_edges.rs)
++        None if window.is_empty_slot() => {
++            let empty = gtk::Image::from_paintable(Some(&gdk::Paintable::new_empty(1, 1)));
++            empty.set_pixel_size(icon_size);
++            overlay.set_child(Some(&empty));
++            empty
++        }
+         None => {
+             let icon = app_image(info.as_ref(), icon_size);
+             overlay.set_child(Some(&icon));
+@@ -867,6 +874,10 @@ fn minimized_button(window: &Minimized, icon_size: i32) -> (gtk::Button, gtk::Im
+         .tooltip_text(&name)
+         .css_classes(["dock-item", "dock-minimized"])
+         .build();
++    if window.is_empty_slot() {
++        button.set_tooltip_text(None);
++        button.set_can_target(false);
++    }
+     button.update_property(&[gtk::accessible::Property::Label(&name)]);
+     let id = window.id;
+     button.connect_clicked(move |_| minimized::restore(id));
+diff --git a/shell/src/minimized.rs b/shell/src/minimized.rs
+index 803c2d8..68ecb85 100644
+--- a/shell/src/minimized.rs
++++ b/shell/src/minimized.rs
+@@ -31,6 +31,13 @@ pub struct Minimized {
+     pub thumbnail: Option<gdk::Texture>,
+ }
+ 
++impl Minimized {
++    /// Not a window yet: the place for one that the person holds at the lower edge of the screen
++    pub fn is_empty_slot(&self) -> bool {
++        self.app_id.is_empty() && self.title.is_empty() && self.thumbnail.is_none()
++    }
++}
++
+ /// 최소화한 창 목록(먼저 내린 창이 앞)을 처음 한 번, 그 뒤로는 바뀔 때마다 `changed`에 준다
+ pub fn follow(changed: impl Fn(Vec<Minimized>) + 'static) {
+     let changed: Rc<dyn Fn(Vec<Minimized>)> = Rc::new(changed);
+-- 
+2.53.0
+
