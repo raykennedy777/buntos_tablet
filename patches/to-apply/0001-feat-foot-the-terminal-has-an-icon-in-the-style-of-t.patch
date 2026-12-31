@@ -1,0 +1,383 @@
+From c2ec8ba9b3063c48a36e5b7b7ad7506489028cc5 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:11:23 +1100
+Subject: [PATCH] feat(foot): the terminal has an icon in the style of the
+ other apps
+
+The tile of the icon of Debian's foot is 103 of 128 wide with almost square
+corners. The tiles of buntOS are 112 of 128 with round ones, so the terminal
+looked small and foreign in the Dock. buntos-foot now brings its own icon and
+diverts Debian's SVG and PNG, in the same way as the program.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md          |  4 +-
+ image/foot/foot.svg                 | 24 +++++++++
+ tools/image/stage.sh                |  1 +
+ tools/package/buntos-foot/control   |  3 +-
+ tools/package/buntos-foot/copyright |  4 ++
+ tools/package/buntos-foot/postrm    | 45 +++++++++++-----
+ tools/package/buntos-foot/preinst   | 18 +++++--
+ tools/package/files.list            |  4 +-
+ tools/package/test.sh               | 80 ++++++++++++++++++++++++++++-
+ 9 files changed, 161 insertions(+), 22 deletions(-)
+ create mode 100644 image/foot/foot.svg
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index a7536b3..fa78c31 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.56
++# buntOS 디자인 스펙 v0.6.57
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -61,6 +61,7 @@
+   - v0.6.54 (2026-12-27): The overview of all windows (section 11), its choice for the swipes up and down (section 9). Differences from macOS (section 15)
+   - v0.6.55 (2026-12-27): The agent terminal has one size on all screens (section 11)
+   - v0.6.56 (2026-12-27): The battery level on the lock screen when a charger is plugged in during a sleep (section 8)
++  - v0.6.57 (2027-01-01): The tile of the app icons, and an icon of our own for the terminal (section 13)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -1196,6 +1197,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - **기호 아이콘.** Adwaita 기호 아이콘(adwaita-icon-theme 51)을 먼저 쓴다.
+ - **직접 만든 아이콘.** 없는 것은 `shell/data/icons/`에 16×16 기호 SVG(채움만, 검정)로 만들고 이름에 `org.buntos.` 접두사를 단다. 지금 있는 것: Logo, Apps, ControlCenter, Focus(방해 금지), Appearance(다크 모드), LowPower, StayAwake·StayAwakeOff(깨어 있기: 켜면 김이 나는 잔, 끄면 빈 잔), Sleep(잠자기: 큰 z와 작은 z), Agent(AI 에이전트: 포인터와 반짝임), CaptureScreen·CaptureWindow·CaptureSelection(⇧⌘5 도구 막대의 꽉 찬 화면, 제목 막대가 있는 창, 점선 사각형), RecordScreen·RecordSelection(⇧⌘5 도구 막대의 화면 테두리·점선 사각형과 오른쪽 아래의 기록 점), KeyShift·KeyShiftOn·KeyCapsLock(화면 키보드의 Shift 끔, 한 번, Caps Lock), KeyDelete, KeyReturn, KeyGlobe(지구본), KeyboardHide(키보드 가리기), KeyCut·KeyCopy·KeyPaste(화면 키보드 단축 줄의 가위, 겹친 종이, 클립보드), KeyExpand·KeyCollapse(후보를 펼치고 접는 갈매기표. 획은 KeyReturn과 같다).
+ - **앱 아이콘.** 컬러다(Dock 48px, 모든 앱 64px, 알림 32px). 패키지 매니저(`org.buntos.PackageManager`, `packages/data/`)는 파란 바탕에 열린 상자와 내려오는 화살표다. 아이콘이 없는 패키지도 이 그림으로 보인다.
++- **The tile of app icons.** It is 112 of 128 wide and high with corners of 26, and a gradient that is lighter at the top. The terminal (`image/foot/foot.svg`) is a white prompt with a green cursor on a dark tile. `buntos-foot` puts it over the icon of Debian's foot, whose tile is 103 of 128 with almost square corners.
+ 
+ ## 14. UI를 바꿀 때 체크리스트
+ 
+diff --git a/image/foot/foot.svg b/image/foot/foot.svg
+new file mode 100644
+index 0000000..fe934d1
+--- /dev/null
++++ b/image/foot/foot.svg
+@@ -0,0 +1,24 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++SPDX-FileCopyrightText: 2026 buntOS contributors
++SPDX-License-Identifier: GPL-3.0-or-later
++
++The terminal: a prompt and a cursor on the same tile as the other app icons of buntOS. The package buntos-foot puts it over
++the icon of Debian's foot, whose tile is smaller and has almost square corners
++-->
++<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
++  <defs>
++    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
++      <stop offset="0" stop-color="#3d4454"/>
++      <stop offset="1" stop-color="#12151c"/>
++    </linearGradient>
++    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
++      <stop offset="0" stop-color="#ffffff"/>
++      <stop offset="1" stop-color="#d9dfea"/>
++    </linearGradient>
++  </defs>
++  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#background)"/>
++  <rect x="9.5" y="9.5" width="109" height="109" rx="24.5" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
++  <path d="M36 42l24 22-24 22" fill="none" stroke="url(#mark)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
++  <rect x="67" y="80.5" width="30" height="11" rx="5.5" fill="#30d158"/>
++</svg>
+diff --git a/tools/image/stage.sh b/tools/image/stage.sh
+index 5dd4dd6..340fa65 100755
+--- a/tools/image/stage.sh
++++ b/tools/image/stage.sh
+@@ -167,6 +167,7 @@ done
+ foot=$("$repo/image/foot/build.sh" | tail -n 1)
+ add_built "$foot" /usr/bin/foot
+ install -D -m 0644 "$repo/image/foot/foot.ini" "$stage/etc/xdg/foot/foot.ini"
++install -D -m 0644 "$repo/image/foot/foot.svg" "$stage/usr/share/icons/hicolor/scalable/apps/foot.svg"
+ install -D -m 0644 "$repo/settings/data/org.buntos.Settings.desktop" \
+ 	"$stage/usr/share/applications/org.buntos.Settings.desktop"
+ install -D -m 0644 "$repo/packages/data/org.buntos.PackageManager.desktop" \
+diff --git a/tools/package/buntos-foot/control b/tools/package/buntos-foot/control
+index 2230aec..c176c6f 100644
+--- a/tools/package/buntos-foot/control
++++ b/tools/package/buntos-foot/control
+@@ -4,4 +4,5 @@ Depends: foot
+ Description: foot terminal with buntOS copy and paste keys
+  Debian's foot built with a clipboard-copy-or-cancel key binding, so that
+  Ctrl+C copies the selection when there is one. It diverts Debian's
+- /usr/bin/foot to /usr/bin/foot.dpkg-dist.
++ /usr/bin/foot to /usr/bin/foot.dpkg-dist, and the icon of Debian's foot in
++ the same way.
+diff --git a/tools/package/buntos-foot/copyright b/tools/package/buntos-foot/copyright
+index d1e1ccf..a07c6a2 100644
+--- a/tools/package/buntos-foot/copyright
++++ b/tools/package/buntos-foot/copyright
+@@ -12,6 +12,10 @@ Copyright: Daniel Eklöf and foot contributors
+  2026 buntOS contributors (the clipboard-copy-or-cancel patch)
+ License: GPL-3.0-or-later and MIT
+ 
++Files: usr/share/icons/hicolor/scalable/apps/foot.svg
++Copyright: 2026 buntOS contributors
++License: GPL-3.0-or-later
++
+ License: MIT
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+diff --git a/tools/package/buntos-foot/postrm b/tools/package/buntos-foot/postrm
+index b87c68a..40d0867 100755
+--- a/tools/package/buntos-foot/postrm
++++ b/tools/package/buntos-foot/postrm
+@@ -6,25 +6,44 @@
+ # 처음 깔다 멈췄는데 /usr/bin/foot이 남아 있으면 preinst가 넘겨받은 로컬 돌리기의 손으로 덮은 foot이 dpkg의 백업에서
+ # 되살아난 것이다. 그때는 파일을 옮기지 않고 그 로컬 돌리기로 되돌린다(옮기면 dpkg-divert가 덮어쓰기를 거절한다).
+ # DPKG_ROOT는 dpkg --root로 다른 트리에 깔 때 dpkg가 준다(tools/package/test.sh). dpkg-divert는 그것을 스스로 읽는다
++#
++# The icon goes back the same way (2027-01-01). A version without the icon can be the one before this one: if the upgrade from
++# it stops (abort-upgrade), there is no foot.svg, and Debian's icons go back to their place.
+ set -e
+ 
+-file=/usr/bin/foot
+-dist=/usr/bin/foot.dpkg-dist
++bin=/usr/bin/foot
++svg=/usr/share/icons/hicolor/scalable/apps/foot.svg
++png=/usr/share/icons/hicolor/48x48/apps/foot.png
+ 
+-case "$1" in
+-remove | abort-install | disappear)
+-	if [ "$(dpkg-divert --listpackage "$file")" = buntos-foot ]; then
+-		if [ "$1" = abort-install ] && [ -e "${DPKG_ROOT:-}$file" ]; then
+-			dpkg-divert --quiet --package buntos-foot --no-rename --divert "$dist" --remove "$file"
+-			dpkg-divert --quiet --local --no-rename --divert "$dist" --add "$file"
+-		else
+-			dpkg-divert --quiet --package buntos-foot --rename --divert "$dist" --remove "$file"
+-		fi
++# give_back <file> <file that is there if it was put in by hand before>. For foot.png that is foot.svg: it has no file itself
++give_back() {
++	file=$1
++	dist=$1.dpkg-dist
++	[ "$(dpkg-divert --listpackage "$file")" = buntos-foot ] || return 0
++	if [ "$action" = abort-install ] && [ -e "${DPKG_ROOT:-}$2" ]; then
++		dpkg-divert --quiet --package buntos-foot --no-rename --divert "$dist" --remove "$file"
++		dpkg-divert --quiet --local --no-rename --divert "$dist" --add "$file"
++	else
++		dpkg-divert --quiet --package buntos-foot --rename --divert "$dist" --remove "$file"
+ 	fi
++}
++
++action=$1
++case "$action" in
++remove | abort-install | disappear)
++	give_back "$bin" "$bin"
++	give_back "$png" "$svg"
++	give_back "$svg" "$svg"
+ 	# 꾸러미 이전의 이미지는 Debian foot 위에 우리 foot을 덮은 뒤 돌렸다. 그 뒤 Debian foot을 올린 적이 없으면 Debian 것이
+ 	# .dpkg-dist에도 없어 되돌릴 것이 없다
+-	if [ "$1" = remove ] && [ ! -e "${DPKG_ROOT:-}$file" ] && dpkg-query -W -f '${db:Status-Abbrev}' foot 2>/dev/null | grep -q '^ii'; then
+-		echo "buntos-foot: Debian foot의 $file 이 없다. apt install --reinstall foot 으로 되살린다" >&2
++	if [ "$action" = remove ] && [ ! -e "${DPKG_ROOT:-}$bin" ] && dpkg-query -W -f '${db:Status-Abbrev}' foot 2>/dev/null | grep -q '^ii'; then
++		echo "buntos-foot: Debian foot의 $bin 이 없다. apt install --reinstall foot 으로 되살린다" >&2
++	fi
++	;;
++abort-upgrade)
++	if [ ! -e "${DPKG_ROOT:-}$svg" ]; then
++		give_back "$png" "$svg"
++		give_back "$svg" "$svg"
+ 	fi
+ 	;;
+ esac
+diff --git a/tools/package/buntos-foot/preinst b/tools/package/buntos-foot/preinst
+index 910edbb..38faec6 100755
+--- a/tools/package/buntos-foot/preinst
++++ b/tools/package/buntos-foot/preinst
+@@ -6,13 +6,14 @@
+ # 꾸러미 이전의 이미지와 기기는 apt-guard install이 같은 돌리기를 로컬(LOCAL)로 걸어 두었다. 로컬 돌리기는 모든 꾸러미에
+ # 걸리므로 이 꾸러미의 파일까지 .dpkg-dist로 가 버린다. 그래서 이 꾸러미의 돌리기로 바꾼다(Debian 것은 이미 .dpkg-dist에
+ # 있으니 파일은 옮기지 않는다)
++#
++# The icon goes the same way (2027-01-01): foot.svg of this package takes the place of Debian's. Debian's foot.png at 48 px goes
++# aside with nothing in its place: at a scale of 100% GTK takes a picture of the exact size before the SVG.
+ set -e
+ 
+-file=/usr/bin/foot
+-dist=/usr/bin/foot.dpkg-dist
+-
+-case "$1" in
+-install | upgrade)
++take() {
++	file=$1
++	dist=$1.dpkg-dist
+ 	owner=$(dpkg-divert --listpackage "$file")
+ 	case "$owner" in
+ 	buntos-foot) ;;
+@@ -28,6 +29,13 @@ install | upgrade)
+ 		exit 1
+ 		;;
+ 	esac
++}
++
++case "$1" in
++install | upgrade)
++	take /usr/bin/foot
++	take /usr/share/icons/hicolor/scalable/apps/foot.svg
++	take /usr/share/icons/hicolor/48x48/apps/foot.png
+ 	;;
+ esac
+ exit 0
+diff --git a/tools/package/files.list b/tools/package/files.list
+index 4d07efb..ec36e5c 100644
+--- a/tools/package/files.list
++++ b/tools/package/files.list
+@@ -36,7 +36,7 @@ buntos-desktop /usr/share/icons/buntOS-buttons/*
+ buntos-desktop /usr/share/backgrounds/buntos/*.png
+ buntos-desktop /usr/share/sounds/buntos/index.theme
+ buntos-desktop /usr/share/sounds/buntos/stereo/*.wav
+-buntos-desktop /usr/share/icons/hicolor/scalable/apps/*.svg
++buntos-desktop /usr/share/icons/hicolor/scalable/apps/org.buntos.*.svg
+ # fcitx5의 부품: 화면 키보드가 떠 있는 동안 후보를 키보드 윗줄로 보낸다(ime)
+ buntos-desktop /usr/lib/*-linux-gnu/fcitx5/libbuntosk.so
+ buntos-desktop /usr/share/fcitx5/addon/buntosk.conf
+@@ -62,4 +62,6 @@ buntos-face /usr/share/dbus-1/system.d/org.buntos.Face1.conf
+ 
+ # 터미널: Ctrl+C·Ctrl+V를 고친 foot(image/foot). Debian foot의 /usr/bin/foot을 돌린다(preinst)
+ buntos-foot /usr/bin/foot
++# Its icon in the style of the other app icons (image/foot/foot.svg), over the one of Debian's foot (preinst)
++buntos-foot /usr/share/icons/hicolor/scalable/apps/foot.svg
+ - /etc/xdg/foot/foot.ini
+diff --git a/tools/package/test.sh b/tools/package/test.sh
+index ca61660..0681a55 100755
+--- a/tools/package/test.sh
++++ b/tools/package/test.sh
+@@ -238,7 +238,7 @@ check "이미지에만 덮는 것은 Debian 설정 파일과 같은 경로인 
+ 	'[[ $(cat "$work/files.image-only") == $(printf "/etc/greetd/config.toml\n/etc/xdg/foot/foot.ini") ]]'
+ check "자리 맞추기: bunt-comp는 desktop, bunt는 agent, 얼굴 엔진은 face, foot은 foot" \
+ 	'grep -qx /usr/bin/bunt-comp "$work/files.buntos-desktop" && grep -qx /usr/bin/bunt "$work/files.buntos-agent" &&
+-	 grep -qx /usr/libexec/buntos/buntos-face-engine "$work/files.buntos-face" && [[ $(cat "$work/files.buntos-foot") == /usr/bin/foot ]]'
++	 grep -qx /usr/libexec/buntos/buntos-face-engine "$work/files.buntos-face" && [[ $(cat "$work/files.buntos-foot") == $(printf "/usr/bin/foot\n/usr/share/icons/hicolor/scalable/apps/foot.svg") ]]'
+ # 이미지의 덮을 트리(mkosi.extra)는 꾸러미를 깐 뒤에 복사되므로 겹치면 dpkg가 모르는 사이에 꾸러미 파일을 덮는다
+ mapfile -t extra_dirs < <(find "$repo/image" "$repo/bsp" -maxdepth 2 -name mkosi.extra -type d)
+ overlap=$(for d in "${extra_dirs[@]}"; do (cd "$d" && find . \( -type f -o -type l \) -printf '/%P\n'); done | sort -u |
+@@ -462,11 +462,15 @@ mkfoot() {
+ 	echo "debian foot $1" >"$d/usr/bin/foot"
+ 	chmod 0755 "$d/usr/bin/foot"
+ 	echo "debian ini $1" >"$d/etc/xdg/foot/foot.ini"
++	mkdir -p "$d/$icons/scalable/apps" "$d/$icons/48x48/apps"
++	echo "debian svg $1" >"$d/$icons/scalable/apps/foot.svg"
++	echo "debian png $1" >"$d/$icons/48x48/apps/foot.png"
+ 	echo x >"$d/usr/share/doc/foot/copyright"
+ 	echo /etc/xdg/foot/foot.ini >"$d/DEBIAN/conffiles"
+ 	printf 'Package: foot\nVersion: %s\nArchitecture: %s\nMaintainer: x <x@x>\nDescription: x\n' "$1" "$arch" >"$d/DEBIAN/control"
+ 	dpkg-deb --root-owner-group --build "$d" "$work/foot_$1.deb" >/dev/null
+ }
++icons=/usr/share/icons/hicolor
+ mkfoot 1
+ mkfoot 2
+ # 손대기 대역: buntos-foot의 문서 파일을 가진 꾸러미(같은 파일이라 풀다 멈춘다)
+@@ -490,6 +494,22 @@ dpkgr() {
+ 	set -e
+ }
+ owner() { dpkg-divert --root="$r" --listpackage /usr/bin/foot; }
++# icon_ours <owner> <n>: foot.svg is ours, foot.png is away and both of Debian's foot <n> are aside
++icon_ours() {
++	cmp -s "$r$icons/scalable/apps/foot.svg" "$fake/image/foot/foot.svg" && [[ ! -e $r$icons/48x48/apps/foot.png ]] &&
++		icon_owners "$1" && grep -qx "debian svg $2" "$r$icons/scalable/apps/foot.svg.dpkg-dist" &&
++		grep -qx "debian png $2" "$r$icons/48x48/apps/foot.png.dpkg-dist"
++}
++icon_debian() {
++	grep -qx "debian svg $1" "$r$icons/scalable/apps/foot.svg" && grep -qx "debian png $1" "$r$icons/48x48/apps/foot.png" &&
++		icon_owners "" && [[ -z $(find "$r$icons" -name "*.dpkg-dist") ]]
++}
++icon_owners() {
++	local f
++	for f in scalable/apps/foot.svg 48x48/apps/foot.png; do
++		[[ $(dpkg-divert --root="$r" --listpackage "$icons/$f") == "$1" ]] || return 1
++	done
++}
+ status() { dpkg --root="$r" -s "$1" 2>/dev/null | sed -n 's/^Status: //p'; }
+ debs=("$work"/out1/*.deb)
+ 
+@@ -500,6 +520,7 @@ check "새 루트(Debian foot 다음)에 넷을 깐다" \
+ 	'[[ $rc == 0 ]] && for n in "${names[@]}"; do [[ $(status "$n") == "install ok installed" ]] || return 1; done || { cat "$work/dpkg.out"; false; }'
+ check "/usr/bin/foot은 우리 것, Debian 것은 .dpkg-dist, 돌리기는 buntos-foot의 것" \
+ 	'cmp -s "$r/usr/bin/foot" "$work/foot.v1" && grep -qx "debian foot 1" "$r/usr/bin/foot.dpkg-dist" && [[ $(owner) == buntos-foot ]]'
++check "The icon of foot is ours, Debian's SVG and PNG are aside" 'icon_ours buntos-foot 1'
+ check "깐 파일이 모은 파일과 같다(bunt-comp, 얼굴 모델, 소리)" \
+ 	'cmp -s "$r/usr/bin/bunt-comp" "$work/stage/usr/bin/bunt-comp" &&
+ 	 cmp -s "$r/usr/share/buntos/face/models/LICENSE-sface" "$work/stage/usr/share/buntos/face/models/LICENSE-sface" &&
+@@ -508,6 +529,7 @@ check "Debian foot의 설정 파일은 Debian 것 그대로(이미지 트리가
+ dpkgr -i "$work/foot_2.deb"
+ check "Debian foot을 올려도 /usr/bin/foot은 우리 것, 새 Debian 것은 .dpkg-dist" \
+ 	'[[ $rc == 0 ]] && cmp -s "$r/usr/bin/foot" "$work/foot.v1" && grep -qx "debian foot 2" "$r/usr/bin/foot.dpkg-dist"'
++check "The icon stays ours after an update of Debian's foot" 'icon_ours buntos-foot 2'
+ 
+ # 새 판: 다른 커밋과 다른 바이너리
+ STUB_TAG=2 stage
+@@ -518,15 +540,71 @@ dpkgr -i "$work"/out4/*.deb
+ check "새 판으로 올린다(r3), 파일이 새 것이 된다" \
+ 	'[[ $rc == 0 && $(dpkg-query --root="$r" -W -f "\${Version}" buntos-desktop) == "$ver4" ]] && grep -aq "bunt-comp 2" "$r/usr/bin/bunt-comp" &&
+ 	 grep -aq "buntos foot 2" "$r/usr/bin/foot" && grep -qx "debian foot 2" "$r/usr/bin/foot.dpkg-dist" && [[ $(owner) == buntos-foot ]]'
++check "The icon stays ours after an update of buntos-foot" 'icon_ours buntos-foot 2'
+ check "올려도 .dpkg-new·.dpkg-old 따위가 남지 않는다" '[[ -z $(find "$r" -name "*.dpkg-new" -o -name "*.dpkg-old" -o -name "*.dpkg-tmp") ]]'
+ dpkgr -r buntos-desktop buntos-agent buntos-face buntos-foot
+ check "넷을 지우면 Debian foot이 /usr/bin/foot으로 돌아오고 돌리기가 없다" \
+ 	'[[ $rc == 0 && -z $(owner) && ! -e $r/usr/bin/foot.dpkg-dist ]] && grep -qx "debian foot 2" "$r/usr/bin/foot"'
++check "Without buntos-foot, Debian's icons are back" 'icon_debian 2'
+ check "지우면 우리 파일이 없고 설정 파일만 남는다(rc)" \
+ 	'[[ ! -e $r/usr/bin/bunt-comp && ! -e $r/usr/libexec/buntos/buntos-face-engine && -e $r/etc/buntos/greeter.toml && $(status buntos-desktop) == "deinstall ok config-files" ]]'
+ dpkgr -P buntos-desktop buntos-agent buntos-face buntos-foot
+ check "다 지우면(purge) 설정 파일도 없다" '[[ $rc == 0 && ! -e $r/etc/buntos/greeter.toml && ! -e $r/etc/pam.d/buntos-face ]]'
+ 
++# A buntos-foot from before the icon (r1): only the program and its diversion
++prev=$work/prev
++dpkg-deb -R "$(deb buntos-foot)" "$prev"
++rm -r "$prev/usr/share/icons"
++sed -i '/hicolor/d' "$prev/DEBIAN/preinst" "$prev/DEBIAN/md5sums"
++sed -i '/^svg=/d; /^png=/d; /give_back "\$[ps][vn]g"/d; /^abort-upgrade)/,/^\t;;/d' "$prev/DEBIAN/postrm"
++sed -i 's/^Version: .*/Version: 0.0.1/' "$prev/DEBIAN/control"
++dpkg-deb --root-owner-group --build "$prev" "$work/prev.deb" >/dev/null
++no_icon_root() {
++	fresh_root
++	dpkgr -i "$work/foot_1.deb"
++	dpkgr -i "$work/prev.deb"
++}
++# As the tablet has it: our icon put in by hand, with local diversions
++hand_icon() {
++	local f
++	for f in scalable/apps/foot.svg 48x48/apps/foot.png; do
++		dpkg-divert --root="$r" --quiet --local --rename --divert "$icons/$f.dpkg-dist" --add "$icons/$f"
++	done
++	cp "$fake/image/foot/foot.svg" "$r$icons/scalable/apps/foot.svg"
++}
++no_icon_root
++check "A buntos-foot from before the icon leaves Debian's icons" '[[ $rc == 0 && $(owner) == buntos-foot ]] && icon_debian 1'
++dpkgr -i "$(deb buntos-foot)"
++check "An upgrade from it brings our icon" '[[ $rc == 0 ]] && icon_ours buntos-foot 1'
++no_icon_root
++# A file that another package has too stops the upgrade
++clash_icon=$work/clash-icon
++mkdir -p "$clash_icon/DEBIAN" "$clash_icon/usr/bin"
++broken=$work/broken
++dpkg-deb -R "$(deb buntos-foot)" "$broken"
++echo x >"$broken/usr/bin/clash-file"
++echo x >"$clash_icon/usr/bin/clash-file"
++printf 'Package: clash-icon\nVersion: 1\nArchitecture: %s\nMaintainer: x <x@x>\nDescription: x\n' "$arch" >"$clash_icon/DEBIAN/control"
++dpkg-deb --root-owner-group --build "$clash_icon" "$work/clash-icon.deb" >/dev/null
++dpkg-deb --root-owner-group --build "$broken" "$work/broken.deb" >/dev/null
++dpkgr -i "$work/clash-icon.deb"
++dpkgr -i "$work/broken.deb"
++check "If that upgrade stops, Debian's icons are back and the program stays" \
++	'[[ $rc != 0 && $(owner) == buntos-foot ]] && icon_debian 1 && cmp -s "$r/usr/bin/foot" "$work/foot.v1" || { cat "$work/dpkg.out"; false; }'
++no_icon_root
++hand_icon
++dpkgr -i "$work/foot_2.deb"
++check "An icon put in by hand stays after an update of Debian's foot" '[[ $rc == 0 ]] && icon_ours LOCAL 2'
++dpkgr -i "$(deb buntos-foot)"
++check "buntos-foot takes over an icon put in by hand" '[[ $rc == 0 ]] && icon_ours buntos-foot 2'
++dpkgr -r buntos-foot
++check "Then Debian's icons are back without it" '[[ $rc == 0 ]] && icon_debian 2'
++fresh_root
++dpkgr -i "$work/foot_1.deb" "$work/clash-icon.deb"
++hand_icon
++dpkgr -i "$work/broken.deb"
++check "A first install that stops leaves the icon put in by hand" '[[ $rc != 0 && -z $(owner) ]] && icon_ours LOCAL 1 || { cat "$work/dpkg.out"; false; }'
++
+ # 꾸러미 이전의 이미지: Debian foot 위에 이미지 트리가 우리 foot을 덮고 apt-guard install이 로컬 돌리기를 걸었다
+ # (Debian 것은 덮여서 .dpkg-dist가 없다)
+ old_image() {
+-- 
+2.53.0
+

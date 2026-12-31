@@ -944,6 +944,26 @@ hardware bring-up and sleep are done:
 - **Not chosen:** buttons drawn by the compositor. It does not know where an app has its own ones, so an app would show two sets, or circles at a wrong place after an update of the app.
 - **Tested:** Helium 0.23.4.1 and T3 Code nightly 20261227 with empty profiles on a sway without a screen; Helium in light and dark, normal, pointed at and in the background. Not tested: a pressed button, a window that fills the screen. Foot: clicks on the three places with minimise and maximise forced on, because sway does not offer them; not yet on `bunt-comp`.
 
+## The Foot icon is too small in the Dock
+
+- **State:** fixed and installed on 2027-01-01. The user chose drawing A of three from pictures in their own Dock.
+- **Cause:** the picture itself. The shell asks for the same size for each icon. The tile of the stock icon fills 80 % of its box and has almost square corners. The tiles of buntOS (Apps, System Settings, Package Manager) fill 87 % and have round ones.
+- **Measured** at 48 px and scale 2.25, share of the box that is filled (width x height):
+
+  | Icon | Share |
+  |---|---|
+  | Foot before | 80 x 80 % |
+  | Foot now, Apps, System Settings, Package Manager | 87 x 87 % |
+  | Files, Text Editor, Calculator | 63 to 78 x 87 to 88 % |
+  | Resources, Software | 94 x 79 %, 89 x 84 % |
+  | Helium, T3 Code | 96 x 96 %, 100 x 100 % |
+
+  No other icon has the fault of Foot, so there is no rule in the shell.
+- **Fix:** `patches/to-apply/0001-feat-foot-…`: our own `foot.svg` in `buntos-foot`, with a diversion of Debian's `foot.svg` as for `/usr/bin/foot`. Debian's `48x48/apps/foot.png` goes aside too: at a scale of 100 % GTK takes it before the SVG.
+- **Tested:** `tools/package/test.sh` on `tablet` (94) and `up105b` (104), with an update of Debian's foot, an upgrade that stops, and the installed state. The real shell on a sway without a screen shows it in the Dock, Apps and the overview, in light and dark. The menu bar shows the name of an app, no icon.
+- **Foot Client and Foot Server** do not show in Apps: `/usr/local/share/applications` hides them.
+- **Limit:** a running shell can show the old icon in the Dock until the next login.
+
 ## Open: "Use GTK" as the default in Helium
 
 - **State:** not started, free to take. Now each user turns it on by hand: Settings › Appearance › "Use GTK".
