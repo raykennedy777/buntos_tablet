@@ -978,7 +978,7 @@ hardware bring-up and sleep are done:
 
 ## "Use GTK" as the default in Helium
 
-- **State:** done in the source, see [new-account.md](new-account.md). The session turns it on one time for each account (`/usr/libexec/buntos/browser-buttons`), so that the CSS of patch `0016` colours the buttons.
+- **State:** installed on 2027-01-01, see [new-account.md](new-account.md). The session turns it on one time for each account (`/usr/libexec/buntos/browser-buttons`), so that the CSS of patch `0016` colours the buttons.
 - **Rules:** only while nobody chose a look: an own colour, a theme or "Classic" stays. Only while the browser does not run. The mark `~/.local/state/buntos/browser-buttons-<program>` says that it is done, so a person who turns it off later keeps that.
 - **Not chosen:** `/opt/helium/initial_preferences` with `{"extensions":{"theme":{"system_theme":1}}}`. It works (tested with an empty profile), but only for new profiles, and the folder belongs to `helium-bin`.
 - **Debian Chromium** gets the same step.

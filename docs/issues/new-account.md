@@ -4,7 +4,7 @@ What the first user has and a new account did not get, with a decision for each 
 home folders. The rule: a value that belongs to everyone has a place in the system or a default in the source. A home
 folder gets a file only where a program has no other place.
 
-- **State:** built and tested, **not installed** (2027-01-01). The coloured buttons, the start values and the system parts count from the next login after the install.
+- **State:** **installed** on 2027-01-01 at 09:46, after a yes from the user. The programs count from the next login. Left: a look at the real screen after it.
 - **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account", "a new account has three workspaces", "the automatic workspace dots stay for 3 seconds".
 - **Install and undo:** `scripts/all-accounts/install.sh` (root), see [tablet-state.md](../tablet-state.md).
 
@@ -57,14 +57,14 @@ those who know it.
 ## Limits
 
 - **Automatic brightness, accounts from before:** an account that has `~/.config/buntos` and the switch off stays off. Nothing tells whether the person turned it off or never saw it.
-- **Existing accounts that never chose** their swipes, times or workspaces get the new values with the next login. The first user chose theirs, but not the command of the terminal: the install writes `claude` and `~/Projects` in their settings, so that nothing changes for them.
+- **Existing accounts that never chose** their swipes, times or workspaces get the new values with the next login. The first user chose theirs, but not the command of the terminal: so `claude` and `~/Projects` are saved as their choice since the install.
 - **Helium** must not run at the moment of the login, or the next login does it.
 - **An update of Helium** can change its starter: run `install.sh system` again.
 
 ## Tested
 
-- 472 tests of `bunt-comp`, 193 of `bunt-shell`, 101 of `bunt-settings`, 6 of `browser-buttons`, `tools/package/test.sh` on `up105b` (104).
-- Real programs with an empty home on a `sway` without a screen: Files, Text Editor, T3 Code, Helium and Firefox show the coloured buttons.
+- All tests on the installed state, together with the window gestures: 481 of `bunt-comp`, 197 of `bunt-shell`, 116 of `bunt-settings`, 6 of `browser-buttons`, `tools/package/test.sh` on `up105b` (104).
+- Real programs with an empty home on a `sway` without a screen: Files, Text Editor, T3 Code, Helium and Firefox show the coloured buttons. Helium, Firefox and Files again with the installed files.
 - The real shell with a stand-in for the compositor (`~/buntos-build/new-user/shellrig/run.sh`): no dots at first, all dots after a swipe or with a window elsewhere, none after the way back.
 - The session script with an empty home: the switch of the automatic brightness is written one time, and "off" stays off.
 - `install.sh system` two times and `undo-system` in a copy of the present files: all files are as before.
