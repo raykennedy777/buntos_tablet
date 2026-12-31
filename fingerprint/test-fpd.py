@@ -85,9 +85,6 @@ def build():
     put('"/usr/local/libexec/tb375fc-fp/fpkey"', f'"{d}/helper"')
     put('SHADOW = "/etc/shadow"', f'SHADOW = "{d}/shadow"')
     put('"/run/systemd/seats/seat0"', f'"{d}/seat"')
-    put('PROC = "/proc"', f'PROC = "{d}/proc"')
-    put("\nSHOWN = 2 ", "\nSHOWN = .6 ")
-    put("\nREFUSED = 10 ", "\nREFUSED = 1 ")
     put("\nPAUSE = 60 ", "\nPAUSE = 2 ")
     put("MAX_PAUSE = 3600", "MAX_PAUSE = 3")
     i = src.index('            ["/usr/sbin/chroot"')
@@ -550,87 +547,6 @@ def full_disk():
     eq(("30" in fingers(), "remove 30" in cmds()), (False, True), "does not stay in the sensor")
 
 
-def caller(command="sudo\0apt\0install\0a b\0", exe="/usr/bin/bunt-shell", cgroup="user-1001.slice/session-c1.scope"):
-    """What /proc says about the program at the other end. Here one test program is all of them."""
-    me = f"{d}/proc/{os.getpid()}"
-    shutil.rmtree(d + "/proc", ignore_errors=True)
-    os.makedirs(me)
-    write(f"proc/{os.getpid()}/cmdline", command)
-    write(f"proc/{os.getpid()}/cgroup", f"0::/user.slice/{cgroup}\n")
-    os.symlink(exe, me + "/exe")
-
-
-def seat(uid=1001, session="c1"):
-    write("seat", f"IS_SEAT0=1\nACTIVE={session}\nACTIVE_UID={uid}\n")
-
-
-def panel(who="ann"):
-    c = C(who, "panel")
-    eq(c.r(), "ok", "the desktop shows the prompts")
-    return c
-
-
-def approve():
-    """sudo and polkit ask for a finger"""
-    seat(); caller()
-    for who in ("ann", "bob", "_greetd", "svc"):
-        eq(one(who, "approve ann sudo"), "denied", f"{who}: only root asks")
-    eq(one("root", "approve ann sudo"), "away", "no desktop: the password at once")
-    eq((one("_greetd", "panel"), one("bob", "panel")), ("denied", "denied"), "the login screen and a user who is not on the screen show no prompts")
-    caller(exe="/usr/bin/python3"); eq(one("ann", "panel"), "denied", "nor does another program of the user")
-    caller(exe="/usr/bin/bunt-shell (deleted)"); eq(one("ann", "panel"), "ok", "the desktop from before an update does"); caller(); time.sleep(.1)
-    w = panel()
-    k = len(cmds()); c = C("root", "approve ann sudo"); a = c.r(); no = a.split()[-1]
-    eq((a[:4], w.r()), ("ask ", f"ask {no} sudo ann {os.getpid()} sudo apt install 'a b'"), "the desktop hears the program and the command")
-    time.sleep(.2); eq("auth" in cmds()[k:], False, "no scan before the desktop shows it"); w.say("shown " + no)
-    eq((c.r(), w.r()), ("scan", "scan " + no), "then the scan"); eq("auth" in cmds()[k:], False, "but not at once: a finger could be there for something else"); time.sleep(.9); eq(cmds()[-1], "auth", "after a moment the sensor is on")
-    touch("match 12"); eq((c.r(), w.r()), ("nomatch", "nomatch " + no), "a finger of another user is wrong")
-    touch("match 7"); eq((c.rest(), w.r(), w.r()), (["match"], "match " + no, "end " + no), "an own finger")
-    eq((one("root", "claim ann"), "match for ann (sudo)" in log()), ("no", True), "it gives no login")
-    def ask(user="ann", purpose="sudo"):
-        c = C("root", f"approve {user} {purpose}"); no = c.r().split()[-1]; w.r(); w.say("shown " + no); c.r(); w.r(); time.sleep(.9)
-        return c, no
-    # another user of the tablet is asked for, for example the administrator
-    c, no = ask("bob", "polkit"); touch("match 7"); eq(c.r(), "nomatch", "polkit asks for bob: the finger of ann is wrong"); w.r(); touch("match 12"); eq(c.r(), "match", "the finger of bob is right"); w.r(); w.r()
-    # two at the same time
-    c, no = ask(); eq(one("root", "approve ann polkit"), "busy", "a second prompt does not get the reader"); touch("match 7"); eq(c.r(), "match", "and the first one keeps it"); w.r(); w.r()
-    c = C("root", "approve ann sudo"); no = c.r().split()[-1]; w.r(); eq(one("root", "approve ann sudo"), "busy", "also before it is shown"); c.close(); eq(w.r(), "end " + no, "the program left: the desktop hears it")
-    c = C("root", "approve ann polkit"); no = c.r().split()[-1]; w.r(); w.say("shown 999"); eq((c.rest(), w.r()), (["away"], "end " + no), "nobody shows it: the password")
-    c = C("root", "approve ann polkit"); no = c.r().split()[-1]; w.r(); w.say("no " + no); eq((c.rest(), w.r()), (["away"], "end " + no), "the desktop does not know this request")
-    c, no = ask(); w.say("cancel " + no); eq((c.rest(), w.r()), (["cancelled"], "end " + no), "the user refuses"); time.sleep(.2); eq(cmds()[-1], "cancel", "the sensor stops")
-    eq(one("root", "approve ann sudo"), "busy", "and the next one does not come at once"); time.sleep(1.1)
-    # who comes before
-    c, no = ask(); v = C("ann", "verify ann"); eq((c.rest(), v.r(), w.r()), (["busy"], "scan", "end " + no), "the lock screen takes the reader"); time.sleep(.2)
-    eq(one("root", "approve ann sudo"), "busy", "and keeps it"); touch("match 7"); eq(v.r(), "match", "for its own scan"); v.close(); time.sleep(.2)
-    c = C("root", "approve ann sudo"); no = c.r().split()[-1]; w.r(); v = C("_greetd", "identify"); eq((c.rest(), v.r(), w.r()), (["busy"], "scan", "end " + no), "the login screen too, before it is shown"); v.close(); time.sleep(.2)
-    e = begin("ann", "add ann"); eq(one("root", "approve ann sudo"), "busy", "an enrolment goes on"); e.close(); time.sleep(.2)
-    c, no = ask(); p.send_signal(signal.SIGUSR1); eq((c.rest(), w.r()), (["cancelled"], "end " + no), "a sleep ends it"); eq(one("root", "approve ann sudo"), "busy", "none while asleep"); p.send_signal(signal.SIGUSR2); time.sleep(.3)
-    # where the program is
-    for where, what in (("user-1001.slice/session-7.scope", "a session over SSH"), ("user-1002.slice/session-c1.scope", "another user"), ("user-1002.slice/user@1002.service/x.scope", "a service of another user"),
-                        ("user-1001.slice/session-c1.scopex", "a strange name"), ("../system.slice/x.service", "a system service"), ("", "nothing")):
-        caller(cgroup=where); eq(one("root", "approve ann sudo"), "away", what + ": the password")
-    for where in ("user-1001.slice/user@1001.service/app.slice/t3.scope", "user-1001.slice/session-c1.scope/x"):
-        caller(cgroup=where); c, no = ask(); touch("match 7"); eq(c.r(), "match", "a program of the user on the screen"); w.r(); w.r()
-    caller(cgroup="../system.slice/polkit-agent-helper@1.service"); c, no = ask("ann", "polkit"); touch("match 7"); eq(c.r(), "match", "polkit: its helper is a system service, and the desktop knows the request"); w.r(); w.r(); caller()
-    c, no = ask(); seat(1002, "c2"); touch("match 7"); eq((c.rest(), w.r()), (["cancelled"], "end " + no), "another user came on the screen"); seat()
-    # what it says
-    caller("sudo\0sh\0-c\0echo a\nask 9 sudo ann 1 x\x1b[2J\u202e\0" + "y" * 9000 + "\0"); c = C("root", "approve ann sudo"); c.r(); a = w.r(); c.close(); w.r()
-    eq(("\x1b" in a, "\u202e" in a, len(a) < 2200, "…" in a, a.count("ask")), (False, False, True, True, 2), "a command cannot make lines of its own, and a long one shows that it is cut"); caller()
-    for q in ("approve ann", "approve ann sudo x", "approve ann other"):
-        eq(one("root", q), "error", "refused: " + q)
-    eq((one("root", "approve eve sudo"), one("root", "approve no-such sudo")), ("none", "denied"), "no finger")
-    # wrong ones
-    c, no = ask()
-    for i in range(4):
-        touch("nomatch"); c.r(); w.r()
-    touch("nomatch"); eq((c.rest(), w.r()), (["blocked"], "end " + no), "five wrong fingers"); eq((one("root", "approve ann sudo"), one("ann", "verify ann")), ("blocked", "blocked"), "then only the password, also at the lock screen")
-    stop(); start(); w = panel(); eq(one("root", "approve ann sudo"), "blocked", "also after a restart")
-    eq((one("ann", "typed ann"), one("root", "typed ann")), ("denied", "ok"), "sudo saw the password"); c, no = ask(); eq(json.load(open(d + "/tries.json"))["failures"], {}, "that ends it"); c.close(); w.r()
-    # the desktop ends
-    c, no = ask(); w.close(); eq(c.rest(), ["cancelled"], "without the desktop there is no prompt"); time.sleep(.2); eq((cmds()[-1], one("root", "approve ann sudo")), ("cancel", "away"), "and no scan")
-    a = panel(); b = panel(); eq(a.rest(), [], "a new desktop takes the place of the old one"); c = C("root", "approve ann sudo"); c.r(); eq(b.r()[:4], "ask ", "and hears the prompts"); b.say("x" * 5000); eq(c.rest(), ["cancelled"], "a desktop that sends nonsense goes")
-
-
 def stale_answer():
     """The keyring service answers in the moment when the login screen leaves"""
     s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(5)
@@ -665,7 +581,6 @@ PARTS = {
     "sleep": (sleep, ANN),
     "screen": (screen, BOTH),
     "full_disk": (full_disk, BOTH),
-    "approve": (approve, BOTH),
     "stale_answer": (stale_answer, ANN),
     "first_start": (first_start, ANN),
 }

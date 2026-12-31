@@ -1,0 +1,13 @@
+[Unit]
+Description=60 Hz on the built-in screen while the power mode is saver
+StartLimitIntervalSec=0
+# Not for the login screen or other system accounts
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/local/bin/saver-rate
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target

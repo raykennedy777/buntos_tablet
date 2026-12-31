@@ -20,7 +20,6 @@ login / lock screen ─ socket ─ fpd ─ fphal ─ stock Goodix HAL ─ gf_tee
 | `host/fppass.c`, `host/password.pam` | Checks the password of the caller before a finger is added or removed |
 | `host/account-hook` | `userdel` and `useradd` run it: the fingers of a deleted account go |
 | `host/setup`, `host/teei` | Load the modules, fill the chroot, start the TEE daemon. After two failed boots, `setup` stops trying |
-| `host/pam_tb375fc_fp.c`, `host/pam-lines` | A finger for `sudo`, `su` and polkit: the PAM module, and what puts its lines in the PAM files. Design: [fingerprint-first.md](../docs/research/fingerprint-first.md) |
 | `host/greetd.pam` | One finger match on the login screen counts as one password |
 | `runtime/make.sh` | Collects the stock files from slot A |
 
@@ -33,7 +32,6 @@ fingerprint/runtime/make.sh                # first time only
 fingerprint/build.sh
 python3 fingerprint/test-fpd.py            # the rules, with a simulated sensor (00:00:15)
 fingerprint/test-host.sh                   # real password check and account hooks, in a container (docker)
-scripts/throwaway.sh "python3 fingerprint/test-approve.py"    # sudo, su and polkit, in a system that is gone after it (00:02:00)
 sudo fingerprint/install.sh ~/buntos-build/teeiroot
 ```
 

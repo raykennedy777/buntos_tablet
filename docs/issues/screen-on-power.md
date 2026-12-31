@@ -153,7 +153,7 @@ Copy `scripts/measure-power.sh` and `scripts/kernel-test/screen-power-test.sh` i
 - **Seen:** the "saver" mode in the menu bar only keeps the compositor from raising the GPU clock.
 - **Fix:** a user service that sets 60 Hz when the mode changes to "saver" and brings the old rate back after it. A rate that the user
   picks meanwhile stays. It waits for a signal, so it costs nothing between the changes.
-- **Install:** `scripts/saver-rate/install.sh install` as the user on the tablet, no logout. Take back: `install.sh undo`.
+- **Install:** for all accounts since 2027-01-01, by `scripts/all-accounts/install.sh` ([new-account.md](new-account.md)). `scripts/saver-rate/install.sh` is the older one for a single user.
 - **Without it:** Settings, screen, 60 Hz saves the same, all the time.
 
 ## A paused video keeps the decoder on

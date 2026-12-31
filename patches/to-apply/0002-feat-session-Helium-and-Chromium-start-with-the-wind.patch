@@ -1,0 +1,244 @@
+From 5f1e7b963299c5109c6cff3523bdf9f1dd5c96d6 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:21:36 +1100
+Subject: [PATCH 2/4] feat(session): Helium and Chromium start with the window
+ buttons of buntOS
+
+A new account got the grey buttons of Chromium, because "Use GTK" is off in a
+new profile. The session turns it on one time for each browser. A look that
+the person chose stays, and so does a browser that runs at that moment.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../usr/libexec/buntos/browser-buttons        | 98 ++++++++++++++++++
+ image/mkosi.extra/usr/libexec/buntos/session  |  3 +
+ tests/unit/browser-buttons-test.py            | 99 +++++++++++++++++++
+ 3 files changed, 200 insertions(+)
+ create mode 100755 image/mkosi.extra/usr/libexec/buntos/browser-buttons
+ create mode 100755 tests/unit/browser-buttons-test.py
+
+diff --git a/image/mkosi.extra/usr/libexec/buntos/browser-buttons b/image/mkosi.extra/usr/libexec/buntos/browser-buttons
+new file mode 100755
+index 00000000..b0037e49
+--- /dev/null
++++ b/image/mkosi.extra/usr/libexec/buntos/browser-buttons
+@@ -0,0 +1,98 @@
++#!/usr/bin/python3 -I
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Turns on "Use GTK" one time in the browsers that draw their own window buttons (Helium, Chromium).
++
++With it they take the buttons from the user CSS of GTK 4 (theme/gtk4-apps.css). They have no system-wide place for this
++setting that survives an update and also reaches a profile that exists already, so the session script calls this before
++the compositor starts: no browser of this session runs yet.
++
++It only fills a gap. A profile keeps its own choice: "Use Classic" (0), or a colour or a theme from the store. The mark
++says that a profile had its turn, so somebody who goes back to the browser's own look later keeps that.
++"""
++
++import json
++import os
++import sys
++import tempfile
++
++HOME = os.path.expanduser("~")
++CONFIG = os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config")
++STATE = os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local/state")
++# The program (without it, no new folder), its profile
++BROWSERS = (("helium", "net.imput.helium"), ("chromium", "chromium"))
++PATH = "/usr/local/bin:/usr/bin"
++# A colour or a theme that somebody chose. Not "is_grayscale2": Helium sets it by itself in each new profile
++CHOSEN = ("extensions.theme.system_theme", "extensions.theme.id", "extensions.theme.color", "browser.theme.user_color",
++          "browser.theme.user_color2")
++
++
++def value(prefs, name):
++    for key in name.split("."):
++        prefs = prefs.get(key) if isinstance(prefs, dict) else None
++    return prefs
++
++
++def runs(profile):
++    """The browser of another login of the same person has the profile open. It would write over the change"""
++    try:
++        os.kill(int(os.readlink(os.path.join(profile, "SingletonLock")).rpartition("-")[2]), 0)
++    except (OSError, ValueError):
++        return False
++    return True
++
++
++def fill(profile):
++    """True when the profile needs no other look"""
++    file = os.path.join(profile, "Default", "Preferences")
++    try:
++        with open(file, encoding="utf-8") as f:
++            prefs = json.load(f)
++        mode = os.stat(file).st_mode & 0o777
++    except FileNotFoundError:
++        prefs, mode = {}, 0o600
++    if not isinstance(prefs, dict):
++        return True
++    # 0 counts for the system theme only. The other names hold 0 or "" when nothing is chosen
++    if value(prefs, CHOSEN[0]) is not None or any(value(prefs, name) for name in CHOSEN[1:]):
++        return True
++    if runs(profile):
++        return False
++    theme = prefs
++    for key in ("extensions", "theme"):
++        if not isinstance(theme.get(key), dict):
++            theme[key] = {}
++        theme = theme[key]
++    theme["system_theme"] = 1
++    os.makedirs(os.path.dirname(file), mode=0o700, exist_ok=True)
++    fd, new = tempfile.mkstemp(dir=os.path.dirname(file), prefix="Preferences.")
++    try:
++        with os.fdopen(fd, "w", encoding="utf-8") as f:
++            json.dump(prefs, f, ensure_ascii=False, separators=(",", ":"))
++            os.fchmod(f.fileno(), mode)
++            f.flush()
++            os.fsync(f.fileno())
++        os.replace(new, file)
++    except BaseException:
++        os.unlink(new)
++        raise
++    return True
++
++
++def main():
++    for program, folder in BROWSERS:
++        mark = os.path.join(STATE, "buntos", f"browser-buttons-{program}")
++        profile = os.path.join(CONFIG, folder)
++        if os.path.lexists(mark) or not any(os.access(f"{d}/{program}", os.X_OK) for d in PATH.split(":")):
++            continue
++        try:
++            if fill(profile):
++                os.makedirs(os.path.dirname(mark), mode=0o700, exist_ok=True)
++                with open(mark, "w", encoding="utf-8"):
++                    pass
++        except (OSError, ValueError) as err:
++            print(f"browser-buttons: {profile}: {err}", file=sys.stderr)
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/image/mkosi.extra/usr/libexec/buntos/session b/image/mkosi.extra/usr/libexec/buntos/session
+index 66588543..9a44a74d 100755
+--- a/image/mkosi.extra/usr/libexec/buntos/session
++++ b/image/mkosi.extra/usr/libexec/buntos/session
+@@ -41,4 +41,7 @@ done
+ # 제 기본값을 썼다. 오래 걸리거나 실패해도 로그인은 이어 간다
+ timeout 10 /usr/libexec/buntos/user-dirs || true
+ 
++# Helium and Chromium draw their own window buttons until "Use GTK" is on. Once for each account, before a browser runs
++timeout 5 /usr/libexec/buntos/browser-buttons || true
++
+ exec systemd-cat --identifier=bunt-comp bunt-comp
+diff --git a/tests/unit/browser-buttons-test.py b/tests/unit/browser-buttons-test.py
+new file mode 100755
+index 00000000..acb52dfd
+--- /dev/null
++++ b/tests/unit/browser-buttons-test.py
+@@ -0,0 +1,99 @@
++#!/usr/bin/python3
++# SPDX-FileCopyrightText: 2026 buntOS contributors
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""Test of image/mkosi.extra/usr/libexec/buntos/browser-buttons with empty home folders. No root, no browser."""
++
++import importlib.machinery
++import importlib.util
++import json
++import os
++import sys
++import tempfile
++import unittest
++
++sys.dont_write_bytecode = True  # The folder of the program goes into the package as it is
++TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../image/mkosi.extra/usr/libexec/buntos/browser-buttons")
++
++
++def load():
++    loader = importlib.machinery.SourceFileLoader("browser_buttons", TOOL)
++    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("browser_buttons", loader))
++    loader.exec_module(module)
++    return module
++
++
++class Test(unittest.TestCase):
++    def setUp(self):
++        folder = tempfile.TemporaryDirectory()
++        self.addCleanup(folder.cleanup)
++        home = folder.name
++        self.tool = load()
++        self.tool.CONFIG, self.tool.STATE, self.tool.PATH = f"{home}/.config", f"{home}/.local/state", f"{home}/bin"
++        os.mkdir(f"{home}/bin")
++        with open(f"{home}/bin/helium", "w") as f:
++            os.fchmod(f.fileno(), 0o755)
++        self.profile = f"{home}/.config/net.imput.helium"
++        self.file = f"{self.profile}/Default/Preferences"
++        self.mark = f"{home}/.local/state/buntos/browser-buttons-helium"
++
++    def write(self, prefs):
++        os.makedirs(os.path.dirname(self.file), exist_ok=True)
++        with open(self.file, "w") as f:
++            f.write(prefs if isinstance(prefs, str) else json.dumps(prefs))
++        os.chmod(self.file, 0o600)
++
++    def read(self):
++        with open(self.file) as f:
++            return json.load(f)
++
++    def test_new_account(self):
++        self.tool.main()
++        self.assertEqual(self.read(), {"extensions": {"theme": {"system_theme": 1}}})
++        self.assertEqual(os.stat(self.file).st_mode & 0o777, 0o600)
++        self.assertTrue(os.path.exists(self.mark))
++        # Chromium is not installed here
++        self.assertFalse(os.path.exists(self.tool.CONFIG + "/chromium"))
++
++    def test_profile_without_a_choice_keeps_the_rest(self):
++        self.write({"browser": {"theme": {"is_grayscale2": True}}, "extensions": {"settings": {"a": "é"}}})
++        self.tool.main()
++        self.assertEqual(self.read(), {"browser": {"theme": {"is_grayscale2": True}},
++                                       "extensions": {"settings": {"a": "é"}, "theme": {"system_theme": 1}}})
++        self.assertEqual(os.listdir(os.path.dirname(self.file)), ["Preferences"])
++
++    def test_a_choice_stays(self):
++        for prefs in ({"extensions": {"theme": {"system_theme": 0}}}, {"extensions": {"theme": {"id": "abc"}}},
++                      {"browser": {"theme": {"user_color2": -7488336}}}):
++            with self.subTest(prefs):
++                self.write(prefs)
++                self.tool.main()
++                self.assertEqual(self.read(), prefs)
++                os.remove(self.mark)
++
++    def test_only_one_time(self):
++        self.tool.main()
++        self.write({})
++        self.tool.main()
++        self.assertEqual(self.read(), {})
++
++    def test_an_open_browser_waits_for_the_next_login(self):
++        self.write({})
++        lock = f"{self.profile}/SingletonLock"
++        os.symlink(f"buntos-{os.getpid()}", lock)
++        self.tool.main()
++        self.assertEqual(self.read(), {})
++        self.assertFalse(os.path.exists(self.mark))
++        os.remove(lock)
++        os.symlink("buntos-999999999", lock)
++        self.tool.main()
++        self.assertEqual(self.read()["extensions"]["theme"]["system_theme"], 1)
++
++    def test_a_broken_file_stays(self):
++        self.write("{broken")
++        self.tool.main()
++        with open(self.file) as f:
++            self.assertEqual(f.read(), "{broken")
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.53.0
+

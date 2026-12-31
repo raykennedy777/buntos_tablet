@@ -7,6 +7,7 @@ and its state.
 |---|---|
 | [kernel.md](kernel.md) | Crashes and drivers |
 | [desktop.md](desktop.md) | Compositor, windows, speed |
+| [new-account.md](new-account.md) | What each new account gets, and what is private to one user |
 | [fingerprint.md](fingerprint.md) | Fingerprint reader, login and keyring |
 | [gps.md](gps.md) | Built-in GPS receiver (MT6897 / MT6637) |
 | [npu.md](npu.md) | AI processor (MT6897 NPU): restart, driver, models |

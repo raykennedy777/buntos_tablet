@@ -1,0 +1,37 @@
+From 1ff75d78da8020e8bfe699d3ff18ef8e35b10f92 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:24:53 +1100
+Subject: [PATCH 3/4] feat(session): automatic brightness is on for a new
+ account
+
+The switch is a file in the home folder, so each new account started without
+it. The session writes the file one time, only while the account has no
+settings of buntOS at all. An account that turned it off has that folder.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ image/mkosi.extra/usr/libexec/buntos/session | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/image/mkosi.extra/usr/libexec/buntos/session b/image/mkosi.extra/usr/libexec/buntos/session
+index 9a44a74d..e6c47277 100755
+--- a/image/mkosi.extra/usr/libexec/buntos/session
++++ b/image/mkosi.extra/usr/libexec/buntos/session
+@@ -44,4 +44,13 @@ timeout 10 /usr/libexec/buntos/user-dirs || true
+ # Helium and Chromium draw their own window buttons until "Use GTK" is on. Once for each account, before a browser runs
+ timeout 5 /usr/libexec/buntos/browser-buttons || true
+ 
++# Automatic brightness is on at first, on a device that has it. The folder is there from the first setting that the person
++# changes. So without it nobody turned the switch off, and with it this does nothing
++conf="${XDG_CONFIG_HOME:-$HOME/.config}/buntos"
++if [ ! -e "$conf" ] && [ -e /usr/lib/systemd/user/buntos-auto-brightness.service ] && mkdir -p "$conf"; then
++	echo 0 >"$conf/auto-brightness"
++	# The user units started before this file was there
++	timeout 5 systemctl --user --no-block start buntos-auto-brightness.service || true
++fi
++
+ exec systemd-cat --identifier=bunt-comp bunt-comp
+-- 
+2.53.0
+

@@ -670,8 +670,8 @@ hardware bring-up and sleep are done:
 ## Workspaces
 
 - **State:** done. Installed on 2026-12-27 13:58, in use; the user says that all works as expected. Patch `patches/0112`, on top of 0111, so the programs in `~/buntos-build/gestures/ready-step3` contain the trackpad scroll speed too.
-- **What it is:** a fixed number (1 at first, Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
-- **Nothing changes by default,** because there is one workspace. With 2 or 3 (Settings › Desktop & Dock) the menu bar shows dots, or numbers. The swipe (Settings › Trackpad › More Gestures) and the shortcuts (Settings › Keyboard) are separate choices. With one workspace their fingers and keys go to the app. The user chose this on 2026-12-27.
+- **What it is:** a fixed number (Settings 1 to 3), one set for all screens (`comp/src/workspaces.rs`, `shell/src/workspaces.rs`). The windows of the other workspaces are in the list of hidden windows, as minimized ones are. The slide is only a picture: the other workspace counts at once.
+- **Start values:** two workspaces, and the swipe with three fingers changes them, but the menu bar shows dots only when the second one is in use ([new-account.md](new-account.md#workspaces-that-a-beginner-does-not-notice), decision of the user on 2027-01-01; before it was one workspace). The number and the look are in Settings › Desktop & Dock, the swipe in Settings › Trackpad › More Gestures, the shortcuts in Settings › Keyboard (off at first). With one workspace the fingers and keys go to the app.
 - **Three at most:** Super+Shift+4 and 5 take a screenshot, so more workspaces would clash.
 - **Script:** `~/buntos-build/gestures/for-user.sh` sets the choices of the user; `for-user.sh back` takes them away.
 - **Choices of the user:** 3 workspaces; dots at the right side of the menu bar; Super+1, 2, 3 go there; Super+Shift+1, 2, 3 move the window and go with it, as in Omarchy. The picture of the whole screen moves from Super+Shift+3 to Super+Alt+Shift+4. One shared set for all screens "to begin with"; Omarchy has one for each.
@@ -715,7 +715,7 @@ hardware bring-up and sleep are done:
 - **New size: installed on 2026-12-27 at 16:15**, counts from the login after that. 762 × 545 logical px in landscape and portrait and on a monitor, shorter only when the on-screen keyboard needs the room. That is 117 columns × 38 rows, or 31 rows in landscape with the keyboard; before it was 152 × 27. Patch `patches/0119`, on top of 0118, branch `window-buttons` in `~/buntos-build/window-buttons/src`. All 447 tests of `bunt-comp` pass. Nobody has seen it on the screen yet. Undo: `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready-step6`, then log out.
 - **Open, not decided: which screen.** The terminal always opens on the main display (`agent_terminal_place` takes the first output), also after a swipe on the tablet while a monitor is the main display (read in the code, not tested). The user leans to "always the main display", but finds it odd that a swipe on one screen opens it on the other. The other way: open it on the screen of the swipe.
 - **Start:** at the first opening after the login, then it stays in memory. An agent that ends closes the window. A command that fails within 5 s leaves a shell.
-- **Values:** command (`claude`) and folder (`~/Projects`) in `[agent_terminal]` of `comp-state.toml`, over D-Bus `GetAgentTerminal` and `SetAgentTerminal`; Settings › Menu Bar. `ShowAgentTerminal` opens it. The GSettings key `menu-bar-swipe-left` is gone, `menu-bar-swipe-middle` is new.
+- **Values:** command (none at first, so a plain shell; `claude` until 2027-01-01) and folder (the home folder at first; `~/Projects` until then) in `[agent_terminal]` of `comp-state.toml`, over D-Bus `GetAgentTerminal` and `SetAgentTerminal`; Settings › Menu Bar. `ShowAgentTerminal` opens it. The GSettings key `menu-bar-swipe-left` is gone, `menu-bar-swipe-middle` is new.
 - **Tested:** all 425 tests of `bunt-comp`, 113 of `bunt-settings`, 169 of `bunt-shell`. The real `foot` with the same command line on a screenless Weston: a good command, a wrong command and an end. The user tried the swipes, the slide and the handle by hand, and the on-screen keyboard with the cover off (next section).
 - **Install and undo:** `sudo scripts/install-gestures.sh install ~/buntos-build/gestures/ready`. Back to the first gestures: the same with `ready-step1`. `undo` goes back to the desktop of 2026-12-26.
 
@@ -938,7 +938,8 @@ hardware bring-up and sleep are done:
 - **For each user of buntOS:** patch `0018` puts it in `buntos-desktop`: the module in Rust (`theme/electron-buttons`), the icons (`tools/window-buttons/generate.py`), the line in the session script and the package list. An update from packages with `0016` to `0018` replaces the installed files; `install.sh` is then not needed. The tablet has the same module in C, an earlier build, until then.
 - **Tested for `0018`:** the Rust module in a copy of T3 Code, light and dark, and in Firefox; icons with the same pixels as the installed ones; unit tests; `tools/package/test.sh` in the build chroot (93 passed, 0 failed; run it with `bwrap --unshare-user --uid 0 --gid 0`, else `dpkg` cannot set owners and the install checks fail). Not tested: `clippy`, the real `cargo-about` step and a full package build, because the tablet does not have them. Do these on the Mac.
 - **Limits:** no symbol on a pointed-at button, colours stay in a background window, a faint ring in dark mode. Not for Electron before 44, Flatpak apps, or apps that draw buttons in their page.
-- **Helium for each user:** patch `0016` has the CSS. Open: "Use GTK" as the default, see the section below.
+- **Helium for each user:** patch `0016` has the CSS. "Use GTK" is on for each account, see ["Use GTK" as the default in Helium](#use-gtk-as-the-default-in-helium).
+- **Firefox** draws its own buttons, so the user CSS does not count. A style sheet for all accounts colours them: `gps/service/files/usr/lib/firefox-esr/tb375fc-window-buttons.css`, loaded by `tb375fc-location.cfg` as a `USER_SHEET`. Trap: `resource://gre/` points into `omni.ja`; take the folder from `Services.dirsvc.get("GreD")`. Tested in light and dark with an empty profile.
 - **Foot:** draws its own title bar with the buttons fixed on the right; no setting for the side. Patch `patches/0117` (two patches in `image/foot/`): left, circles, the symbol on pointing, grey in the background. It is the built-in default, because `foot.ini` comes only with an image and not with a package. Built with the profile-guided optimisation (`foot/build-pgo.sh`); a text test took 4.3 to 4.8 s, the version before it 4.5 to 4.8 s.
 - **Not chosen for T3 Code:** CSS in a T3 theme. It works for one user only and replaces the sky with a text pill.
 - **Not chosen:** buttons drawn by the compositor. It does not know where an app has its own ones, so an app would show two sets, or circles at a wrong place after an update of the app.
@@ -946,7 +947,7 @@ hardware bring-up and sleep are done:
 
 ## The Foot icon is too small in the Dock
 
-- **State:** fixed and installed on 2027-01-01: the original picture, only larger. A new drawing in the style of buntOS was installed for some minutes before it. The user: "it should be the original foot icon, just resized". The user on the result: "perfect, looks great".
+- **State:** fixed and installed on 2027-01-01: the original picture, only larger. A new drawing in the style of buntOS was installed for some minutes before it. The user: "it should be the original foot icon, just resized".
 - **Cause:** the picture itself. The shell asks for the same size for each icon. The tile of the stock icon fills 80 % of its box and has almost square corners. The tiles of buntOS (Apps, System Settings, Package Manager) fill 87 % and have round ones.
 - **Measured** at 48 px and scale 2.25, share of the box that is filled (width x height):
 
@@ -964,16 +965,13 @@ hardware bring-up and sleep are done:
 - **Foot Client and Foot Server** do not show in Apps: `/usr/local/share/applications` hides them.
 - **Limit:** a running shell can show the old icon in the Dock until the next login.
 
-## Open: "Use GTK" as the default in Helium
+## "Use GTK" as the default in Helium
 
-- **State:** not started, free to take. Now each user turns it on by hand: Settings › Appearance › "Use GTK".
-- **Aim:** a new Helium profile on buntOS starts with "Use GTK", so that the CSS of patch `0016` colours its buttons.
-- **Known:** the setting is `extensions.theme.system_theme` = `1` in `Default/Preferences` of the profile. A new profile does not choose GTK by itself, although `XDG_CURRENT_DESKTOP` contains `GNOME`. Helium comes from its own package `helium-bin` in `/opt/helium`; buntOS does not ship it.
-- **Try first:** the Helium program contains the names `initial_preferences` and `master_preferences`. Chromium reads such a file next to its program when it makes a profile. Put `{"extensions":{"theme":{"system_theme":1}}}` in `/opt/helium/initial_preferences`. Not tested: Helium can ignore the file or this key.
-- **Test:** start Helium with `--user-data-dir=<empty folder>` and look at the buttons and at `Default/Preferences`. Do not use the profile of the user.
-- **Where to ship it:** `/opt/helium` belongs to `helium-bin`, so a file from a buntOS package there is fragile. If the test works, compare: a request to Helium for a path in `/etc` (public: ask the user first), a step at the installation of Helium, or a line in the buntOS help.
-- **Limits:** the file changes new profiles only. "Use GTK" replaces a colour theme that the user chose in Helium, so do not change existing profiles.
-- **Debian Chromium** is a separate case: its flags are in `/etc/chromium.d/`. Not examined for this.
+- **State:** done in the source, see [new-account.md](new-account.md). The session turns it on one time for each account (`/usr/libexec/buntos/browser-buttons`), so that the CSS of patch `0016` colours the buttons.
+- **Rules:** only while nobody chose a look: an own colour, a theme or "Classic" stays. Only while the browser does not run. The mark `~/.local/state/buntos/browser-buttons-<program>` says that it is done, so a person who turns it off later keeps that.
+- **Not chosen:** `/opt/helium/initial_preferences` with `{"extensions":{"theme":{"system_theme":1}}}`. It works (tested with an empty profile), but only for new profiles, and the folder belongs to `helium-bin`.
+- **Debian Chromium** gets the same step.
+- **Tested:** 6 unit tests (`tests/unit/browser-buttons-test.py`), and Helium with an empty home, with an older profile and with a profile that has its own colour.
 
 ## Selected text has no colour in Helium
 

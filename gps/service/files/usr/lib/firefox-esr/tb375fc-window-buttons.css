@@ -1,0 +1,40 @@
+/* Coloured window buttons in Firefox for each account, as in the other apps (/usr/share/buntos/gtk-3.0/buntos.css). Firefox draws its own
+   buttons and does not read that file. tb375fc-location.cfg loads this one. Only the browser window itself, no web page */
+@-moz-document url-prefix("chrome://browser/content/") {
+  .titlebar-buttonbox {
+    --titlebar-button-size: 14px !important;
+    --titlebar-button-spacing: 4px !important;
+    --titlebar-button-end-spacing: 12px !important;
+    padding-inline-start: 12px !important;
+  }
+
+  .titlebar-button > .toolbarbutton-icon {
+    background-size: 9px !important;
+    box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12) !important;
+    background-image: none !important;
+    transition: none !important;
+  }
+
+  .titlebar-close > .toolbarbutton-icon { background-color: #ff5f57 !important; }
+  .titlebar-min > .toolbarbutton-icon { background-color: #febc2e !important; }
+  .titlebar-max > .toolbarbutton-icon,
+  .titlebar-restore > .toolbarbutton-icon { background-color: #28c840 !important; }
+
+  .titlebar-close:active > .toolbarbutton-icon { background-color: #bf4942 !important; }
+  .titlebar-min:active > .toolbarbutton-icon { background-color: #bf8e22 !important; }
+  .titlebar-max:active > .toolbarbutton-icon,
+  .titlebar-restore:active > .toolbarbutton-icon { background-color: #1d9730 !important; }
+
+  /* The signs show while the pointer is on the group */
+  .titlebar-buttonbox:hover > .titlebar-button > .toolbarbutton-icon { color: rgba(0, 0, 0, 0.55) !important; }
+  .titlebar-buttonbox:hover > .titlebar-close > .toolbarbutton-icon { background-image: -moz-symbolic-icon(window-close-symbolic) !important; }
+  .titlebar-buttonbox:hover > .titlebar-min > .toolbarbutton-icon { background-image: -moz-symbolic-icon(window-minimize-symbolic) !important; }
+  .titlebar-buttonbox:hover > .titlebar-max > .toolbarbutton-icon { background-image: -moz-symbolic-icon(window-maximize-symbolic) !important; }
+  .titlebar-buttonbox:hover > .titlebar-restore > .toolbarbutton-icon { background-image: -moz-symbolic-icon(window-restore-symbolic) !important; }
+
+  /* A window in the background: grey, and the colours again under the pointer */
+  .titlebar-buttonbox:not(:hover) > .titlebar-button > .toolbarbutton-icon:-moz-window-inactive {
+    background-color: light-dark(rgba(0, 0, 0, 0.13), rgba(255, 255, 255, 0.2)) !important;
+    box-shadow: none !important;
+  }
+}

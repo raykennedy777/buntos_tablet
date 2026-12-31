@@ -2,7 +2,10 @@
 # disk and for five helper services of gvfs, one after the other. This starts four of them and lets D-Bus load Files
 # without a window. Files then stays, because of files-stay.service.
 # The fifth helper, for Apple devices, wakes up once a second, so it stops again until Files opens a window.
+# scripts/all-accounts/install.sh puts it in /etc/systemd/user for each account.
 [Unit]
+# Not for the login screen or other system accounts
+ConditionUser=!@system
 Description=Load Files and its helpers, so that its windows open fast
 
 [Service]
