@@ -1,6 +1,6 @@
 # Fingerprint first, password as the fallback
 
-State: **design, nothing built or installed** (2027-01-01). It waits for the choices of the user, see the end.
+State: **part 1 is written and tested in a throwaway system, nothing is installed** (2027-01-01).
 The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`docs/issues/fingerprint.md`](../issues/fingerprint.md).
 
 "Finger" below means a finger of the account that the prompt asks about.
@@ -14,14 +14,14 @@ The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`
 | Finger card of the first login | Password again, then the finger | Finger only, for 10 minutes after the password login |
 | Lock screen | Finger, face or password | No change |
 | `sudo` in a terminal | Password (the face is off) | Finger or typed password, at the same time |
-| `sudo` of a program without a terminal, for example an agent | Fails: "a terminal is required" | Choice 1 |
+| `sudo` of a program without a terminal, for example an agent | Fails: "a terminal is required" | A panel with the command, 30 s for a finger |
 | `sudo -n`, `sudo -S` | No question, password on stdin | No change, no wait |
 | `sudo` over SSH | Password | Password at once: the person is not at the reader |
 | `su` | Password of the other account | Finger or password of that account |
 | Polkit windows: packages, Software Update, users, "Add User", network, disks, time, agent access | Password | Finger or password, in the same window |
 | Settings › Fingerprint, own fingers and those of other users: first finger | Password | Password |
-| The same: one more finger, or remove one | Password | Choice 2 |
-| Settings › Face: add or remove | Password | Choice 2 |
+| The same: one more finger, or remove one | Password | An old finger or the password |
+| Settings › Face: add or remove | Password | An old finger or the password |
 | Keyring switch in Settings | Password and two touches | On with the first finger, no extra question |
 | Keyring window after a finger login (Helium, T3 Code and others that use it) | Password, each time that the link is off | Does not come. If it must, one window, one time |
 | Another keyring that an app made with its own password | That password | No change: it is not the login password |
@@ -49,8 +49,7 @@ sudo, su, polkit ─ PAM module (C, no thread) ─ fpd ─ sensor
 - **Whose finger:** the finger must belong to the account that PAM names. A finger of somebody else counts as wrong. When an account without
   administrator rights installs something, the finger of the administrator approves it.
 - **Local only:** the process that asks must belong to the session on the screen. SSH, a dark screen and a locked screen give the password at once.
-- **Fallback:** in a terminal the module waits for the sensor and the keyboard together. The first key stops the scan and is the first letter
-  of the password. In the polkit window the field is open all the time. After 5 rejected scans, or without a finger, only the password is asked.
+- **Fallback:** in a terminal the module waits for the sensor and the keyboard together. A touch counts until Enter; then the typed line is the password. In the polkit window the field is open all the time. After 5 rejected scans, or without a finger, only the password is asked.
 - **Limits of the wait:** 60 s in a terminal, then the plain password question. 30 s without a terminal.
 - **Finger and face:** the finger comes first. With a finger set up, `sudo` and polkit do not ask for the face, because a look at the screen is no consent.
   Without a finger the face works as before.
@@ -60,27 +59,28 @@ sudo, su, polkit ─ PAM module (C, no thread) ─ fpd ─ sensor
 
 1. **The finger that is added also seals the password again.** The step already has the password, and the driver can report the new
    authenticator ID without a touch. To be checked on the hardware. If it cannot, one touch more.
-2. **With choice 2, an old finger does the same:** its touch opens the sealed password, and `fpkeyd` keeps it in locked memory until the new finger is stored.
+2. **An old finger does the same:** its touch opens the sealed password, and `fpkeyd` keeps it in locked memory until the new finger is stored.
 3. **First login:** `fpkeyd` keeps the typed password in locked memory for at most 10 minutes, for the first finger of that account. It is gone after
    that finger, a lock, a sleep or a logout.
 4. **Not possible with this hardware:** a finger of user A ends the link of user B, because the secure world has one key for all fingers. Only the
    password or a finger of B can open the secret of B. So B types the password one time after it. The only other way, a separate finger group
    for each user, would end "the login screen finds the user by the finger".
 5. **One touch for the keyring of each user:** today a scan carries the number of one KeyMint operation, so it opens one keyring. A key that accepts each
-   match for 10 seconds could remove that limit. This is choice 4 and needs a hardware test with disposable data.
+   match for 10 seconds could remove that limit. This needs a hardware test with disposable data.
 
 ### What a program of the same user can still do
 
 It can show a false window or replace `sudo` in the shell of the user, as with a password today. The panel protects against a touch for the wrong prompt,
 not against a hostile program in the session.
 
-## Choices
+## Choices of the user (2027-01-01)
 
-1. `sudo` of a program without a terminal: a panel with the command and a wait of 30 s, or as today.
-2. One more finger, a removed finger, a face: an old finger is enough, or always the password. A finger gives `sudo`, and `sudo` can add a finger, so for
-   an administrator the password adds no protection here.
-3. The password of the first login stays in locked memory for 10 minutes, or the finger card asks for it again.
-4. The hardware test for one touch and each keyring, or the limit stays.
+1. `sudo` of a program without a terminal: **a panel with the command, 30 s for the touch**, then it fails as before.
+2. One more finger, a removed finger, a face: **an old finger is enough**, the password is the fallback. A finger gives `sudo`, and `sudo` can add a
+   finger, so for an administrator the password adds no protection here.
+3. First login: **the password stays in locked memory for 10 minutes.** Android does the same with a value made from the PIN
+   (`GK_PW_HANDLE_STORE_DURATION_MS` in `LockSettingsService`); `fprintd` asks again.
+4. One touch for the keyring of each user: **prepare the hardware test.** It needs one more yes before it runs.
 
 ## Order of the work
 
