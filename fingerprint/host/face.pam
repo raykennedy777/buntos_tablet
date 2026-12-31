@@ -1,0 +1,5 @@
+# /etc/pam.d/buntos-face-finger: a finger allows a change to the face recognition (face/faced/src/pam.rs in the desktop).
+# Nothing but a finger, or the password in the panel of the desktop, may be here. The face service answers no question
+auth     [success=done ignore=ignore default=die] /usr/local/libexec/tb375fc-fp/pam_tb375fc_fp.so face
+auth     required pam_deny.so
+account  required pam_unix.so

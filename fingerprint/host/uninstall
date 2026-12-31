@@ -2,6 +2,9 @@
 # Removes the fingerprint reader support and puts the original files back.
 P=/var/lib/tb375fc-fp
 [ ! -x /usr/local/libexec/tb375fc-fp/keyring-uninstall ] || /usr/local/libexec/tb375fc-fp/keyring-uninstall
+L=/usr/local/libexec/tb375fc-fp
+[ ! -x $L/pam-lines ] || $L/pam-lines remove /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1}	# before the module goes
+rm -f /etc/pam.d/buntos-face-finger
 systemctl disable --now tb375fc-fp.service
 # the hooks go too, so an account could be deleted unseen. A later install then deletes these fingers from the sensor
 [ ! -e $P/fingers.json ] || python3 -I - $P/fingers.json <<'E'

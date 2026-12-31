@@ -77,7 +77,7 @@ static int touch(const char *user)
 				break;
 			}
 			if (!strcmp(line, "scan"))
-				puts("Touch the sensor in the power button.");
+				puts("Touch the fingerprint reader.");
 			else if (!strcmp(line, "nomatch"))
 				puts("No match. Lift the finger and touch again.");
 			else if (strncmp(line, "acquired", 8)) {

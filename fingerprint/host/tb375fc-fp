@@ -39,7 +39,7 @@ def main():
         sys.exit(__doc__.strip())
     last = None
     if op == "enroll":
-        print("The sensor is in the power button. Rest your finger on it, but do not push the button in.\nLift the finger and touch again, many times. Move it a little each time.", flush=True)
+        print("Rest your finger on the fingerprint reader.\nLift the finger and touch again, many times. Move it a little each time.", flush=True)
     for e in ask(op, user, *sys.argv[2:3]):
         last = e[0]
         if last == "progress":

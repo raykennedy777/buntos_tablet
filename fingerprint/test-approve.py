@@ -44,6 +44,19 @@ int pam_sm_authenticate(pam_handle_t *p, int f, int c, const char **v)
 }
 int pam_sm_setcred(pam_handle_t *p, int f, int c, const char **v) { (void)p, (void)f, (void)c, (void)v; return PAM_SUCCESS; }
 '''
+ASK = '''
+#include <security/pam_appl.h>
+#include <stdlib.h>
+static int talk(int n, const struct pam_message **m, struct pam_response **r, void *d) { (void)m, (void)d; *r = calloc(n, sizeof **r); return PAM_SUCCESS; }
+int main(int c, char **v)
+{
+	struct pam_conv conv = { talk, 0 }; pam_handle_t *h; int e;
+	(void)c;
+	if (pam_start("buntos-face-finger", v[1], &conv, &h)) return 99;
+	e = pam_authenticate(h, PAM_DISALLOW_NULL_AUTHTOK); if (!e) e = pam_acct_mgmt(h, 0);
+	pam_end(h, e); return e;
+}
+'''
 DESKTOP = '''
 import os, select, socket, sys
 s = socket.socket(socket.AF_UNIX); s.connect("/run/tb375fc-fp/socket"); s.sendall(b"panel\\n")
@@ -74,6 +87,7 @@ def install():
     sh(f"gcc-14 {flags} -DFINGER_MS=2500 -DALONE_MS=2500 -DPANEL_MS=4000 -o {MODULE} {HERE}/host/pam_tb375fc_fp.c -lpam")
     sh(f"gcc-14 -O2 -Wall -Wextra -Werror -o {L}/fppass {HERE}/host/fppass.c -lpam")
     shutil.copy(HERE + "/host/password.pam", "/etc/pam.d/tb375fc-fp")
+    write("/ask.c", ASK); sh("gcc-14 -O2 -Wall -Wextra -Werror -o /ask /ask.c -lpam"); shutil.copy(HERE + "/host/face.pam", "/etc/pam.d/buntos-face-finger")
     write("/face.c", FACE)
     sh(f"gcc-14 {flags} -o /usr/lib/aarch64-linux-gnu/security/pam_buntos_face.so /face.c -lpam")
     eq(sh(f"nm -D {MODULE}").count("pthread_create"), 0, "no threads in the module")
@@ -205,7 +219,7 @@ def plain(command, user="ann", stdin="", timeout=8, **env):
     return r.returncode, r.stdout.strip(), time.time() - t
 
 
-FINGER, ONLY = "password for ann, or touch the power button: ", "password for ann: "
+FINGER, ONLY = "password for ann, or touch the fingerprint reader: ", "password for ann: "
 SUDO = "sudo -k id -u"
 
 
@@ -234,7 +248,7 @@ def programs():
     t = Term("sudo -k -p 'Give it: ' id -u"); eq(t.read("Give it: "), True, "an own prompt stays exactly as it is"); t.say("pw-ann\n"); eq(t.end()[0], 0, "and works")
     t = Term("sudo -k id -u", SUDO_PROMPT="Now: "); eq(t.read("Now: "), True, "also from SUDO_PROMPT"); t.say("pw-ann\n"); t.end()
     write("/askpass", "#!/bin/sh\necho pw-ann\n", 0o755); c, o, s = plain("sudo -k -A id -u", SUDO_ASKPASS="/askpass"); eq((c, o, s < 1), (0, "0", True), "-A asks its program")
-    q = subprocess.Popen(["sh", "-c", "sleep 1; echo 'match 7' > /ev"]); c, o, s = plain(SUDO); q.wait(); eq((c, o), (0, "0"), "without a terminal the finger is enough"); eq("touch the power button" in plain.err, True, "it says so on stderr")
+    q = subprocess.Popen(["sh", "-c", "sleep 1; echo 'match 7' > /ev"]); c, o, s = plain(SUDO); q.wait(); eq((c, o), (0, "0"), "without a terminal the finger is enough"); eq("touch the fingerprint reader" in plain.err, True, "it says so on stderr")
     c, o, s = plain("sudo -k -- id -S -n"); eq((s > 2, s < 5), (True, True), "options of the command are not options of sudo, and nobody waits for ever"); eq((c, "a terminal is required" in plain.err), (1, True), "then it fails as before")
     write("/panel-mute", ""); c, o, s = plain(SUDO); eq((c, 1.5 < s < 4), (1, True), "no panel: no scan"); os.unlink("/panel-mute")
     t = Term(f"set -m; {SUDO} > /tmp/bg 2>&1 & sleep 3; cat /tmp/bg; kill %1 2>/dev/null; echo done"); touch("match 7", 1.2); eq(t.read("0"), True, "in the background of a terminal it does not take the keyboard"); t.end()
@@ -262,6 +276,19 @@ def answer():
     t = Term(SUDO); t.read(FINGER)
     for i in range(5): touch("nomatch", .9 if not i else .2)
     t.read(ONLY); t.say("\x03"); t.end(); c, o, s = agent("pw-ann"); eq((c, o, got), (0, "0", [["password", "ok"]]), "after five wrong fingers"); eq(sh("grep -c ^typed /panel-log"), "1", "the panel starts with the field")
+
+
+def face():
+    """A change to the face recognition"""
+    def ask(user="ann", *then):
+        q = subprocess.Popen(["/ask", user]); [t() for t in then]; t = time.time(); return q.wait() == 0, time.time() - t
+    eq(ask("ann", lambda: touch("match 7"))[0], True, "an own finger"); eq(sh("grep -c 'ask .* face ann' /panel-log"), "1", "the desktop showed it")
+    eq(ask("ann", lambda: touch("match 12"))[0], False, "the finger of bob"); eq(ask("ann")[0], False, "nobody")
+    eq(ask("ann", lambda: time.sleep(1), lambda: field("pw-ann").communicate())[0], True, "the password in the panel"); eq(ask("ann", lambda: time.sleep(1), lambda: field("pw-bob").communicate())[0], False, "a wrong one")
+    a = ask("bob"); eq((a[0], a[1] < 1), (False, True), "bob is not on the screen"); a = ask("joe"); eq((a[0], a[1] < 1), (False, True), "joe has no finger")
+    write("/panel-mute", ""); eq(ask("ann")[0], False, "no panel"); os.unlink("/panel-mute")
+    os.rename(MODULE, MODULE + ".away"); eq(ask("ann")[0], False, "without the module"); os.rename(MODULE + ".away", MODULE)
+    os.kill(fpd.pid, signal.SIGSTOP); eq(ask("ann")[0], False, "the service does not answer"); os.kill(fpd.pid, signal.SIGCONT)
 
 
 def place():
@@ -314,11 +341,11 @@ def fingers():
 
 
 def su():
-    t = Term("su bob -c 'id -un'"); eq(t.read("[su] password for bob, or touch the power button: "), True, "su asks for bob"); touch("match 7"); eq(t.read("does not match"), True, "the finger of ann is wrong"); touch("match 12", 0); eq((t.read("bob"), t.end()[0]), (True, 0), "the finger of bob is right")
-    t = Term("su bob -c 'id -un'"); t.read("button: "); t.say("pw-ann\n"); eq((t.end()[0]), 1, "the password of ann is wrong")
-    t = Term("su - bob -c 'id -un'"); t.read("button: "); t.say("pw-bob\n"); eq(t.end(), (0, "bob"), "the password of bob")
+    t = Term("su bob -c 'id -un'"); eq(t.read("[su] password for bob, or touch the fingerprint reader: "), True, "su asks for bob"); touch("match 7"); eq(t.read("does not match"), True, "the finger of ann is wrong"); touch("match 12", 0); eq((t.read("bob"), t.end()[0]), (True, 0), "the finger of bob is right")
+    t = Term("su bob -c 'id -un'"); t.read("reader: "); t.say("pw-ann\n"); eq((t.end()[0]), 1, "the password of ann is wrong")
+    t = Term("su - bob -c 'id -un'"); t.read("reader: "); t.say("pw-bob\n"); eq(t.end(), (0, "bob"), "the password of bob")
     c, o, s = plain("su bob -c 'id -un'", stdin="pw-bob\n"); eq((c, o, s < 1), (0, "bob", True), "from stdin")
-    t = Term("su bob -c 'id -un'"); t.read("button: "); t.say("\x03"); a = t.end(); eq((a[0] in (130, -2, 1), "bob" in a[1]), (True, False), f"Ctrl-C ({a[0]})")
+    t = Term("su bob -c 'id -un'"); t.read("reader: "); t.say("\x03"); a = t.end(); eq((a[0] in (130, -2, 1), "bob" in a[1]), (True, False), f"Ctrl-C ({a[0]})")
     eq(sh("su bob -c 'id -un'"), "bob", "root needs nothing")
 
 
@@ -372,7 +399,7 @@ began = time.time(); install(); screen(); start()
 if bad:
     sys.exit("the setup is wrong")
 try:
-    for part in (sudo, programs, answer, place, broken, strangers, fingers, su, polkit):
+    for part in (sudo, programs, answer, face, place, broken, strangers, fingers, su, polkit):
         if len(sys.argv) < 2 or part.__name__ in sys.argv[1:]:
             print("---", part.__name__); part()
     eq(fpd.poll(), None, "the service still runs")

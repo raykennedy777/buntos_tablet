@@ -20,7 +20,7 @@ login / lock screen ─ socket ─ fpd ─ fphal ─ stock Goodix HAL ─ gf_tee
 | `host/fppass.c`, `host/password.pam` | Checks a password: before a finger is added or removed, and for the panel of `sudo` |
 | `host/account-hook` | `userdel` and `useradd` run it: the fingers of a deleted account go |
 | `host/setup`, `host/teei` | Load the modules, fill the chroot, start the TEE daemon. After two failed boots, `setup` stops trying |
-| `host/pam_tb375fc_fp.c`, `host/pam-lines` | A finger for `sudo`, `su` and polkit: the PAM module, and what puts its lines in the PAM files. Design: [fingerprint-first.md](../docs/research/fingerprint-first.md) |
+| `host/pam_tb375fc_fp.c`, `host/pam-lines` | A finger for `sudo`, `su` and polkit: the PAM module, and what puts its lines in the PAM files. `host/face.pam`: the same for a change to the face recognition. Installed by `install-approve.sh`, not by `install.sh`. Design: [fingerprint-first.md](../docs/research/fingerprint-first.md) |
 | `host/greetd.pam` | One finger match on the login screen counts as one password |
 | `runtime/make.sh` | Collects the stock files from slot A |
 

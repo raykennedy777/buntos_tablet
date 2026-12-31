@@ -1,0 +1,138 @@
+From c03665987d4a5632ef2997160fb8732d8c12cdd9 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:17:25 +1100
+Subject: [PATCH 08/11] feat(comp): GetBlanked and BlankedChanged tell when the
+ screens are off
+
+The shell needs it before it lets a finger allow something: a touch that
+only wakes the screen must not answer a question that nobody can see.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs            | 14 ++++++++++++++
+ comp/src/udev.rs            | 13 +++++++++++++
+ docs/design/ARCHITECTURE.md |  2 +-
+ 3 files changed, 28 insertions(+), 1 deletion(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index cae9d1c..9006254 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -216,6 +216,8 @@ pub struct Snapshot {
+     pub minimized: Vec<MinimizedInfo>,
+     /// 화면이 잠겼다 (session_lock.rs)
+     pub locked: bool,
++    /// The idle clock or the power key turned the screens off (idle.rs)
++    pub blanked: bool,
+     /// 컴포지터가 띄운 셸의 pid. 셸 전용 메서드(로그아웃, 앱 목록, 강제 종료)를 부를 수 있다. 셸이 없으면 0
+     pub shell_pid: u32,
+     /// 화면을 기록하는 중이다 (recording.rs)
+@@ -747,6 +749,8 @@ pub enum Command {
+     ScreenshotSaved(String),
+     /// LockedChanged 신호를 보낸다: 화면을 잠갔거나 풀었다
+     LockedChanged(bool),
++    /// The screens went off or on (idle.rs): the shell takes a question for a finger away that nobody can see
++    BlankedChanged(bool),
+     /// RecordingChanged 신호를 보낸다: 화면 기록을 시작했거나 멈췄다 (셸이 메뉴 막대의 기록 중단을 보인다)
+     RecordingChanged(bool),
+     /// RecordingSaved 신호를 보낸다: 저장한 화면 기록 파일과 그 미리 보기 그림 (플로팅 썸네일)
+@@ -916,6 +920,7 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+             }
+             Command::ScreenshotSaved(path) => emit(&connection, "ScreenshotSaved", &(path,)),
+             Command::LockedChanged(locked) => emit(&connection, "LockedChanged", &(locked,)),
++            Command::BlankedChanged(blanked) => emit(&connection, "BlankedChanged", &(blanked,)),
+             Command::RecordingChanged(recording) => {
+                 emit(&connection, "RecordingChanged", &(recording,))
+             }
+@@ -2536,6 +2541,11 @@ impl Api {
+         self.snapshot.lock().unwrap().locked
+     }
+ 
++    /// Whether the screens are off because nobody used the computer, or because of the power key
++    fn get_blanked(&self) -> bool {
++        self.snapshot.lock().unwrap().blanked
++    }
++
+     /// 셸 전용: 모든 앱 창에 닫기를 요청하고, 다 닫히면 세션을 끝낸다(로그인 화면으로 돌아간다). 10초 안에
+     /// 닫히지 않는 창이 있으면 그만두고 알림으로 알린다. 잠긴 동안에는 하지 않는다
+     async fn log_out(
+@@ -2615,6 +2625,10 @@ impl Api {
+     #[zbus(signal)]
+     async fn locked_changed(emitter: &SignalEmitter<'_>, locked: bool) -> zbus::Result<()>;
+ 
++    /// The screens went off (true) or on (false)
++    #[zbus(signal)]
++    async fn blanked_changed(emitter: &SignalEmitter<'_>, blanked: bool) -> zbus::Result<()>;
++
+     /// 화면 기록을 시작했거나(true) 멈췄다(false)
+     #[zbus(signal)]
+     async fn recording_changed(emitter: &SignalEmitter<'_>, recording: bool) -> zbus::Result<()>;
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index d61d3b3..49e6e12 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -1237,6 +1237,7 @@ impl BuntState {
+             self.set_output_power(crtc, false);
+             // The wake-up turns it on (idle_wake), also if it is the only screen
+             self.idle.blanked = true;
++            self.publish_blank();
+         } else if self.idle.blanked {
+             // A new monitor at a closed lid is a wake-up. Without it the idle clock would never turn it off again
+             self.idle_wake();
+@@ -3035,6 +3036,7 @@ impl BuntState {
+         if crtcs.is_empty() && !dark {
+             // Nothing is on (lid closed, monitor off). A screen that comes during the sleep stays off until its end
+             self.idle.blanked |= self.idle.sleeping;
++            self.publish_blank();
+             return;
+         }
+         tracing::info!("idle: turning {} screen(s) off", crtcs.len());
+@@ -3052,6 +3054,7 @@ impl BuntState {
+             self.set_output_power(crtc, false);
+         }
+         self.idle.blanked = true;
++        self.publish_blank();
+         // 화면에 닿아 있던 손가락은 앱에서 거둔다
+         self.cancel_touches();
+         self.end_pen();
+@@ -3119,6 +3122,15 @@ impl BuntState {
+         }
+     }
+ 
++    /// Tells it on D-Bus, if it changed
++    fn publish_blank(&self) {
++        let blanked = self.idle.blanked;
++        if self.dbus.snapshot(|snapshot| snapshot.blanked) != blanked {
++            self.dbus.update(|snapshot| snapshot.blanked = blanked);
++            self.dbus.send(Command::BlankedChanged(blanked));
++        }
++    }
++
+     /// 쓰지 않을 때 끈 화면을 켠다. 덮개가 닫혀 있으면 내장 화면은 켜지 않는다 (lid.rs가 정한다)
+     pub(crate) fn idle_wake(&mut self) {
+         self.idle.last_input = Instant::now();
+@@ -3154,6 +3166,7 @@ impl BuntState {
+         if !std::mem::take(&mut self.idle.blanked) {
+             return;
+         }
++        self.publish_blank();
+         let lid_closed = self.lid.closed;
+         let crtcs: Vec<CrtcId> = self
+             .backend
+diff --git a/docs/design/ARCHITECTURE.md b/docs/design/ARCHITECTURE.md
+index 8f1f791..22ee170 100644
+--- a/docs/design/ARCHITECTURE.md
++++ b/docs/design/ARCHITECTURE.md
+@@ -426,7 +426,7 @@ macOS 26의 화면 잠금(⌃⌘Q), 로그아웃(⇧⌘Q), 응용 프로그램 
+   - `finish`가 포털을 먼저, 그 구현을 다음에 내려 구현을 다시 부를 쪽을 없앤다. 컴포지터가 죽어 `finish`가 돌지 못했거나 그사이 다른 프로그램이 포털을 부른 때는 `prepare`가 푼다: 남은 둘을 내리고(5초까지) 둘을 직접 띄운다(기다리지 않는다). dbus-daemon이 쥔 활성화는 그 이름을 누가 가져가면 풀린다.
+   - 셸은 포털을 그대로 쓴다. GTK 4.24는 포털이 없으면 설정을 GSettings에서 읽지 않고 기본값을 쓴다(`gdk/wayland/gdksettings-wayland.c`). 시험 VM에서 셸의 포털을 끄자 메뉴의 글꼴이 달라졌다.
+ - 응용 프로그램 강제 종료: 셸의 강제 종료 창(⌥⌘⎋, 로고 메뉴의 "강제 종료…")이 컴포지터의 `GetApps`로 창을 가진 앱(pid, 앱 ID, 창 제목, 응답 여부)을 받는다. 응답 여부는 xdg_wm_base 핑에 3초 안에 답했는지다. 고른 앱은 `ForceQuit(pid)`로 SIGKILL을 보낸다. 컴포지터는 그 pid가 창을 가진 앱의 클라이언트인지 확인한다. 컴포지터가 띄운 셸, 입력기, 잠금 화면은 목록에 없고 끝낼 수도 없다.
+-- 셸 전용 메서드(`LogOut`, `EndSession`, `GetApps`, `ForceQuit`)는 컴포지터가 띄운 셸 프로세스(pid)만 부른다. `EndSession`의 다시 시작만 시스템 설정(`/usr/bin/bunt-settings`, 파일로 확인)도 부른다. `Lock`과 `GetLocked`(신호 `LockedChanged`)는 세션의 누구나 부른다.
++- 셸 전용 메서드(`LogOut`, `EndSession`, `GetApps`, `ForceQuit`)는 컴포지터가 띄운 셸 프로세스(pid)만 부른다. `EndSession`의 다시 시작만 시스템 설정(`/usr/bin/bunt-settings`, 파일로 확인)도 부른다. `Lock`과 `GetLocked`(신호 `LockedChanged`)는 세션의 누구나 부른다. The same goes for `GetBlanked` (signal `BlankedChanged`): whether the idle clock or the power key turned the screens off.
+ - 셸이 끝나면 컴포지터도 끝나는 설정(`[session] exit-with-shell`): 로그인 화면이 쓴다. 로그인하면 bunt-greeter가 끝나고 컴포지터가 따라 끝나 greetd가 사용자 세션을 연다. 전에는 로그인 화면의 `greeter-shell` 스크립트가 컴포지터에 SIGTERM을 보냈다.
+ - 사용자 세션에서 셸이 비정상으로 끝나면(종료 코드가 0이 아니거나 시그널) 컴포지터가 0.5초 뒤 다시 띄운다. 1분 안에 세 번을 넘으면 그만둔다. 로그아웃 중이거나 셸이 뜨지 못했으면 다시 띄우지 않는다(`comp/src/session.rs`). 바뀐 곳(2026-12-09): 전에는 경고만 남겨, 메뉴 막대·Dock·배경이 없는 빈 화면이 로그아웃할 때까지 남았다.
+ - 클라이언트 연결의 보내기 버퍼 상한은 1 MiB다(`comp/src/state.rs`의 `CLIENT_BUFFER_MAX`). wayland-backend 기본값(4 KiB)이면 클라이언트가 잠깐 읽지 못하는 사이 소켓 버퍼까지 차는 순간 그 클라이언트를 끊는다. 화면이 빠지고 붙을 때는 출력, 레이어 배치, 창 목록 이벤트가 한꺼번에 나가, TB375FC에서 덮개를 닫아 클램쉘로 바뀌는 순간과 독을 꽂은 순간 셸이 "Error 104"(연결 재설정)로 끊겼다(2026-12-09). KWin도 같은 까닭으로 1 MiB로 올렸다. 끊긴 까닭(프로토콜 오류, 또는 셸·잠금 화면·입력기의 연결 끊김)은 컴포지터 기록에 남는다. 기기 확인(2026-12-10): 이 고침(58b2aa1)을 넣은 TB375FC에서 Dock을 바깥 모니터로 옮기고 덮개를 닫아 클램쉘로 바꾸는 것을 세 번(DP·DisplayLink 모니터 둘을 붙인 채) 했고, 셸은 끊기지 않았고 끊김 기록도 없었다.
+-- 
+2.53.0
+

@@ -165,7 +165,7 @@ static int in_terminal(pam_handle_t *pam, int fd, int tty, const char *user, con
 	if (tcgetattr(tty, &normal))
 		return ret;
 	/* "password for USER" stays in it: programs look for that text */
-	snprintf(prompt, sizeof prompt, "[%s] password for %.255s, or touch the power button: ", name, user);
+	snprintf(prompt, sizeof prompt, "[%s] password for %.255s, or touch the fingerprint reader: ", name, user);
 	caught = 0;
 	sigemptyset(&block);
 	for (int i = 0; i < 4; i++)
@@ -337,9 +337,9 @@ int pam_sm_authenticate(pam_handle_t *pam, int flags, int argc, const char **arg
 		ret = in_terminal(pam, fd, tty, user, what);
 	} else {
 		if (polkit)				/* the window finds its request by the number */
-			pam_info(pam, "Touch the power button, or type the password. (finger %.20s)", line + 4);
+			pam_info(pam, "Touch the fingerprint reader, or type the password. (finger %.20s)", line + 4);
 		else if (sudo)				/* not pam_info: that goes to stdout */
-			pam_error(pam, "The desktop asks for this command: touch the power button there, or use the password. Waiting for 30 seconds.");
+			pam_error(pam, "The desktop asks for this command: touch the fingerprint reader there, or use the password. Waiting for 30 seconds.");
 		ret = alone(fd, polkit ? 0 : -1, polkit ? TYPE_MS : ALONE_MS);
 		close(fd);
 	}

@@ -1,0 +1,1590 @@
+From 1b261c9aaab1ad56ee022d12d776b48b1b065e52 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:17:25 +1100
+Subject: [PATCH 10/11] feat(shell): a finger for sudo, su and the
+ administrator window
+
+The service of the fingerprint reader starts a scan only after the shell
+says that the question is on the screen. The administrator window takes a
+finger and the password at the same time. sudo and su get a panel with the
+complete command, and a button for the password.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md  |  23 +-
+ i18n/en/bunt-shell.ftl      |  13 +
+ i18n/ko/bunt-shell.ftl      |  10 +
+ i18n/zh-Hans/bunt-shell.ftl |  10 +
+ shell/data/style.css        |  28 ++
+ shell/src/fingerprint.rs    | 905 ++++++++++++++++++++++++++++++++++++
+ shell/src/main.rs           |   4 +
+ shell/src/polkit_agent.rs   | 280 +++++++++--
+ shell/src/service_dialog.rs |  23 +-
+ 9 files changed, 1236 insertions(+), 60 deletions(-)
+ create mode 100644 shell/src/fingerprint.rs
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 94ad3d1..e2c9a49 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.58
++# buntOS 디자인 스펙 v0.6.59
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -67,6 +67,7 @@
+   - v0.6.56 (2026-12-27): The battery level on the lock screen when a charger is plugged in during a sleep (section 8)
+   - v0.6.57 (2027-01-01): The tile of the app icons, and the icon of the terminal in the same size (section 13)
+   - v0.6.58 (2027-01-01): Start values of a new account: three workspaces that the menu bar shows only when in use (section 4, 11), the swipes with three fingers, a plain terminal in the agent terminal (section 9), screen off after 2 minutes and sleep on battery after 5 (section 9), automatic brightness on
++  - v0.6.59 (2027-01-01): A finger for administrator questions (section 18): in the window of section 8, and a panel for sudo and su
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -1432,3 +1433,23 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 카메라는 한 번에 한 일만 쓴다. 다른 일이 쓰고 있으면 "다른 곳에서 카메라를 쓰고 있습니다."다.
+ - 화면을 연 프로그램이 죽으면 서비스가 그 일을 그만두고 카메라를 끈다.
+ - AI 에이전트는 확인 판, 인증 창, 잠금 화면을 읽지도 누르지도 못한다.
++
++## 18. A finger for administrator questions
++
++If the device has a fingerprint reader and the user has a finger, a touch answers in place of the password. The service of the reader starts no scan before the person can see what the touch allows (`shell/src/fingerprint.rs`). The password works at each moment.
++
++**The administrator window (section 8).** The check starts with the window, not with OK. The hint is "Touch the fingerprint reader or enter your password to allow this." A strange finger gives "Fingerprint not recognized. Try again." in `--red` below the fields; the right one gives "Verified". When the wait ends, or the reader is busy or blocked, the hint is the one for the password again. OK without a password goes on to the face, if that is on. A face alone never answers before OK.
++
++**The panel for sudo and su** (layer name `bunt-face-hud`, the panel of section 8).
++- It hangs from the top of the screen in the middle, because the terminal in the middle still waits for the password. It takes no keyboard until its password field is open.
++- From top to bottom: the icon of the app with the lock, its name, "Terminal wants to run this command as an administrator." (su: "Terminal wants to log in as …."), the command in a field of its own, a fingerprint of 32px in `--accent`, "Touch the fingerprint reader to allow this.", [Cancel] [Use Password…].
++- [Use Password…] opens a password field below the line and becomes [OK]. This is for a person with gloves, and for the command of an agent, which has no terminal. The panel takes the keyboard now, and the line is "Touch the fingerprint reader or enter your password to allow this." A finger still works. A wrong password shakes the panel, with "The password is incorrect." After several wrong ones the line says how long to wait.
++- After too many wrong fingers there is no fingerprint: the panel starts with the field and "Too many wrong fingerprints. Enter your password."
++- The command is complete. A long one scrolls inside 120px, with a scroll bar that stays.
++- A strange finger turns the fingerprint and the line `--red`, a match turns them `--green` with "Verified" for 0.7 s.
++- The panel goes away when the program ends or gets the password, and when the screen goes dark or gets locked. A finger that only wakes the screen allows nothing.
++- An AI agent can neither read nor press it, as with the windows of section 17.
++
++**Users & Groups.** The sheets that add or remove a finger wait for a finger that is set up and for the password at the same time: "Touch the fingerprint reader with a finger that is already set up, or enter your login password." The first finger after the first login needs neither. A change to Face Recognition uses the panel, "Allow a change to Face Recognition?"; if no finger comes, the sheet asks for the password.
++- A finger has no typed name. A menu shows all ten: the right thumb, index, middle, ring and little finger, then the same of the left hand. The first one that is not set up is chosen.
++- No text names the place of the reader. It is "the fingerprint reader" on each device.
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 3490654..aeb1bd0 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -396,6 +396,19 @@ face-hud-dark = Too Dark
+ auth-face-scanning = Checking your face…
+ auth-face-match = Verified
+ auth-face-no-match = Your face wasn’t recognized. Enter your password.
++auth-hint-finger = Touch the fingerprint reader or enter your password to allow this.
++finger-sudo = { $app } wants to run this command as an administrator.
++finger-su = { $app } wants to log in as { $user }.
++finger-face = Allow a change to Face Recognition?
++finger-touch = Touch the fingerprint reader to allow this.
++finger-no-match = Fingerprint not recognized. Try again.
++finger-use-password = Use Password…
++finger-blocked = Too many wrong fingerprints. Enter your password.
++finger-password-failed = The password can’t be checked now. Try again.
++finger-password-wait = { $count ->
++    [one] Too many wrong passwords. Try again in 1 second.
++   *[other] Too many wrong passwords. Try again in { $count } seconds.
++}
+ 
+ ## Notification of the daily update check (shell/src/updates.rs). Clicking it opens Software Update in System Settings
+ updates-title = Updates are available
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 28c58bc..01469b9 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -392,6 +392,16 @@ face-hud-dark = 너무 어둡습니다
+ auth-face-scanning = 얼굴을 확인하는 중…
+ auth-face-match = 확인했습니다
+ auth-face-no-match = 얼굴을 인식하지 못했습니다. 암호를 입력하십시오.
++auth-hint-finger = 허용하려면 지문 판독기에 손가락을 대거나 암호를 입력하십시오.
++finger-sudo = 이 명령을 관리자 권한으로 실행하려고 합니다.
++finger-su = { $user } 사용자로 로그인하려고 합니다.
++finger-face = 얼굴 인식을 바꾸도록 허용하시겠습니까?
++finger-touch = 허용하려면 지문 판독기에 손가락을 대십시오.
++finger-no-match = 지문을 인식하지 못했습니다. 다시 시도하십시오.
++finger-use-password = 암호 사용…
++finger-blocked = 지문이 여러 번 맞지 않았습니다. 암호를 입력하십시오.
++finger-password-failed = 지금은 암호를 확인할 수 없습니다. 다시 시도하십시오.
++finger-password-wait = 암호가 여러 번 맞지 않았습니다. { $count }초 후에 다시 시도하십시오.
+ 
+ ## 하루 한 번 업데이트 확인의 알림 (shell/src/updates.rs). 누르면 시스템 설정의 소프트웨어 업데이트를 연다
+ updates-title = 업데이트가 있습니다
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 77fb958..50c8b35 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -393,6 +393,16 @@ face-hud-dark = 太暗
+ auth-face-scanning = 正在检查你的面孔…
+ auth-face-match = 已验证
+ auth-face-no-match = 未能识别你的面孔。请输入你的密码。
++auth-hint-finger = 触摸指纹读取器或输入你的密码以允许此操作。
++finger-sudo = { $app }想要以管理员身份运行此命令。
++finger-su = { $app }想要以 { $user } 的身份登录。
++finger-face = 是否允许更改面部识别？
++finger-touch = 触摸指纹读取器以允许此操作。
++finger-no-match = 未能识别指纹。请重试。
++finger-use-password = 使用密码…
++finger-blocked = 指纹多次不匹配。请输入密码。
++finger-password-failed = 现在无法检查密码。请重试。
++finger-password-wait = 密码多次不正确。请在 { $count } 秒后重试。
+ 
+ ## 每天检查更新的通知（shell/src/updates.rs）。点按后打开“系统设置”中的“软件更新”
+ updates-title = 有可用更新
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 9f7f485..16aa2f3 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -1777,6 +1777,34 @@ passwordentry.auth-field:disabled {
+   color: var(--red);
+ }
+ 
++.auth-info.good {
++  color: var(--green);
++}
++
++/* A finger for sudo and su (fingerprint.rs): the command as it is */
++.finger-command {
++  margin-top: var(--space-3);
++  padding: var(--space-2);
++  border-radius: var(--radius-sm);
++  background: var(--glass-fill);
++  box-shadow: inset 0 0 0 1px var(--separator);
++  font-family: monospace;
++  font-size: var(--text-footnote);
++}
++
++.finger-icon {
++  margin-top: var(--space-4);
++  color: var(--accent);
++}
++
++.finger-icon.error {
++  color: var(--red);
++}
++
++.finger-icon.good {
++  color: var(--green);
++}
++
+ .auth-buttons {
+   margin-top: var(--space-4);
+ }
+diff --git a/shell/src/fingerprint.rs b/shell/src/fingerprint.rs
+new file mode 100644
+index 0000000..8e28dec
+--- /dev/null
++++ b/shell/src/fingerprint.rs
+@@ -0,0 +1,905 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! A finger instead of the password, for sudo, su and the polkit window.
++//!
++//! The service that owns the reader (the one of greeter/src/fingerprint.rs) starts no scan for these programs before the
++//! person at the screen can see what the touch allows. It tells the shell over a connection that stays open:
++//!
++//! - `ask N WHAT USER PID COMMAND`: the shell shows it and answers `shown N`, or `no N` if it cannot.
++//! - `scan N`, `nomatch N`, `match N`, `end N`: what the shell shows next.
++//! - The shell sends `cancel N` when the person refuses, and when the screen goes dark or gets locked: a finger that only
++//!   wants to wake the screen must not allow anything.
++//!
++//! A request of polkit appears in the window of polkit_agent.rs. The others get a panel of their own. The panel takes no
++//! keyboard, so the terminal still takes the password. The panel takes it too, after a click on its button: a person can
++//! wear gloves, and the command of an agent has no terminal. The password goes to the service over a connection of its
++//! own: `answer N`, then `password`, `wrong`, `wait SECONDS`, `busy` or `ok`. The scan goes on meanwhile. `typed N` stands
++//! for `scan N` after too many wrong fingers: only the password is left.
++//!
++//! Nothing here decides anything. Without the service this file does nothing.
++
++use std::{
++    cell::{Cell, RefCell},
++    path::Path,
++    rc::Rc,
++    time::Duration,
++};
++
++use bunt_i18n::{FluentArgs, Translations};
++use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
++use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
++
++use crate::{
++    clip_input_to_child, face::HUD_NAMESPACE, layer_window, polkit_agent, polkit_agent::Secret,
++    service_dialog,
++};
++
++const SOCKET: &str = "/run/tb375fc-fp/socket";
++const COMPOSITOR: &str = "org.buntos.Compositor";
++const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
++const COMPOSITOR_INTERFACE: &str = "org.buntos.Compositor1";
++/// Until the next try to reach the service. Twice as long after each failure
++const AGAIN: Duration = Duration::from_secs(2);
++const AGAIN_MAX: Duration = Duration::from_secs(300);
++/// The window of polkit says in this time that a request is its own. The service waits 2 s
++const CLAIM: Duration = Duration::from_millis(1000);
++/// How long the panel shows a match
++const MATCH_SHOWN: Duration = Duration::from_millis(700);
++/// Until the next try when the service checks another password of this user
++const BUSY: Duration = Duration::from_secs(1);
++const ICON: &str = "auth-fingerprint-symbolic";
++/// Parents of the program that are searched for an app
++const ANCESTORS: usize = 12;
++
++thread_local! {
++    static SERVICE: RefCell<Option<Rc<Service>>> = const { RefCell::new(None) };
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++struct Ask {
++    number: u64,
++    what: What,
++    user: String,
++    pid: u32,
++    command: String,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum What {
++    Polkit,
++    Sudo,
++    Su,
++    Face,
++}
++
++/// What happens to the request that is open
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum Step {
++    Scan,
++    /// Only the password is left
++    Typed,
++    NoMatch,
++    Match,
++    End,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++enum Event {
++    Ready,
++    Ask(Ask),
++    Step(u64, Step),
++}
++
++fn event(line: &str) -> Option<Event> {
++    let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
++    let step = |step| rest.parse().ok().map(|number| Event::Step(number, step));
++    match word {
++        "ok" => Some(Event::Ready),
++        "scan" => step(Step::Scan),
++        "typed" => step(Step::Typed),
++        "nomatch" => step(Step::NoMatch),
++        "match" => step(Step::Match),
++        "end" => step(Step::End),
++        "ask" => {
++            let mut words = rest.splitn(5, ' ');
++            Some(Event::Ask(Ask {
++                number: words.next()?.parse().ok()?,
++                what: match words.next()? {
++                    "polkit" => What::Polkit,
++                    "sudo" => What::Sudo,
++                    "su" => What::Su,
++                    "face" => What::Face,
++                    _ => return None,
++                },
++                user: words.next()?.to_owned(),
++                pid: words.next()?.parse().ok()?,
++                command: words.next().unwrap_or_default().to_owned(),
++            }))
++        }
++        _ => None,
++    }
++}
++
++/// The answers of the service to a password
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Answer {
++    /// It waits for the password
++    Password,
++    Wrong,
++    Right,
++    /// Too many wrong ones: not before this time
++    Wait(Duration),
++    /// The request ended, or the service cannot check it
++    Other,
++}
++
++fn answer(line: Option<&str>) -> Answer {
++    match line {
++        Some("password") => Answer::Password,
++        Some("wrong") => Answer::Wrong,
++        Some("ok") => Answer::Right,
++        Some("busy") => Answer::Wait(BUSY),
++        Some(line) => line
++            .strip_prefix("wait ")
++            .and_then(|seconds| seconds.parse().ok())
++            .map_or(Answer::Other, |seconds| {
++                Answer::Wait(Duration::from_secs(seconds))
++            }),
++        None => Answer::Other,
++    }
++}
++
++/// The number of the request in a message of the PAM module: `… (finger 7)`
++pub fn number_in(message: &str) -> Option<u64> {
++    let (_, number) = message.trim_end().rsplit_once("(finger ")?;
++    number.strip_suffix(')')?.parse().ok()
++}
++
++struct Service {
++    app: gtk::Application,
++    tr: Rc<Translations>,
++    /// None while there is no connection
++    output: RefCell<Option<gio::OutputStream>>,
++    /// Nobody can see the desktop. True until the compositor has answered
++    locked: Cell<bool>,
++    blanked: Cell<bool>,
++    open: RefCell<Option<Ask>>,
++    /// The request that the window of polkit waits for, and that window
++    claimed: RefCell<Option<(u64, gtk::ApplicationWindow)>>,
++    panel: RefCell<Option<Rc<Panel>>>,
++}
++
++/// Connects to the service, now and after each restart of it
++pub fn start(app: &gtk::Application, tr: &Rc<Translations>) {
++    let service = Rc::new(Service {
++        app: app.clone(),
++        tr: tr.clone(),
++        output: RefCell::default(),
++        locked: Cell::new(true),
++        blanked: Cell::new(false),
++        open: RefCell::default(),
++        claimed: RefCell::default(),
++        panel: RefCell::default(),
++    });
++    SERVICE.with(|slot| slot.replace(Some(service.clone())));
++    follow_screen(&service);
++    glib::spawn_future_local(async move {
++        let mut pause = AGAIN;
++        loop {
++            if service.serve().await {
++                pause = AGAIN;
++            }
++            service.output.replace(None);
++            service.close();
++            glib::timeout_future(pause).await;
++            pause = (pause * 2).min(AGAIN_MAX);
++        }
++    });
++}
++
++fn service() -> Option<Rc<Service>> {
++    SERVICE.with(|service| service.borrow().clone())
++}
++
++/// One connection to the service. It ends when this goes away
++struct Link {
++    connection: gio::SocketConnection,
++    input: gio::DataInputStream,
++}
++
++impl Link {
++    async fn open(request: String) -> Option<Self> {
++        let address = gio::UnixSocketAddress::new(Path::new(SOCKET));
++        let connection = gio::SocketClient::new()
++            .connect_future(&address)
++            .await
++            .ok()?;
++        let input = gio::DataInputStream::new(&connection.input_stream());
++        let link = Self { connection, input };
++        link.send(request).await.then_some(link)
++    }
++
++    async fn send(&self, data: impl AsRef<[u8]> + Send + 'static) -> bool {
++        self.connection
++            .output_stream()
++            .write_all_future(data, glib::Priority::DEFAULT)
++            .await
++            .is_ok()
++    }
++
++    async fn line(&self) -> Option<String> {
++        let line = self
++            .input
++            .read_line_utf8_future(glib::Priority::DEFAULT)
++            .await;
++        line.ok().flatten().map(|line| line.to_string())
++    }
++}
++
++/// Whether a finger of this user can answer now. The polkit window must not start the check of a user without one:
++/// PAM would go on to the face, and a face allows it without a sign of the person
++pub async fn has_finger(login: &str) -> bool {
++    if service().is_none_or(|service| service.output.borrow().is_none() || service.hidden()) {
++        return false;
++    }
++    let Some(link) = Link::open(format!("fingers {login}\n")).await else {
++        return false;
++    };
++    while let Some(line) = link.line().await {
++        if line.starts_with("finger ") {
++            return true;
++        }
++        if line == "ok" {
++            break;
++        }
++    }
++    false
++}
++
++/// The polkit window waits for this request. The scan starts when the window is on the screen
++pub fn claim(number: u64, window: &gtk::ApplicationWindow) {
++    if let Some(service) = service() {
++        service.claimed.replace(Some((number, window.clone())));
++        service.pair();
++    }
++}
++
++impl Service {
++    fn hidden(&self) -> bool {
++        self.locked.get() || self.blanked.get()
++    }
++
++    /// One connection. Whether the service took it
++    async fn serve(self: &Rc<Self>) -> bool {
++        let Some(link) = Link::open("panel\n".to_owned()).await else {
++            return false;
++        };
++        let mut ready = false;
++        while let Some(line) = link.line().await {
++            match event(&line) {
++                Some(Event::Ready) => {
++                    ready = true;
++                    self.output.replace(Some(link.connection.output_stream()));
++                }
++                Some(Event::Ask(ask)) => self.ask(ask),
++                Some(Event::Step(number, step)) => self.step(number, step),
++                // "denied": this session is not on the screen, or the service is older than this program
++                None => break,
++            }
++        }
++        ready
++    }
++
++    fn say(&self, word: &str, number: u64) {
++        let Some(output) = self.output.borrow().clone() else {
++            return;
++        };
++        let line = format!("{word} {number}\n").into_bytes();
++        glib::spawn_future_local(async move {
++            let _ = output.write_all_future(line, glib::Priority::DEFAULT).await;
++        });
++    }
++
++    fn ask(self: &Rc<Self>, ask: Ask) {
++        self.close();
++        let number = ask.number;
++        if self.hidden() {
++            return self.say("no", number);
++        }
++        self.open.replace(Some(ask.clone()));
++        if ask.what != What::Polkit {
++            let panel = Rc::new(Panel::new(self, &ask));
++            self.show(number, &panel.window);
++            self.panel.replace(Some(panel));
++            return;
++        }
++        self.pair();
++        let service = self.clone();
++        glib::timeout_add_local_once(CLAIM, move || {
++            // A request of another agent, for example pkttyagent in a terminal
++            if service.is_open(number) && !service.is_claimed(number) {
++                service.say("no", number);
++            }
++        });
++    }
++
++    fn is_open(&self, number: u64) -> bool {
++        self.open
++            .borrow()
++            .as_ref()
++            .is_some_and(|ask| ask.number == number)
++    }
++
++    fn is_claimed(&self, number: u64) -> bool {
++        self.claimed
++            .borrow()
++            .as_ref()
++            .is_some_and(|(claimed, _)| *claimed == number)
++    }
++
++    /// The service and the window of polkit speak of the same request. Either can come first
++    fn pair(self: &Rc<Self>) {
++        let Some((number, window)) = self.claimed.borrow().clone() else {
++            return;
++        };
++        if self
++            .open
++            .borrow()
++            .as_ref()
++            .is_some_and(|ask| ask.number == number && ask.what == What::Polkit)
++        {
++            self.show(number, &window);
++        }
++    }
++
++    /// Answers when the compositor has drawn the window. The second tick comes only after it took the first picture, so
++    /// a screen that is off gives none, and the service gives up
++    fn show(self: &Rc<Self>, number: u64, window: &gtk::ApplicationWindow) {
++        let service = self.clone();
++        let ticks = Cell::new(0);
++        window.queue_draw();
++        window.add_tick_callback(move |_, _| {
++            ticks.set(ticks.get() + 1);
++            if ticks.get() < 3 {
++                return glib::ControlFlow::Continue;
++            }
++            if service.is_open(number) && !service.hidden() {
++                service.say("shown", number);
++            }
++            glib::ControlFlow::Break
++        });
++    }
++
++    fn step(self: &Rc<Self>, number: u64, step: Step) {
++        let Some(what) = self
++            .open
++            .borrow()
++            .as_ref()
++            .filter(|ask| ask.number == number)
++            .map(|ask| ask.what)
++        else {
++            return;
++        };
++        if step == Step::End || step == Step::Match {
++            self.open.replace(None);
++        }
++        if what == What::Polkit {
++            return polkit_agent::finger(number, step);
++        }
++        match step {
++            Step::Scan => {}
++            Step::Typed => {
++                if let Some(panel) = self.panel() {
++                    panel.icon.set_visible(false);
++                    self.type_password();
++                }
++            }
++            Step::NoMatch => {
++                if let Some(panel) = self.panel() {
++                    panel.tell(&self.tr.get("finger-no-match"), "error");
++                }
++            }
++            Step::Match => {
++                if let Some(panel) = self.panel() {
++                    panel.tell(&self.tr.get("auth-face-match"), "good");
++                    panel.busy(true);
++                    // The keyboard goes back to the program that has waited
++                    panel.window.set_keyboard_mode(KeyboardMode::None);
++                }
++                let service = self.clone();
++                glib::timeout_add_local_once(MATCH_SHOWN, move || {
++                    // Not the panel of a request that came after it
++                    if service.open.borrow().is_none() {
++                        service.close();
++                    }
++                });
++            }
++            Step::End => self.close(),
++        }
++    }
++
++    fn panel(&self) -> Option<Rc<Panel>> {
++        self.panel.borrow().clone()
++    }
++
++    /// The panel of this request, if it is still open
++    fn panel_of(&self, number: u64) -> Option<Rc<Panel>> {
++        self.is_open(number).then(|| self.panel()).flatten()
++    }
++
++    /// The button of the panel: first it opens the field, then it sends what is in it
++    fn type_password(self: &Rc<Self>) {
++        let Some(number) = self.open.borrow().as_ref().map(|ask| ask.number) else {
++            return;
++        };
++        let Some(panel) = self.panel_of(number) else {
++            return;
++        };
++        if panel.fields.is_visible() {
++            if panel.password.text().is_empty() {
++                panel.password.grab_focus();
++                return;
++            }
++            panel.busy(true);
++            if let Some(link) = panel.link.take() {
++                self.send_password(number, link);
++            }
++            return;
++        }
++        panel.open_field(&self.tr);
++        self.connect_answer(number);
++    }
++
++    /// Tells the service that somebody types, so that the program waits longer
++    fn connect_answer(self: &Rc<Self>, number: u64) {
++        let service = self.clone();
++        glib::spawn_future_local(async move {
++            let mut waited = false;
++            loop {
++                let Some(link) = Link::open(format!("answer {number}\n")).await else {
++                    return;
++                };
++                let said = link.line().await;
++                let Some(panel) = service.panel_of(number) else {
++                    return;
++                };
++                match answer(said.as_deref()) {
++                    Answer::Password => {
++                        if waited {
++                            panel.tell_what_to_do(&service.tr);
++                        }
++                        if panel.is_busy() {
++                            service.send_password(number, link);
++                        } else {
++                            panel.link.replace(Some(link));
++                        }
++                        return;
++                    }
++                    Answer::Wait(time) => {
++                        if time > BUSY {
++                            waited = true;
++                            let mut args = FluentArgs::new();
++                            args.set("count", time.as_secs() as i64);
++                            let text = service.tr.get_with("finger-password-wait", &args);
++                            panel.tell(&text, "error");
++                        }
++                        glib::timeout_future(time).await;
++                    }
++                    _ => return,
++                }
++            }
++        });
++    }
++
++    fn send_password(self: &Rc<Self>, number: u64, link: Link) {
++        let Some(panel) = self.panel_of(number) else {
++            return;
++        };
++        let password = panel.take_password();
++        let service = self.clone();
++        glib::spawn_future_local(async move {
++            link.send(password).await;
++            let said = link.line().await;
++            // After the right one the service says "match" to the panel
++            let Some(panel) = service.panel_of(number) else {
++                return;
++            };
++            match answer(said.as_deref()) {
++                Answer::Right => return,
++                Answer::Wrong => {
++                    panel.tell(&service.tr.get("secret-retry"), "error");
++                    service_dialog::shake(&panel.content, &panel.shakes);
++                }
++                _ => panel.tell(&service.tr.get("finger-password-failed"), "error"),
++            }
++            panel.busy(false);
++            panel.password.grab_focus();
++            service.connect_answer(number);
++        });
++    }
++
++    /// The person refuses, or cannot see it any more
++    fn cancel(&self) {
++        let number = self.open.borrow().as_ref().map(|ask| ask.number);
++        if let Some(number) = number {
++            self.say("cancel", number);
++        }
++        self.close();
++    }
++
++    /// Takes away what is on the screen
++    fn close(&self) {
++        if let Some(ask) = self.open.take()
++            && ask.what == What::Polkit
++        {
++            polkit_agent::finger(ask.number, Step::End);
++        }
++        if let Some(panel) = self.panel.take() {
++            panel.window.destroy();
++        }
++    }
++}
++
++/// Follows the lock and the screens that go off
++fn follow_screen(service: &Rc<Service>) {
++    let service = service.clone();
++    glib::spawn_future_local(async move {
++        let Ok(bus) = gio::bus_get_future(gio::BusType::Session).await else {
++            return;
++        };
++        for (signal, method) in [
++            ("LockedChanged", "GetLocked"),
++            ("BlankedChanged", "GetBlanked"),
++        ] {
++            let target = service.clone();
++            let set = move |on: bool| {
++                if signal == "LockedChanged" {
++                    target.locked.set(on);
++                } else {
++                    target.blanked.set(on);
++                }
++                if on {
++                    target.cancel();
++                }
++            };
++            let heard = set.clone();
++            let subscription = bus.subscribe_to_signal(
++                Some(COMPOSITOR),
++                Some(COMPOSITOR_INTERFACE),
++                Some(signal),
++                Some(COMPOSITOR_PATH),
++                None,
++                gio::DBusSignalFlags::NONE,
++                move |signal| {
++                    if let Some((on,)) = signal.parameters.get::<(bool,)>() {
++                        heard(on);
++                    }
++                },
++            );
++            // Until the shell ends
++            std::mem::forget(subscription);
++            let answer = bus
++                .call_future(
++                    Some(COMPOSITOR),
++                    COMPOSITOR_PATH,
++                    COMPOSITOR_INTERFACE,
++                    method,
++                    None,
++                    None,
++                    gio::DBusCallFlags::NONE,
++                    -1,
++                )
++                .await;
++            if let Some((on,)) = answer.ok().and_then(|answer| answer.get::<(bool,)>()) {
++                set(on);
++            }
++        }
++    });
++}
++
++/// The question for sudo, su and the face service, below the menu bar
++struct Panel {
++    window: gtk::ApplicationWindow,
++    content: gtk::Box,
++    icon: gtk::Image,
++    label: gtk::Label,
++    fields: gtk::Box,
++    password: gtk::PasswordEntry,
++    confirm: gtk::Button,
++    /// The service waits here for the password
++    link: RefCell<Option<Link>>,
++    shakes: Cell<u32>,
++}
++
++impl Panel {
++    fn new(service: &Rc<Service>, ask: &Ask) -> Self {
++        let tr = &service.tr;
++        let window = layer_window(&service.app, HUD_NAMESPACE);
++        window.set_layer(Layer::Overlay);
++        // The middle of the screen is where the terminal waits for the password
++        window.set_anchor(Edge::Top, true);
++        window.set_resizable(false);
++        clip_input_to_child(&window);
++        if crate::interface_settings()
++            .is_some_and(|settings| settings.string("color-scheme") == "prefer-dark")
++        {
++            window.add_css_class("dark");
++        }
++        let panel = gtk::Box::builder()
++            .orientation(gtk::Orientation::Vertical)
++            .css_classes(["auth-panel"])
++            .build();
++        let app = polkit_agent::app_of(&ancestors(ask.pid));
++        panel.append(&polkit_agent::requester_icon(app.as_ref(), ""));
++        panel.append(&text(
++            &app.as_ref()
++                .map_or_else(|| tr.get("auth-title"), |(name, _)| name.clone()),
++            "auth-title",
++        ));
++        let mut args = FluentArgs::new();
++        args.set(
++            "app",
++            app.map_or_else(|| tr.get("auth-someone"), |(name, _)| name),
++        );
++        args.set("user", ask.user.clone());
++        let message = match ask.what {
++            What::Sudo => "finger-sudo",
++            What::Su => "finger-su",
++            What::Face | What::Polkit => "finger-face",
++        };
++        panel.append(&text(&tr.get_with(message, &args), "auth-message"));
++        if !ask.command.is_empty() {
++            panel.append(&command_view(&ask.command));
++        }
++        let icon = gtk::Image::from_icon_name(ICON);
++        icon.set_pixel_size(32);
++        icon.add_css_class("finger-icon");
++        panel.append(&icon);
++        let label = text(&tr.get("finger-touch"), "auth-info");
++        panel.append(&label);
++        let fields = gtk::Box::builder()
++            .orientation(gtk::Orientation::Vertical)
++            .visible(false)
++            .css_classes(["auth-fields"])
++            .build();
++        let password = service_dialog::password_field(&fields, &tr.get("auth-password"), None);
++        panel.append(&fields);
++        let buttons = gtk::Box::builder()
++            .spacing(8)
++            .homogeneous(true)
++            .css_classes(["auth-buttons"])
++            .build();
++        let cancel = gtk::Button::with_label(&tr.get("auth-cancel"));
++        let weak = Rc::downgrade(service);
++        cancel.connect_clicked(move |_| {
++            // Not inside the handler of a widget that goes away
++            let weak = weak.clone();
++            glib::idle_add_local_once(move || {
++                if let Some(service) = weak.upgrade() {
++                    service.cancel();
++                }
++            });
++        });
++        buttons.append(&cancel);
++        let confirm = gtk::Button::with_label(&tr.get("finger-use-password"));
++        let weak = Rc::downgrade(service);
++        confirm.connect_clicked(move |_| {
++            if let Some(service) = weak.upgrade() {
++                service.type_password();
++            }
++        });
++        buttons.append(&confirm);
++        panel.append(&buttons);
++        window.set_child(Some(&panel));
++        window.set_default_widget(Some(&confirm));
++        let keys = gtk::EventControllerKey::new();
++        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
++        keys.connect_key_pressed(move |_, key, _, _| {
++            if key != gdk::Key::Escape {
++                return glib::Propagation::Proceed;
++            }
++            cancel.emit_clicked();
++            glib::Propagation::Stop
++        });
++        window.add_controller(keys);
++        window.present();
++        Self {
++            window,
++            content: panel,
++            icon,
++            label,
++            fields,
++            password,
++            confirm,
++            link: RefCell::default(),
++            shakes: Cell::new(0),
++        }
++    }
++
++    fn open_field(&self, tr: &Translations) {
++        self.tell_what_to_do(tr);
++        self.fields.set_visible(true);
++        self.confirm.set_label(&tr.get("auth-confirm"));
++        self.confirm.add_css_class("suggested-action");
++        self.window.set_keyboard_mode(KeyboardMode::Exclusive);
++        self.password.grab_focus();
++    }
++
++    fn tell_what_to_do(&self, tr: &Translations) {
++        self.tell(
++            &tr.get(if self.icon.is_visible() {
++                "auth-hint-finger"
++            } else {
++                "finger-blocked"
++            }),
++            "",
++        );
++    }
++
++    /// The typed password with the end of the line
++    fn take_password(&self) -> Secret {
++        let mut password = Secret(Vec::with_capacity(self.password.text().len() + 1));
++        password.0.extend(self.password.text().as_bytes());
++        password.0.push(b'\n');
++        self.password.set_text("");
++        password
++    }
++
++    fn busy(&self, busy: bool) {
++        self.password.set_sensitive(!busy);
++        self.confirm.set_sensitive(!busy);
++    }
++
++    fn is_busy(&self) -> bool {
++        !self.confirm.get_sensitive()
++    }
++
++    /// CLASS: error, good or nothing
++    fn tell(&self, text: &str, class: &str) {
++        self.label.set_text(text);
++        for widget in [
++            self.label.upcast_ref::<gtk::Widget>(),
++            self.icon.upcast_ref(),
++        ] {
++            widget.remove_css_class("error");
++            if !class.is_empty() {
++                widget.add_css_class(class);
++            }
++        }
++    }
++}
++
++fn text(text: &str, class: &str) -> gtk::Label {
++    gtk::Label::builder()
++        .label(text)
++        .justify(gtk::Justification::Center)
++        .wrap(true)
++        .wrap_mode(gtk::pango::WrapMode::WordChar)
++        .max_width_chars(34)
++        .css_classes([class])
++        .build()
++}
++
++/// The whole command. A long one scrolls: what is cut off could be the part that matters
++fn command_view(command: &str) -> gtk::ScrolledWindow {
++    let label = gtk::Label::builder()
++        .label(command)
++        .xalign(0.0)
++        .wrap(true)
++        .wrap_mode(gtk::pango::WrapMode::WordChar)
++        .max_width_chars(38)
++        .build();
++    gtk::ScrolledWindow::builder()
++        .child(&label)
++        .hscrollbar_policy(gtk::PolicyType::Never)
++        .overlay_scrolling(false)
++        .propagate_natural_height(true)
++        .max_content_height(120)
++        .css_classes(["finger-command"])
++        .build()
++}
++
++/// The programs above this one, the nearest first: sudo runs in a shell in a terminal
++fn ancestors(pid: u32) -> Vec<std::path::PathBuf> {
++    let mut pid = pid;
++    let mut programs = Vec::new();
++    for _ in 0..ANCESTORS {
++        // The program of root cannot be read, but its parent can
++        programs.extend(std::fs::read_link(format!("/proc/{pid}/exe")));
++        match std::fs::read_to_string(format!("/proc/{pid}/stat"))
++            .ok()
++            .as_deref()
++            .and_then(parent)
++        {
++            Some(above) if above > 1 => pid = above,
++            _ => break,
++        }
++    }
++    programs
++}
++
++/// `pid (name) state parent …`. The name can have spaces and brackets
++fn parent(stat: &str) -> Option<u32> {
++    stat.rsplit_once(')')?
++        .1
++        .split_whitespace()
++        .nth(1)?
++        .parse()
++        .ok()
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn reads_the_lines_of_the_service() {
++        assert_eq!(event("ok"), Some(Event::Ready));
++        assert_eq!(event("scan 3"), Some(Event::Step(3, Step::Scan)));
++        assert_eq!(event("typed 3"), Some(Event::Step(3, Step::Typed)));
++        assert_eq!(event("nomatch 3"), Some(Event::Step(3, Step::NoMatch)));
++        assert_eq!(event("match 3"), Some(Event::Step(3, Step::Match)));
++        assert_eq!(event("end 3"), Some(Event::Step(3, Step::End)));
++        let ask = |what, command: &str| {
++            Some(Event::Ask(Ask {
++                number: 7,
++                what,
++                user: "ann".into(),
++                pid: 42,
++                command: command.into(),
++            }))
++        };
++        assert_eq!(
++            event("ask 7 sudo ann 42 sudo sh -c 'a  b'"),
++            ask(What::Sudo, "sudo sh -c 'a  b'")
++        );
++        assert_eq!(event("ask 7 polkit ann 42"), ask(What::Polkit, ""));
++        // A purpose that this shell does not know is not shown as another one
++        for line in [
++            "denied",
++            "ask 7 door ann 42",
++            "ask x sudo ann 42",
++            "scan",
++            "",
++        ] {
++            assert_eq!(event(line), None, "{line}");
++        }
++    }
++
++    #[test]
++    fn only_ok_is_a_right_password() {
++        assert_eq!(answer(Some("password")), Answer::Password);
++        assert_eq!(answer(Some("ok")), Answer::Right);
++        assert_eq!(answer(Some("wrong")), Answer::Wrong);
++        assert_eq!(answer(Some("wait 7")), Answer::Wait(Duration::from_secs(7)));
++        assert_eq!(answer(Some("busy")), Answer::Wait(BUSY));
++        for line in [
++            None,
++            Some(""),
++            Some("wait"),
++            Some("wait x"),
++            Some("cancelled"),
++            Some("denied"),
++        ] {
++            assert_eq!(answer(line), Answer::Other, "{line:?}");
++        }
++    }
++
++    #[test]
++    fn finds_the_number_in_the_message_of_pam() {
++        assert_eq!(
++            number_in("Touch the fingerprint reader, or type the password. (finger 12)"),
++            Some(12)
++        );
++        assert_eq!(number_in("Touch it (finger )"), None);
++        assert_eq!(number_in("(finger 3) and more"), None);
++        assert_eq!(number_in("Password:"), None);
++    }
++
++    #[test]
++    fn finds_the_parent_of_a_strange_name() {
++        assert_eq!(parent("42 (a) b (c) S 17 42 42 0"), Some(17));
++        assert_eq!(parent("42 no name"), None);
++    }
++}
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 51d46e8..29bae9f 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -41,6 +41,8 @@ mod dock_pins;
+ mod extras;
+ /// 얼굴 인식: 메뉴 막대의 카메라 표시와 확인 판 (ADR-016)
+ mod face;
++/// A finger for sudo, su and the polkit window
++mod fingerprint;
+ mod input_source;
+ mod launcher;
+ // Location for apps: the question while it is off, the sign in the menu bar with the apps and tabs that use it
+@@ -144,6 +146,8 @@ fn main() -> glib::ExitCode {
+         let notifications = Notifications::start();
+         // 세션의 관리자 인증(pkexec, 시간대, 기기 이름, AI 에이전트 권한)을 묻는 창
+         polkit_agent::start(app, &tr);
++        // sudo and su can take a finger. The person sees first what it allows
++        fingerprint::start(app, &tr);
+         // 허용하지 않은 AI가 이 컴퓨터를 제어하려 하면 묻고 시스템 설정으로 바로 보내는 창
+         agent_access::start(app, &tr);
+         // 저장된 Wi-Fi의 암호가 바뀌었거나 새 네트워크에 암호가 필요할 때 NetworkManager가 묻는 창
+diff --git a/shell/src/polkit_agent.rs b/shell/src/polkit_agent.rs
+index e34defe..d1c7528 100644
+--- a/shell/src/polkit_agent.rs
++++ b/shell/src/polkit_agent.rs
+@@ -14,6 +14,9 @@
+ //!   `SUCCESS`, `FAILURE`를 한 줄씩 낸다(g_strescape로 이스케이프). 물음에는 답을 한 줄로 쓴다.
+ //! - SUCCESS는 도우미가 polkitd에 인증을 알렸다는 뜻이다. 그때 BeginAuthentication에 답한다.
+ //!   취소하면 Cancelled 오류로 답한다(pkexec는 126으로 끝난다).
++//!
++//! If the user has a finger, the helper starts with the window and not with OK: PAM then waits for the finger and for
++//! the password together (fingerprint.rs). The password goes to the helper as soon as somebody types it.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -30,6 +33,8 @@ use bunt_i18n::{FluentArgs, Translations};
+ use gtk4::{self as gtk, gdk, gio, glib, prelude::*};
+ use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
+ 
++use crate::fingerprint;
++
+ /// 인증 창의 레이어 이름이자 접근성 이름. 컴포지터(comp/src/agent.rs)와 에이전트 데몬
+ /// (agent/src/atspi.rs)이 이 이름의 창을 에이전트가 건드리지 못하게 막는다. 사용자만 답해야 하는 AI
+ /// 접근 요청 창(agent_access.rs)도 이 이름을 쓴다
+@@ -83,10 +88,24 @@ pub fn face_status(purpose: &str, state: &str) -> bool {
+     let Some(dialog) = agent.dialog.borrow().clone() else {
+         return false;
+     };
++    // Nobody has pressed OK: a face alone must not allow it
++    if dialog.stop_if_not_asked() {
++        return true;
++    }
+     dialog.show_face(state);
+     true
+ }
+ 
++/// What happens to the finger that the window waits for
++pub fn finger(number: u64, step: fingerprint::Step) {
++    let dialog = AGENT
++        .with(|agent| agent.borrow().upgrade())
++        .and_then(|agent| agent.dialog.borrow().clone());
++    if let Some(dialog) = dialog {
++        dialog.show_finger(number, step);
++    }
++}
++
+ /// 세션의 polkit 인증 에이전트가 된다. polkitd가 (다시) 뜰 때마다 등록한다
+ pub fn start(app: &gtk::Application, tr: &Rc<Translations>) {
+     let agent = Rc::new(Agent {
+@@ -499,7 +518,13 @@ fn unescape(line: &str) -> String {
+ }
+ 
+ /// 암호 사본. 버릴 때 0으로 덮는다
+-struct Secret(Vec<u8>);
++pub(crate) struct Secret(pub(crate) Vec<u8>);
++
++impl AsRef<[u8]> for Secret {
++    fn as_ref(&self) -> &[u8] {
++        &self.0
++    }
++}
+ 
+ impl Drop for Secret {
+     fn drop(&mut self) {
+@@ -517,6 +542,14 @@ enum Helper {
+ /// 도우미와 나누는 대화 하나 (암호 한 번 확인)
+ struct Session {
+     task: glib::JoinHandle<()>,
++    /// The user that it checks
++    login: String,
++    /// The person has pressed OK. Until then only a finger can answer
++    submitted: Cell<bool>,
++    /// The helper waits for this request of the fingerprint service, or for a line with the password
++    finger: Cell<Option<u64>>,
++    /// The password went to the helper before its question
++    sent: Cell<bool>,
+     /// 도우미 쪽으로 쓰는 스트림. 연결되기 전에는 None
+     output: RefCell<Option<gio::OutputStream>>,
+     helper: RefCell<Option<Helper>>,
+@@ -527,6 +560,18 @@ struct Session {
+ }
+ 
+ impl Session {
++    /// The person has typed this password
++    fn answer(&self, password: Secret) {
++        self.submitted.set(true);
++        if self.finger.take().is_some() {
++            // An empty line only ends the wait for the finger: the face can answer then, or PAM asks
++            self.sent.set(!password.0.is_empty());
++            self.write(password.0.clone());
++        } else {
++            self.answer.replace(Some(password));
++        }
++    }
++
+     fn write(&self, mut line: Vec<u8>) {
+         line.push(b'\n');
+         let Some(output) = self.output.borrow().clone() else {
+@@ -593,17 +638,26 @@ async fn open_helper(
+ 
+ /// 인증을 요청한 앱: (이름, 아이콘). 프로세스의 실행 파일을 Exec로 실행하는 앱을 찾는다
+ fn requesting_app(pid: u32) -> Option<(String, Option<gio::Icon>)> {
+-    let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+-    gio::AppInfo::all().into_iter().find_map(|app| {
+-        let executable = app.executable();
+-        let path = if executable.is_absolute() {
+-            Some(executable)
+-        } else {
+-            glib::find_program_in_path(&executable)
+-        }?;
+-        let path: PathBuf = std::fs::canonicalize(path).ok()?;
+-        (path == exe).then(|| (app.display_name().to_string(), app.icon()))
+-    })
++    app_of(&[std::fs::read_link(format!("/proc/{pid}/exe")).ok()?])
++}
++
++/// The app of the first of these programs that belongs to one
++pub(crate) fn app_of(programs: &[PathBuf]) -> Option<(String, Option<gio::Icon>)> {
++    gio::AppInfo::all()
++        .into_iter()
++        .filter_map(|app| {
++            let executable = app.executable();
++            let path = if executable.is_absolute() {
++                Some(executable)
++            } else {
++                glib::find_program_in_path(&executable)
++            }?;
++            let path: PathBuf = std::fs::canonicalize(path).ok()?;
++            let place = programs.iter().position(|program| *program == path)?;
++            Some((place, app))
++        })
++        .min_by_key(|(place, _)| *place)
++        .map(|(_, app)| (app.display_name().to_string(), app.icon()))
+ }
+ 
+ /// 동작의 설명. polkitd는 systemd 동작(시간대, 기기 이름)의 번역(gettext-domain)을 쓰지 않아 영어로
+@@ -684,6 +738,10 @@ struct Dialog {
+     icon: gtk::Widget,
+     glyph: FaceGlyph,
+     face_timer: RefCell<Option<glib::SourceId>>,
++    /// What the request wants, and below it how to allow it
++    message: gtk::Label,
++    request: String,
++    hint: String,
+     user: gtk::Entry,
+     password: gtk::PasswordEntry,
+     /// PAM이 보이는 글(일회용 코드 등)을 물을 때 쓰는 칸
+@@ -748,25 +806,22 @@ impl Dialog {
+         } else {
+             "auth-hint-admin"
+         });
+-        panel.append(
+-            &gtk::Label::builder()
+-                .label(format!(
+-                    "{}\n{hint}",
+-                    action_message(
+-                        &tr,
+-                        &request.action_id,
+-                        &request.message,
+-                        &request.details,
+-                        app.as_ref().map(|(name, _)| name.as_str())
+-                    )
+-                ))
+-                .justify(gtk::Justification::Center)
+-                .wrap(true)
+-                .wrap_mode(gtk::pango::WrapMode::WordChar)
+-                .max_width_chars(34)
+-                .css_classes(["auth-message"])
+-                .build(),
++        let wants = action_message(
++            &tr,
++            &request.action_id,
++            &request.message,
++            &request.details,
++            app.as_ref().map(|(name, _)| name.as_str()),
+         );
++        let message = gtk::Label::builder()
++            .label(format!("{wants}\n{hint}"))
++            .justify(gtk::Justification::Center)
++            .wrap(true)
++            .wrap_mode(gtk::pango::WrapMode::WordChar)
++            .max_width_chars(34)
++            .css_classes(["auth-message"])
++            .build();
++        panel.append(&message);
+ 
+         let fields = gtk::Box::builder()
+             .orientation(gtk::Orientation::Vertical)
+@@ -832,6 +887,9 @@ impl Dialog {
+             icon,
+             glyph,
+             face_timer: RefCell::default(),
++            message,
++            request: wants,
++            hint,
+             user,
+             password,
+             answer,
+@@ -870,7 +928,7 @@ impl Dialog {
+         dialog
+     }
+ 
+-    fn present(&self) {
++    fn present(self: &Rc<Self>) {
+         // 창을 띄우기 전에 포커스를 정해야 이름 칸의 글이 선택된 채로 남지 않는다
+         let focus: &gtk::Widget = if self.user.text().is_empty() {
+             self.user.upcast_ref()
+@@ -880,10 +938,98 @@ impl Dialog {
+         GtkWindowExt::set_focus(&self.window, Some(focus));
+         self.window.present();
+         self.user.select_region(0, 0);
++        self.wait_for_finger();
++    }
++
++    /// The user whose name is in the window
++    fn identity(&self) -> Option<Identity> {
++        let entered = self.user.text();
++        self.identities
++            .iter()
++            .find(|identity| identity.is_named(&entered))
++            .cloned()
++    }
++
++    /// Starts the check before somebody presses OK, if this user has a finger
++    fn wait_for_finger(self: &Rc<Self>) {
++        let Some(identity) = self.identity() else {
++            return;
++        };
++        let weak = Rc::downgrade(self);
++        glib::spawn_future_local(async move {
++            if !fingerprint::has_finger(&identity.login).await {
++                return;
++            }
++            if let Some(dialog) = weak.upgrade()
++                && dialog.invocation.borrow().is_some()
++                && dialog.session.borrow().is_none()
++            {
++                dialog.begin(identity, None);
++            }
++        });
++    }
++
++    /// Ends a check that nobody has asked for with OK
++    fn stop_if_not_asked(&self) -> bool {
++        let waits = self
++            .session
++            .borrow()
++            .as_ref()
++            .is_some_and(|session| !session.submitted.get());
++        if waits && let Some(session) = self.session.take() {
++            session.close();
++            self.show_hint(false);
++        }
++        waits
++    }
++
++    fn show_hint(&self, finger: bool) {
++        let hint = if finger {
++            self.tr.get("auth-hint-finger")
++        } else {
++            self.hint.clone()
++        };
++        self.message.set_text(&format!("{}\n{hint}", self.request));
++    }
++
++    fn show_finger(&self, number: u64, step: fingerprint::Step) {
++        let waits = self
++            .session
++            .borrow()
++            .as_ref()
++            .is_some_and(|session| session.finger.get() == Some(number));
++        if !waits {
++            return;
++        }
++        match step {
++            fingerprint::Step::Scan => self.show_hint(true),
++            // The window has its field already
++            fingerprint::Step::Typed => {}
++            fingerprint::Step::NoMatch => self.show_info(&self.tr.get("finger-no-match"), true),
++            fingerprint::Step::Match => self.show_info(&self.tr.get("auth-face-match"), false),
++            fingerprint::Step::End => {
++                if let Some(session) = self.session.borrow().as_ref() {
++                    session.finger.set(None);
++                }
++                self.show_hint(false);
++                self.info.set_visible(false);
++            }
++        }
+     }
+ 
+     /// 확인: 도우미가 물음을 기다리면 답하고, 아니면 새로 확인을 시작한다
+     fn submit(self: &Rc<Self>) {
++        let identity = self.identity();
++        let other = |session: &Session| {
++            !session.submitted.get()
++                && identity
++                    .as_ref()
++                    .is_none_or(|identity| identity.login != session.login)
++        };
++        // The check that began with the window is for another user than the name says now
++        if self.session.borrow().as_ref().is_some_and(other) {
++            self.stop_if_not_asked();
++        }
+         if let Some(session) = self.session.borrow().as_ref() {
+             if session.asking.replace(false) {
+                 let field: &gtk::Editable = if self.echo.get() {
+@@ -893,26 +1039,35 @@ impl Dialog {
+                 };
+                 let text = field.text();
+                 field.set_text("");
++                session.submitted.set(true);
++                self.info.set_visible(false);
+                 self.set_busy(true);
+                 session.write(text.as_bytes().to_vec());
++            } else if !session.submitted.get() {
++                session.answer(self.take_password());
+             }
+             return;
+         }
+-        let entered = self.user.text();
+-        let Some(identity) = self
+-            .identities
+-            .iter()
+-            .find(|identity| identity.is_named(&entered))
+-            .cloned()
+-        else {
++        let Some(identity) = identity else {
+             self.failed();
+             return;
+         };
++        let password = self.take_password();
++        self.begin(identity, Some(password));
++    }
++
++    /// The typed password. The window waits for the answer
++    fn take_password(&self) -> Secret {
+         let password = Secret(self.password.text().as_bytes().to_vec());
+         self.password.set_text("");
+         self.info.set_visible(false);
+         self.set_busy(true);
++        password
++    }
+ 
++    /// Starts the helper. Without a password only a finger can answer, until somebody types it
++    fn begin(self: &Rc<Self>, identity: Identity, password: Option<Secret>) {
++        let login = identity.login.clone();
+         let weak = Rc::downgrade(self);
+         let cookie = self.cookie.clone();
+         let task = glib::spawn_future_local(async move {
+@@ -954,9 +1109,13 @@ impl Dialog {
+         });
+         self.session.replace(Some(Session {
+             task,
++            login,
+             output: RefCell::default(),
+             helper: RefCell::default(),
+-            answer: RefCell::new(Some(password)),
++            submitted: Cell::new(password.is_some()),
++            finger: Cell::new(None),
++            sent: Cell::new(false),
++            answer: RefCell::new(password),
+             asking: Cell::new(false),
+         }));
+     }
+@@ -968,10 +1127,21 @@ impl Dialog {
+                 let Some(session) = session.as_ref() else {
+                     return;
+                 };
++                if session.sent.take() {
++                    // The answer is on its way
++                    return;
++                }
+                 if let Some(answer) = session.answer.take() {
+                     session.write(answer.0.clone());
+                     return;
+                 }
++                if !session.submitted.get() && !echo {
++                    // No finger any more. The window already shows the field, and the name can still change
++                    session.finger.set(None);
++                    session.asking.set(true);
++                    self.show_hint(false);
++                    return;
++                }
+                 // PAM이 더 묻는다 (일회용 코드, 새 암호 등): 그 물음을 칸에 보이고 답을 기다린다
+                 session.asking.set(true);
+                 let text = text.trim().trim_end_matches(':').trim().to_owned();
+@@ -991,7 +1161,19 @@ impl Dialog {
+                 }
+             }
+             Event::Error(text) => self.show_info(&text, true),
+-            Event::Info(text) => self.show_info(&text, false),
++            Event::Info(text) => match fingerprint::number_in(&text) {
++                Some(number) => {
++                    if let Some(session) = self.session.borrow().as_ref() {
++                        session.finger.set(Some(number));
++                        if let Some(password) = session.answer.take() {
++                            session.answer(password);
++                            return;
++                        }
++                    }
++                    fingerprint::claim(number, &self.window);
++                }
++                None => self.show_info(&text, false),
++            },
+             Event::Done(true) => self.finish(true),
+             Event::Done(false) => self.failed(),
+         }
+@@ -1047,9 +1229,15 @@ impl Dialog {
+     }
+ 
+     /// 틀렸다: 창을 흔들고 암호를 다시 묻는다
+-    fn failed(&self) {
++    fn failed(self: &Rc<Self>) {
++        self.show_hint(false);
++        // The check that began with the window ended by itself: nobody typed a wrong password
++        if self.stop_if_not_asked() {
++            return;
++        }
+         if let Some(session) = self.session.take() {
+             session.close();
++            self.wait_for_finger();
+         }
+         self.echo.set(false);
+         self.answer.set_visible(false);
+@@ -1059,15 +1247,7 @@ impl Dialog {
+         self.password.set_text("");
+         self.set_busy(false);
+         self.user.set_sensitive(true);
+-        let shake = self.shakes.get();
+-        self.shakes.set(shake.wrapping_add(1));
+-        let (old, new) = if shake.is_multiple_of(2) {
+-            ("shake-b", "shake-a")
+-        } else {
+-            ("shake-a", "shake-b")
+-        };
+-        self.panel.remove_css_class(old);
+-        self.panel.add_css_class(new);
++        crate::service_dialog::shake(&self.panel, &self.shakes);
+         self.password.grab_focus();
+     }
+ 
+diff --git a/shell/src/service_dialog.rs b/shell/src/service_dialog.rs
+index 7afd126..7a0c583 100644
+--- a/shell/src/service_dialog.rs
++++ b/shell/src/service_dialog.rs
+@@ -206,15 +206,7 @@ impl Frame {
+ 
+     /// 틀렸을 때처럼 판을 옆으로 흔든다 (style.css의 shake-a, shake-b)
+     pub fn shake(&self) {
+-        let shake = self.shakes.get();
+-        self.shakes.set(shake.wrapping_add(1));
+-        let (old, new) = if shake.is_multiple_of(2) {
+-            ("shake-b", "shake-a")
+-        } else {
+-            ("shake-a", "shake-b")
+-        };
+-        self.panel.remove_css_class(old);
+-        self.panel.add_css_class(new);
++        shake(&self.panel, &self.shakes);
+     }
+ 
+     /// 창을 띄운다. 포커스는 띄우기 전에 정해야 칸의 글이 선택된 채로 남지 않는다
+@@ -264,6 +256,19 @@ fn text_label(text: &str, class: &str) -> gtk::Label {
+         .build()
+ }
+ 
++/// 판을 옆으로 흔든다. 애니메이션을 다시 시작하려고 두 클래스를 번갈아 쓴다
++pub(crate) fn shake(panel: &gtk::Box, shakes: &Cell<u32>) {
++    let shake = shakes.get();
++    shakes.set(shake.wrapping_add(1));
++    let (old, new) = if shake.is_multiple_of(2) {
++        ("shake-b", "shake-a")
++    } else {
++        ("shake-a", "shake-b")
++    };
++    panel.remove_css_class(old);
++    panel.add_css_class(new);
++}
++
+ /// 암호 칸과 그 아래 "암호 보기" 체크 상자 (macOS의 Wi-Fi 암호 창). 칸은 GTK의 암호 칸이라 글을 바꿀 수
+ /// 없는 메모리에 두고, 체크 상자는 칸 안의 글 위젯의 보이기만 바꾼다
+ pub(crate) fn password_field(
+-- 
+2.53.0
+

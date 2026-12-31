@@ -1,6 +1,6 @@
 # Fingerprint first, password as the fallback
 
-State: **parts 1 to 3 are written and tested without the real sensor, nothing is installed** (2027-01-01). Part 4 is open.
+State: **all parts are written and tested without the real sensor, nothing is installed** (2027-01-01). An independent review comes next.
 The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`docs/issues/fingerprint.md`](../issues/fingerprint.md).
 
 "Finger" below means a finger of the account that the prompt asks about.
@@ -90,3 +90,6 @@ not against a hostile program in the session.
 
 1. Tests, `fpd` request, PAM module. 2. Polkit window and panel in the shell. 3. Keyring. 4. Fingers, face and first login. After each part: an independent
 review, the yes of the user, a test under another PAM service name, then the installation.
+
+Installation: `fingerprint/install-approve.sh apply`, test, `keep`. Without `keep` a timer takes the lines out of the PAM files after 15 minutes. The desktop programs come from
+`patches/to-apply/0008` to `0011`. The face service asks for the finger with an empty password; the PAM service `buntos-face-finger` answers it.
