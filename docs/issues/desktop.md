@@ -967,14 +967,14 @@ hardware bring-up and sleep are done:
 
 ## Dragging a window to a screen edge does nothing
 
-- **State:** done in the source on 2027-01-01, not installed, never ran on a real screen. `patches/to-apply/0006-feat-comp-dragging-a-window-…`. The user approved the mockup ("blue look").
+- **State:** installed on 2027-01-01 at 09:46 with the defaults for a new account, runs from the next login. Not yet tried on a real screen. Undo: [tablet-state.md](../tablet-state.md). `patches/to-apply/0006-feat-comp-dragging-a-window-…`. The user approved the mockup ("blue look").
 - **Behaviour:** left and right edge: that half. Top: maximized. Bottom: minimized into an empty slot that the Dock opens. A blue pane shows it before the person lets go. Escape or away from the edge: nothing. The full rules are in section 11 of `docs/design/DESIGN-SPEC.md` in `source/`.
 - **Code:** `comp/src/window_edges.rs`. It uses the halves, the maximized place, the slots of the minimize effect and the spring of the workspaces, so it adds no second way to place a window.
 - **Switch:** Settings › Desktop & Dock › "Drag windows to screen edges", on at first.
 - **Trap:** smithay calls a grab with the lock of the pointer held. What changes the window waits for `insert_idle`.
 - **Left out on purpose:** quarters in the corners, and a choice of the window for the other half.
 - **Limit:** after a drag that began on a maximized window, Escape gives the window its normal size and place, not the maximized one.
-- **Check by hand after the install:** each edge with the mouse, the finger and the pen; Escape while the pane shows; portrait; the edge between the monitor and the tablet (wait 0.3 s there); the Dock while it is hidden; a drag that starts from a maximized window; a terminal, because its size goes in steps.
+- **Check by hand after the login:** each edge with the mouse, the finger and the pen; Escape while the pane shows; portrait; the edge between the monitor and the tablet (wait 0.3 s there); the Dock while it is hidden; a drag that starts from a maximized window; a terminal, because its size goes in steps.
 
 ## "Use GTK" as the default in Helium
 
