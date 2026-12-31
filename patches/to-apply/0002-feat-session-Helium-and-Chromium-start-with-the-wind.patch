@@ -1,7 +1,7 @@
 From 5f1e7b963299c5109c6cff3523bdf9f1dd5c96d6 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 09:21:36 +1100
-Subject: [PATCH 2/5] feat(session): Helium and Chromium start with the window
+Subject: [PATCH] feat(session): Helium and Chromium start with the window
  buttons of buntOS
 
 A new account got the grey buttons of Chromium, because "Use GTK" is off in a

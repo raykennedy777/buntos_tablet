@@ -1,0 +1,110 @@
+From f37cdeb238d7d615782de76083b7775cb6acec89 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:40:35 +1100
+Subject: [PATCH] feat(shell): the automatic workspace dots stay for 3 seconds
+
+They went away in the moment in which the person was back on the first
+workspace, so nobody saw the bright dot move there. Another visit in that
+time keeps them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md |  2 +-
+ shell/src/workspaces.rs    | 31 ++++++++++++++++++++++++++++++-
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 05c8f9c6..07e5d402 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -297,7 +297,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
+ **Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). A click goes to that workspace. With one workspace there is nothing.
+-- "When in Use" (the default) shows the dots, one for each workspace, also an empty one, only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces. A new account so looks as if it had one, and a person who swipes to an empty one sees where they are and how to go back.
++- "When in Use" (the default) shows the dots, one for each workspace, also an empty one, only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces. A new account so looks as if it had one, and a person who swipes to an empty one sees where they are and how to go back. Back on the first one, the dots stay for 3 seconds: the bright one moves there first.
+ - Each takes 20px and the whole height of the bar. A dot is 8px. The one that is shown has the full colour of the text, the others 42%. A number is 12px, 600, on a 20×18px capsule; the one that is shown has the background of a hover, the others 70%.
+ - They are on the menu bar of each screen. The Window menu has then "Move to Workspace n" for each; the one that is shown is grey.
+ 
+diff --git a/shell/src/workspaces.rs b/shell/src/workspaces.rs
+index b7d642c2..bf281f0e 100644
+--- a/shell/src/workspaces.rs
++++ b/shell/src/workspaces.rs
+@@ -12,6 +12,7 @@
+ use std::{
+     cell::{Cell, RefCell},
+     rc::Rc,
++    time::Duration,
+ };
+ 
+ use bunt_i18n::{FluentArgs, Translations};
+@@ -26,6 +27,9 @@ const KEY: &str = "menu-bar-workspaces";
+ /// The most that the compositor offers (MOST in comp/src/workspaces.rs)
+ pub const MOST: u32 = 3;
+ 
++/// The automatic dots stay this long after the person is back on the first workspace. They see the bright dot move there
++const COOLDOWN: Duration = Duration::from_secs(3);
++
+ /// How the menu bar shows them
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ enum Look {
+@@ -61,6 +65,8 @@ struct Inner {
+     state: Cell<Option<(u32, u32)>>,
+     /// More than the first one is in use. Also true with a compositor that does not know
+     in_use: Cell<bool>,
++    /// The dots go away when it ends
++    cooldown: RefCell<Option<glib::SourceId>>,
+     look: Cell<Look>,
+     proxy: RefCell<Option<gio::DBusProxy>>,
+     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
+@@ -72,6 +78,7 @@ impl Workspaces {
+         let this = Self(Rc::new(Inner {
+             state: Cell::new(None),
+             in_use: Cell::new(true),
++            cooldown: RefCell::default(),
+             look: Cell::default(),
+             proxy: RefCell::default(),
+             subscriptions: RefCell::default(),
+@@ -180,7 +187,7 @@ impl Workspaces {
+             gio::DBusSignalFlags::NONE,
+             move |signal| {
+                 if let (Some(inner), Some((in_use,))) = (weak.upgrade(), signal.parameters.get()) {
+-                    Workspaces(inner).set_in_use(in_use);
++                    Workspaces(inner).in_use_changed(in_use);
+                 }
+             },
+         );
+@@ -230,7 +237,29 @@ impl Workspaces {
+         }
+     }
+ 
++    /// The signal of the compositor. Dots come at once and go after the cooldown. A visit to another workspace ends it
++    fn in_use_changed(&self, in_use: bool) {
++        if in_use {
++            return self.set_in_use(true);
++        }
++        if !self.0.in_use.get() || self.0.cooldown.borrow().is_some() {
++            return;
++        }
++        let weak = Rc::downgrade(&self.0);
++        let cooldown = glib::timeout_add_local_once(COOLDOWN, move || {
++            if let Some(inner) = weak.upgrade() {
++                // It has ended by itself: nothing to remove
++                inner.cooldown.take();
++                Workspaces(inner).set_in_use(false);
++            }
++        });
++        self.0.cooldown.replace(Some(cooldown));
++    }
++
+     fn set_in_use(&self, in_use: bool) {
++        if let Some(cooldown) = self.0.cooldown.take() {
++            cooldown.remove();
++        }
+         if self.0.in_use.replace(in_use) != in_use {
+             self.notify();
+         }
+-- 
+2.53.0
+

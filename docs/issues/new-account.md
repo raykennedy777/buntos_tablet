@@ -5,7 +5,7 @@ home folders. The rule: a value that belongs to everyone has a place in the syst
 folder gets a file only where a program has no other place.
 
 - **State:** built and tested, **not installed** (2027-01-01). The coloured buttons, the start values and the system parts count from the next login after the install.
-- **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account", "a new account has three workspaces".
+- **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account", "a new account has three workspaces", "the automatic workspace dots stay for 3 seconds".
 - **Install and undo:** `scripts/all-accounts/install.sh` (root), see [tablet-state.md](../tablet-state.md).
 
 ## For everyone
@@ -48,6 +48,7 @@ The user wants one workspace to begin with, because new people lose their apps o
 those who know it.
 
 - **Rule:** the menu bar shows the dots when another workspace than the first is shown, when a window is on one that is not shown, or when the person chose the number in Settings. So one accidental swipe shows an empty desktop **and** the dots: a click on the first one goes back, and so does a click on the app in the Dock.
+- **Back on the first one** the dots stay for 3 seconds (the user, 2027-01-01), so that the person sees the bright dot move there. `COOLDOWN` in `shell/src/workspaces.rs`.
 - **A minimized window** counts for no workspace: it comes back on the one that is shown.
 - **Where:** `workspaces_in_use` in `comp/src/workspaces.rs`, D-Bus `GetWorkspacesInUse` and `WorkspacesInUseChanged`, the look `automatic` ("When in Use") of the GSettings key `menu-bar-workspaces`. "Dots" shows them always.
 - **The overview** shows its row of workspaces from two on, also for a new account: the person asked for that view, and it teaches that there are more. The Window menu has "Move to Workspace n" for the same reason.

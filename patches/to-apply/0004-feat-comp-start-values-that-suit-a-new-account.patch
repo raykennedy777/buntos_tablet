@@ -1,7 +1,7 @@
 From eeab795f1899901ba280441bf4a06b1f70535633 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 09:24:53 +1100
-Subject: [PATCH 4/5] feat(comp): start values that suit a new account
+Subject: [PATCH] feat(comp): start values that suit a new account
 
 A new account had a screen that never went off, no sleep, swipes that a
 person has to know, and a terminal that starts a coding agent it does not

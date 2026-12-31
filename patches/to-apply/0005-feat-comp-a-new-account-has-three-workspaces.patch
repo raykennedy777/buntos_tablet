@@ -1,7 +1,7 @@
 From 829f74a54a815f64dd5a19ed4ac105f02e417136 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 09:37:36 +1100
-Subject: [PATCH 5/5] feat(comp): a new account has three workspaces
+Subject: [PATCH] feat(comp): a new account has three workspaces
 
 The menu bar still shows nothing until another one than the first is in use.
 Then it shows a dot for each workspace, also for an empty one.
