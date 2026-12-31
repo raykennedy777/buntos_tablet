@@ -946,7 +946,7 @@ hardware bring-up and sleep are done:
 
 ## The Foot icon is too small in the Dock
 
-- **State:** fixed and installed on 2027-01-01: the original picture, only larger. A new drawing in the style of buntOS was installed for some minutes before it. The user: "it should be the original foot icon, just resized".
+- **State:** fixed and installed on 2027-01-01: the original picture, only larger. A new drawing in the style of buntOS was installed for some minutes before it. The user: "it should be the original foot icon, just resized". The user on the result: "perfect, looks great".
 - **Cause:** the picture itself. The shell asks for the same size for each icon. The tile of the stock icon fills 80 % of its box and has almost square corners. The tiles of buntOS (Apps, System Settings, Package Manager) fill 87 % and have round ones.
 - **Measured** at 48 px and scale 2.25, share of the box that is filled (width x height):
 
