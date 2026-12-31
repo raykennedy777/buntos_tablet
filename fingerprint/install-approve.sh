@@ -59,11 +59,15 @@ apply)
 	install -m644 $O/pam_tb375fc_fp.so $L/pam_tb375fc_fp.so.new; sync $L/pam_tb375fc_fp.so.new; mv $L/pam_tb375fc_fp.so.new $L/pam_tb375fc_fp.so
 	restart || { undo_files; restart; exit 1; }
 	# from here on a mistake could lock everybody out
-	timer
+	# after a power cut the undo must be complete, before a PAM file is different
+	timer; sync -f $L; sync -f $P; sync -f $U
 	install -m644 host/face.pam $FACE.new; sync $FACE.new; mv $FACE.new $FACE		# an empty one would mean "other"
 	$L/pam-lines add "${PAM[@]}"
 	echo "On. Test sudo now, with a finger and with the password. Then: sudo $0 keep. Without it, the PAM files go back at $(date -d '+15 min' +%H:%M), or at a restart." ;;
 keep)
+	for f in "${PAM[@]}"; do
+		grep -q pam_tb375fc_fp.so $f || { echo "$f has no finger any more: the time is over, or the tablet started again. Run apply again." >&2; exit 1; }
+	done
 	no_timer; echo "The PAM files stay." ;;
 undo)
 	[ ! -x $L/pam-lines ] || $L/pam-lines remove "${PAM[@]}"

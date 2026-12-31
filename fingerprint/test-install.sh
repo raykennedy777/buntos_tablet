@@ -28,6 +28,7 @@ ok "the timer starts, and at a restart it happens at once" "$(tail -2 /calls | t
 ok "the face service gets its file" "$(cmp /etc/pam.d/buntos-face-finger ${I%/*}/host/face.pam && ls /etc/pam.d | grep -c 'new$')" 0
 ok "the module is there" "$(cat $L/pam_tb375fc_fp.so)" new; bash $I apply >/dev/null; ok "a second time keeps the first state" "$(cat $P/before-approve/fppass)" old
 sh -c "$(sed -n 's/^ExecStart=//p' $U.service)"; ok "what the timer does" "$(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" 0
+bash $I keep >/dev/null 2>&1; ok "keep after it: an error, and the timer stays" "$? $(ls $U.* | wc -l)" "1 2"
 bash $I apply >/dev/null; bash $I keep >/dev/null; ok "keep: no timer, and the lines stay" "$(ls $U.* 2>/dev/null | wc -l) $(grep -l pam_tb375fc_fp.so /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1} | wc -l)" "0 5"
 bash $I apply >/dev/null; bash $I undo >/dev/null; ok "undo" "$(state)" "$before"; ok "and no timer" "$(ls $U.* 2>/dev/null | wc -l)" 0
 exit $bad

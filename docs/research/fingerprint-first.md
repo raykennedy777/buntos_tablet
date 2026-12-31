@@ -81,7 +81,8 @@ program that pretends to be the desktop can wait for such a touch. What the serv
 
 - A match for a prompt waits 0.5 s. It does not count if the power button is pressed, or if all screens are off.
 - While two programs say that they are the desktop, no prompt gets a finger.
-- It cannot stop a hostile program that ends the real desktop, or draws a false panel and gets a deliberate touch.
+- It cannot stop a hostile program that ends or stops the real desktop, takes over its connection (`pidfd_getfd`; this kernel has no Yama), or draws a
+  false panel and gets a deliberate touch.
 
 **More commands without a terminal:** `sudo` remembers a permission for 15 minutes, for the same terminal, or without one for the same parent program. So
 `sh -c 'sudo a; sudo b'` needs one touch, and the panel says that. `Defaults timestamp_timeout=0` would end it, but then each `sudo` in a terminal and over

@@ -32,7 +32,7 @@ Load order: `ffa-core`, `ffa-module`, `tb375fc_fp_hw`, `isee-ffa`, `gf_tee`.
 fingerprint/runtime/make.sh                # first time only
 fingerprint/build.sh
 python3 fingerprint/test-fpd.py            # the rules, with a simulated sensor (00:00:15)
-fingerprint/test-host.sh                   # real password check and account hooks, in a container (docker)
+fingerprint/test-host.sh                   # real password check and account hooks, in a container (docker, or scripts/throwaway.sh)
 scripts/throwaway.sh "python3 fingerprint/test-approve.py"    # sudo, su and polkit, in a system that is gone after it (00:02:00)
 sudo fingerprint/install.sh ~/buntos-build/teeiroot
 ```

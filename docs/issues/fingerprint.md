@@ -65,7 +65,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **First review:** 2 high, 5 medium and some low points. All of them were tricks to get a touch or a finger for something that the person did not see:
   a hidden program that pretends to be the desktop, a late match, a press of the power button, a count of wrong fingers that a program could clear, and a
   first finger after each login. They are fixed with tests, or written down as a limit.
-- **Left:** the second review; the installation; `sudo`, a polkit window, login, lock screen and the card of the first login by hand; the test of
+- **Second review:** no way in without the finger or the password. 2 medium points (the check of dark screens did not work on this tablet; a program of a
+  user who logged out held up the next user) and 3 low ones. All are fixed, with tests.
+- **Left:** the installation; `sudo`, a polkit window, login, lock screen and the card of the first login by hand; the test of
   [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches.
 
 ## Five rejected scans at the login screen

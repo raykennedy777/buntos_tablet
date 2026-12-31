@@ -11,6 +11,7 @@ if [ ! -e /etc/fp-throwaway ]; then
 	exec docker run --rm --init -v "$PWD:/src:ro" fp-test2 /src/test-host.sh
 fi
 P=/var/lib/tb375fc-fp L=/usr/local/libexec/tb375fc-fp n=0
+trap 'r=$?; [ $r = 0 ] || echo "FAIL ended after $n checks, code $r"' EXIT	# "set -e" says nothing
 is() { n=$((n + 1)); [ "$2" = "$3" ] && echo "ok   $1" || { echo "FAIL $1: '$2', not '$3'"; bad=1; }; }
 mkdir -p $L /run/tb375fc-fp $P /etc/shadow-maint/user{del,add}-post.d
 gcc -O2 -Wall -Wextra -Werror -o $L/fppass host/fppass.c -lpam

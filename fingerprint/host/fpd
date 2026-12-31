@@ -74,6 +74,8 @@ window. No check here can prevent that, because the desktop belongs to the same 
 was for something else:
 - The reader can be in the power button, which people press many times each day. A match for a prompt waits a moment,
   and it does not count if the button was pressed or all screens are off.
+- This ends if the program stops the real desktop, or takes its connection over (the kernel lets a program of the same
+  user do that).
 - If a second program says that it is the desktop, it hears "busy", and no prompt gets a finger as long as both try.
 - Wrong fingers for prompts have a count of their own. Only a finger, or a password that root saw, clears it: "password"
   from a program of USER (the lock screen) clears only the count of the lock screen.
@@ -105,7 +107,7 @@ SHADOW = "/etc/shadow"
 SEAT = "/run/systemd/seats/seat0"       # from systemd-logind
 PROC = "/proc"
 INPUTS, DEVICES = "/sys/class/input", "/dev/input"
-SCREENS = "/sys/class/drm"
+SCREENS, LIGHTS = "/sys/class/drm", "/sys/class/backlight"
 KEY_POWER = 116
 DESKTOP = "/usr/bin/bunt-shell"
 SETTINGS = "/usr/bin/bunt-settings"
@@ -201,19 +203,26 @@ def command(pid):
 
 
 def dark():
-    """Are all screens off? False if nobody can tell."""
-    states = []
+    """Are all screens off? False if nobody can tell. A screen that the desktop turned off is still connected, but not
+    "enabled". While a video decoder runs, only the backlight of the built-in screen goes off."""
+    def read(path):
+        try:
+            with open(path) as f:
+                return f.read().strip()
+        except OSError:
+            return ""
     try:
-        for name in os.listdir(SCREENS):
-            try:
-                with open(f"{SCREENS}/{name}/enabled") as a, open(f"{SCREENS}/{name}/dpms") as b:
-                    if a.read().strip() == "enabled":
-                        states.append(b.read().strip())
-            except OSError:
-                pass            # not a connector
+        lights = [f"{LIGHTS}/{n}" for n in os.listdir(LIGHTS)]
     except OSError:
-        pass
-    return bool(states) and "On" not in states
+        lights = []
+    unlit = bool(lights) and all(read(l + "/brightness") == "0" or read(l + "/bl_power") not in ("", "0") for l in lights)
+    try:
+        names = os.listdir(SCREENS)
+    except OSError:
+        return False
+    states = [read(f"{SCREENS}/{n}/dpms") == "On" and not (unlit and re.search("-(DSI|eDP|LVDS)-", n))
+              for n in names if read(f"{SCREENS}/{n}/status") == "connected"]
+    return bool(states) and not any(states)
 
 
 class PowerButton:
@@ -233,8 +242,12 @@ class PowerButton:
                     words = f.read().split()[::-1]
                 if not int(words[KEY_POWER // 64], 16) >> KEY_POWER % 64 & 1:
                     continue
-                self.files.append(os.open(f"{DEVICES}/{n}", os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC))
             except (OSError, ValueError, IndexError):
+                continue
+            try:
+                self.files.append(os.open(f"{DEVICES}/{n}", os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC))
+            except OSError as e:
+                log(f"cannot watch the power button of {n}: {e.strerror}")
                 continue
             # only this key: other keys must not fill the buffer
             for kind, code in ((0, 1), (1, KEY_POWER)):
@@ -963,6 +976,8 @@ class Service:
             self.save_tries()
             if c.uid == c.owner and not good:
                 self.knows(c.user)
+            if c.op in ("add", "delete") and not good:
+                self.forgive(pwd.getpwuid(c.uid).pw_name, False)
             c.proved = True
             self.sel.register(c.conn, selectors.EVENT_READ, c)
             self.request(c, c.words)            # who may do it, and what is there: look again
@@ -1064,7 +1079,8 @@ class Service:
             if len(words) > 1 or c.uid not in PEOPLE or not on_screen(c.uid) or not is_program(c.pid, DESKTOP):
                 c.send("denied")
                 return self.drop(c)
-            if self.panel and not self.gone(self.panel):
+            # a program of a user who logged out must not hold up the next one
+            if self.panel and on_screen(self.panel.uid) and not self.gone(self.panel):
                 # one of the two shows nothing, and nobody knows which one
                 log("a second program says that it is the desktop: no finger for its prompts")
                 self.rival = time.monotonic() + RIVAL

@@ -44,7 +44,7 @@ def owners():
 
 
 SENSOR = f'''#!/usr/bin/python3
-import sys, os, threading
+import sys, os, threading, time
 print("ready", flush=True)
 def ev():
     while True:
@@ -54,6 +54,7 @@ for l in sys.stdin:
     if l != "auth-id\\n": open("{d}/cmd", "a").write(l)
     elif os.path.exists("{d}/no-id"): print("error -22", flush=True); continue
     else: print("auth-id 4711", flush=True)
+    if l == "cancel\\n" and os.path.exists("{d}/slow"): time.sleep(.6)
     print("ok", flush=True)
 '''
 # reads the password as the real ones do, byte by byte. "slow-" passwords take a second to check
@@ -90,7 +91,10 @@ def build():
     put('"/run/systemd/seats/seat0"', f'"{d}/seat"')
     put('PROC = "/proc"', f'PROC = "{d}/proc"')
     put('"/sys/class/input", "/dev/input"', f'"{d}/input", "{d}/dev"')
-    put('SCREENS = "/sys/class/drm"', f'SCREENS = "{d}/drm"')
+    put('SCREENS, LIGHTS = "/sys/class/drm", "/sys/class/backlight"', f'SCREENS, LIGHTS = "{d}/drm", "{d}/light"')
+    # a FIFO knows no ioctl: the mask is written down, and a file says which key is down
+    put("fcntl.ioctl(self.files[-1], 0x40104593, struct.pack(", f'open("{d}/masks", "a").write(f"{{kind}} {{bits.raw.hex().rstrip(chr(48))}}\\n"); (lambda *a: 0)(struct.pack(')
+    put("fcntl.ioctl(f, 0x80604518, keys)", f'keys[116 // 8] |= os.path.exists("{d}/down") << 116 % 8')
     put("\nHOLD = .5 ", "\nHOLD = .3 ")
     put("\nRIVAL = 10 ", "\nRIVAL = 1 ")
     put("\nFIRST = 600 ", "\nFIRST = 3 ")
@@ -711,11 +715,14 @@ def approve():
 
 def tricks():
     """A touch that was for something else, and a program that says it is the desktop"""
-    os.makedirs(d + "/input/event1/device/capabilities"); os.makedirs(d + "/input/event2/device/capabilities"); os.makedirs(d + "/dev"); os.makedirs(d + "/drm/card1-A"); os.makedirs(d + "/drm/version")
+    os.makedirs(d + "/input/event1/device/capabilities"); os.makedirs(d + "/input/event2/device/capabilities"); os.makedirs(d + "/dev"); os.makedirs(d + "/drm/card1-A"); os.makedirs(d + "/drm/card1-DSI-1"); os.makedirs(d + "/drm/version"); os.makedirs(d + "/light/panel")
     write("input/event1/device/capabilities/key", "18000000000000 0\n"); write("input/event2/device/capabilities/key", "400 0 0 0 0 0\n")
     for x in "12": os.mkfifo(d + "/dev/event" + x)
-    def screen(dpms, enabled="enabled"): write("drm/card1-A/enabled", enabled + "\n"); write("drm/card1-A/dpms", dpms + "\n")
-    screen("On"); seat(); caller(); w = panel()
+    def screen(inner="On", outer=None, light="256", power="0"):
+        for name, state in (("DSI-1", inner), ("A", outer)):
+            write(f"drm/card1-{name}/status", "connected\n" if state else "disconnected\n"); write(f"drm/card1-{name}/dpms", (state or "Off") + "\n"); write(f"drm/card1-{name}/enabled", "enabled\n" if state == "On" else "disabled\n")
+        write("light/panel/brightness", light + "\n"); write("light/panel/bl_power", power + "\n")
+    screen(); seat(); caller(); w = panel()
     def press(code=116, value=1):
         f = os.open(d + "/dev/event1", os.O_WRONLY | os.O_NONBLOCK); os.write(f, struct.pack("@llHHi", 1, 2, 1, code, value) + struct.pack("@llHHi", 1, 2, 0, 0, 0)); os.close(f)
     def ask(more="", wait=.9):
@@ -732,7 +739,15 @@ def tricks():
     c, no = ask(); touch("match 7"); seat(1002, "c2"); eq(c.rest(), ["cancelled"], "another user comes in that moment"); seat(); w.r()
     v = begin("ann", "verify ann"); press_free = not any("event1" in os.readlink(f"/proc/{p.pid}/fd/{f}") for f in os.listdir(f"/proc/{p.pid}/fd")); touch("match 7"); eq((v.r(), press_free), ("match", True), "the lock screen waits for nothing: there the button is a normal way")
     # screens
-    c, no = ask(); screen("Off"); touch("match 7"); eq(c.r(.6), "", "all screens are off: a touch allows nothing"); screen("Off", "disabled"); time.sleep(.9); touch("match 7"); eq(c.r(), "match", "a screen that is not in use says nothing"); w.r(); w.r(); screen("On")
+    c, no = ask()
+    for how, what in ((("Off",), "the screen is off"), (("Off", "Off"), "both screens are off"), (("On", None, "0"), "only the light is off"), (("On", None, "256", "4"), "the light has no power")):
+        screen(*how); touch("match 7"); eq(c.r(.5), "", what + ": a touch allows nothing"); time.sleep(.9)
+    screen("Off", "On", "0"); touch("match 7"); eq(c.r(), "match", "a monitor is on: it counts"); w.r(); w.r(); screen()
+    # what the kernel is asked for
+    eq(set(open(d + "/masks").read().split("\n")[:-1]), {"0 02", "1 " + "00" * 14 + "1"}, "only the power key wakes this program")
+    c, no = ask(); write("down", ""); touch("match 7"); eq(c.r(.5), "", "the button is still down"); os.unlink(d + "/down"); time.sleep(.9); touch("match 7"); eq(c.r(), "match", "and up again"); w.r(); w.r()
+    # the sensor program has not answered the last cancel
+    write("slow", ""); v = begin("ann", "verify ann"); v.close(); time.sleep(.05); v = C("ann", "verify ann"); v.r(); time.sleep(.25); touch("match 7"); eq(v.r(.1), "", "a match from before the cancel"); time.sleep(.5); touch("match 7"); eq(v.r(), "match", "one after it"); os.unlink(d + "/slow")
     # a match from the scan before
     c, no = ask(wait=0); time.sleep(.15); touch("match 7"); eq((c.r(.5), w.r(.1)), ("", ""), "a match before the scan of this prompt starts is not for it"); time.sleep(.4); touch("match 7"); eq(c.r(), "match", "one after it is"); w.r(); w.r()
     c, no = ask(wait=0); [touch("nomatch") for _ in range(3)]; eq(c.r(.2), "", "the same for a wrong one"); c.close(); w.r(); time.sleep(.2)
@@ -745,6 +760,8 @@ def tricks():
     c, no = ask(); [(touch("nomatch"), c.r(), w.r()) for _ in range(5)]; v = C("ann", "verify ann"); eq(v.r(), "blocked", "the lock screen counts them too"); one("ann", "password ann"); v = begin("ann", "verify ann"); touch("match 7"); eq(v.r(), "match", "a finger of the user"); c, no = ask(); eq(c.r(.1), "", "clears both"); c.close(); w.r(); time.sleep(.2)
     # two desktops
     c, no = ask(); eq(one("ann", "panel"), "busy", "a second desktop gets nothing"); eq((c.rest(), w.r()), (["away"], "end " + no), "and the prompt that is open ends"); eq(one("root", "approve ann sudo"), "away", "the next one too"); time.sleep(1.1); c, no = ask(); touch("match 7"); eq(c.r(), "match", "when it stops, the first one goes on"); w.r(); w.r()
+    seat(1002, "c2"); b = C("bob", "panel"); eq((b.r(), w.rest()), ("ok", []), "the desktop of the next user takes the place of a program that stayed after a logout"); b.close(); seat(); time.sleep(.1); w = panel()
+    c, no = ask(); [(touch("nomatch"), c.r(), w.r()) for _ in range(5)]; eq(one("ann", "has ann"), "no", "five wrong ones"); k = C("ann", "add ann"); k.r(); k.say("pw-ann"); k.r(); k.close(); time.sleep(.2); eq(one("ann", "has ann"), "yes", "a right password in Settings clears them")
     # whose finger
     eq([one(*q) for q in (("bob", "has ann"), ("ann", "has bob"), ("ann", "has eve"), ("_greetd", "has ann"), ("ann", "has root"))], ["denied"] * 5, "who may ask for a finger"); seat(1002, "c2"); eq((one("bob", "has ann"), one("bob", "has bob"), one("bob", "has eve"), one("ann", "has ann")), ("yes", "yes", "denied", "denied"), "the user on the screen may, for an administrator")
 
