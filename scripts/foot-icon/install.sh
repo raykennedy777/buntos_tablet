@@ -1,5 +1,5 @@
 #!/bin/bash
-# install.sh install <foot.svg> | undo: put our icon over the one of Debian's foot, for all users. Needs root, restarts nothing.
+# install.sh install <foot.svg> | undo: put the larger icon over the one of Debian's foot, for all users. Needs root, restarts nothing.
 # Local diversions keep it through an update of foot. A buntos-foot with the same icon takes them over (its preinst).
 set -euo pipefail
 I=/usr/share/icons/hicolor

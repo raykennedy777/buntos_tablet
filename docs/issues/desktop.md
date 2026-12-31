@@ -946,7 +946,7 @@ hardware bring-up and sleep are done:
 
 ## The Foot icon is too small in the Dock
 
-- **State:** fixed and installed on 2027-01-01. The user chose drawing A of three from pictures in their own Dock.
+- **State:** fixed and installed on 2027-01-01: the original picture, only larger. A new drawing in the style of buntOS was installed for some minutes before it. The user: "it should be the original foot icon, just resized".
 - **Cause:** the picture itself. The shell asks for the same size for each icon. The tile of the stock icon fills 80 % of its box and has almost square corners. The tiles of buntOS (Apps, System Settings, Package Manager) fill 87 % and have round ones.
 - **Measured** at 48 px and scale 2.25, share of the box that is filled (width x height):
 
@@ -959,7 +959,7 @@ hardware bring-up and sleep are done:
   | Helium, T3 Code | 96 x 96 %, 100 x 100 % |
 
   No other icon has the fault of Foot, so there is no rule in the shell.
-- **Fix:** `patches/to-apply/0001-feat-foot-…`: our own `foot.svg` in `buntos-foot`, with a diversion of Debian's `foot.svg` as for `/usr/bin/foot`. Debian's `48x48/apps/foot.png` goes aside too: at a scale of 100 % GTK takes it before the SVG.
+- **Fix:** `patches/to-apply/0001-feat-foot-…`: `foot.svg` with a `viewBox` that takes the empty edge away (the only change), in `buntos-foot`, with a diversion of Debian's `foot.svg` as for `/usr/bin/foot`. Debian's `48x48/apps/foot.png` goes aside too: at a scale of 100 % GTK takes it before the SVG.
 - **Tested:** `tools/package/test.sh` on `tablet` (94) and `up105b` (104), with an update of Debian's foot, an upgrade that stops, and the installed state. The real shell on a sway without a screen shows it in the Dock, Apps and the overview, in light and dark. The menu bar shows the name of an app, no icon.
 - **Foot Client and Foot Server** do not show in Apps: `/usr/local/share/applications` hides them.
 - **Limit:** a running shell can show the old icon in the Dock until the next login.

@@ -1,31 +1,31 @@
-From c2ec8ba9b3063c48a36e5b7b7ad7506489028cc5 Mon Sep 17 00:00:00 2001
+From 9183fbe6bdfe72aefa6c074f780b69ebbfdebe9f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 09:11:23 +1100
-Subject: [PATCH] feat(foot): the terminal has an icon in the style of the
- other apps
+Date: Fri, 1 Jan 2027 09:20:39 +1100
+Subject: [PATCH] feat(foot): the icon of the terminal is as large as the other
+ app icons
 
-The tile of the icon of Debian's foot is 103 of 128 wide with almost square
-corners. The tiles of buntOS are 112 of 128 with round ones, so the terminal
-looked small and foreign in the Dock. buntos-foot now brings its own icon and
-diverts Debian's SVG and PNG, in the same way as the program.
+The tile of the icon of foot is 103 of 128 wide, the tiles of buntOS are 112,
+so the terminal looked small in the Dock. buntos-foot now brings the same
+picture without its empty edge and diverts Debian's SVG and PNG, in the same
+way as the program.
 
 Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
 ---
  docs/design/DESIGN-SPEC.md          |  4 +-
- image/foot/foot.svg                 | 24 +++++++++
+ image/foot/foot.svg                 | 96 +++++++++++++++++++++++++++++
  tools/image/stage.sh                |  1 +
  tools/package/buntos-foot/control   |  3 +-
- tools/package/buntos-foot/copyright |  4 ++
- tools/package/buntos-foot/postrm    | 45 +++++++++++-----
- tools/package/buntos-foot/preinst   | 18 +++++--
+ tools/package/buntos-foot/copyright | 10 +++
+ tools/package/buntos-foot/postrm    | 45 ++++++++++----
+ tools/package/buntos-foot/preinst   | 18 ++++--
  tools/package/files.list            |  4 +-
- tools/package/test.sh               | 80 ++++++++++++++++++++++++++++-
- 9 files changed, 161 insertions(+), 22 deletions(-)
+ tools/package/test.sh               | 80 +++++++++++++++++++++++-
+ 9 files changed, 239 insertions(+), 22 deletions(-)
  create mode 100644 image/foot/foot.svg
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
-index a7536b3..fa78c31 100644
+index a7536b3..e8c63a4 100644
 --- a/docs/design/DESIGN-SPEC.md
 +++ b/docs/design/DESIGN-SPEC.md
 @@ -1,4 +1,4 @@
@@ -38,7 +38,7 @@ index a7536b3..fa78c31 100644
    - v0.6.54 (2026-12-27): The overview of all windows (section 11), its choice for the swipes up and down (section 9). Differences from macOS (section 15)
    - v0.6.55 (2026-12-27): The agent terminal has one size on all screens (section 11)
    - v0.6.56 (2026-12-27): The battery level on the lock screen when a charger is plugged in during a sleep (section 8)
-+  - v0.6.57 (2027-01-01): The tile of the app icons, and an icon of our own for the terminal (section 13)
++  - v0.6.57 (2027-01-01): The tile of the app icons, and the icon of the terminal in the same size (section 13)
  - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
  - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
  - 목적
@@ -46,39 +46,111 @@ index a7536b3..fa78c31 100644
  - **기호 아이콘.** Adwaita 기호 아이콘(adwaita-icon-theme 51)을 먼저 쓴다.
  - **직접 만든 아이콘.** 없는 것은 `shell/data/icons/`에 16×16 기호 SVG(채움만, 검정)로 만들고 이름에 `org.buntos.` 접두사를 단다. 지금 있는 것: Logo, Apps, ControlCenter, Focus(방해 금지), Appearance(다크 모드), LowPower, StayAwake·StayAwakeOff(깨어 있기: 켜면 김이 나는 잔, 끄면 빈 잔), Sleep(잠자기: 큰 z와 작은 z), Agent(AI 에이전트: 포인터와 반짝임), CaptureScreen·CaptureWindow·CaptureSelection(⇧⌘5 도구 막대의 꽉 찬 화면, 제목 막대가 있는 창, 점선 사각형), RecordScreen·RecordSelection(⇧⌘5 도구 막대의 화면 테두리·점선 사각형과 오른쪽 아래의 기록 점), KeyShift·KeyShiftOn·KeyCapsLock(화면 키보드의 Shift 끔, 한 번, Caps Lock), KeyDelete, KeyReturn, KeyGlobe(지구본), KeyboardHide(키보드 가리기), KeyCut·KeyCopy·KeyPaste(화면 키보드 단축 줄의 가위, 겹친 종이, 클립보드), KeyExpand·KeyCollapse(후보를 펼치고 접는 갈매기표. 획은 KeyReturn과 같다).
  - **앱 아이콘.** 컬러다(Dock 48px, 모든 앱 64px, 알림 32px). 패키지 매니저(`org.buntos.PackageManager`, `packages/data/`)는 파란 바탕에 열린 상자와 내려오는 화살표다. 아이콘이 없는 패키지도 이 그림으로 보인다.
-+- **The tile of app icons.** It is 112 of 128 wide and high with corners of 26, and a gradient that is lighter at the top. The terminal (`image/foot/foot.svg`) is a white prompt with a green cursor on a dark tile. `buntos-foot` puts it over the icon of Debian's foot, whose tile is 103 of 128 with almost square corners.
++- **The tile of app icons.** It is 112 of 128 wide and high with corners of 26, and a gradient that is lighter at the top. The terminal keeps the icon of foot. Its tile is only 103 of 128, so `buntos-foot` brings the same picture with a tile of 112 (`image/foot/foot.svg`).
  
  ## 14. UI를 바꿀 때 체크리스트
  
 diff --git a/image/foot/foot.svg b/image/foot/foot.svg
 new file mode 100644
-index 0000000..fe934d1
+index 0000000..6c899f0
 --- /dev/null
 +++ b/image/foot/foot.svg
-@@ -0,0 +1,24 @@
-+<?xml version="1.0" encoding="UTF-8"?>
+@@ -0,0 +1,96 @@
++<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 +<!--
-+SPDX-FileCopyrightText: 2026 buntOS contributors
-+SPDX-License-Identifier: GPL-3.0-or-later
++SPDX-FileCopyrightText: 2020 Lennard Hofmann
++SPDX-License-Identifier: CC-BY-SA-4.0
 +
-+The terminal: a prompt and a cursor on the same tile as the other app icons of buntOS. The package buntos-foot puts it over
-+the icon of Debian's foot, whose tile is smaller and has almost square corners
++The icon of foot (icons/hicolor/scalable/apps/foot.svg in its source). Changed by buntOS: only the viewBox is new. It takes
++the empty edge away, so that the tile is as large as the tiles of the buntOS app icons, 112 of 128
 +-->
-+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
-+  <defs>
-+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
-+      <stop offset="0" stop-color="#3d4454"/>
-+      <stop offset="1" stop-color="#12151c"/>
-+    </linearGradient>
-+    <linearGradient id="mark" x1="0" y1="0" x2="0" y2="1">
-+      <stop offset="0" stop-color="#ffffff"/>
-+      <stop offset="1" stop-color="#d9dfea"/>
-+    </linearGradient>
-+  </defs>
-+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#background)"/>
-+  <rect x="9.5" y="9.5" width="109" height="109" rx="24.5" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="3"/>
-+  <path d="M36 42l24 22-24 22" fill="none" stroke="url(#mark)" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
-+  <rect x="67" y="80.5" width="30" height="11" rx="5.5" fill="#30d158"/>
++<svg
++  xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://www.w3.org/2000/svg" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
++  width="128" height="128"
++  viewBox="5.137 5.137 117.725 117.725"
++  inkscape:version="1.0 (4035a4fb49, 2020-05-01)">
++ <title>foot logo</title>
++ <sodipodi:namedview showgrid="true">
++  <inkscape:grid empspacing="4" />
++ </sodipodi:namedview>
++ <metadata>
++  <rdf:RDF>
++   <cc:Work>
++    <dc:format>image/svg+xml</dc:format>
++    <dc:type
++      rdf:resource="http://purl.org/dc/dcmitype/StillImage" />
++    <dc:creator>
++     <cc:Agent>
++      <dc:title>Lennard Hofmann</dc:title>
++     </cc:Agent>
++    </dc:creator>
++    <dc:source>https://freesvg.org/human-footprints</dc:source>
++    <cc:license
++      rdf:resource="http://creativecommons.org/licenses/by-sa/4.0/" />
++    <dc:title>foot logo</dc:title>
++    <dc:subject>
++     <rdf:Bag>
++      <rdf:li>terminal emulator</rdf:li>
++      <rdf:li>footprint</rdf:li>
++     </rdf:Bag>
++    </dc:subject>
++    <dc:date>2020-06-23</dc:date>
++    <dc:description>Black square representing a terminal showing a human footprint as a prompt symbol and an underscore as the cursor</dc:description>
++   </cc:Work>
++  </rdf:RDF>
++ </metadata>
++ <rect
++   id="terminal-border"
++   ry="7.9238095" rx="7.9238095"
++   y="12.495239" x="12.495239"
++   height="103.00952" width="103.00952"
++   style="fill:#c0bfbc" />
++ <rect
++   id="terminal-bg"
++   style="fill:#282828"
++   width="96" height="96"
++   x="16" y="16"
++   rx="7.3846154" ry="7.3846154" />
++ <g
++   transform="matrix(0.85714209,0,0,0.85714209,3.4285132,-145.99985)" id="foot">
++  <path
++    style="fill:#fbf1c7"
++    id="main"
++    d="m 37.0057,207.12866 c -0.9539,-0.24232 -1.8766,-0.41748 -2.7117,-0.49721 -4.1121,-0.39258 -5.433,-0.0326 -7.5067,2.04908 -2.8434,2.85385 -2.2667,6.90676 1.4644,10.38038 8.0896,7.53109 8.2202,12.581 0.4808,18.2752 -3.1863,2.34409 -5.492,7.85321 -4.4994,10.73911 1.2501,3.63469 6.0098,5.02447 10.1635,2.97341 3.8964,-1.92373 8.3104,-8.49971 11.3208,-16.36234 0.2509,-0.65526 0.4966,-1.31942 0.7268,-1.9912 0.6909,-2.01525 1.2796,-4.09527 1.7466,-6.17933 1.4109,-6.29466 1.0666,-11.19321 -0.9956,-14.13789 -1.287,-1.83788 -6.056,-4.19923 -10.1892,-5.24924 z" />
++  <g
++    transform="translate(-1890.6933,-335.56903)" id="toes" style="fill:#fbf1c7">
++   <ellipse
++     id="toe3"
++     style="fill:#fbf1c7"
++     cx="1934.6934" cy="540.29291"
++     rx="2" ry="2.2761035" />
++   <ellipse
++     id="toe4"
++     style="fill:#fbf1c7"
++     cx="1939.0691" cy="543.35553"
++     rx="1.6242591" ry="1.7864922" />
++   <ellipse
++     id="toe5"
++     style="fill:#fbf1c7"
++     cx="1941.3607" cy="547.06903"
++     rx="1.33263" ry="1.5" />
++   <ellipse
++     id="toe1"
++     style="fill:#fbf1c7"
++     cx="1921.8835" cy="536.06903"
++     rx="3.8097539" ry="4.5" />
++   <ellipse
++     id="toe2"
++     style="fill:#fbf1c7"
++     cx="1929.1934" cy="537.56903"
++     rx="2.5" ry="3" />
++  </g>
++ </g>
++ <rect
++   id="cursor"
++   y="64" x="48"
++   height="4" width="22"
++   style="fill:#fbf1c7" />
 +</svg>
 diff --git a/tools/image/stage.sh b/tools/image/stage.sh
 index 5dd4dd6..340fa65 100755
@@ -93,7 +165,7 @@ index 5dd4dd6..340fa65 100755
  	"$stage/usr/share/applications/org.buntos.Settings.desktop"
  install -D -m 0644 "$repo/packages/data/org.buntos.PackageManager.desktop" \
 diff --git a/tools/package/buntos-foot/control b/tools/package/buntos-foot/control
-index 2230aec..c176c6f 100644
+index 2230aec..7f950f3 100644
 --- a/tools/package/buntos-foot/control
 +++ b/tools/package/buntos-foot/control
 @@ -4,4 +4,5 @@ Depends: foot
@@ -101,23 +173,36 @@ index 2230aec..c176c6f 100644
   Debian's foot built with a clipboard-copy-or-cancel key binding, so that
   Ctrl+C copies the selection when there is one. It diverts Debian's
 - /usr/bin/foot to /usr/bin/foot.dpkg-dist.
-+ /usr/bin/foot to /usr/bin/foot.dpkg-dist, and the icon of Debian's foot in
-+ the same way.
++ /usr/bin/foot to /usr/bin/foot.dpkg-dist, and the icon in the same way: it
++ is the one of foot, only larger.
 diff --git a/tools/package/buntos-foot/copyright b/tools/package/buntos-foot/copyright
-index d1e1ccf..a07c6a2 100644
+index d1e1ccf..d7da2aa 100644
 --- a/tools/package/buntos-foot/copyright
 +++ b/tools/package/buntos-foot/copyright
-@@ -12,6 +12,10 @@ Copyright: Daniel Eklöf and foot contributors
+@@ -12,6 +12,11 @@ Copyright: Daniel Eklöf and foot contributors
   2026 buntOS contributors (the clipboard-copy-or-cancel patch)
  License: GPL-3.0-or-later and MIT
  
 +Files: usr/share/icons/hicolor/scalable/apps/foot.svg
-+Copyright: 2026 buntOS contributors
-+License: GPL-3.0-or-later
++Copyright: 2020 Lennard Hofmann
++License: CC-BY-SA-4.0
++Comment: The icon of foot. buntOS changed only its viewBox, so that it is larger.
 +
  License: MIT
   Permission is hereby granted, free of charge, to any person obtaining a copy
   of this software and associated documentation files (the "Software"), to deal
+@@ -31,6 +36,11 @@ License: MIT
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+ 
++License: CC-BY-SA-4.0
++ On Debian systems, the complete text of the Creative Commons
++ Attribution-ShareAlike 4.0 International Public License can be found in
++ /usr/share/common-licenses/CC-BY-SA-4.0.
++
+ License: GPL-3.0-or-later
+  On Debian systems, the complete text of the GNU General Public License
+  version 3 can be found in /usr/share/common-licenses/GPL-3.
 diff --git a/tools/package/buntos-foot/postrm b/tools/package/buntos-foot/postrm
 index b87c68a..40d0867 100755
 --- a/tools/package/buntos-foot/postrm
@@ -181,7 +266,7 @@ index b87c68a..40d0867 100755
  	;;
  esac
 diff --git a/tools/package/buntos-foot/preinst b/tools/package/buntos-foot/preinst
-index 910edbb..38faec6 100755
+index 910edbb..6069e18 100755
 --- a/tools/package/buntos-foot/preinst
 +++ b/tools/package/buntos-foot/preinst
 @@ -6,13 +6,14 @@
@@ -189,7 +274,7 @@ index 910edbb..38faec6 100755
  # 걸리므로 이 꾸러미의 파일까지 .dpkg-dist로 가 버린다. 그래서 이 꾸러미의 돌리기로 바꾼다(Debian 것은 이미 .dpkg-dist에
  # 있으니 파일은 옮기지 않는다)
 +#
-+# The icon goes the same way (2027-01-01): foot.svg of this package takes the place of Debian's. Debian's foot.png at 48 px goes
++# The icon goes the same way (2027-01-01): foot.svg of this package, the same picture but larger, takes the place of Debian's. Debian's foot.png at 48 px goes
 +# aside with nothing in its place: at a scale of 100% GTK takes a picture of the exact size before the SVG.
  set -e
  
@@ -219,7 +304,7 @@ index 910edbb..38faec6 100755
  esac
  exit 0
 diff --git a/tools/package/files.list b/tools/package/files.list
-index 4d07efb..ec36e5c 100644
+index 4d07efb..6391dad 100644
 --- a/tools/package/files.list
 +++ b/tools/package/files.list
 @@ -36,7 +36,7 @@ buntos-desktop /usr/share/icons/buntOS-buttons/*
@@ -235,7 +320,7 @@ index 4d07efb..ec36e5c 100644
  
  # 터미널: Ctrl+C·Ctrl+V를 고친 foot(image/foot). Debian foot의 /usr/bin/foot을 돌린다(preinst)
  buntos-foot /usr/bin/foot
-+# Its icon in the style of the other app icons (image/foot/foot.svg), over the one of Debian's foot (preinst)
++# Its icon, as large as the other app icons (image/foot/foot.svg), over the one of Debian's foot (preinst)
 +buntos-foot /usr/share/icons/hicolor/scalable/apps/foot.svg
  - /etc/xdg/foot/foot.ini
 diff --git a/tools/package/test.sh b/tools/package/test.sh
