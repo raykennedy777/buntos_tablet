@@ -57,14 +57,16 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Wish of the user:** a person types the password to set up the first finger, and after that only as the fallback.
 - **Design, list of all prompts, choices of the user, limits:** [research](../research/fingerprint-first.md).
 - **Code:** `fpd` ("approve"), `pam_tb375fc_fp.so`, `fpkeyd`; the desktop part is `patches/to-apply/0008` to `0011`.
-- **Install and undo:** `fingerprint/install-approve.sh apply`, test, `keep`; `undo`. Without `keep` the PAM files go back after 15 minutes and at each start.
+- **Install and undo:** first the desktop, `fingerprint/install-desktop.sh apply <folder>`, then a new login. Then `fingerprint/install-approve.sh apply`, test, `keep`;
+  `undo`. Without `keep` the PAM files go back after 15 minutes and at each start.
+- **Keyring of a new account:** the first login needs the password ("first" in `fpd`), and that login makes the keyring and opens it. A later login with a finger
+  opens it if the link is on. Proof: `keyring/test_pam.py` with the real PAM modules and the real `gnome-keyring-daemon`. To check on the tablet with a new account.
 - **Tests:** `test-fpd.py`, `test-host.sh`, `test-approve.py` and `test-install.sh` in `scripts/throwaway.sh`; `keyring/README.md`.
 - **First review:** 2 high, 5 medium and some low points. All of them were tricks to get a touch or a finger for something that the person did not see:
   a hidden program that pretends to be the desktop, a late match, a press of the power button, a count of wrong fingers that a program could clear, and a
   first finger after each login. They are fixed with tests, or written down as a limit.
 - **Left:** the second review; the installation; `sudo`, a polkit window, login, lock screen and the card of the first login by hand; the test of
-  [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches; whether the keyring of a new account is open before
-  the first app starts.
+  [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches.
 
 ## Five rejected scans at the login screen
 

@@ -1,4 +1,4 @@
-From 6f812e490d504664f741bd7643333de5f0f0c216 Mon Sep 17 00:00:00 2001
+From 700d81aea0efd9aa4a88c9748a4aa6ac1c19698f Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 10:17:25 +1100
 Subject: [PATCH 10/11] feat(shell): a finger for sudo, su and the
@@ -19,9 +19,9 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  shell/data/style.css        |  28 ++
  shell/src/fingerprint.rs    | 916 ++++++++++++++++++++++++++++++++++++
  shell/src/main.rs           |   4 +
- shell/src/polkit_agent.rs   | 280 +++++++++--
+ shell/src/polkit_agent.rs   | 296 ++++++++++--
  shell/src/service_dialog.rs |  23 +-
- 9 files changed, 1252 insertions(+), 60 deletions(-)
+ 9 files changed, 1266 insertions(+), 62 deletions(-)
  create mode 100644 shell/src/fingerprint.rs
 
 diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
@@ -1121,7 +1121,7 @@ index 51d46e8..29bae9f 100644
          agent_access::start(app, &tr);
          // 저장된 Wi-Fi의 암호가 바뀌었거나 새 네트워크에 암호가 필요할 때 NetworkManager가 묻는 창
 diff --git a/shell/src/polkit_agent.rs b/shell/src/polkit_agent.rs
-index e34defe..d1c7528 100644
+index e34defe..7c5ebc5 100644
 --- a/shell/src/polkit_agent.rs
 +++ b/shell/src/polkit_agent.rs
 @@ -14,6 +14,9 @@
@@ -1217,7 +1217,7 @@ index e34defe..d1c7528 100644
      fn write(&self, mut line: Vec<u8>) {
          line.push(b'\n');
          let Some(output) = self.output.borrow().clone() else {
-@@ -593,17 +638,26 @@ async fn open_helper(
+@@ -593,17 +638,27 @@ async fn open_helper(
  
  /// 인증을 요청한 앱: (이름, 아이콘). 프로세스의 실행 파일을 Exec로 실행하는 앱을 찾는다
  fn requesting_app(pid: u32) -> Option<(String, Option<gio::Icon>)> {
@@ -1235,7 +1235,8 @@ index e34defe..d1c7528 100644
 +    app_of(&[std::fs::read_link(format!("/proc/{pid}/exe")).ok()?])
 +}
 +
-+/// The app of the first of these programs that belongs to one
++/// The app of the first of these programs that belongs to one. An app without a place in the menus, for example Python,
++/// only if there is no other: a script in a terminal is a request of the terminal
 +pub(crate) fn app_of(programs: &[PathBuf]) -> Option<(String, Option<gio::Icon>)> {
 +    gio::AppInfo::all()
 +        .into_iter()
@@ -1248,14 +1249,14 @@ index e34defe..d1c7528 100644
 +            }?;
 +            let path: PathBuf = std::fs::canonicalize(path).ok()?;
 +            let place = programs.iter().position(|program| *program == path)?;
-+            Some((place, app))
++            Some(((!app.should_show(), place), app))
 +        })
 +        .min_by_key(|(place, _)| *place)
 +        .map(|(_, app)| (app.display_name().to_string(), app.icon()))
  }
  
  /// 동작의 설명. polkitd는 systemd 동작(시간대, 기기 이름)의 번역(gettext-domain)을 쓰지 않아 영어로
-@@ -684,6 +738,10 @@ struct Dialog {
+@@ -684,6 +739,10 @@ struct Dialog {
      icon: gtk::Widget,
      glyph: FaceGlyph,
      face_timer: RefCell<Option<glib::SourceId>>,
@@ -1266,7 +1267,7 @@ index e34defe..d1c7528 100644
      user: gtk::Entry,
      password: gtk::PasswordEntry,
      /// PAM이 보이는 글(일회용 코드 등)을 물을 때 쓰는 칸
-@@ -748,25 +806,22 @@ impl Dialog {
+@@ -748,25 +807,22 @@ impl Dialog {
          } else {
              "auth-hint-admin"
          });
@@ -1307,7 +1308,7 @@ index e34defe..d1c7528 100644
  
          let fields = gtk::Box::builder()
              .orientation(gtk::Orientation::Vertical)
-@@ -832,6 +887,9 @@ impl Dialog {
+@@ -832,6 +888,9 @@ impl Dialog {
              icon,
              glyph,
              face_timer: RefCell::default(),
@@ -1317,7 +1318,7 @@ index e34defe..d1c7528 100644
              user,
              password,
              answer,
-@@ -870,7 +928,7 @@ impl Dialog {
+@@ -870,7 +929,7 @@ impl Dialog {
          dialog
      }
  
@@ -1326,7 +1327,7 @@ index e34defe..d1c7528 100644
          // 창을 띄우기 전에 포커스를 정해야 이름 칸의 글이 선택된 채로 남지 않는다
          let focus: &gtk::Widget = if self.user.text().is_empty() {
              self.user.upcast_ref()
-@@ -880,10 +938,98 @@ impl Dialog {
+@@ -880,10 +939,98 @@ impl Dialog {
          GtkWindowExt::set_focus(&self.window, Some(focus));
          self.window.present();
          self.user.select_region(0, 0);
@@ -1425,7 +1426,7 @@ index e34defe..d1c7528 100644
          if let Some(session) = self.session.borrow().as_ref() {
              if session.asking.replace(false) {
                  let field: &gtk::Editable = if self.echo.get() {
-@@ -893,26 +1039,35 @@ impl Dialog {
+@@ -893,26 +1040,35 @@ impl Dialog {
                  };
                  let text = field.text();
                  field.set_text("");
@@ -1468,7 +1469,7 @@ index e34defe..d1c7528 100644
          let weak = Rc::downgrade(self);
          let cookie = self.cookie.clone();
          let task = glib::spawn_future_local(async move {
-@@ -954,9 +1109,13 @@ impl Dialog {
+@@ -954,9 +1110,13 @@ impl Dialog {
          });
          self.session.replace(Some(Session {
              task,
@@ -1483,7 +1484,7 @@ index e34defe..d1c7528 100644
              asking: Cell::new(false),
          }));
      }
-@@ -968,10 +1127,21 @@ impl Dialog {
+@@ -968,10 +1128,21 @@ impl Dialog {
                  let Some(session) = session.as_ref() else {
                      return;
                  };
@@ -1505,7 +1506,7 @@ index e34defe..d1c7528 100644
                  // PAM이 더 묻는다 (일회용 코드, 새 암호 등): 그 물음을 칸에 보이고 답을 기다린다
                  session.asking.set(true);
                  let text = text.trim().trim_end_matches(':').trim().to_owned();
-@@ -991,7 +1161,19 @@ impl Dialog {
+@@ -991,7 +1162,19 @@ impl Dialog {
                  }
              }
              Event::Error(text) => self.show_info(&text, true),
@@ -1526,7 +1527,7 @@ index e34defe..d1c7528 100644
              Event::Done(true) => self.finish(true),
              Event::Done(false) => self.failed(),
          }
-@@ -1047,9 +1229,15 @@ impl Dialog {
+@@ -1047,9 +1230,15 @@ impl Dialog {
      }
  
      /// 틀렸다: 창을 흔들고 암호를 다시 묻는다
@@ -1543,7 +1544,7 @@ index e34defe..d1c7528 100644
          }
          self.echo.set(false);
          self.answer.set_visible(false);
-@@ -1059,15 +1247,7 @@ impl Dialog {
+@@ -1059,15 +1248,7 @@ impl Dialog {
          self.password.set_text("");
          self.set_busy(false);
          self.user.set_sensitive(true);
@@ -1560,6 +1561,35 @@ index e34defe..d1c7528 100644
          self.password.grab_focus();
      }
  
+@@ -1108,7 +1289,19 @@ pub(crate) fn requester_icon(
+         .halign(gtk::Align::Center)
+         .css_classes(["auth-icon"])
+         .build();
+-    if let Some(icon) = app.and_then(|(_, icon)| icon.as_ref()) {
++    let theme = gdk::Display::default().map(|display| gtk::IconTheme::for_display(&display));
++    // An icon that GTK cannot draw would leave only the badge, beside the middle
++    let drawn = |icon: &&gio::Icon| match icon.downcast_ref::<gio::FileIcon>() {
++        // GTK reads XPM as a texture, but it draws nothing for such an icon
++        Some(icon) => {
++            let file = icon.file();
++            file.path()
++                .is_none_or(|path| path.extension().is_none_or(|kind| kind != "xpm"))
++                && gdk::Texture::from_file(&file).is_ok()
++        }
++        None => theme.as_ref().is_none_or(|theme| theme.has_gicon(*icon)),
++    };
++    if let Some(icon) = app.and_then(|(_, icon)| icon.as_ref()).filter(drawn) {
+         let image = gtk::Image::from_gicon(icon);
+         image.set_pixel_size(64);
+         overlay.set_child(Some(&image));
+@@ -1126,7 +1319,6 @@ pub(crate) fn requester_icon(
+         overlay.add_overlay(&badge);
+         return overlay.upcast();
+     }
+-    let theme = gdk::Display::default().map(|display| gtk::IconTheme::for_display(&display));
+     let name = if !icon_name.is_empty() && theme.is_some_and(|theme| theme.has_icon(icon_name)) {
+         icon_name
+     } else {
 diff --git a/shell/src/service_dialog.rs b/shell/src/service_dialog.rs
 index 7afd126..7a0c583 100644
 --- a/shell/src/service_dialog.rs
