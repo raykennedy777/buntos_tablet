@@ -903,7 +903,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 
 ## Stay Awake stays on after the charger is unplugged
 
-- **State:** built on 2027-01-01, not installed (`patches/to-apply/0018`, on top of Night Light `0017`). Source `~/buntos-build/stay-awake/src`, branch `stay-awake-unplug`.
+- **State:** installed on 2027-01-01 (`patches/to-apply/0018`, on top of Night Light `0017`). Source `~/buntos-build/stay-awake/src`, branch `stay-awake-unplug`.
 - **Before:** Stay Awake stayed on after an unplug and after a new login. A tablet that is taken away from its desk then never slept, also with a closed cover.
 - **Rule** (`Unplug` in `comp/src/idle.rs`): it turns off after 10 s without external power, so a short drop at a dock does not count. Turned on while on battery, it
   stays on until a charger came and went. Left on from the last login, it turns off 10 s after a start on battery.

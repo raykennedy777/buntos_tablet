@@ -22,3 +22,11 @@ Make it again after a commit on `up105b` or `tablet`:
 ```bash
 git -C source bundle create ../source-backup/source-branches.bundle --branches --not origin/main
 ```
+
+## Branch for upstream
+
+`upstream-prep.bundle` has one branch, `slices`: the installed desktop with the newest work and the cleanup for upstream ([docs/upstream.md](../docs/upstream.md)). It needs `up105b` from the first bundle:
+
+```bash
+git -C source fetch ../source-backup/upstream-prep.bundle slices:slices
+```
