@@ -1,0 +1,797 @@
+From 30d1a2280615a7c2213bc0fcda53125c87bf61ae Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 21:03:38 +1100
+Subject: [PATCH] feat: the Night Light switch turns on the schedule, not the
+ colour
+
+With a schedule the switch now only says if Night Light is in use. Outside of
+the hours of the schedule it changes nothing on the screens, and the slider
+shows a preview only. Until now the switch made the screens warm at once, until
+the schedule changed the next time. That looked like a fault.
+
+The schedule "Off" is now "Manual": the screens are warm as long as the switch
+is on. System Settings says when the hours start, and the Control Center says
+"Scheduled" until then.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs                  |  53 +++++++--
+ comp/src/night_light.rs           | 176 ++++++++++++++----------------
+ comp/src/prefs.rs                 |   6 +-
+ docs/design/DESIGN-SPEC.md        |   2 +-
+ i18n/en/bunt-settings.ftl         |   4 +-
+ i18n/en/bunt-shell.ftl            |   2 +
+ i18n/ko/bunt-settings.ftl         |   4 +-
+ i18n/ko/bunt-shell.ftl            |   2 +
+ i18n/zh-Hans/bunt-settings.ftl    |   4 +-
+ i18n/zh-Hans/bunt-shell.ftl       |   2 +
+ settings/src/pages/night_light.rs |  37 ++++---
+ shell/src/control_center.rs       |   4 +-
+ shell/src/controls.rs             |  11 +-
+ shell/src/main.rs                 |   1 +
+ 14 files changed, 172 insertions(+), 136 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index a0f550a9..4ce5fbd1 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -739,6 +739,7 @@ pub enum Command {
+     AutoRotateChanged(AutoRotate),
+     /// Send the signal NightLightChanged
+     NightLightChanged(bool),
++    NightLightActiveChanged(bool),
+     /// StayAwakeChanged 신호를 보낸다
+     StayAwakeChanged(bool),
+     /// Send the signal StayAwakeEndsUnpluggedChanged
+@@ -756,7 +757,10 @@ pub enum Command {
+     /// ShortcutActivated 신호를 보낸다: 셸이 하는 단축키를 눌렀다
+     ShortcutActivated(&'static str),
+     /// 알림을 띄운다 (셸의 알림 서버, org.freedesktop.Notifications)
+-    Notify { title: String, body: String },
++    Notify {
++        title: String,
++        body: String,
++    },
+     /// MinimizedWindowsChanged 신호를 보낸다
+     MinimizedWindowsChanged,
+     /// Send the signal WorkspacesChanged: how many there are, and the one that is shown, from 1
+@@ -766,7 +770,10 @@ pub enum Command {
+     /// Send the signal OverviewChanged: where the names go on each screen (overview.rs). Empty hides them
+     OverviewChanged(Vec<OverviewScreen>),
+     /// AppSwitcherChanged 신호를 보낸다: 앱 전환 창의 앱(앱 ID, 최근 차례)과 고른 앱. -1이면 숨긴다
+-    AppSwitcher { apps: Vec<String>, selected: i32 },
++    AppSwitcher {
++        apps: Vec<String>,
++        selected: i32,
++    },
+     /// ScreenshotSaved 신호를 보낸다: 저장한 스크린샷 파일의 경로 (셸이 미리 보기를 띄운다)
+     ScreenshotSaved(String),
+     /// LockedChanged 신호를 보낸다: 화면을 잠갔거나 풀었다
+@@ -776,7 +783,10 @@ pub enum Command {
+     /// RecordingChanged 신호를 보낸다: 화면 기록을 시작했거나 멈췄다 (셸이 메뉴 막대의 기록 중단을 보인다)
+     RecordingChanged(bool),
+     /// RecordingSaved 신호를 보낸다: 저장한 화면 기록 파일과 그 미리 보기 그림 (플로팅 썸네일)
+-    RecordingSaved { path: String, preview: String },
++    RecordingSaved {
++        path: String,
++        preview: String,
++    },
+     /// InputModeChanged 신호를 보낸다: 포인터 모드와 터치 모드가 바뀌었다 (input_mode.rs)
+     InputModeChanged(crate::input_mode::InputMode),
+     /// AgentStateChanged 신호를 보낸다: AI 제어를 멈췄거나 다시 했고, 활동이 시작했거나 바뀌었거나 끝났다
+@@ -903,6 +913,9 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+                 &(state.enabled, state.available),
+             ),
+             Command::NightLightChanged(on) => emit(&connection, "NightLightChanged", &(on,)),
++            Command::NightLightActiveChanged(active) => {
++                emit(&connection, "NightLightActiveChanged", &(active,))
++            }
+             Command::StayAwakeChanged(on) => emit(&connection, "StayAwakeChanged", &(on,)),
+             Command::StayAwakeEndsUnpluggedChanged(on) => {
+                 emit(&connection, "StayAwakeEndsUnpluggedChanged", &(on,))
+@@ -1388,22 +1401,29 @@ impl Api {
+         self.request(Request::AutoRotate(enabled))
+     }
+ 
+-    /// Whether Night Light is on now, by the schedule or by the switch
++    /// Whether Night Light is switched on. With a schedule the screens can still have their normal colours
+     fn get_night_light(&self) -> bool {
+         self.snapshot.lock().unwrap().night_light.on
+     }
+ 
+-    /// Turn Night Light on or off. With a schedule it holds until the schedule changes it the next time
++    /// Turn Night Light on or off. With a schedule the screens are warm only in its hours
+     fn set_night_light(&self, on: bool) -> fdo::Result<()> {
+         self.request(Request::NightLight(on))
+     }
+ 
+-    /// Night Light: (on, the schedule "off", "sunset" or "custom", from and to in minutes after midnight, the colour in
+-    /// kelvin, when it changes by itself in seconds since 1970 or 0). NightLightChanged tells a change
+-    fn get_night_light_settings(&self) -> (bool, String, u32, u32, u32, i64) {
++    /// The screens are warm now: Night Light is on, and the schedule is in its hours
++    fn get_night_light_active(&self) -> bool {
++        self.snapshot.lock().unwrap().night_light.active
++    }
++
++    /// Night Light: (on, the screens are warm now, the schedule "off" (by hand), "sunset" or "custom", from and to in
++    /// minutes after midnight, the colour in kelvin, when the second one changes by itself in seconds since 1970 or 0).
++    /// NightLightChanged tells a change
++    fn get_night_light_settings(&self) -> (bool, bool, String, u32, u32, u32, i64) {
+         let state = self.snapshot.lock().unwrap().night_light;
+         (
+             state.on,
++            state.active,
+             state.schedule.name().into(),
+             state.from,
+             state.to,
+@@ -2802,6 +2822,13 @@ impl Api {
+         available: bool,
+     ) -> zbus::Result<()>;
+ 
++    /// The screens got warm by Night Light, or went back
++    #[zbus(signal)]
++    async fn night_light_active_changed(
++        emitter: &SignalEmitter<'_>,
++        active: bool,
++    ) -> zbus::Result<()>;
++
+     /// Night Light went on or off, or its settings changed (GetNightLightSettings)
+     #[zbus(signal)]
+     async fn night_light_changed(emitter: &SignalEmitter<'_>, on: bool) -> zbus::Result<()>;
+@@ -3557,6 +3584,7 @@ mod tests {
+         // Night Light: the copy, the signal, the switch, and values that do not exist
+         let state = NightLightState {
+             on: true,
++            active: false,
+             schedule: night_light::Schedule::Sunset,
+             from: 1320,
+             to: 420,
+@@ -3575,11 +3603,16 @@ mod tests {
+                 .unwrap()
+         );
+         assert!(proxy.call::<_, _, bool>("GetNightLight", &()).unwrap());
+-        type Settings = (bool, String, u32, u32, u32, i64);
++        assert!(
++            !proxy
++                .call::<_, _, bool>("GetNightLightActive", &())
++                .unwrap()
++        );
++        type Settings = (bool, bool, String, u32, u32, u32, i64);
+         let settings: Settings = proxy.call("GetNightLightSettings", &()).unwrap();
+         assert_eq!(
+             settings,
+-            (true, "sunset".into(), 1320, 420, 4000, 1_798_800_000)
++            (true, false, "sunset".into(), 1320, 420, 4000, 1_798_800_000)
+         );
+         proxy.call::<_, _, ()>("SetNightLight", &(false,)).unwrap();
+         assert!(matches!(next(), Request::NightLight(false)));
+diff --git a/comp/src/night_light.rs b/comp/src/night_light.rs
+index d4a3edbf..3bdb35a1 100644
+--- a/comp/src/night_light.rs
++++ b/comp/src/night_light.rs
+@@ -3,11 +3,12 @@
+ 
+ //! Night Light: warmer colours on all screens in the evening, as Night Shift of macOS and Night light of Windows.
+ //!
+-//! - The schedule is off, from sunset to sunrise, or between two times. The sun is calculated for the main city of the
++//! - The switch turns Night Light on or off as a whole, and stays until somebody presses it again, also after a new
++//!   login. While it is on, the schedule says when the screens are warm: by hand (as long as the switch is on), from
++//!   sunset to sunrise, or between two times. Outside of these hours the switch changes nothing on the screens.
++//! - The sun is calculated for the main city of the
+ //!   time zone (zone.tab), so this needs no position and no network. A time zone without a place (UTC) gets 18:00 to
+ //!   6:00.
+-//! - The switch works at any time. Against the schedule it holds until the next change of the schedule, without a
+-//!   schedule until somebody presses it again. Both survive a new login.
+ //! - The sun brings the colour in 30 minutes, a set time in one, the switch in half a second.
+ //!
+ //! The display driver of the TB375FC has neither GAMMA_LUT nor CTM, so the GPU does it: the last thing that is drawn on
+@@ -65,6 +66,7 @@ pub enum Schedule {
+     Sunset,
+     /// Between two times of the day
+     Custom,
++    /// By hand: warm as long as the switch is on
+     #[default]
+     #[serde(other)]
+     Off,
+@@ -86,36 +88,27 @@ impl Schedule {
+     }
+ }
+ 
+-/// Somebody pressed the switch against the schedule
+-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+-pub struct Manual {
+-    pub on: bool,
+-    /// Seconds since 1970. The schedule goes on then. None: until somebody presses the switch again
+-    #[serde(default, skip_serializing_if = "Option::is_none")]
+-    pub until: Option<i64>,
+-}
+-
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(default)]
+ pub struct NightLightPrefs {
++    /// The switch
++    pub on: bool,
+     pub schedule: Schedule,
+     /// Minutes after midnight, for [`Schedule::Custom`]
+     pub from: u32,
+     pub to: u32,
+     /// The colour of white, in kelvin
+     pub temperature: u32,
+-    #[serde(skip_serializing_if = "Option::is_none")]
+-    pub manual: Option<Manual>,
+ }
+ 
+ impl Default for NightLightPrefs {
+     fn default() -> Self {
+         Self {
++            on: false,
+             schedule: Schedule::Off,
+             from: 22 * 60,
+             to: 7 * 60,
+             temperature: 4000,
+-            manual: None,
+         }
+     }
+ }
+@@ -123,12 +116,15 @@ impl Default for NightLightPrefs {
+ /// What System Settings and the control center show (dbus.rs, GetNightLightSettings)
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct NightLightState {
++    /// The switch
+     pub on: bool,
++    /// The screens are warm now: it is on, and the schedule is in its hours
++    pub active: bool,
+     pub schedule: Schedule,
+     pub from: u32,
+     pub to: u32,
+     pub temperature: u32,
+-    /// When `on` changes by itself, in seconds since 1970. 0: never
++    /// When `active` changes by itself, in seconds since 1970. 0: never
+     pub next: i64,
+ }
+ 
+@@ -316,8 +312,8 @@ impl NightLight {
+         }
+     }
+ 
+-    /// Look at the clock. True if the saved settings changed: the switch gave way to the schedule
+-    fn plan(&mut self, now: i64, clock: Instant) -> bool {
++    /// Look at the clock
++    fn plan(&mut self, now: i64, clock: Instant) {
+         let fresh = self.planned_at.is_some_and(|at| {
+             (at..at + PLAN_AGAIN).contains(&now)
+                 && !self
+@@ -343,23 +339,8 @@ impl NightLight {
+                 }),
+             };
+         }
+-        let mut given_way = false;
+-        if let Some(Manual {
+-            on,
+-            until: Some(until),
+-        }) = self.prefs.manual
+-            && until <= now
+-        {
+-            self.prefs.manual = None;
+-            given_way = true;
+-            // The schedule now wants what the switch already did
+-            if let Some(phase) = self.phase.filter(|phase| phase.night == on) {
+-                self.settled = Some(phase.since);
+-            }
+-        }
+         self.preview_until = self.preview_until.filter(|until| clock < *until);
+         self.target = self.wanted(now);
+-        given_way
+     }
+ 
+     fn place(&mut self) -> Option<(f64, f64)> {
+@@ -376,11 +357,11 @@ impl NightLight {
+         if self.preview_until.is_some() {
+             return 1.0;
+         }
+-        if let Some(manual) = self.prefs.manual {
+-            return if manual.on { 1.0 } else { 0.0 };
++        if !self.prefs.on {
++            return 0.0;
+         }
+         let Some(phase) = self.phase else {
+-            return 0.0;
++            return 1.0;
+         };
+         let ramp = match self.prefs.schedule {
+             Schedule::Sunset => SUN_RAMP,
+@@ -448,25 +429,15 @@ impl NightLight {
+         self.preview_until = self.preview_until.max(Some(clock + length));
+     }
+ 
+-    fn on(&self) -> bool {
+-        match (self.prefs.manual, self.phase) {
+-            (Some(manual), _) => manual.on,
+-            (None, phase) => phase.is_some_and(|phase| phase.night),
+-        }
++    /// The screens are warm now, apart from a preview
++    fn active(&self) -> bool {
++        self.prefs.on && self.phase.is_none_or(|phase| phase.night)
+     }
+ 
++    /// In the hours of the schedule the colour comes at once
+     fn switch(&mut self, on: bool) {
+-        self.prefs.manual = match self.phase {
+-            Some(phase) if phase.night == on => {
+-                self.settled = Some(phase.since);
+-                None
+-            }
+-            Some(phase) => Some(Manual {
+-                on,
+-                until: phase.until,
+-            }),
+-            None => on.then_some(Manual { on, until: None }),
+-        };
++        self.prefs.on = on;
++        self.settled = self.phase.map(|phase| phase.since);
+         self.preview_until = None;
+     }
+ 
+@@ -475,7 +446,6 @@ impl NightLight {
+         self.prefs.schedule = schedule;
+         self.prefs.from = from % MINUTES_A_DAY;
+         self.prefs.to = to % MINUTES_A_DAY;
+-        self.prefs.manual = None;
+         self.planned_at = None;
+         self.plan(now, clock);
+         self.settled = self.phase.map(|phase| phase.since);
+@@ -483,12 +453,13 @@ impl NightLight {
+     }
+ 
+     fn state(&self) -> NightLightState {
+-        let next = match (self.prefs.manual, self.phase) {
+-            (Some(manual), _) => manual.until,
+-            (None, phase) => phase.and_then(|phase| phase.until),
+-        };
++        let next = self
++            .phase
++            .filter(|_| self.prefs.on)
++            .and_then(|phase| phase.until);
+         NightLightState {
+-            on: self.on(),
++            on: self.prefs.on,
++            active: self.active(),
+             schedule: self.prefs.schedule,
+             from: self.prefs.from,
+             to: self.prefs.to,
+@@ -520,17 +491,20 @@ fn now() -> i64 {
+ impl BuntState {
+     /// Once a second
+     pub fn night_light_tick(&mut self) {
+-        if self.night_light.plan(now(), Instant::now()) {
+-            self.save_night_light();
+-        }
++        self.night_light.plan(now(), Instant::now());
+         if self.night_light.step(Instant::now()) || self.night_light.fades() {
+             self.queue_redraw_all();
+         }
+         let state = self.night_light.state();
+-        if self.dbus.snapshot(|snapshot| snapshot.night_light) != state {
++        let before = self.dbus.snapshot(|snapshot| snapshot.night_light);
++        if before != state {
+             self.dbus.update(|snapshot| snapshot.night_light = state);
+             self.dbus
+                 .send(crate::dbus::Command::NightLightChanged(state.on));
++            if before.active != state.active {
++                self.dbus
++                    .send(crate::dbus::Command::NightLightActiveChanged(state.active));
++            }
+         }
+     }
+ 
+@@ -693,6 +667,7 @@ mod tests {
+ 
+     fn light(schedule: Schedule) -> NightLight {
+         let mut light = NightLight::new(NightLightPrefs {
++            on: schedule != Schedule::Off,
+             schedule,
+             ..NightLightPrefs::default()
+         });
+@@ -782,48 +757,55 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_switch_holds_until_the_schedule_changes() {
+-        let evening = Phase {
+-            night: true,
++    fn outside_of_the_hours_the_switch_changes_no_colour() {
++        let day = Phase {
++            night: false,
+             since: 1000,
+             until: Some(50_000),
+         };
+-        let morning = Phase {
+-            night: false,
++        let evening = Phase {
++            night: true,
+             since: 50_000,
+             until: Some(90_000),
+         };
+         let mut light = light(Schedule::Sunset);
+-        at(&mut light, 10_000, evening);
+-        light.switch(false);
+-        assert!(!light.on());
+-        assert_eq!(light.state().next, 50_000);
+-        at(&mut light, 49_999, evening);
++        light.prefs.on = false;
++        at(&mut light, 10_000, day);
++        assert_eq!(light.state().next, 0);
++        light.switch(true);
++        light.plan(10_000, Instant::now());
++        let state = light.state();
++        assert_eq!((state.on, state.active, state.next), (true, false, 50_000));
+         assert_eq!(light.target, 0.0);
+-        // At sunrise the schedule wants it off too: no colour comes back to go away slowly
+-        light.phase = Some(morning);
+-        light.planned_at = Some(50_000);
+-        assert!(light.plan(50_000, Instant::now()));
+-        assert_eq!((light.prefs.manual, light.target), (None, 0.0));
+-        // On by day, until the sunset, and then it just stays
++        // The slider shows its colour for a moment, and then the screens are as before
++        let clock = Instant::now();
++        light.preview(HELD_PREVIEW, clock);
++        light.plan(10_001, clock);
++        assert_eq!((light.target, light.active()), (1.0, false));
++        light.preview_until = None;
++        light.plan(10_002, clock);
++        assert_eq!(light.target, 0.0);
++        // The sunset brings the colour slowly
++        at(&mut light, 50_000 + SUN_RAMP / 2, evening);
++        assert_eq!((light.target, light.active()), (0.5, true));
++        // In the evening the switch works at once, and off stays off on the next evening too
++        light.switch(false);
++        light.plan(60_000, clock);
++        assert_eq!((light.target, light.active()), (0.0, false));
+         light.switch(true);
+-        assert_eq!(light.state().next, 90_000);
++        light.plan(60_001, clock);
++        assert_eq!(light.target, 1.0);
++        light.switch(false);
+         at(
+             &mut light,
+-            90_000,
++            200_000,
+             Phase {
+                 night: true,
+-                since: 90_000,
++                since: 150_000,
+                 until: None,
+             },
+         );
+-        assert_eq!((light.prefs.manual, light.target), (None, 1.0));
+-        // Off and on again goes back to the schedule, with all of the colour
+-        light.switch(false);
+-        light.switch(true);
+-        assert_eq!(light.prefs.manual, None);
+-        light.plan(90_001, Instant::now());
+-        assert_eq!(light.target, 1.0);
++        assert_eq!(light.target, 0.0);
+     }
+ 
+     #[test]
+@@ -831,11 +813,11 @@ mod tests {
+         let mut light = light(Schedule::Off);
+         let clock = Instant::now();
+         light.plan(1000, clock);
+-        assert!(!light.on());
++        assert!(!light.active());
+         light.switch(true);
+         light.plan(10_000_000, clock);
+         assert_eq!(
+-            (light.on(), light.target, light.state().next),
++            (light.active(), light.target, light.state().next),
+             (true, 1.0, 0)
+         );
+         light.switch(false);
+@@ -848,21 +830,21 @@ mod tests {
+     fn a_new_schedule_holds_at_once() {
+         let mut light = light(Schedule::Off);
+         let clock = Instant::now();
++        light.switch(true);
+         // Midnight to midnight is the whole day in each time zone
+         light.set_schedule(Schedule::Custom, 0, 0, 1_798_800_000, clock);
+-        assert!(light.on());
++        assert!(light.active());
+         assert_eq!(light.target, 1.0);
+-        light.set_schedule(Schedule::Off, 0, 0, 1_798_800_000, clock);
++        // A schedule does not press the switch
++        light.switch(false);
++        light.set_schedule(Schedule::Custom, 0, 0, 1_798_800_000, clock);
+         assert_eq!(light.target, 0.0);
+     }
+ 
+     #[test]
+     fn the_switch_fades_and_the_first_look_does_not() {
+         let mut light = light(Schedule::Off);
+-        light.prefs.manual = Some(Manual {
+-            on: true,
+-            until: None,
+-        });
++        light.prefs.on = true;
+         let start = Instant::now();
+         light.plan(0, start);
+         assert!(light.step(start));
+@@ -886,7 +868,7 @@ mod tests {
+         let clock = Instant::now();
+         light.preview(PREVIEW, clock);
+         light.plan(0, clock);
+-        assert_eq!((light.target, light.on()), (1.0, false));
++        assert_eq!((light.target, light.active()), (1.0, false));
+         light.plan(0, clock + PREVIEW);
+         assert_eq!(light.target, 0.0);
+         // A value from a held slider does not make the preview shorter
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 02885656..dc4663be 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -583,13 +583,13 @@ mod tests {
+ 
+     #[test]
+     fn night_light_round_trips_and_an_unknown_schedule_is_off() {
+-        use crate::night_light::{Manual, Schedule};
++        use crate::night_light::Schedule;
+         assert_eq!(Prefs::default().night_light, None);
+-        for until in [None, Some(1_798_800_000)] {
++        for on in [false, true] {
+             let prefs = Prefs {
+                 night_light: Some(NightLightPrefs {
++                    on,
+                     schedule: Schedule::Sunset,
+-                    manual: Some(Manual { on: true, until }),
+                     ..NightLightPrefs::default()
+                 }),
+                 ..Prefs::default()
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 332685c9..f0f4f430 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -426,7 +426,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ | Bluetooth | 연결 | 소·중·대 | 켜고 끈다 |
+ | 다크 모드 | 디스플레이 | 소·중·대 | `org.gnome.desktop.interface color-scheme` |
+ | 자동 밝기 | 디스플레이 | 소·중·대 | 조도 센서와 내장 화면이 있을 때. 시스템 설정 > 디스플레이와 같은 설정. 사람이 막대로 맞춘 밝기는 그 밝기의 빛 근처에서 곡선에 남고, 스위치를 꺼도 잊지 않는다 |
+-| Night Light | 디스플레이 | 소·중·대 | `SetNightLight` of the compositor. By hand, also against the schedule: it then holds until the next change of the schedule. The same switch as System Settings > Displays |
++| Night Light | 디스플레이 | 소·중·대 | `SetNightLight` of the compositor. With a schedule the screens are warm only in its hours, and outside of them the status line says "Scheduled". The same switch as System Settings > Displays |
+ | 자동 회전 | 디스플레이 | 소·중·대 | 컴포지터의 `SetAutoRotate`. 가속도 센서와 내장 화면이 있을 때만 보인다. 끄면 지금 방향에 머문다. 시스템 설정 > 디스플레이의 스위치와 같다 |
+ | 디스플레이 | 디스플레이 | 막대 | 밝기 막대 (`/sys/class/backlight`, logind `SetBrightness`). 열려 있는 동안 0.1초마다 밝기를 다시 읽어 자동 밝기나 다른 곳에서 바꾼 값을 따라간다(움직인 뒤 0.5초는 손가락을 따른다). 시스템 설정 > 디스플레이의 막대도 같다 |
+ | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index ea5979b2..2a741d32 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -472,9 +472,9 @@ night-light-description = Warmer colors on all displays, easier on the eyes in t
+ night-light-on-stays = On. It stays on until you turn it off.
+ night-light-on = On
+ night-light-on-until = On until { $time }
+-night-light-off-until = Turns on at { $time }
++night-light-starts-at = Starts at { $time }
+ night-light-schedule = Schedule
+-night-light-schedule-off = Off
++night-light-schedule-off = Manual
+ night-light-schedule-custom = Custom
+ night-light-schedule-sunset = Sunset to Sunrise
+ night-light-from = Turn On
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 7ca9e447..a8f79625 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -164,6 +164,8 @@ cc-dark-mode = Dark Mode
+ cc-auto-brightness = Auto Brightness
+ cc-auto-rotate = Auto Rotate
+ cc-night-light = Night Light
++# Night Light is on, but not in the hours of its schedule
++cc-night-light-waits = Scheduled
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
+ stay-awake-unplugged = Turn Off When Unplugged
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 34a86354..82f5b12a 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -486,9 +486,9 @@ night-light-description = 모든 디스플레이의 색을 따뜻하게 바꿔 
+ night-light-on-stays = 켜짐. 끌 때까지 유지합니다.
+ night-light-on = 켜짐
+ night-light-on-until = { $time }까지 켜짐
+-night-light-off-until = { $time }에 켜짐
++night-light-starts-at = { $time }에 시작
+ night-light-schedule = 일정
+-night-light-schedule-off = 끔
++night-light-schedule-off = 수동
+ night-light-schedule-custom = 사용자 설정
+ night-light-schedule-sunset = 일몰부터 일출까지
+ night-light-from = 켜는 시간
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 08671163..0e5471ea 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -164,6 +164,8 @@ cc-dark-mode = 다크 모드
+ cc-auto-brightness = 자동 밝기
+ cc-auto-rotate = 자동 회전
+ cc-night-light = 야간 조명
++# Night Light is on, but not in the hours of its schedule
++cc-night-light-waits = 예약됨
+ cc-low-power = 저전력 모드
+ cc-stay-awake = 깨어 있기
+ stay-awake-unplugged = 전원을 분리하면 끄기
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 70f109b8..e08646ad 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -462,9 +462,9 @@ night-light-description = 让所有显示器的颜色更暖，晚间看屏幕更
+ night-light-on-stays = 已开启，直到你将其关闭。
+ night-light-on = 已开启
+ night-light-on-until = 开启至 { $time }
+-night-light-off-until = 将于 { $time } 开启
++night-light-starts-at = 将于 { $time } 开始
+ night-light-schedule = 时间安排
+-night-light-schedule-off = 关闭
++night-light-schedule-off = 手动
+ night-light-schedule-custom = 自定
+ night-light-schedule-sunset = 日落到日出
+ night-light-from = 开启时间
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 57918444..80161247 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -164,6 +164,8 @@ cc-dark-mode = 深色模式
+ cc-auto-brightness = 自动调节亮度
+ cc-auto-rotate = 自动旋转
+ cc-night-light = 夜间色温
++# Night Light is on, but not in the hours of its schedule
++cc-night-light-waits = 已定时
+ cc-low-power = 低电量模式
+ cc-stay-awake = 保持唤醒
+ stay-awake-unplugged = 拔下电源时关闭
+diff --git a/settings/src/pages/night_light.rs b/settings/src/pages/night_light.rs
+index 34436bf6..62394fb5 100644
+--- a/settings/src/pages/night_light.rs
++++ b/settings/src/pages/night_light.rs
+@@ -43,6 +43,8 @@ const PREVIEW_END: Duration = Duration::from_millis(120);
+ #[derive(Clone, Debug, PartialEq)]
+ struct Settings {
+     on: bool,
++    /// The screens are warm now
++    active: bool,
+     schedule: String,
+     from: u32,
+     to: u32,
+@@ -53,10 +55,11 @@ struct Settings {
+ 
+ impl Settings {
+     fn parse(reply: &glib::Variant) -> Option<Self> {
+-        let (on, schedule, from, to, temperature, next) =
+-            reply.get::<(bool, String, u32, u32, u32, i64)>()?;
++        let (on, active, schedule, from, to, temperature, next) =
++            reply.get::<(bool, bool, String, u32, u32, u32, i64)>()?;
+         Some(Self {
+             on,
++            active,
+             schedule,
+             from,
+             to,
+@@ -67,12 +70,12 @@ impl Settings {
+ 
+     /// The message for the line under the switch. The times are only for a schedule
+     fn status(&self) -> &'static str {
+-        match (self.on, self.next) {
+-            (true, 0) if self.schedule == "off" => "night-light-on-stays",
+-            (true, 0) => "night-light-on",
+-            (false, 0) => "night-light-description",
+-            (true, _) => "night-light-on-until",
+-            (false, _) => "night-light-off-until",
++        match (self.on, self.active, self.next) {
++            (false, _, _) => "night-light-description",
++            (true, _, _) if self.schedule == "off" => "night-light-on-stays",
++            (true, _, 0) => "night-light-on",
++            (true, true, _) => "night-light-on-until",
++            (true, false, _) => "night-light-starts-at",
+         }
+     }
+ }
+@@ -124,7 +127,7 @@ struct NightLight {
+     from: TimeField,
+     to: TimeField,
+     temperature: gtk::Scale,
+-    /// Shows while Night Light is off: the slider then changes the screens for a moment only
++    /// Shows while the screens are not warm: the slider then changes the screens for a moment only
+     preview_note: gtk::Label,
+     /// Since when a finger or a button is on the slider
+     held: Cell<Option<Instant>>,
+@@ -413,7 +416,7 @@ impl NightLight {
+         for row in &self.times {
+             row.set_visible(settings.schedule == "custom");
+         }
+-        self.preview_note.set_visible(!settings.on);
++        self.preview_note.set_visible(!settings.active);
+         self.status.set_label(&self.status_text(settings));
+         self.updating.set(false);
+     }
+@@ -445,16 +448,16 @@ mod tests {
+ 
+     #[test]
+     fn the_status_says_when_it_changes() {
+-        let status = |on, schedule: &str, next| {
+-            Settings::parse(&(on, schedule, 0u32, 0u32, 4000u32, next).to_variant())
++        let status = |on, active, schedule: &str, next| {
++            Settings::parse(&(on, active, schedule, 0u32, 0u32, 4000u32, next).to_variant())
+                 .expect("the answer of the compositor")
+                 .status()
+         };
+-        assert_eq!(status(true, "off", 0i64), "night-light-on-stays");
+-        assert_eq!(status(false, "off", 0), "night-light-description");
+-        assert_eq!(status(true, "sunset", 9), "night-light-on-until");
+-        assert_eq!(status(false, "custom", 9), "night-light-off-until");
+-        assert_eq!(status(true, "custom", 0), "night-light-on");
++        assert_eq!(status(true, true, "off", 0i64), "night-light-on-stays");
++        assert_eq!(status(false, false, "off", 0), "night-light-description");
++        assert_eq!(status(true, true, "sunset", 9), "night-light-on-until");
++        assert_eq!(status(true, false, "sunset", 9), "night-light-starts-at");
++        assert_eq!(status(true, true, "custom", 0), "night-light-on");
+         assert!(Settings::parse(&(true,).to_variant()).is_none());
+     }
+ }
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index 80314f80..bafb984f 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -42,8 +42,10 @@ pub struct Services {
+     pub stay_awake_ends_unplugged: CompositorSwitch,
+     /// The built-in screen turns with the device. No state without an accelerometer
+     pub auto_rotate: CompositorSwitch,
+-    /// Warmer colours in the evening. The switch works against the schedule until that changes
++    /// Warmer colours in the evening. With a schedule the screens are warm only in its hours
+     pub night_light: CompositorSwitch,
++    /// The screens are warm now. Only to read
++    pub night_light_active: CompositorSwitch,
+     /// Location for apps. No state without a GPS
+     pub location: crate::location::Location,
+     pub workspaces: crate::workspaces::Workspaces,
+diff --git a/shell/src/controls.rs b/shell/src/controls.rs
+index abbd4558..368b48b8 100644
+--- a/shell/src/controls.rs
++++ b/shell/src/controls.rs
+@@ -292,7 +292,14 @@ pub static CONTROLS: [Control; 18] = [
+             "cc-night-light",
+             "night-light-symbolic",
+             Group::Display,
+-            |services, tr| State::switch(tr, services.night_light.current() == Some(true)),
++            |services, tr| {
++                let on = services.night_light.current() == Some(true);
++                let mut state = State::switch(tr, on);
++                if on && services.night_light_active.current() == Some(false) {
++                    state.status = tr.get("cc-night-light-waits");
++                }
++                state
++            },
+             |services, on| services.night_light.set(on),
+         )
+     },
+@@ -519,6 +526,8 @@ pub fn subscribe(services: &Services, changed: impl Fn() + Clone + 'static) {
+     services.auto_rotate.subscribe(move |_| listener());
+     let listener = changed.clone();
+     services.night_light.subscribe(move |_| listener());
++    let listener = changed.clone();
++    services.night_light_active.subscribe(move |_| listener());
+     services.location.subscribe(move |_| changed());
+ }
+ 
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 3e799764..79a7512d 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -165,6 +165,7 @@ fn main() -> glib::ExitCode {
+             stay_awake_ends_unplugged: CompositorSwitch::start("StayAwakeEndsUnplugged"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
+             night_light: CompositorSwitch::start("NightLight"),
++            night_light_active: CompositorSwitch::start("NightLightActive"),
+             location: location::start(),
+             workspaces: workspaces::Workspaces::start(shell_settings()),
+             menus: menu_registrar::MenuRegistrar::start(),
+-- 
+2.53.0
+
