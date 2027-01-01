@@ -5,7 +5,7 @@ Clients connect to a stream socket and send one request. They get one event per 
 A client that closes its connection cancels its request.
 
   verify USER     root, the login screen or USER   nomatch, blocked, busy, match
-  identify [USER] root, the login screen           nomatch, blocked, wait N, busy, first USER, match USER
+  identify [USER [again]]  root, the login screen  nomatch, blocked, wait N, busy, first USER, again USER, match USER
   password USER   root or USER                     ok   (USER gave the password: forget the failures)
   claim USER      root                             yes | no   (did the login screen just see a match?)
   list USER       root or USER                     finger N ID NAME ..., ok
@@ -53,6 +53,8 @@ a KeyMint operation, and the token of the match goes to that service. Without it
 A scan has one number, and the number is for the sealed password of one user. The secure world does
 not know our users: the token of ANY finger would open it. So the token goes on only if the finger
 belongs to that user. With "identify" the others log in without the keyring, and it asks.
+"identify USER again" comes from a login screen that can ask for one more touch. If the finger belongs to another user
+who has such a password, the answer is "again USER" and lets nobody in. The login screen shows that user and scans again.
 A new finger ends all of these keys. The sensor program tells the new ID, and the keyring service seals the
 password again: the one that allowed this finger, or that an old finger opened, or of the first login. All other
 users need one login with the password.
@@ -327,6 +329,7 @@ class Client:
         self.hold = False       # the keyring service gets the password of this request
         self.turn = 0
         self.anyone = False     # identify
+        self.again = False      # and the login screen can ask for one more touch
         self.key = None         # what to ask the keyring service for: begin, link
         self.key_user = None    # and for whom
         self.number, self.blocked = None, False         # approve
@@ -598,6 +601,12 @@ class Service:
             self.active = None
             self.key_close()
             return self.drop(c)
+        if c.again and self.keyed and user != c.key_user and self.has_key(user):
+            log(f"finger of {user}: one more touch for the keyring")
+            self.active = None
+            self.key_close()
+            c.send("again " + user)
+            return self.drop(c)
         self.forgive(user, c.uid == self.greeter())
         if c.uid == self.greeter():
             self.grants[user] = Limit.now() + CLAIM_SECONDS
@@ -635,6 +644,10 @@ class Service:
     # --- the fingers
     def of(self, user):
         return [f for f, v in self.fingers.items() if v and v["user"] == user]
+
+    def has_key(self, user):
+        """Can a finger of this user open the keyring?"""
+        return self.keyring_state(self.fingers[self.of(user)[0]]["uid"]) == "on"
 
     def key_tell(self, text):
         s = self.key_send(text)
@@ -1093,7 +1106,8 @@ class Service:
             return c.send("ok")
         if c.op == "answer" and len(words) == 2:
             return self.answer(c, words[1])
-        if c.op == "identify" and c.uid in (0, self.greeter()) and len(words) < 3:
+        if c.op == "identify" and c.uid in (0, self.greeter()) and words[2:] in ([], ["again"]):
+            c.again = len(words) > 2
             return self.identify(c)
         try:
             owner = pwd.getpwnam(c.user).pw_uid
@@ -1215,7 +1229,7 @@ class Service:
         if self.pause() != 0:
             return self.end_identify(c)
         users = self.candidates()
-        on = [u for u in users if self.keyring_state(self.fingers[self.of(u)[0]]["uid"]) == "on"]
+        on = [u for u in users if self.has_key(u)]
         if on:
             c.key, c.key_user = "begin", c.user if c.user in on else on[0]
         self.scan(c)

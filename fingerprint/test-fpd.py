@@ -556,19 +556,20 @@ def guessing():
 
 def identify_keyring():
     """The number of the scan is for one user"""
-    got = []
+    got, broken = [], threading.Event()
     s = socket.socket(socket.AF_UNIX); s.bind(d + "/k"); s.listen(5)
     def keyd():
         while True:
             c, _ = s.accept(); f = c.makefile(); got.append(f.readline().strip())
-            if got[-1].startswith("begin"): c.sendall(b"challenge 77\n"); got.append(f.readline().strip() or "gone")
+            if got[-1].startswith("begin") and broken.is_set(): c.sendall(b"no secret\n")
+            elif got[-1].startswith("begin"): c.sendall(b"challenge 77\n"); got.append(f.readline().strip() or "gone")
             f.close(); c.close()
     threading.Thread(target=keyd, daemon=True).start()
     def seal(*uids):
         for f in os.listdir(d + "/keyring"): os.unlink(d + "/keyring/" + f)
         for u in uids: open(f"{d}/keyring/{u}", "wb").write(b"TBFPKEY1\1")
-    def login(finger, shown="ann"):
-        got.clear(); c = C("_greetd", "identify " + shown); c.r(); time.sleep(.3); a = cmds()[-1]; touch(f"match {finger} abcd"); w = c.r(); time.sleep(.1); g = got[:2]; c.close(); time.sleep(.15)
+    def login(finger, shown="ann", more=""):
+        got.clear(); c = C("_greetd", "identify " + shown + more); c.r(); time.sleep(.3); a = cmds()[-1]; touch(f"match {finger} abcd"); w = c.r(); time.sleep(.1); g = got[:2]; c.close(); time.sleep(.15)
         return a, w, g
     seal(1001, 1002)
     eq(login(7), ("auth 77", "match ann", ["begin ann", "finish abcd"]), "the shown user: the token opens the keyring")
@@ -578,6 +579,25 @@ def identify_keyring():
     seal(1002); eq(login(12), ("auth 77", "match bob", ["begin bob", "finish abcd"]), "only bob has the link: it is for bob")
     eq(login(7), ("auth 77", "match ann", ["begin bob", "gone"]), "and not for ann")
     seal(); eq(login(7), ("auth", "match ann", []), "nobody has the link: no number")
+
+    # a login screen that can ask for one more touch
+    more = lambda finger, shown="ann": login(finger, shown, " again")
+    k = len(log().splitlines()); seal(1001, 1002)
+    eq(more(7), ("auth 77", "match ann", ["begin ann", "finish abcd"]), "the shown user: one touch")
+    one("root", "claim ann"); one("root", "claim bob")
+    eq(more(12), ("auth 77", "again bob", ["begin ann", "gone"]), "another user: one more touch, and the token goes nowhere")
+    eq((one("root", "claim bob"), one("root", "claim ann")), ("no", "no"), "the first touch lets nobody in")
+    eq(more(12, "bob"), ("auth 77", "match bob", ["begin bob", "finish abcd"]), "the second one, with bob shown, opens everything")
+    eq(one("root", "claim bob"), "yes", "and lets bob in")
+    eq(more(7, "bob"), ("auth 77", "again ann", ["begin bob", "gone"]), "ann comes second: it asks ann")
+    eq(more(99), ("auth 77", "nomatch", ["begin ann", "gone"]), "a finger of nobody")
+    seal(1001); eq(more(12), ("auth 77", "match bob", ["begin ann", "gone"]), "bob has no link: one touch, a second one could not open anything")
+    open(f"{d}/keyring/1002", "wb").write(b"TBFPKEY1\2"); eq(more(12)[1], "match bob", "the same while the link of bob waits for a password")
+    seal(); eq(more(7)[:2], ("auth", "match ann"), "nobody has the link: one touch")
+    seal(1001, 1002); broken.set(); eq(more(12)[:2], ("auth", "match bob"), "the keyring service fails: one touch, nobody is locked out")
+    eq(more(12, "bob")[:2], ("auth", "match bob"), "also at the second touch"); broken.clear()
+    eq([one(w, "identify ann again") for w in ("ann", "bob")], ["denied"] * 2, "only the login screen asks that")
+    eq([one("_greetd", "identify ann " + w) for w in ("more", "again again")], ["denied"] * 2, "no other word")
 
 
 def sleep():

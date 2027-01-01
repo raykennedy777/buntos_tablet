@@ -142,10 +142,10 @@ class Tablet:
         return state
 
     # --- people
-    def scan(self, op="verify"):
+    def scan(self, op="verify", user=None, more=""):
         """A client that waits for a finger. Returns when the sensor is on."""
         before = len(self.commands())
-        c = Client(self.dir + "/fpd-socket", f"{op} {self.user}")
+        c = Client(self.dir + "/fpd-socket", f"{op} {user or self.user}{more}")
         c.first = c.read()
         if c.first == "scan":
             c.armed = wait_for(lambda: any(x.startswith("sensor auth") for x in self.commands()[before:]), 6)

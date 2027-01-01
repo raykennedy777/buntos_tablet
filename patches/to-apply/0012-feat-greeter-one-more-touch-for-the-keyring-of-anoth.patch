@@ -1,0 +1,419 @@
+From 42009170b3e44148b2de4ed20922fd84b8b560d1 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 12:49:32 +1100
+Subject: [PATCH] feat(greeter): one more touch for the keyring of another
+ user, and start with the last one
+
+A touch can open only the login keyring of the user that the screen shows.
+The finger of another user logged in, and the keyring then asked for the
+password. Now that touch only selects the user, and the screen says "Touch
+again to log in." The next one logs in and opens the keyring. An account
+whose keyring no finger can open still needs one touch.
+
+The screen starts with the user who logged in last, so a person who comes
+back needs one touch. An older fingerprint service gets the old request.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ docs/design/DESIGN-SPEC.md    |  5 ++-
+ greeter/src/fingerprint.rs    | 77 ++++++++++++++++++++++++++++++-----
+ greeter/src/last_user.rs      | 65 +++++++++++++++++++++++++++++
+ greeter/src/lock/screen.rs    |  1 +
+ greeter/src/login.rs          | 28 ++++++++++++-
+ greeter/src/main.rs           |  1 +
+ i18n/en/bunt-greeter.ftl      |  1 +
+ i18n/ko/bunt-greeter.ftl      |  1 +
+ i18n/zh-Hans/bunt-greeter.ftl |  1 +
+ 9 files changed, 167 insertions(+), 13 deletions(-)
+ create mode 100644 greeter/src/last_user.rs
+
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index 780e272..34af29a 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.59
++# buntOS 디자인 스펙 v0.6.60
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -68,6 +68,7 @@
+   - v0.6.57 (2027-01-01): The tile of the app icons, and the icon of the terminal in the same size (section 13)
+   - v0.6.58 (2027-01-01): Start values of a new account: three workspaces that the menu bar shows only when in use (section 4, 11), the swipes with three fingers, a plain terminal in the agent terminal (section 9), screen off after 2 minutes and sleep on battery after 5 (section 9), automatic brightness on
+   - v0.6.59 (2027-01-01): A finger for administrator questions (section 18): in the window of section 8, and a panel for sudo and su
++  - v0.6.60 (2027-01-01): The login screen starts with the user who logged in last, and asks for one more touch if the finger belongs to another user than the shown one (section 8)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -717,6 +718,8 @@ macOS 26 Spotlight의 클립보드 기록을 따른다. buntOS에는 Spotlight
+   - 글자를 치면 오른쪽 끝에 → 단추가 나온다. Enter로 들어간다.
+   - 틀리면 칸이 좌우로 흔들리고(450ms) "암호가 올바르지 않습니다."가 보인다. Esc는 친 암호를 지운다.
+   - 계정이 여럿이면 사진(72px)을 늘어놓고 고른다.
++  - With several accounts the screen starts with the user who logged in last. The name is in the state folder of the login screen user (`bunt-greeter/last-user`).
++  - A finger of another user than the shown one selects that user. If a finger can open the login keyring of that user, the message "Touch again to log in." shows, and only the next touch logs in: a touch can open only the keyring of the shown user. Without that, the first touch logs in.
+   - 암호가 맞으면 암호 칸과 맨 아래 단추가 사라지고, 칸 자리에 로딩 막대(150×4px 알약, 바탕 `--on-wallpaper-hover`, 채움 `--on-wallpaper`)가 나온다. 화면 키보드도 내려간다. 사진과 이름은 움직이지 않는다. 막대는 450ms 동안 60%까지 차고, 사용자 세션이 첫 화면을 낼 때까지 그 화면이 남는다.
+   - 세션이 뜰 때 컴포지터는 셸의 배경화면이나 창이 올라올 때까지 그리지 않는다. 5초가 지나면 설정의 배경화면을 그린다.
+   - 전환하는 동안 패널을 끄지 않는다. 로그인 화면의 마지막 화면이 사용자 세션의 첫 화면으로 바로 바뀐다. 사용자가 해상도나 주사율을 고정해 둬서 모드가 달라지면 패널이 다시 켜질 수 있다.
+diff --git a/greeter/src/fingerprint.rs b/greeter/src/fingerprint.rs
+index 6397e31..b639942 100644
+--- a/greeter/src/fingerprint.rs
++++ b/greeter/src/fingerprint.rs
+@@ -28,6 +28,9 @@ pub enum Event {
+     Match,
+     /// Only after [`Fingerprint::start_any`]: the user of the finger
+     User(String),
++    /// Only after [`Fingerprint::start_any`]: a finger of this user, who is not the shown one. The
++    /// touch let nobody in. One more, with this user shown, also opens the login keyring
++    Again(String),
+     /// A finger of this user, but the first login needs the password: it makes the login keyring
+     First(String),
+     NoMatch,
+@@ -73,12 +76,15 @@ impl Fingerprint {
+         let watch = self.watch.get();
+         let weak = Rc::downgrade(self);
+         let user = user.to_owned();
+-        let mut verb = if any { "identify" } else { "verify" };
++        // "again": this login screen can ask for one more touch
++        let mut ask = if any { Ask::IdentifyAgain } else { Ask::Verify };
+         glib::spawn_future_local(async move {
+             loop {
+-                match scan(&weak, watch, verb, &user, &cancel).await {
+-                    // the service is older than this program and does not know "identify"
+-                    Next::Refused if verb == "identify" => verb = "verify",
++                match scan(&weak, watch, ask, &user, &cancel).await {
++                    // the service is older than this program and does not know this request
++                    Next::Refused if ask.older().is_some() => {
++                        ask = ask.older().unwrap_or(Ask::Verify);
++                    }
+                     Next::Again => glib::timeout_future(AGAIN).await,
+                     Next::After(pause) => glib::timeout_future(pause).await,
+                     Next::Refused | Next::Stop => return,
+@@ -115,6 +121,32 @@ pub fn password_accepted(user: &str) {
+     let _ = socket.read(&mut [0; 16]);
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Ask {
++    Verify,
++    Identify,
++    IdentifyAgain,
++}
++
++impl Ask {
++    /// What an older service could know instead
++    fn older(self) -> Option<Self> {
++        match self {
++            Self::IdentifyAgain => Some(Self::Identify),
++            Self::Identify => Some(Self::Verify),
++            Self::Verify => None,
++        }
++    }
++
++    fn request(self, user: &str) -> String {
++        match self {
++            Self::Verify => format!("verify {user}\n"),
++            Self::Identify => format!("identify {user}\n"),
++            Self::IdentifyAgain => format!("identify {user} again\n"),
++        }
++    }
++}
++
+ #[derive(Debug, PartialEq, Eq)]
+ enum Next {
+     Again,
+@@ -131,7 +163,7 @@ fn is_current(weak: &Weak<Fingerprint>, watch: u64) -> bool {
+ async fn scan(
+     weak: &Weak<Fingerprint>,
+     watch: u64,
+-    verb: &str,
++    ask: Ask,
+     user: &str,
+     cancel: &gio::Cancellable,
+ ) -> Next {
+@@ -139,7 +171,7 @@ async fn scan(
+     let Ok(connection) = gio::SocketClient::new().connect_future(&address).await else {
+         return Next::Again;
+     };
+-    let request = format!("{verb} {user}\n").into_bytes();
++    let request = ask.request(user).into_bytes();
+     if connection
+         .output_stream()
+         .write_all_future(request, glib::Priority::DEFAULT)
+@@ -164,7 +196,7 @@ async fn scan(
+         if let (Some(event), Some(this)) = (event, weak.upgrade()) {
+             (this.on_event)(event);
+         }
+-        if let Some(end) = end(&line, verb == "identify") {
++        if let Some(end) = end(&line, ask != Ask::Verify) {
+             next = end;
+             break;
+         }
+@@ -183,6 +215,7 @@ fn event(line: &str) -> Option<Event> {
+         "blocked" => Some(Event::Blocked),
+         _ => match line.split_once(' ')? {
+             ("match", user) if one_word(user) => Some(Event::User(user.to_owned())),
++            ("again", user) if one_word(user) => Some(Event::Again(user.to_owned())),
+             ("first", user) if one_word(user) => Some(Event::First(user.to_owned())),
+             ("wait", _) => Some(Event::Wait),
+             _ => None,
+@@ -202,7 +235,7 @@ fn end(line: &str, any: bool) -> Option<Next> {
+         "match" | "blocked" | "none" => Some(Next::Stop),
+         "denied" => Some(Next::Refused),
+         _ => match line.split_once(' ')? {
+-            ("match" | "first", _) => Some(Next::Stop),
++            ("match" | "first" | "again", _) => Some(Next::Stop),
+             ("wait", seconds) => {
+                 // the service gives at most an hour
+                 let seconds = seconds.parse().unwrap_or(60).clamp(1, 3600);
+@@ -229,8 +262,18 @@ mod tests {
+     fn the_finger_of_any_user_names_the_user() {
+         assert_eq!(event("match ann"), Some(Event::User("ann".into())));
+         assert_eq!(event("first bob"), Some(Event::First("bob".into())));
++        assert_eq!(event("again bob"), Some(Event::Again("bob".into())));
+         assert_eq!(event("wait 60"), Some(Event::Wait));
+-        for line in ["match ", "match a b", "first ", "nomatch ann", "matchx ann"] {
++        for line in [
++            "match ",
++            "match a b",
++            "first ",
++            "again ",
++            "again",
++            "again a b",
++            "nomatch ann",
++            "matchx ann",
++        ] {
+             assert_eq!(event(line), None, "{line}");
+         }
+     }
+@@ -241,7 +284,7 @@ mod tests {
+             for line in ["busy", "scan", "nomatch", "acquired 1"] {
+                 assert_eq!(end(line, any), None, "{line}");
+             }
+-            for line in ["none", "match", "match ann", "first ann"] {
++            for line in ["none", "match", "match ann", "first ann", "again ann"] {
+                 assert_eq!(end(line, any), Some(Next::Stop), "{line}");
+             }
+             assert_eq!(end("denied", any), Some(Next::Refused));
+@@ -254,6 +297,20 @@ mod tests {
+         assert_eq!(end("blocked", true), None);
+     }
+ 
++    #[test]
++    fn an_older_service_gets_an_older_request() {
++        let mut ask = Ask::IdentifyAgain;
++        let mut requests = vec![ask.request("ann")];
++        while let Some(older) = ask.older() {
++            ask = older;
++            requests.push(ask.request("ann"));
++        }
++        assert_eq!(
++            requests,
++            ["identify ann again\n", "identify ann\n", "verify ann\n"]
++        );
++    }
++
+     #[test]
+     fn a_pause_has_an_end() {
+         let after = |seconds| Some(Next::After(Duration::from_secs(seconds)));
+diff --git a/greeter/src/last_user.rs b/greeter/src/last_user.rs
+new file mode 100644
+index 0000000..6b1418f
+--- /dev/null
++++ b/greeter/src/last_user.rs
+@@ -0,0 +1,65 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Who logged in last. The login screen starts with this user, so that one touch or the password is
++//! enough for a person who comes back. Only the name, in the state folder of the login screen user.
++
++use std::{fs, io, path::PathBuf};
++
++use gtk4::glib;
++
++fn path() -> PathBuf {
++    std::env::var_os("XDG_STATE_HOME")
++        .map(PathBuf::from)
++        .filter(|path| path.is_absolute())
++        .unwrap_or_else(|| glib::home_dir().join(".local/state"))
++        .join("bunt-greeter/last-user")
++}
++
++/// The place of this user in the list. The first one if nobody is known, or if the account is gone
++pub fn index<'a>(mut names: impl Iterator<Item = &'a str>) -> usize {
++    let last = fs::read_to_string(path()).unwrap_or_default();
++    position(&mut names, &last)
++}
++
++fn position<'a>(names: &mut impl Iterator<Item = &'a str>, last: &str) -> usize {
++    let last = last.trim();
++    names.position(|name| name == last).unwrap_or(0)
++}
++
++/// A login must not fail or wait because of this
++pub fn remember(name: &str) {
++    if let Err(err) = write(name) {
++        eprintln!("bunt-greeter: cannot remember the user: {err}");
++    }
++}
++
++fn write(name: &str) -> io::Result<()> {
++    let path = path();
++    if fs::read_to_string(&path).is_ok_and(|last| last.trim() == name) {
++        return Ok(());
++    }
++    if let Some(folder) = path.parent() {
++        fs::create_dir_all(folder)?;
++    }
++    // a power cut leaves the old name or the new one
++    let new = path.with_extension("new");
++    fs::write(&new, format!("{name}\n"))?;
++    fs::rename(&new, &path)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_last_user_comes_first() {
++        let place = |last| position(&mut ["ann", "bob"].into_iter(), last);
++        assert_eq!(place("bob\n"), 1);
++        assert_eq!(place("ann"), 0);
++        for last in ["", "\n", "eve\n", "bo", "bob ann"] {
++            assert_eq!(place(last), 0, "{last:?}");
++        }
++        assert_eq!(position(&mut [].into_iter(), "bob"), 0);
++    }
++}
+diff --git a/greeter/src/lock/screen.rs b/greeter/src/lock/screen.rs
+index 8ca8c45..ab793dc 100644
+--- a/greeter/src/lock/screen.rs
++++ b/greeter/src/lock/screen.rs
+@@ -669,6 +669,7 @@ impl LockScreen {
+             }
+             // Only for the login screen. The finger of another user never opens this session
+             fingerprint::Event::User(_)
++            | fingerprint::Event::Again(_)
+             | fingerprint::Event::First(_)
+             | fingerprint::Event::Wait => {}
+         }
+diff --git a/greeter/src/login.rs b/greeter/src/login.rs
+index b600cc9..07dd95d 100644
+--- a/greeter/src/login.rs
++++ b/greeter/src/login.rs
+@@ -26,6 +26,7 @@ use crate::{
+     avatar,
+     clock::clock,
+     fingerprint::{self, Fingerprint},
++    last_user,
+ };
+ 
+ const AVATAR_SIZE: i32 = 96;
+@@ -223,7 +224,9 @@ impl Login {
+             }
+             self.tiles.borrow_mut().push((picture, name, button));
+         }
+-        self.select(0);
++        self.select(last_user::index(
++            self.users.iter().map(|user| user.name.as_str()),
++        ));
+         row
+     }
+ 
+@@ -330,6 +333,23 @@ impl Login {
+                     }
+                 }
+             }
++            // The touch of another user than the shown one could not open that login keyring, so it
++            // lets nobody in. This starts a new scan for the user of the finger
++            fingerprint::Event::Again(name) => {
++                if self.spinner.is_visible() {
++                    return;
++                }
++                match self.users.iter().position(|user| user.name == name) {
++                    Some(index) => {
++                        self.select(index);
++                        self.show_message(&self.shared.tr().get("fingerprint-again"));
++                    }
++                    None => {
++                        self.watch_fingerprint();
++                        self.show_message(&self.shared.tr().get("fingerprint-no-match"));
++                    }
++                }
++            }
+             fingerprint::Event::First(name) => {
+                 if self.spinner.is_visible() {
+                     return;
+@@ -371,6 +391,7 @@ impl Login {
+         self.set_busy(true);
+         self.hide_message();
+         let user = user.name.clone();
++        let name = user.clone();
+         let weak = Rc::downgrade(self);
+         if self.shared.preview {
+             // greetd 없이 화면만 볼 때는 늘 틀린 암호로 본다
+@@ -391,7 +412,10 @@ impl Login {
+             .unwrap_or_else(|_| Err(LoginError::Failed("login thread panicked".into())));
+             if let Some(login) = weak.upgrade() {
+                 match result {
+-                    Ok(()) => login.signed_in(),
++                    Ok(()) => {
++                        last_user::remember(&name);
++                        login.signed_in();
++                    }
+                     Err(err) => login.failed(err),
+                 }
+             }
+diff --git a/greeter/src/main.rs b/greeter/src/main.rs
+index 11ea078..39b141b 100644
+--- a/greeter/src/main.rs
++++ b/greeter/src/main.rs
+@@ -16,6 +16,7 @@ mod clock;
+ mod create;
+ mod fingerprint;
+ mod first_run;
++mod last_user;
+ mod login;
+ mod startup_sound;
+ mod wifi;
+diff --git a/i18n/en/bunt-greeter.ftl b/i18n/en/bunt-greeter.ftl
+index 914a91d..e061b46 100644
+--- a/i18n/en/bunt-greeter.ftl
++++ b/i18n/en/bunt-greeter.ftl
+@@ -11,6 +11,7 @@ login-password-for = Password for { $name }
+ login-wrong-password = Incorrect password.
+ fingerprint-no-match = Fingerprint not recognized. Try again or enter your password.
+ fingerprint-blocked = Too many wrong fingerprints. Enter your password.
++fingerprint-again = Touch again to log in.
+ fingerprint-first-login = The first time, log in with your password. After that, your fingerprint works.
+ fingerprint-wait = Too many wrong fingerprints. Enter your password, or try the fingerprint again later.
+ login-failed = Couldn’t log in: { $error }
+diff --git a/i18n/ko/bunt-greeter.ftl b/i18n/ko/bunt-greeter.ftl
+index 263313b..5e26071 100644
+--- a/i18n/ko/bunt-greeter.ftl
++++ b/i18n/ko/bunt-greeter.ftl
+@@ -11,6 +11,7 @@ login-password-for = { $name }의 암호
+ login-wrong-password = 암호가 올바르지 않습니다.
+ fingerprint-no-match = 지문을 인식하지 못했습니다. 다시 시도하거나 암호를 입력하십시오.
+ fingerprint-blocked = 지문이 여러 번 맞지 않았습니다. 암호를 입력하십시오.
++fingerprint-again = 로그인하려면 한 번 더 터치하십시오.
+ fingerprint-first-login = 처음에는 암호로 로그인하십시오. 그다음부터 지문을 쓸 수 있습니다.
+ fingerprint-wait = 지문이 여러 번 맞지 않았습니다. 암호를 입력하거나 나중에 지문으로 다시 시도하십시오.
+ login-failed = 로그인하지 못했습니다: { $error }
+diff --git a/i18n/zh-Hans/bunt-greeter.ftl b/i18n/zh-Hans/bunt-greeter.ftl
+index c2b2e2d..0ba2108 100644
+--- a/i18n/zh-Hans/bunt-greeter.ftl
++++ b/i18n/zh-Hans/bunt-greeter.ftl
+@@ -11,6 +11,7 @@ login-password-for = { $name } 的密码
+ login-wrong-password = 密码不正确。
+ fingerprint-no-match = 无法识别指纹。请重试或输入密码。
+ fingerprint-blocked = 指纹多次不匹配。请输入密码。
++fingerprint-again = 再次触摸即可登录。
+ fingerprint-first-login = 首次登录请输入密码。之后即可使用指纹。
+ fingerprint-wait = 指纹多次不匹配。请输入密码，或稍后再试指纹。
+ login-failed = 无法登录：{ $error }
+-- 
+2.53.0
+

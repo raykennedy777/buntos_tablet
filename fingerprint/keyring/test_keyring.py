@@ -179,7 +179,7 @@ class SeveralUsers(Keyring):
         self.t.touch(finger)
         return c.read()
 
-    def test_the_finger_of_another_user_opens_nothing(self):
+    def two_users(self):
         self.t.fpd.kill()
         self.t.fpd.wait()
         os.unlink(self.dir + "/fpd-socket")
@@ -189,6 +189,9 @@ class SeveralUsers(Keyring):
             f.write(f"{self.OTHER}:{crypt_shadow.hash(NEW)}:1::::::\n")
         os.unlink(self.dir + "/tries.json") if os.path.exists(self.dir + "/tries.json") else None
         self.t.start_fpd()
+
+    def test_the_finger_of_another_user_opens_nothing(self):
+        self.two_users()
         self.enabled()
         before = len(self.t.commands())
         self.assertEqual(self.login("finger 9"), "match " + self.OTHER)
@@ -198,6 +201,30 @@ class SeveralUsers(Keyring):
         self.assertTrue(wait_for(lambda: "keymint abort" in self.t.commands()[before:]))
         self.assertEqual(self.login("finger 7"), "match " + ME)
         self.assertEqual(self.t.ask("take " + self.OTHER), ["no secret"])
+        self.assertEqual(self.t.take(), OLD)
+
+    def test_one_more_touch_for_the_user_of_the_finger(self):
+        """A login screen that can ask for it, and the other user seems to have a sealed password."""
+        self.two_users()
+        self.enabled()
+        shutil.copy(self.t.record, f"{self.dir}/records/{pwd.getpwnam(self.OTHER).pw_uid}")
+        before = len(self.t.commands())
+        c = self.t.scan("identify", more=" again")
+        self.assertTrue(c.number)
+        self.t.touch("finger 9")
+        self.assertEqual(c.read(), "again " + self.OTHER)
+        self.assertEqual(c.read(), "")
+        self.assertEqual(self.t.ask("take " + self.OTHER), ["no secret"])
+        self.assertIsNone(self.t.take())
+        self.assertNotIn("keymint unwrap", self.t.commands()[before:])
+        c = self.t.scan("identify", self.OTHER, " again")       # the record is a copy, so it has no number
+        self.assertFalse(c.number)
+        self.t.touch("finger 9")
+        self.assertEqual(c.read(), "match " + self.OTHER)       # a fault locks nobody out
+        self.assertEqual(self.t.ask("take " + self.OTHER), ["no secret"])
+        c = self.t.scan("identify", more=" again")
+        self.t.touch("finger 7")
+        self.assertEqual(c.read(), "match " + ME)
         self.assertEqual(self.t.take(), OLD)
 
 

@@ -96,7 +96,7 @@ The password login never depends on this code.
 | The sensor tells a false ID | KeyMint refuses each finger. The keyring asks |
 | The last finger of the user or the account was deleted | `fpd` deletes the record |
 | Another user of the tablet adds a finger | All users share one authenticator ID. Each other user logs in with the password one time |
-| With several users, the finger is not of the user that the login screen shows | Login. The keyring asks |
+| With several users, the finger is not of the user that the login screen shows, and that user has the link | No login yet: the login screen selects the user and asks for one more touch. An old login screen: login, and the keyring asks |
 | The password changed | The old one is not offered. The next login with the password renews the record |
 | KeyMint refuses the key (`-33`, `-62`) | The secret is deleted. The next login with the password renews it |
 | Token used twice, or false | KeyMint gives `-26`. The record stays |
