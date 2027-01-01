@@ -1079,7 +1079,7 @@ hardware bring-up and sleep are done:
 
 ## Night Light: warmer colours in the evening
 
-- **State:** built and tested without a screen on 2027-01-01, **not installed**. Patch `to-apply/0017`. Source `~/buntos-build/night-light/src`, branch `night-light`.
+- **State:** installed on 2027-01-01 19:39, together with Stay Awake (`to-apply/0018`). It runs from the next login. Patch `to-apply/0017`. Undo: [tablet-state.md](../tablet-state.md).
 - **Where:** Settings › Displays (switch, schedule, colour) and a control in the Control Center. It applies to all displays.
 - **Schedule:** off, sunset to sunrise, or two times. A switch by hand against the schedule holds until the schedule changes the next time. The sun changes the colour in 30 min, set times in 1 min, the switch in 0.5 s.
 - **Place of the sun:** the place of the time zone in `zone.tab`. It asks for no location. A zone without a place (UTC) gets 18:00 to 06:00.
