@@ -1,0 +1,103 @@
+From 6447a6af647c3aaaaf272d600c04cf75fbbb0f4b Mon Sep 17 00:00:00 2001
+From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 11:40:08 +0000
+Subject: [PATCH] kernel: let min_freq bypass the GPU step limit (patch 0450)
+
+Patch 0202 capped upward GPU frequency transitions to +25% per 50 ms
+devfreq poll even when userspace raises min_freq (input-boost,
+frame_floor), causing a 200-300 ms ramp delay on every gesture, scroll,
+and app launch.
+
+Add kernel patch 0450 to exempt DEV_PM_QOS_MIN_FREQUENCY from
+panthor_devfreq_limit_step(), matching patch 0203's exemption in
+panthor_devfreq_soft_max().
+
+Signed-off-by: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
+---
+ ...t-min_freq-bypass-the-GPU-step-limit.patch | 63 +++++++++++++++++++
+ kernel/tb375fc/patches/series                 |  2 +
+ 2 files changed, 65 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0450-drm-panthor-let-min_freq-bypass-the-GPU-step-limit.patch
+
+diff --git a/kernel/tb375fc/patches/0450-drm-panthor-let-min_freq-bypass-the-GPU-step-limit.patch b/kernel/tb375fc/patches/0450-drm-panthor-let-min_freq-bypass-the-GPU-step-limit.patch
+new file mode 100644
+index 0000000..8133567
+--- /dev/null
++++ b/kernel/tb375fc/patches/0450-drm-panthor-let-min_freq-bypass-the-GPU-step-limit.patch
+@@ -0,0 +1,63 @@
++From: buntOS contributors
++Subject: [PATCH] drm/panthor: let min_freq bypass the GPU step limit
++
++Patch 0202 caps every upward GPU frequency transition to +25% per 50 ms
++devfreq polling interval so simple_ondemand does not jump straight to
++1400 MHz on brief idle bursts. However, it also applies to explicit
++minimum frequency requests written through sysfs min_freq / PM QoS
++(used by input-boost and bunt-comp's frame_floor).
++
++As a result, requesting 542 MHz from 265 MHz takes ~200 ms (4 polls)
++and requesting 800 MHz takes ~250-300 ms (6 polls), leaving the first
++15-30 frames of every scroll, drag, swipe, or app launch underclocked.
++
++Patch 0203 already exempts DEV_PM_QOS_MIN_FREQUENCY from the soft
++ceiling; apply the same exemption to panthor_devfreq_limit_step() so
++explicit min_freq floors take effect immediately while governor-driven
++rises above min_freq still climb smoothly at +25% per poll.
++
++Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
++---
++diff --git a/drivers/gpu/drm/panthor/panthor_devfreq.c b/drivers/gpu/drm/panthor/panthor_devfreq.c
++index be64f20..c5e4309 100644
++--- a/drivers/gpu/drm/panthor/panthor_devfreq.c
+++++ b/drivers/gpu/drm/panthor/panthor_devfreq.c
++@@ -9,8 +9,9 @@ static void panthor_devfreq_limit_step(struct device *dev, unsigned long *freq,
++ {
++ 	struct panthor_device *ptdev = dev_get_drvdata(dev);
++ 	struct devfreq *devfreq = ptdev->devfreq ? ptdev->devfreq->devfreq : NULL;
++-	unsigned long cur, limit, f;
+++	unsigned long cur, limit, qos_min, f;
++ 	struct dev_pm_opp *opp;
+++	s32 qos_min_khz;
++ 
++ 	if (!devfreq)
++ 		return;
++@@ -19,7 +20,12 @@ static void panthor_devfreq_limit_step(struct device *dev, unsigned long *freq,
++ 	if (!cur || *freq <= cur)
++ 		return;
++ 
+++	qos_min_khz = dev_pm_qos_read_value(dev, DEV_PM_QOS_MIN_FREQUENCY);
+++	qos_min = qos_min_khz > 0 ? (unsigned long)qos_min_khz * 1000UL : 0;
+++
++ 	limit = cur + (unsigned long)div_u64((u64)cur * PANTHOR_DEVFREQ_STEP_PCT, 100);
+++	if (qos_min > limit)
+++		limit = qos_min;
++ 	if (*freq <= limit)
++ 		return;
++ 
++@@ -30,7 +36,13 @@ static void panthor_devfreq_limit_step(struct device *dev, unsigned long *freq,
++ 		return;
++ 	dev_pm_opp_put(opp);
++ 
++-	if (f <= cur) {
+++	if (f < qos_min) {
+++		f = qos_min;
+++		opp = dev_pm_opp_find_freq_ceil(dev, &f);
+++		if (IS_ERR(opp))
+++			return;
+++		dev_pm_opp_put(opp);
+++	} else if (f <= cur) {
++ 		f = cur + 1;
++ 		opp = dev_pm_opp_find_freq_ceil(dev, &f);
++ 		if (IS_ERR(opp))
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 3073ffd..6340a83 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -491,3 +491,5 @@
+ 0440-media-mediatek-mt6897-vdec-read-AV1-frames-with-their-real-width.patch
+ # 0421: decodes the pressure of the Lenovo Tab Pen Plus, which the touch firmware does not know; needs 0420. On by default, off with novatek_nvt_spi.pen_decode=0. Tested on the tablet as a module for -21
+ 0421-Input-novatek-nvt-spi-decode-the-pressure-of-the-Lenovo-Tab-Pen-Plus.patch
++# 0450: let explicit min_freq / PM QoS floors bypass patch 0202's 25%-per-poll GPU ramp limit so input-boost and frame_floor take effect immediately
++0450-drm-panthor-let-min_freq-bypass-the-GPU-step-limit.patch
+-- 
+2.56.1
+
