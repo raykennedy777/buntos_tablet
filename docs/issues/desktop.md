@@ -1024,3 +1024,29 @@ hardware bring-up and sleep are done:
 - **Trap, the Dock keeps the old start command (2026-12-29):** `bunt-shell` reads the `Exec` line of a pinned app only when it builds the Dock (`rebuild_pins()` in `shell/src/dock.rs`), not when the file changes. So the user's first test ran the old driver and still flickered.
   Start Helium from Apps, or log in again. Check: `grep gallium /proc/<GPU process of Helium>/maps` must show `helium-mesa`. Open: let the Dock watch the files, as Apps does.
 - **After `buntos-mesa` 26.3.0~rc3-2 or newer:** remove the Helium driver ([tablet-state.md](../tablet-state.md)).
+
+## The screen stays black after it goes off and on
+
+- **State:** fix built and tested on 2027-01-01 (`patches/0158`), **not installed**.
+- **Seen (2027-01-01):** the user switched the screen off and on, and it stayed black from 10:47 to 10:50. The tablet ran: the face unlock worked at 10:48:16. Each further press of the power key then
+  counted as "sleep", and the radios go off in a sleep, so SSH failed too. The same happened from 09:53 to 09:59, with nobody looking.
+- **In the log:** `DRM_IOCTL_MODE_CREATE_DUMB failed: Cannot allocate memory`, then `failed to render frame: PrepareFrame(Allocator(…))`.
+- **Cause, memory:** a screen buffer is 21 MB in one piece and comes only from the reserved area of 256 MB (CMA). Other programs borrow that area, and the kernel must move their pages out first.
+  `cma_alloc_fail` in `/proc/vmstat` was 2536, exactly the number of failures in the log.
+- **Cause, compositor:** it needed a new buffer though it had free ones. At a lock `reset_buffer_ages()` dropped the buffer on the screen, and `acquire()` took the first free slot, also an empty one next to a
+  free buffer. The failures of 09:53 began in the second of the lock.
+- **Load at the time:** the fingerprint thread ran 5 to 6 test containers at once (tmpfs up to 1 GB each, overlayfs, gcc). Probably that made the pages hard to move. Not proven.
+- **Fix:** the swapchain keeps its buffers and allocates only if none is free. After a failed allocation the compositor tries again every 250 ms.
+- **Proof:** a test with an allocator that is full after two buffers. The old code fails at frame 3, the new code runs 600 frames.
+- **Not fixed:** a monitor that is plugged in needs new buffers, and that can still fail while the memory is busy. It now tries again by itself.
+- **Until it is installed:** if the screen stays black, press the power key, wait 5 s, and press it again.
+- **To check on the tablet:** lock and wake the screen 10 times under load. `cma_alloc_fail` must not go up, and the log must have no `CREATE_DUMB failed`.
+
+## Apps on the tablet are blurry while a monitor is connected
+
+- **State:** fix built and tested on 2027-01-01 (`patches/0159`), **not installed**. The effect on a real screen is not checked.
+- **Seen (2027-01-01 10:54):** dock with a 3440x1440 monitor at scale 1. The built-in screen looked like a lower resolution. Its mode was right: 2944x1840, scale 2.25.
+- **Cause:** `preferred_scale()` gave all windows, bars and menus the scale of the first screen. With the monitor as the main screen, apps on the tablet drew at scale 1 and the compositor stretched them to 2.25.
+- **Fix:** each window gets the scale of the screen that shows the most of it, also when it moves to another one. Bars and the lock screen get the scale of their own screen.
+- **Limit:** a window across two screens is sharp on one of them only.
+- **To check on the tablet:** with the dock, text on both screens; drag a window from one to the other and back; a menu on each screen; take the dock out.

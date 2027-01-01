@@ -1,7 +1,7 @@
 From 2d658e1249badc9ec39104588bb2d91609a1a430 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 09:12:25 +1100
-Subject: [PATCH 109/157] kernel: decode the pressure of the Lenovo Tab Pen
+Subject: [PATCH 109/159] kernel: decode the pressure of the Lenovo Tab Pen
  Plus
 
 The touch firmware does not know the word format of this pen, so its pressure

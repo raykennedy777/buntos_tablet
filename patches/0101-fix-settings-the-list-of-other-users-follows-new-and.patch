@@ -1,7 +1,7 @@
 From 590c0025845b191789fdbda2987bdc5136aa1907 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sat, 26 Dec 2026 19:41:06 +1100
-Subject: [PATCH 101/157] fix(settings): the list of other users follows new
+Subject: [PATCH 101/159] fix(settings): the list of other users follows new
  and deleted accounts
 
 Users & Groups read /etc/passwd only when the page was made. A user that was

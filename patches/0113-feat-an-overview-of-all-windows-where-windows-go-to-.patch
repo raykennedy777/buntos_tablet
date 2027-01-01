@@ -1,7 +1,7 @@
 From ca215c79df754ff2b1606b7a0487b3b37ee761a5 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 14:26:10 +1100
-Subject: [PATCH 113/157] feat: an overview of all windows, where windows go to
+Subject: [PATCH 113/159] feat: an overview of all windows, where windows go to
  other workspaces
 
 "Overview" is a new choice for the swipes up and down with three fingers. All

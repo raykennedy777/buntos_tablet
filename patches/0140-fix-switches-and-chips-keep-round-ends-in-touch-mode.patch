@@ -1,7 +1,7 @@
 From 7ff21006034e77eaec7ca770c5bfbba8a9ae4e64 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 140/157] fix: switches and chips keep round ends in touch mode
+Subject: [PATCH 140/159] fix: switches and chips keep round ends in touch mode
 
 Touch mode gives small controls a transparent border, so that a finger finds
 them. Where the border is wider at the top than at the side, the round ends

@@ -1,7 +1,7 @@
 From 9cc40da7f1baea911413c313dbae659a098e97f7 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 08:51:03 +1100
-Subject: [PATCH 156/157] fix(tb375fc): a key at the dock does not open the
+Subject: [PATCH 156/159] fix(tb375fc): a key at the dock does not open the
  closed lid
 
 The hub in a dock says that its devices are fixed, so udev calls the

@@ -1,0 +1,267 @@
+From c56a5795a3847867b64e838d71919a396928a822 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:59:56 +1100
+Subject: [PATCH 158/159] fix(comp): the screen keeps its buffers when it locks
+
+A lock dropped the buffer on the screen and then needed a new one, 21 MB in
+one piece. With busy memory that failed for minutes and the screen stayed
+black. The swapchain now keeps its buffers and allocates only when none is
+free. If an allocation fails, the frame is tried again after 250 ms.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/spare_buffer.rs                      | 32 +++++++++++--
+ comp/src/udev.rs                              | 15 ++++++-
+ third_party/README.md                         |  9 +++-
+ third_party/smithay-keep-buffers.patch        | 45 +++++++++++++++++++
+ .../src/backend/allocator/swapchain.rs        | 25 ++++++-----
+ 5 files changed, 109 insertions(+), 17 deletions(-)
+ create mode 100644 third_party/smithay-keep-buffers.patch
+
+diff --git a/comp/src/spare_buffer.rs b/comp/src/spare_buffer.rs
+index 5db7380b..f25c3b1b 100644
+--- a/comp/src/spare_buffer.rs
++++ b/comp/src/spare_buffer.rs
+@@ -330,11 +330,12 @@ impl Buffer for FakeBuffer {
+     }
+ }
+ 
+-struct FakeAllocator;
++/// Gives this many buffers, then the memory is full
++struct FakeAllocator(usize);
+ 
+ impl Allocator for FakeAllocator {
+     type Buffer = FakeBuffer;
+-    type Error = std::convert::Infallible;
++    type Error = std::io::Error;
+ 
+     fn create_buffer(
+         &mut self,
+@@ -343,6 +344,10 @@ impl Allocator for FakeAllocator {
+         _fourcc: Fourcc,
+         _modifiers: &[Modifier],
+     ) -> Result<FakeBuffer, Self::Error> {
++        self.0 = self
++            .0
++            .checked_sub(1)
++            .ok_or(std::io::ErrorKind::OutOfMemory)?;
+         Ok(FakeBuffer)
+     }
+ }
+@@ -350,7 +355,7 @@ impl Allocator for FakeAllocator {
+ /// `DrmCompositor` skips a frame only if the screen shows the last render
+ #[test]
+ fn only_the_last_submitted_buffer_is_the_latest() {
+-    let mut chain = Swapchain::new(FakeAllocator, 96, 64, Fourcc::Xrgb8888, vec![]);
++    let mut chain = Swapchain::new(FakeAllocator(4), 96, 64, Fourcc::Xrgb8888, vec![]);
+     let acquire = |chain: &mut Swapchain<FakeAllocator>| {
+         chain.acquire().expect("allocate").expect("a free slot")
+     };
+@@ -366,3 +371,24 @@ fn only_the_last_submitted_buffer_is_the_latest() {
+     assert!(!chain.is_latest(&second));
+     assert_eq!(acquire(&mut chain).age(), 0);
+ }
++
++/// The lock resets the ages while one buffer is on the screen. With no memory left for a new one, the two that exist
++/// must go on in turn (TB375FC, 2027-01-01: black for minutes)
++#[test]
++fn the_screen_goes_on_with_its_buffers_when_the_memory_is_full() {
++    let mut chain = Swapchain::new(FakeAllocator(2), 96, 64, Fourcc::Xrgb8888, vec![]);
++    let mut shown = None;
++    for frame in 0..600 {
++        if frame % 7 == 3 {
++            chain.reset_buffer_ages();
++        }
++        let next = chain
++            .acquire()
++            .unwrap_or_else(|err| panic!("frame {frame} needs a new buffer: {err}"))
++            .expect("a free slot");
++        chain.submitted(&next);
++        // The old one leaves the screen after the flip
++        shown = Some(next);
++    }
++    assert!(shown.is_some());
++}
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 9cff92a5..e4f8f221 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -29,7 +29,9 @@ use smithay::{
+         drm::{
+             DrmDevice, DrmDeviceFd, DrmError, DrmEvent, DrmEventMetadata, DrmEventTime, DrmNode,
+             NodeType, Planes, VrrSupport,
+-            compositor::{DrmCompositor, FrameError, FrameFlags, PrimaryPlaneElement},
++            compositor::{
++                DrmCompositor, FrameError, FrameFlags, PrimaryPlaneElement, RenderFrameError,
++            },
+             exporter::{ExportFramebuffer, gbm::GbmFramebufferExporter},
+         },
+         egl::{EGLContext, EGLDisplay, context::ContextPriority},
+@@ -197,6 +199,9 @@ fn frame_output<'a>(
+     }
+ }
+ 
++/// When the kernel has no memory for a screen buffer, the frame is tried again after this time. Otherwise the screen
++/// stays black until something on it changes
++const NO_MEMORY_RETRY: Duration = Duration::from_millis(250);
+ /// 화면에 보이지 않은 표면(다른 창에 다 가려진 창, 숨은 막대)에 프레임 알림을 보내는 간격
+ const HIDDEN_FRAME_INTERVAL: Option<Duration> = Some(Duration::from_secs(1));
+ /// 세션이 시작될 때 셸이 첫 화면을 낼 때까지 기다리는 시간. 그때까지 화면을 그리지 않는다. 셸이 더 늦으면
+@@ -4120,6 +4125,7 @@ impl BuntState {
+             background_effects.set_blur(false);
+         }
+         surface.commit_at = Some(Instant::now());
++        let mut no_memory = false;
+         let (queued, states) = match rendered {
+             Ok(frame) => {
+                 let queued = !frame.is_empty
+@@ -4138,6 +4144,10 @@ impl BuntState {
+             }
+             Err(err) => {
+                 tracing::warn!("failed to render frame: {err:?}");
++                no_memory = matches!(
++                    err,
++                    RenderFrameError::PrepareFrame(FrameError::Allocator(_))
++                );
+                 (false, None)
+             }
+         };
+@@ -4182,6 +4192,9 @@ impl BuntState {
+             } else if let Some(wait) = self.frame_callback_wait(&output) {
+                 self.schedule_redraw_after(crtc, wait);
+             }
++            if no_memory {
++                self.schedule_redraw_after(crtc, NO_MEMORY_RETRY);
++            }
+         }
+     }
+ 
+diff --git a/third_party/README.md b/third_party/README.md
+index bfcef33e..4205be7b 100644
+--- a/third_party/README.md
++++ b/third_party/README.md
+@@ -10,7 +10,7 @@
+ ## smithay 0.7.0
+ 
+ - 사본: `smithay/`는 crates.io의 smithay 0.7.0 그대로다(업스트림 커밋 a166cf4c94b5, `smithay/.cargo_vcs_info.json`). 레지스트리 표시 파일 `.cargo-ok`는 뺐고, 저장소의 무시 규칙에 걸리는 `Cargo.toml.orig`(`*.orig`)와 `Cargo.lock`(smithay의 `.gitignore`)은 커밋되지 않는다. 둘 다 빌드에 쓰이지 않는다. 라이선스는 MIT(`smithay/LICENSE.txt`)다.
+-- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch`, `smithay-fence-shared-only.patch`, `smithay-one-flip-per-change.patch` 다섯이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
++- 고침: `smithay-layer-ceil.patch`, `smithay-drm-damage-transform.patch`, `smithay-tablet-removed.patch`, `smithay-fence-shared-only.patch`, `smithay-one-flip-per-change.patch`, `smithay-keep-buffers.patch` 여섯이다. 고칠 때는 사본에 바로 고치고 패치를 다시 만든다(레지스트리의 원본과 `diff -u`). 업스트림에서 가져온 고침은 업스트림 커밋의 패치 그대로 둔다.
+ - 까닭: layer-shell 표면을 놓는 `LayerMap`은 출력의 논리 크기를 반올림하고, 창을 놓는 `Space::output_geometry`는 올림한다. 물리 너비를 배율로 나눈 값이 정수가 아니면 layer 표면이 마지막 물리 픽셀 한 줄을 덮지 못한다. 업스트림 이슈 [Smithay/smithay#1650](https://github.com/Smithay/smithay/issues/1650)(2025-01-27, 고침 없음)과 같다.
+   - 2026-11-30 TB375FC(2944×1840, 225%): 2944 ÷ 2.25 = 1308.4다. 배경화면과 메뉴 막대가 논리 1308(물리 2943)로 놓여, 오른쪽 끝 한 줄에 컴포지터의 그라데이션(위쪽이 파랑)이 보였다. 최대화한 창은 1309로 놓여 덮었다. 시험 VM(2944×1840, 225%, 그림 배경화면)에서 같게 재현했다.
+ - 고친 뒤: `LayerMap`도 올림해 1309로 놓는다. 출력 밖으로 넘치는 1.25 물리 픽셀(1309 × 2.25 = 2945.25)은 잘려 보이지 않는다.
+@@ -46,6 +46,13 @@
+ - 시험: `comp/src/spare_buffer.rs`.
+ - 업그레이드: 2026-12-28의 smithay master도 같다. 시험의 마지막 확인(고치기 전의 길은 두 번 낸다)이 깨지면 업스트림이 고친 것이므로 이 패치를 지운다.
+ 
++### Keep the screen buffers (`smithay-keep-buffers.patch`)
++
++- Why: `Swapchain::reset_buffer_ages` dropped a buffer that was in use, and `acquire` took the first free slot even if it was empty and a free buffer was next to it. Each lock of the screen so needed a new buffer. On the TB375FC that is 21 MB in one piece from the CMA area, and it can fail for minutes while the memory is busy: the screen stayed black (2027-01-01).
++- Now: a reset only sets the ages to 0, and `acquire` allocates only if no buffer is free.
++- It goes on top of `smithay-one-flip-per-change.patch`.
++- Test: `the_screen_goes_on_with_its_buffers_when_the_memory_is_full` in `comp/src/spare_buffer.rs`.
++
+ ## EVDI (DisplayLink 화면의 커널 모듈)
+ 
+ - 원천: [DisplayLink/evdi](https://github.com/DisplayLink/evdi)의 커밋 `bd30781`(v1.15.1 뒤 13개, 2026-11-23)이다. `kernel/tb375fc/build.sh prepare`가 GitHub의 그 커밋 tarball을 받아 sha256으로 확인하고(`evdi_commit`, `evdi_sha256`), `module/`을 커널 작업 트리의 `drivers/gpu/drm/evdi`에 넣는다. 저장소에는 사본을 두지 않는다.
+diff --git a/third_party/smithay-keep-buffers.patch b/third_party/smithay-keep-buffers.patch
+new file mode 100644
+index 00000000..68f46257
+--- /dev/null
++++ b/third_party/smithay-keep-buffers.patch
+@@ -0,0 +1,45 @@
++--- a/src/backend/allocator/swapchain.rs
+++++ b/src/backend/allocator/swapchain.rs
++@@ -156,15 +156,18 @@
++     /// Acquire a new slot from the swapchain, if one is still free.
++     ///
++     /// The swapchain has an internal maximum of four re-usable buffers.
++-    /// This function returns the first free one.
+++    /// This function returns the first free one that already has a buffer. Only without one it allocates: a large
+++    /// contiguous buffer can fail for minutes, and a free buffer next to an empty slot must stay usable then.
++     #[instrument(level = "trace", skip_all, err)]
++     #[profiling::function]
++     pub fn acquire(&mut self) -> Result<Option<Slot<A::Buffer>>, A::Error> {
++-        if let Some(free_slot) = self
++-            .slots
++-            .iter_mut()
++-            .find(|s| !s.acquired.swap(true, Ordering::SeqCst))
++-        {
+++        let free = |with_buffer: bool| {
+++            self.slots
+++                .iter()
+++                .position(|s| s.buffer.is_some() == with_buffer && !s.acquired.swap(true, Ordering::SeqCst))
+++        };
+++        if let Some(index) = free(true).or_else(|| free(false)) {
+++            let free_slot = &mut self.slots[index];
++             if free_slot.buffer.is_none() {
++                 let free_slot = Arc::get_mut(free_slot).expect("Acquired was false, but Arc is not unique?");
++                 match self
++@@ -251,13 +254,11 @@
++     /// Reset the age for each buffer.
++     ///
++     /// Resetting the buffer age will discard all damage information and force a
++-    /// full redraw for the next frame.
+++    /// full redraw for the next frame. A buffer that is in use (on the screen) stays in the swapchain, so this never
+++    /// needs a new allocation.
++     pub fn reset_buffer_ages(&mut self) {
++-        for slot in &mut self.slots {
++-            match Arc::get_mut(slot) {
++-                Some(slot) => slot.age = AtomicU8::new(0),
++-                None => *slot = Default::default(),
++-            }
+++        for slot in &self.slots {
+++            slot.age.store(0, Ordering::SeqCst);
++         }
++     }
++ 
+diff --git a/third_party/smithay/src/backend/allocator/swapchain.rs b/third_party/smithay/src/backend/allocator/swapchain.rs
+index 462f859d..1d9a4632 100644
+--- a/third_party/smithay/src/backend/allocator/swapchain.rs
++++ b/third_party/smithay/src/backend/allocator/swapchain.rs
+@@ -156,15 +156,18 @@ where
+     /// Acquire a new slot from the swapchain, if one is still free.
+     ///
+     /// The swapchain has an internal maximum of four re-usable buffers.
+-    /// This function returns the first free one.
++    /// This function returns the first free one that already has a buffer. Only without one it allocates: a large
++    /// contiguous buffer can fail for minutes, and a free buffer next to an empty slot must stay usable then.
+     #[instrument(level = "trace", skip_all, err)]
+     #[profiling::function]
+     pub fn acquire(&mut self) -> Result<Option<Slot<A::Buffer>>, A::Error> {
+-        if let Some(free_slot) = self
+-            .slots
+-            .iter_mut()
+-            .find(|s| !s.acquired.swap(true, Ordering::SeqCst))
+-        {
++        let free = |with_buffer: bool| {
++            self.slots
++                .iter()
++                .position(|s| s.buffer.is_some() == with_buffer && !s.acquired.swap(true, Ordering::SeqCst))
++        };
++        if let Some(index) = free(true).or_else(|| free(false)) {
++            let free_slot = &mut self.slots[index];
+             if free_slot.buffer.is_none() {
+                 let free_slot = Arc::get_mut(free_slot).expect("Acquired was false, but Arc is not unique?");
+                 match self
+@@ -251,13 +254,11 @@ where
+     /// Reset the age for each buffer.
+     ///
+     /// Resetting the buffer age will discard all damage information and force a
+-    /// full redraw for the next frame.
++    /// full redraw for the next frame. A buffer that is in use (on the screen) stays in the swapchain, so this never
++    /// needs a new allocation.
+     pub fn reset_buffer_ages(&mut self) {
+-        for slot in &mut self.slots {
+-            match Arc::get_mut(slot) {
+-                Some(slot) => slot.age = AtomicU8::new(0),
+-                None => *slot = Default::default(),
+-            }
++        for slot in &self.slots {
++            slot.age.store(0, Ordering::SeqCst);
+         }
+     }
+ 
+-- 
+2.54.0 (Apple Git-157)
+

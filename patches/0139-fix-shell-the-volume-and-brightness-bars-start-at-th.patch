@@ -1,7 +1,7 @@
 From 63f9dc7bba59b67e0878c58b6b6b131f8f773403 Mon Sep 17 00:00:00 2001
 From: x <x@example.invalid>
 Date: Sun, 27 Dec 2026 09:36:38 +0000
-Subject: [PATCH 139/157] fix(shell): the volume and brightness bars start at
+Subject: [PATCH 139/159] fix(shell): the volume and brightness bars start at
  the same place
 
 In the panel of the volume and brightness keys the brightness bar was longer

@@ -1,7 +1,7 @@
 From a2ec45f3e014cd2977a3676e844d3cfd3e5b40d2 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <80950569+raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 11:37:57 +0000
-Subject: [PATCH 130/157] perf(smithay): allow IN_FENCE_FD fencing without
+Subject: [PATCH 130/159] perf(smithay): allow IN_FENCE_FD fencing without
  DriverCapability::SyncObj
 
 Smithay's atomic backend only passes an exported sync_file fd

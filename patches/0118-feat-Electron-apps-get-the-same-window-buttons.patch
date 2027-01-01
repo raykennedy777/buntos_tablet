@@ -1,7 +1,7 @@
 From c1f193afc4ac827a7baba14ab21db670f3855025 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Sun, 27 Dec 2026 15:43:21 +1100
-Subject: [PATCH 118/157] feat: Electron apps get the same window buttons
+Subject: [PATCH 118/159] feat: Electron apps get the same window buttons
 
 Electron apps with buttons over their page (titleBarOverlay) showed them in
 one grey, hard to see on a dark page. Since version 44, Electron takes their

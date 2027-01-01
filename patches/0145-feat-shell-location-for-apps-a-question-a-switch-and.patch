@@ -1,7 +1,7 @@
 From 3bd9953acf4d48bb13ffbb1c4ec30a37a666b9de Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Tue, 29 Dec 2026 15:09:06 +1100
-Subject: [PATCH 145/157] feat(shell): location for apps: a question, a switch
+Subject: [PATCH 145/159] feat(shell): location for apps: a question, a switch
  and a sign
 
 GeoClue gives no position without an agent in the session, and refuses without

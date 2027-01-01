@@ -1,7 +1,7 @@
 From 41d33574adf2e6f7b8d63c47d2bea1add508ba49 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 09:01:26 +1100
-Subject: [PATCH 157/157] fix(comp): apps draw at full speed on the monitor
+Subject: [PATCH 157/159] fix(comp): apps draw at full speed on the monitor
  with a closed lid
 
 A window that was on the built-in screen kept it as its frame clock after
