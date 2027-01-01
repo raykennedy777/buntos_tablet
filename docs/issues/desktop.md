@@ -1079,7 +1079,7 @@ hardware bring-up and sleep are done:
 
 ## Night Light: warmer colours in the evening
 
-- **State:** installed on 2027-01-01 19:39, together with Stay Awake (`to-apply/0018`). It runs from the next login. Patch `to-apply/0017`. Undo: [tablet-state.md](../tablet-state.md).
+- **State:** installed on 2027-01-01 19:39, together with Stay Awake (`to-apply/0018`). In use since the login at 19:40. The user confirms the colour, the switch and the slider: "working properly now". Patch `to-apply/0017`. Undo: [tablet-state.md](../tablet-state.md).
 - **Where:** Settings › Displays (switch, schedule, colour) and a control in the Control Center. It applies to all displays.
 - **Schedule:** off, sunset to sunrise, or two times. A switch by hand against the schedule holds until the schedule changes the next time. The sun changes the colour in 30 min, set times in 1 min, the switch in 0.5 s.
 - **Place of the sun:** the place of the time zone in `zone.tab`. It asks for no location. A zone without a place (UTC) gets 18:00 to 06:00.
@@ -1088,6 +1088,8 @@ hardware bring-up and sleep are done:
 - **Not coloured:** screenshots, recordings, shared screens and the login screen.
 - **Cost:** while it is on, a full-screen video goes through the GPU and not straight to the screen. Not measured.
 - **Tested:** 500 tests of `bunt-comp`, 204 of `bunt-shell`, 120 of `bunt-settings`. One of them compares each pixel of 400 random scene changes. The real shell and Settings in a screenless `sway` with a stand-in for the compositor: both switches, and the rows of each schedule (`~/buntos-build/night-light/rig/run.sh shell` or `settings`).
-- **Trap, a test session takes the accessibility bus away:** GTK programs in a second session bus start their own one at `$XDG_RUNTIME_DIR/at-spi/bus`, over the socket of the real session. New programs then have no accessibility until the next login. Give a test rig its own `XDG_RUNTIME_DIR`, as `run.sh` there does.
+- **Trap, a test session takes the accessibility bus away:** GTK programs in a second session bus start their own one at `$XDG_RUNTIME_DIR/at-spi/bus`, over the socket of the real session. New programs then have no accessibility. A new login does not repair it (seen on 2027-01-01), a restart of the tablet should. Give a test rig its own `XDG_RUNTIME_DIR`, as `run.sh` there does.
 - **A stored layout of the Control Center does not get the new control:** add it with Edit Controls.
-- **Left to check on the tablet:** the colour on both screens, the pointer, the change at sunset, video in full screen, and the power.
+- **Seen once (2027-01-01 19:45):** the user turned it off in Settings and the screens stayed warm. The log of `bunt-comp` had no `night light: off`, so the "off" never arrived. Not repeated since: seven presses in the test window and the user's own test were right. If it comes back, compare `journalctl --user -b | grep "night light"` with the presses.
+- **Easy to misread:** while it is off, the colour slider shows a preview for 3 s. Proposed, not built: the preview ends when the slider is released, and a line says that it is a preview.
+- **Left to check on the tablet:** the pointer, the change at sunset, video in full screen, and the power.
