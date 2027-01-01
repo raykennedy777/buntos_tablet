@@ -80,13 +80,15 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Wrong finger in the panel:** refused 12:28:21, the panel stayed open, a stored finger opened it 12:28:23. **Lock screen:** works (12:21:57).
 - **Not a fault:** "couldn't initialize slot with master password" from `gnome-keyring-daemon` at a login a few seconds after a logout. The daemon of the
   login before still runs. A private daemon gives the same line with the right password and "ok", and "denied" with a wrong one.
-- **The login screen shows another user (built 2027-01-01, not installed):** the number of a scan is for the shown user. If that user has no link, it is for the first user
+- **The login screen shows another user (installed 2027-01-01 12:52, shows from the next logout):** the number of a scan is for the shown user. If that user has no link, it is for the first user
   who has one. If the finger belongs to another user with a link, `fpd` now answers "again USER" and lets nobody in. The login screen selects that user and says
   "Touch again to log in." The next touch logs in and opens the keyring. Without a link, or if the keyring service fails, one touch logs in as before.
   One long touch is not enough ([`hold.py`](../../fingerprint/keyring/README.md#a-finger-that-stays)). A key with a window of 10 s is weaker and is not used.
 - **The login screen starts with the user who logged in last** (same build): the name is in `/var/lib/greetd/.local/state/bunt-greeter/last-user`. Before, it always started with the first account.
 - **Install and undo of both:** `fingerprint/install-login.sh apply ~/buntos-build/fpfirst/ready-login`, `undo`. Source: `patches/to-apply/0012`. An old `fpd` with the new login screen, and the reverse,
   work as before. Tests: part `identify_keyring` of `test-fpd.py`, `SeveralUsers` of `test_keyring.py`, and the real `bunt-greeter` with a pretended reader and greetd, 30 of 30.
+- **Left, by hand, when a second person has turned on "Open saved passwords at login":** one touch with the name of the other person on the screen, "Touch again to log in.", the second touch,
+  and no keyring window after it, for both. The user wants to do this with the other person, without a test account.
 - **Left, by hand:** a new finger in Settings with an old one as the proof; the next login of the owner with a finger (the keyring must open).
 - **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 
