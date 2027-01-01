@@ -72,10 +72,11 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Hardware test passed (2027-01-01 10:57, [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches):** the sensor tells the right ID
   without a touch, and one touch opens two keys with a window of 10 s in 0.1 s. No touch, a false token and an old touch open nothing. Not used yet: the use for
   the keyring of each user is a decision of the user.
-- **Keyring link is off since 2027-01-01 08:36:14, not by this installation:** a finger was added with the old service, and that ended the link. Since then a login with the
-  finger does not open the keyring. The new service keeps the link after a new finger. The owner must switch it on once in Settings.
-- **Left, by hand:** the keyring switch and a login after it; a wrong finger and "Use Password…" in the panel; the lock screen; a new finger with an old one as the proof;
-  the card of the first login with a new account.
+- **Panel, "Use Password…":** works without a terminal (11:53:21, the log says "password for", not "match for").
+- **Keyring link:** it was off since 08:36:14, because a finger was added with the old service. The owner switched it on in Settings at 11:50:40 (password, two touches).
+- **Left, by hand:** a login with the finger that opens the keyring; a wrong finger in the panel; the lock screen; a new finger with an old one as the proof; the
+  first login with a new test account, made in Settings. The user said yes to this account, and to deleting it and its finger after the test. Its finger ends the
+  keyring link of the other users until each logs in once with the password (limit, see the head of `fpd`).
 - **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 
 ## Five rejected scans at the login screen
