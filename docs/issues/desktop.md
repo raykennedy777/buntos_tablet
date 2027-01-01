@@ -1027,7 +1027,7 @@ hardware bring-up and sleep are done:
 
 ## The screen stays black after it goes off and on
 
-- **State:** fix built and tested on 2027-01-01 (`patches/0158`), **not installed**.
+- **State:** fix installed on 2027-01-01 11:32 (`patches/0158`). Not checked on the tablet yet.
 - **Seen (2027-01-01):** the user switched the screen off and on, and it stayed black from 10:47 to 10:50. The tablet ran: the face unlock worked at 10:48:16. Each further press of the power key then
   counted as "sleep", and the radios go off in a sleep, so SSH failed too. The same happened from 09:53 to 09:59, with nobody looking.
 - **In the log:** `DRM_IOCTL_MODE_CREATE_DUMB failed: Cannot allocate memory`, then `failed to render frame: PrepareFrame(Allocator(…))`.
@@ -1039,12 +1039,12 @@ hardware bring-up and sleep are done:
 - **Fix:** the swapchain keeps its buffers and allocates only if none is free. After a failed allocation the compositor tries again every 250 ms.
 - **Proof:** a test with an allocator that is full after two buffers. The old code fails at frame 3, the new code runs 600 frames.
 - **Not fixed:** a monitor that is plugged in needs new buffers, and that can still fail while the memory is busy. It now tries again by itself.
-- **Until it is installed:** if the screen stays black, press the power key, wait 5 s, and press it again.
+- **If the screen stays black again:** press the power key, wait 5 s, and press it again.
 - **To check on the tablet:** lock and wake the screen 10 times under load. `cma_alloc_fail` must not go up, and the log must have no `CREATE_DUMB failed`.
 
 ## Apps on the tablet are blurry while a monitor is connected
 
-- **State:** fix built and tested on 2027-01-01 (`patches/0159`), **not installed**. The effect on a real screen is not checked.
+- **State:** fix installed on 2027-01-01 11:32 (`patches/0159`). Not checked on the tablet yet.
 - **Seen (2027-01-01 10:54):** dock with a 3440x1440 monitor at scale 1. The built-in screen looked like a lower resolution. Its mode was right: 2944x1840, scale 2.25.
 - **Cause:** `preferred_scale()` gave all windows, bars and menus the scale of the first screen. With the monitor as the main screen, apps on the tablet drew at scale 1 and the compositor stretched them to 2.25.
 - **Fix:** each window gets the scale of the screen that shows the most of it, also when it moves to another one. Bars and the lock screen get the scale of their own screen.
