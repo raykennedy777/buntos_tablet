@@ -1,0 +1,574 @@
+From 7665884d79e80b95bc5ad2bf501e13121b53db54 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:53:34 +1100
+Subject: [PATCH] feat: Stay Awake turns off when the power is unplugged
+
+A tablet that was kept awake at its desk stayed awake in the bag and emptied
+its battery. Stay Awake now turns off when the charger, computer or dock has
+given no power for 10 s, and 10 s after a login on battery. Turned on while on
+battery, it stays on until a charger came and went.
+
+System Settings > Battery and the menu of the cup in the menu bar have the
+choice, on at first (GetStayAwakeEndsUnplugged, SetStayAwakeEndsUnplugged,
+StayAwakeEndsUnpluggedChanged).
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs               | 26 ++++++++++
+ comp/src/idle.rs               | 88 ++++++++++++++++++++++++++++++++++
+ comp/src/prefs.rs              |  4 ++
+ comp/src/state.rs              |  1 +
+ comp/src/udev.rs               | 34 +++++++++++++
+ i18n/en/bunt-settings.ftl      |  2 +
+ i18n/en/bunt-shell.ftl         |  1 +
+ i18n/ko/bunt-settings.ftl      |  2 +
+ i18n/ko/bunt-shell.ftl         |  1 +
+ i18n/zh-Hans/bunt-settings.ftl |  2 +
+ i18n/zh-Hans/bunt-shell.ftl    |  1 +
+ settings/src/pages/battery.rs  | 67 ++++++++++++++++++++++++++
+ shell/src/control_center.rs    |  2 +
+ shell/src/main.rs              |  1 +
+ shell/src/menubar.rs           |  2 +-
+ shell/src/stay_awake.rs        | 14 ++++--
+ 16 files changed, 244 insertions(+), 4 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index e16e2175..5b74a45a 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -237,6 +237,8 @@ pub struct Snapshot {
+     pub idle: (u32, u32),
+     /// 깨어 있기 (idle.rs)
+     pub stay_awake: bool,
++    /// Stay Awake turns off when the power is unplugged (idle.rs)
++    pub stay_awake_ends_unplugged: bool,
+     /// 화면이 꺼진 뒤 잠그기까지의 초. u32::MAX면 잠그지 않는다 (idle.rs)
+     pub lock_after: u32,
+ }
+@@ -711,6 +713,8 @@ pub enum Request {
+     },
+     /// 제어 센터와 시스템 설정의 깨어 있기
+     StayAwake(bool),
++    /// Whether Stay Awake turns off when the power is unplugged
++    StayAwakeEndsUnplugged(bool),
+     /// 시스템 설정의 화면이 꺼진 뒤 잠그기까지의 초. u32::MAX면 잠그지 않는다
+     LockAfter(u32),
+ }
+@@ -736,6 +740,8 @@ pub enum Command {
+     NightLightChanged(bool),
+     /// StayAwakeChanged 신호를 보낸다
+     StayAwakeChanged(bool),
++    /// Send the signal StayAwakeEndsUnpluggedChanged
++    StayAwakeEndsUnpluggedChanged(bool),
+     /// PointerDevicesChanged 신호를 보낸다
+     PointerDevicesChanged,
+     /// 입력 소스를 바꾼다 (한/영 전환)
+@@ -897,6 +903,9 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+             ),
+             Command::NightLightChanged(on) => emit(&connection, "NightLightChanged", &(on,)),
+             Command::StayAwakeChanged(on) => emit(&connection, "StayAwakeChanged", &(on,)),
++            Command::StayAwakeEndsUnpluggedChanged(on) => {
++                emit(&connection, "StayAwakeEndsUnpluggedChanged", &(on,))
++            }
+             Command::PointerDevicesChanged => emit(&connection, "PointerDevicesChanged", &()),
+             Command::ToggleInputMethod => {
+                 if let Err(err) = input_methods(&connection)
+@@ -1447,6 +1456,16 @@ impl Api {
+         self.request(Request::StayAwake(on))
+     }
+ 
++    /// Whether Stay Awake turns off when the charger or computer is unplugged. StayAwakeEndsUnpluggedChanged tells a change
++    fn get_stay_awake_ends_unplugged(&self) -> bool {
++        self.snapshot.lock().unwrap().stay_awake_ends_unplugged
++    }
++
++    /// Set that. It also counts for the next login
++    fn set_stay_awake_ends_unplugged(&self, on: bool) -> fdo::Result<()> {
++        self.request(Request::StayAwakeEndsUnplugged(on))
++    }
++
+     /// 화면이 꺼진 뒤(쓰지 않아서, 전원 키로) 잠그기까지의 초. 0이면 바로, u32::MAX(4294967295)면 잠그지 않는다.
+     /// 잠들 때는 잠그지 않음(u32::MAX)이 아니면 늘 잠근다
+     fn get_lock_after(&self) -> u32 {
+@@ -1462,6 +1481,13 @@ impl Api {
+     #[zbus(signal)]
+     async fn stay_awake_changed(emitter: &SignalEmitter<'_>, on: bool) -> zbus::Result<()>;
+ 
++    /// Sent after that choice changed
++    #[zbus(signal)]
++    async fn stay_awake_ends_unplugged_changed(
++        emitter: &SignalEmitter<'_>,
++        on: bool,
++    ) -> zbus::Result<()>;
++
+     /// 출력 `name`을 출력 `source`의 미러(복제본)로 쓴다 (macOS의 「다음으로 사용: 미러링」). 복제본은 원본의 장면을
+     /// 비율을 지켜 보이고, 메뉴 막대와 창은 원본에만 있다. `source`가 빈 문자열이면 미러를 끝낸다. 다음 로그인에도
+     /// 쓴다. 없는 출력, 자기 자신, 사슬(복제본을 원본으로, 다른 출력의 원본을 복제본으로)은 오류
+diff --git a/comp/src/idle.rs b/comp/src/idle.rs
+index 4f6f1e94..4acd257f 100644
+--- a/comp/src/idle.rs
++++ b/comp/src/idle.rs
+@@ -20,6 +20,8 @@
+ //! - 깨어 있기(제어 센터, 시스템 설정의 배터리)를 켜 두면 쓰지 않아도 화면을 끄거나 잠들지 않고, 전원 키는 잠들지
+ //!   않고 화면만 끈다(그동안 logind의 전원 키 처리를 늘 막는다). AI 에이전트나 내려받기가 화면을 끈 채 계속 돈다.
+ //!   화면 끄기·잠자기 시간은 그대로 두고 그동안 쓰지 않을 뿐이다. 다음 로그인에도 그대로다(prefs.stay_awake)
++//! - Stay Awake turns off when the device loses its external power, or starts without it ([`Unplug`]), unless the user
++//!   chose otherwise (prefs.stay_awake_ends_unplugged). Else a device that is taken away from its desk never sleeps
+ //! - logind가 전원 키의 짧은 누름으로 잠드는 기기(HandlePowerKey=suspend, TB375FC)에서는 세션 동안 전원 키를
+ //!   컴포지터가 가진다. [`POWER_MENU_HOLD`]만큼 누르고 있으면 셸이 전원 메뉴(시스템 종료, 다시 시작, 잠자기)를
+ //!   띄우고, 그보다 짧게 떼면 logind처럼 잠든다(깨어 있기면 화면만 끈다). 잠긴 화면에서는 메뉴 없이 0186처럼
+@@ -188,6 +190,48 @@ pub fn chosen_or(setting: Option<u32>, default: u32, login_screen: bool) -> Opti
+     setting.or((!login_screen).then_some(default))
+ }
+ 
++/// External power must be away for this long before Stay Awake ends. A dock or charger can drop it for a moment
++pub const UNPLUG_GRACE: Duration = Duration::from_secs(10);
++
++/// Looks for the moment when the device loses its external power. Stay Awake that is turned on while on battery stays on
++#[derive(Debug)]
++pub struct Unplug {
++    /// There was external power since Stay Awake is on
++    powered: bool,
++    /// Since when it is away
++    since: Option<Instant>,
++}
++
++impl Default for Unplug {
++    /// Stay Awake from the last login counts as turned on with power: a start on battery ends it
++    fn default() -> Self {
++        Self {
++            powered: true,
++            since: None,
++        }
++    }
++}
++
++impl Unplug {
++    /// Begin anew, from the power of this moment
++    pub fn start(on_battery: bool) -> Self {
++        Self {
++            powered: !on_battery,
++            since: None,
++        }
++    }
++
++    /// Whether the power was there and is now away for [`UNPLUG_GRACE`]
++    pub fn happened(&mut self, on_battery: bool, now: Instant) -> bool {
++        if !on_battery {
++            *self = Self::start(false);
++            return false;
++        }
++        self.powered
++            && now.saturating_duration_since(*self.since.get_or_insert(now)) >= UNPLUG_GRACE
++    }
++}
++
+ /// 시험용 환경 변수
+ pub const ENV: &str = "BUNT_IDLE_BLANK_SECS";
+ 
+@@ -355,6 +399,8 @@ pub struct Idle {
+     pub power_key: Option<std::os::fd::OwnedFd>,
+     /// 깨어 있기: 쓰지 않아도 화면을 끄거나 잠들지 않고, 전원 키는 화면만 끈다
+     pub stay_awake: bool,
++    /// Whether Stay Awake ends because the power was unplugged
++    pub unplug: Unplug,
+     /// 화면이 꺼진 뒤 잠글 타이머
+     pub lock_timer: Option<smithay::reexports::calloop::RegistrationToken>,
+     /// 시작한 뒤 전원 키를 한 번 맞췄다 (지난 로그인의 깨어 있기, 전원 메뉴)
+@@ -416,6 +462,7 @@ impl Default for Idle {
+             power_key_timer: None,
+             power_key: None,
+             stay_awake: false,
++            unplug: Unplug::default(),
+             power_key_synced: false,
+             lock_timer: None,
+             power_menu: false,
+@@ -710,6 +757,47 @@ mod tests {
+         let _ = std::fs::remove_dir_all(&root);
+     }
+ 
++    #[test]
++    fn stay_awake_ends_when_the_power_is_unplugged() {
++        let start = Instant::now();
++        let mut unplug = Unplug::start(false);
++        assert!(!unplug.happened(false, start));
++        assert!(!unplug.happened(true, start + TICK));
++        assert!(!unplug.happened(true, start + UNPLUG_GRACE));
++        assert!(unplug.happened(true, start + TICK + UNPLUG_GRACE));
++    }
++
++    #[test]
++    fn a_short_loss_of_power_does_not_end_stay_awake() {
++        let start = Instant::now();
++        let mut unplug = Unplug::start(false);
++        assert!(!unplug.happened(true, start));
++        assert!(!unplug.happened(false, start + TICK));
++        let again = start + UNPLUG_GRACE;
++        assert!(!unplug.happened(true, again), "the time starts anew");
++        assert!(unplug.happened(true, again + UNPLUG_GRACE));
++    }
++
++    #[test]
++    fn stay_awake_from_battery_lasts_until_a_charger_came_and_went() {
++        let start = Instant::now();
++        let mut unplug = Unplug::start(true);
++        let later = start + Duration::from_secs(3600);
++        assert!(!unplug.happened(true, start));
++        assert!(!unplug.happened(true, later));
++        assert!(!unplug.happened(false, later + TICK));
++        assert!(!unplug.happened(true, later + TICK * 2));
++        assert!(unplug.happened(true, later + TICK * 2 + UNPLUG_GRACE));
++    }
++
++    #[test]
++    fn stay_awake_from_the_last_login_ends_on_battery() {
++        let start = Instant::now();
++        let mut idle = Idle::with_stay_awake(true);
++        assert!(!idle.unplug.happened(true, start));
++        assert!(idle.unplug.happened(true, start + UNPLUG_GRACE));
++    }
++
+     #[test]
+     fn stay_awake_keeps_the_power_key_and_starts_from_the_saved_state() {
+         let idle = Idle::default();
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index 94232248..02885656 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -40,6 +40,10 @@ pub struct Prefs {
+     /// 켜야 한다. 없으면 꺼짐. 표보다 앞에 와야 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub stay_awake: Option<bool>,
++    /// Stay Awake turns off when the charger or computer is unplugged (idle.rs). On if missing. Must stand before the
++    /// tables
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub stay_awake_ends_unplugged: Option<bool>,
+     /// 화면이 꺼진 뒤 잠그기까지의 초 (idle.rs). 없으면 0(바로), u32::MAX면 잠그지 않는다(잠들 때도). 표보다 앞에
+     /// 와야 한다
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 4435fe38..ec776c11 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -2831,6 +2831,7 @@ impl BuntState {
+             Request::NightLightTemperature(kelvin) => self.set_night_light_temperature(kelvin),
+             Request::Idle { blank, sleep } => self.set_idle_times(blank, sleep),
+             Request::StayAwake(on) => self.set_stay_awake(on),
++            Request::StayAwakeEndsUnplugged(on) => self.set_stay_awake_ends_unplugged(on),
+             Request::LockAfter(secs) => self.set_lock_after(secs),
+             Request::KeyboardRepeat { delay, rate } => self.set_keyboard_repeat(delay, rate),
+             Request::BackIsEscape(on) => self.set_back_is_escape(on),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index b7b9f3a0..326a27ba 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -2794,6 +2794,17 @@ impl BuntState {
+             self.dbus
+                 .send(crate::dbus::Command::StayAwakeChanged(stay_awake));
+         }
++        let ends = self.stay_awake_ends_unplugged();
++        if self
++            .dbus
++            .snapshot(|snapshot| snapshot.stay_awake_ends_unplugged)
++            != ends
++        {
++            self.dbus
++                .update(|snapshot| snapshot.stay_awake_ends_unplugged = ends);
++            self.dbus
++                .send(crate::dbus::Command::StayAwakeEndsUnpluggedChanged(ends));
++        }
+         let lock_after = self.prefs.lock_after_blank_secs.unwrap_or(0);
+         if self.dbus.snapshot(|snapshot| snapshot.lock_after) != lock_after {
+             self.dbus
+@@ -2848,6 +2859,7 @@ impl BuntState {
+             return;
+         }
+         self.idle.stay_awake = on;
++        self.idle.unplug = crate::idle::Unplug::start(crate::idle::on_battery());
+         self.prefs.stay_awake = Some(on);
+         self.prefs.save();
+         tracing::info!("stay awake {}", if on { "on" } else { "off" });
+@@ -2857,6 +2869,20 @@ impl BuntState {
+         self.dbus.send(crate::dbus::Command::StayAwakeChanged(on));
+     }
+ 
++    fn stay_awake_ends_unplugged(&self) -> bool {
++        self.prefs.stay_awake_ends_unplugged.unwrap_or(true)
++    }
++
++    /// Whether Stay Awake turns off when the power is unplugged. Also for the next login. It counts from the power of
++    /// this moment, so the switch never ends Stay Awake by itself
++    pub fn set_stay_awake_ends_unplugged(&mut self, on: bool) {
++        self.prefs.stay_awake_ends_unplugged = Some(on);
++        self.prefs.save();
++        tracing::info!("stay awake ends when unplugged: {on}");
++        self.idle.unplug = crate::idle::Unplug::start(crate::idle::on_battery());
++        self.publish_idle();
++    }
++
+     /// 전원 키를 누른 때부터 길게 누르는지 잰다. 다 차면 셸에 전원 메뉴를 청하고(session.power-menu), 그 누름은
+     /// 떼도 짧은 누름이 아니다(short_press). 셸이 없으면(로그인 화면) 청한 것은 아무도 받지 않는다. 잠긴 화면 위에는
+     /// 셸의 창이 보이지 않아 메뉴를 청하지 않고, 0186처럼 2초 안에 떼면 짧은 누름이다. 메뉴가 없어도 10초 잡으면
+@@ -2932,6 +2958,14 @@ impl BuntState {
+         // 화면 끄기·켜기가 키를 따로 가지거나 놓은 것도 맞춘다
+         self.sync_press_report();
+         let now = Instant::now();
++        // The power supplies are only read while the answer matters
++        if self.idle.stay_awake
++            && self.stay_awake_ends_unplugged()
++            && self.idle.unplug.happened(crate::idle::on_battery(), now)
++        {
++            tracing::info!("stay awake: the power was unplugged");
++            self.set_stay_awake(false);
++        }
+         let env = std::env::var(crate::idle::ENV).ok();
+         let timeout = crate::idle::timeout(self.idle_settings().0, env.as_deref());
+         // 깨어 있기는 앱이 막는 것과 같다: 시계를 다시 시작하고 잠들지 않는다
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 35819ae4..960bd7aa 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -222,6 +222,8 @@ battery-idle-screen-off = Turn Display Off After
+ battery-idle-sleep = Sleep on Battery After
+ battery-stay-awake = Stay Awake
+ battery-stay-awake-description = While on, the power button turns off only the screen instead of sleeping.
++battery-stay-awake-unplugged = Turn Off Stay Awake When Unplugged
++battery-stay-awake-unplugged-description = So the tablet can sleep again when you take it away from its charger or dock.
+ battery-lock = Lock After Screen Off or Sleep
+ battery-lock-now = Immediately
+ battery-lock-minutes = After { $minutes } min
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 6f107c3a..7ca9e447 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -166,6 +166,7 @@ cc-auto-rotate = Auto Rotate
+ cc-night-light = Night Light
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
++stay-awake-unplugged = Turn Off When Unplugged
+ cc-display = Display
+ cc-brightness = Brightness
+ cc-screenshot = Screenshot
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index c41932ab..89d7155a 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -216,6 +216,8 @@ battery-idle-screen-off = 화면 끄기
+ battery-idle-sleep = 배터리일 때 자동 잠자기
+ battery-stay-awake = 깨어 있기
+ battery-stay-awake-description = 켜 두면 전원 버튼이 잠자기 대신 화면만 끕니다.
++battery-stay-awake-unplugged = 전원을 분리하면 깨어 있기 끄기
++battery-stay-awake-unplugged-description = 충전기나 독에서 분리하면 태블릿이 다시 잠들 수 있습니다.
+ battery-lock = 화면이 꺼지거나 잠들면 잠금
+ battery-lock-now = 바로
+ battery-lock-minutes = { $minutes }분 뒤
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index a0e662b4..08671163 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -166,6 +166,7 @@ cc-auto-rotate = 자동 회전
+ cc-night-light = 야간 조명
+ cc-low-power = 저전력 모드
+ cc-stay-awake = 깨어 있기
++stay-awake-unplugged = 전원을 분리하면 끄기
+ cc-display = 디스플레이
+ cc-brightness = 밝기
+ cc-screenshot = 스크린샷
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 4caeb298..918e8a06 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -216,6 +216,8 @@ battery-idle-screen-off = 闲置后关闭显示器
+ battery-idle-sleep = 使用电池时闲置后睡眠
+ battery-stay-awake = 保持唤醒
+ battery-stay-awake-description = 打开后，按电源按钮只会关闭屏幕，而不会进入睡眠。
++battery-stay-awake-unplugged = 拔下电源时关闭“保持唤醒”
++battery-stay-awake-unplugged-description = 从充电器或扩展坞拔下后，平板电脑可以再次进入睡眠。
+ battery-lock = 屏幕关闭或睡眠后锁定
+ battery-lock-now = 立即
+ battery-lock-minutes = { $minutes } 分钟后
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 7b305e94..57918444 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -166,6 +166,7 @@ cc-auto-rotate = 自动旋转
+ cc-night-light = 夜间色温
+ cc-low-power = 低电量模式
+ cc-stay-awake = 保持唤醒
++stay-awake-unplugged = 拔下电源时关闭
+ cc-display = 显示器
+ cc-brightness = 亮度
+ cc-screenshot = 截屏
+diff --git a/settings/src/pages/battery.rs b/settings/src/pages/battery.rs
+index c95c1a07..15f09a2b 100644
+--- a/settings/src/pages/battery.rs
++++ b/settings/src/pages/battery.rs
+@@ -171,6 +171,7 @@ fn idle_group(context: &Rc<Context>, column: &gtk::Box) {
+         blank.set_selected(closest(&BLANK_CHOICES, blank_secs));
+         sleep.set_selected(closest(&SLEEP_CHOICES, sleep_secs));
+         stay_awake_row(&context, &bus, &compositor, &list, &[&blank, &sleep]).await;
++        unplugged_row(&context, &bus, &compositor, &list).await;
+         list.set_visible(true);
+         let apply = {
+             let blank = blank.downgrade();
+@@ -287,6 +288,72 @@ async fn stay_awake_row(
+     });
+ }
+ 
++/// Whether Stay Awake turns off when the power is unplugged, below the switch for Stay Awake. An older compositor does not
++/// have it, and then there is no row
++async fn unplugged_row(
++    context: &Rc<Context>,
++    bus: &gio::DBusConnection,
++    compositor: &Remote,
++    list: &gtk::ListBox,
++) {
++    let Some((on,)) = compositor
++        .call(COMPOSITOR_INTERFACE, "GetStayAwakeEndsUnplugged", None)
++        .await
++        .ok()
++        .and_then(|reply| reply.get::<(bool,)>())
++    else {
++        return;
++    };
++    let tr = &context.tr;
++    let (row, switch) = widgets::switch_row(
++        &tr.get("battery-stay-awake-unplugged"),
++        Some(&tr.get("battery-stay-awake-unplugged-description")),
++    );
++    switch.set_active(on);
++    list.insert(&row, 1);
++    let updating = Rc::new(Cell::new(false));
++    let guard = updating.clone();
++    let (compositor, context) = (compositor.clone(), context.clone());
++    switch.connect_active_notify(move |switch| {
++        if guard.get() {
++            return;
++        }
++        let on = switch.is_active();
++        let (compositor, context) = (compositor.clone(), context.clone());
++        glib::spawn_future_local(async move {
++            if let Err(err) = compositor
++                .call(
++                    COMPOSITOR_INTERFACE,
++                    "SetStayAwakeEndsUnplugged",
++                    Some((on,).to_variant()),
++                )
++                .await
++            {
++                context.notify_error("battery-idle-error", dbus::message(&err));
++            }
++        });
++    });
++    // It follows a change in the menu bar
++    let subscription = dbus::subscribe(
++        bus,
++        Some(COMPOSITOR),
++        Some(COMPOSITOR_INTERFACE),
++        Some("StayAwakeEndsUnpluggedChanged"),
++        None,
++        move |signal| {
++            if let Some((on,)) = signal.parameters.get::<(bool,)>() {
++                updating.set(true);
++                switch.set_active(on);
++                updating.set(false);
++            }
++        },
++    );
++    let holder = RefCell::new(Some(subscription));
++    row.connect_destroy(move |_| {
++        holder.take();
++    });
++}
++
+ /// 화면이 꺼진 뒤 잠그기까지: 바로, 1분, 5분, 15분, 잠그지 않음(u32::MAX, 잠들 때도)
+ const LOCK_CHOICES: [u32; 5] = [0, 60, 300, 900, u32::MAX];
+ 
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index f32c12f3..80314f80 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -38,6 +38,8 @@ pub struct Services {
+     pub power: Power,
+     pub sound: Sound,
+     pub stay_awake: CompositorSwitch,
++    /// Stay Awake turns off when the power is unplugged
++    pub stay_awake_ends_unplugged: CompositorSwitch,
+     /// The built-in screen turns with the device. No state without an accelerometer
+     pub auto_rotate: CompositorSwitch,
+     /// Warmer colours in the evening. The switch works against the schedule until that changes
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index bd994bf3..3e799764 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -162,6 +162,7 @@ fn main() -> glib::ExitCode {
+             power: Power::start(),
+             sound: Sound::start(),
+             stay_awake: CompositorSwitch::start("StayAwake"),
++            stay_awake_ends_unplugged: CompositorSwitch::start("StayAwakeEndsUnplugged"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
+             night_light: CompositorSwitch::start("NightLight"),
+             location: location::start(),
+diff --git a/shell/src/menubar.rs b/shell/src/menubar.rs
+index 53df9631..14f76aee 100644
+--- a/shell/src/menubar.rs
++++ b/shell/src/menubar.rs
+@@ -115,7 +115,7 @@ fn bar_window(
+     let clock = clock(tr, notifications);
+     items.extend([
+         location::extra(tr, &services.location).upcast(),
+-        stay_awake::extra(tr, &services.stay_awake).upcast(),
++        stay_awake::extra(tr, services).upcast(),
+         control_center::focus_extra(tr).upcast(),
+         input_source::extra(tr, input_sources).upcast(),
+         bluetooth::extra(tr, &services.bluetooth).upcast(),
+diff --git a/shell/src/stay_awake.rs b/shell/src/stay_awake.rs
+index 3e83ba1e..5e3652b6 100644
+--- a/shell/src/stay_awake.rs
++++ b/shell/src/stay_awake.rs
+@@ -11,7 +11,7 @@ use bunt_i18n::Translations;
+ use gtk4::{self as gtk, prelude::*};
+ 
+ use crate::{
+-    compositor_switch::CompositorSwitch,
++    control_center::Services,
+     extras::{self, Menu},
+     menubar::open_settings,
+ };
+@@ -20,8 +20,10 @@ use crate::{
+ pub const ON_ICON: &str = "org.buntos.StayAwake-symbolic";
+ pub const OFF_ICON: &str = "org.buntos.StayAwakeOff-symbolic";
+ 
+-/// 깨어 있기를 켜 둔 동안만 보이는 잔 아이콘. 누르면 끌 수 있다
+-pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuButton {
++/// 깨어 있기를 켜 둔 동안만 보이는 잔 아이콘. 누르면 끌 수 있다. The menu also has the choice whether it turns off when the
++/// power is unplugged, as System Settings > Battery
++pub fn extra(tr: &Rc<Translations>, services: &Services) -> gtk::MenuButton {
++    let stay_awake = &services.stay_awake;
+     let image = gtk::Image::from_icon_name(ON_ICON);
+     let menu = Menu::new();
+     let button = extras::button(&image, &menu, &tr.get("cc-stay-awake"));
+@@ -32,6 +34,7 @@ pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuB
+         }
+     });
+     let (tr, stay_awake) = (tr.clone(), stay_awake.clone());
++    let unplugged = services.stay_awake_ends_unplugged.clone();
+     menu.on_show(move |menu| {
+         let setter = stay_awake.clone();
+         menu.title_switch(
+@@ -39,6 +42,11 @@ pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuB
+             stay_awake.current() == Some(true),
+             move |on| setter.set(on),
+         );
++        // An older compositor does not have it
++        if let Some(on) = unplugged.current() {
++            let setter = unplugged.clone();
++            menu.check(&tr.get("stay-awake-unplugged"), on, move || setter.set(!on));
++        }
+         menu.separator();
+         menu.action(&tr.get("power-settings"), || open_settings(Some("battery")));
+     });
+-- 
+2.53.0
+

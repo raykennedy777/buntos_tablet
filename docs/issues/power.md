@@ -901,6 +901,18 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
 - **T3 Code blocks sleep while an agent works.** That is its design. See
   `systemd-inhibit --list`.
 
+## Stay Awake stays on after the charger is unplugged
+
+- **State:** built on 2027-01-01, not installed (`patches/to-apply/0018`, on top of Night Light `0017`). Source `~/buntos-build/stay-awake/src`, branch `stay-awake-unplug`.
+- **Before:** Stay Awake stayed on after an unplug and after a new login. A tablet that is taken away from its desk then never slept, also with a closed cover.
+- **Rule** (`Unplug` in `comp/src/idle.rs`): it turns off after 10 s without external power, so a short drop at a dock does not count. Turned on while on battery, it
+  stays on until a charger came and went. Left on from the last login, it turns off 10 s after a start on battery.
+- **It looks at power, not at the monitor:** a monitor or dock that gives no power changes nothing.
+- **Choice, on by default:** Settings › Battery, and the menu of the cup in the menu bar. Both follow each other. `stay_awake_ends_unplugged` in `comp-state.toml`; D-Bus `GetStayAwakeEndsUnplugged`.
+- **Picture and click test without the real screen:** `X1=1082 Y2=68 ~/buntos-build/stay-awake/rig/run-menu.sh`, with a stand-in for the compositor.
+- **Hand test, left:** turn on Stay Awake at the charger, pull the charger. **Good:** after about 10 s the cup is gone from the menu bar, and the log of `bunt-comp` has `stay awake: the power was unplugged`.
+  Then turn it on while on battery: the cup stays.
+
 ## The time left on the battery jumps by hours
 
 - **State:** fixed, installed on 2026-12-28 15:06 as `buntos-upower` 1.91.5-1+buntos2, built on the tablet. Patch `patches/0133`, on top of `0120`.
