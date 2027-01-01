@@ -1,0 +1,190 @@
+From d5af1ca994b7ecf14ee8ab012cd9d5d25447f01d Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 14:27:55 +1100
+Subject: [PATCH 15/16] kernel: the mute keys of the TB375FC keyboard have
+ lights
+
+The keyboard takes the lights of the mute key and the microphone key as
+parameters 0x28 and 0x29, next to the one of Caps Lock. The driver now offers
+them as pogo-keyboard::mute and pogo-keyboard::micmute, as laptops do, so a
+desktop needs to know nothing about this keyboard. A keyboard that is attached
+later gets the state again.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ ...s-pogo-kbd-the-LEDs-on-the-mute-keys.patch | 151 ++++++++++++++++++
+ kernel/tb375fc/patches/series                 |   2 +
+ 2 files changed, 153 insertions(+)
+ create mode 100644 kernel/tb375fc/patches/0445-Input-oneplus-pogo-kbd-the-LEDs-on-the-mute-keys.patch
+
+diff --git a/kernel/tb375fc/patches/0445-Input-oneplus-pogo-kbd-the-LEDs-on-the-mute-keys.patch b/kernel/tb375fc/patches/0445-Input-oneplus-pogo-kbd-the-LEDs-on-the-mute-keys.patch
+new file mode 100644
+index 00000000..3a577d71
+--- /dev/null
++++ b/kernel/tb375fc/patches/0445-Input-oneplus-pogo-kbd-the-LEDs-on-the-mute-keys.patch
+@@ -0,0 +1,151 @@
++From: buntOS contributors
++Subject: [PATCH] Input: oneplus-pogo-kbd: the LEDs on the mute keys
++
++The keyboard cover of the TB375FC has a light on the speaker mute key and one
++on the microphone key. They are the parameters 0x28 and 0x29, next to 0x27 for
++caps lock. The stock driver knows them too, but Android never uses them.
++
++Register them as LED class devices, pogo-keyboard::mute and
++pogo-keyboard::micmute, the names that desktops look for on a laptop. They do
++not follow the keys: whoever mutes the sound sets them. They are there without a
++keyboard as well, and a keyboard that is attached later, or that wakes up, gets
++the last state.
++
++The input layer has LED_MUTE, but nothing for a microphone.
++
++Only for the TB375FC. The newer protocol has both in its "led state" parameter,
++which nobody here can test.
++
++Tested on the tablet as a module for 7.2.12-tb375fc-24: each light comes on alone.
++
++---
++diff --git a/drivers/input/keyboard/oneplus-pogo-kbd.c b/drivers/input/keyboard/oneplus-pogo-kbd.c
++--- a/drivers/input/keyboard/oneplus-pogo-kbd.c
+++++ b/drivers/input/keyboard/oneplus-pogo-kbd.c
++@@ -115,6 +115,8 @@
++ #define OWB_TC_CMD_GENERAL	0x92
++ 
++ #define OWB_TC_PARAM_CAPS_LED	0x27	/* 0x6A parameter */
+++#define OWB_TC_PARAM_MUTE_LED	0x28	/* 0x6A parameter */
+++#define OWB_TC_PARAM_MICMUTE_LED 0x29	/* 0x6A parameter */
++ #define OWB_TC_GEN_KB_ENABLE	0x03	/* 0x93, sent by the keyboard */
++ 
++ #define OWB_TC_KEY_REPORT_LEN	7
++@@ -153,6 +155,7 @@
++ #define POGO_FEAT_WAKE_NOTIFY	BIT(0)
++ #define POGO_FEAT_BACKLIGHT	BIT(1)
++ #define POGO_FEAT_TABLET_SWITCH	BIT(2)
+++#define POGO_FEAT_MUTE_LEDS	BIT(3)
++ 
++ struct pogo_kbd;
++ 
++@@ -251,7 +254,8 @@
++ /* The touchpad reports in the pixels of the panel; its size in mm is not known */
++ static const struct pogo_kbd_hw pogo_tb375fc_hw = {
++ 	.proto = &pogo_tc_proto,
++-	.features = POGO_FEAT_WAKE_NOTIFY | POGO_FEAT_TABLET_SWITCH,
+++	.features = POGO_FEAT_WAKE_NOTIFY | POGO_FEAT_TABLET_SWITCH |
+++		    POGO_FEAT_MUTE_LEDS,
++ 	.tp_max_x = 2944,
++ 	.tp_max_y = 1840,
++ 	.tp_fingers = 4,
++@@ -313,6 +317,8 @@
++ 	struct work_struct plug_work;
++ 	struct work_struct led_work;
++ 	bool caps_led;
+++	struct led_classdev mute_led;
+++	struct led_classdev micmute_led;
++ 	struct led_classdev backlight;
++ 	u8 brightness;
++ 
++@@ -607,14 +613,30 @@
++ 			 NULL, 0);
++ }
++ 
++-static int owb_tc_set_leds(struct pogo_kbd *kb)
+++static int owb_tc_set_led(struct pogo_kbd *kb, u8 param, bool on)
++ {
++-	const u8 payload[] = { OWB_TC_PARAM_CAPS_LED, 0x01, kb->caps_led };
+++	const u8 payload[] = { param, 0x01, on };
++ 
++ 	return pogo_xfer(kb, OWB_TC_CMD_PARAM_SET, payload, sizeof(payload),
++ 			 NULL, 0);
++ }
++ 
+++static int owb_tc_set_leds(struct pogo_kbd *kb)
+++{
+++	int ret, err;
+++
+++	ret = owb_tc_set_led(kb, OWB_TC_PARAM_CAPS_LED, kb->caps_led);
+++	if (!(kb->hw->features & POGO_FEAT_MUTE_LEDS))
+++		return ret;
+++
+++	err = owb_tc_set_led(kb, OWB_TC_PARAM_MUTE_LED,
+++			     READ_ONCE(kb->mute_led.brightness));
+++	ret = ret ?: err;
+++	err = owb_tc_set_led(kb, OWB_TC_PARAM_MICMUTE_LED,
+++			     READ_ONCE(kb->micmute_led.brightness));
+++	return ret ?: err;
+++}
+++
++ /* ------------------------------------------------------------------------ */
++ /* input reporting (input_lock held)                                        */
++ 
++@@ -1513,6 +1535,42 @@
++ 	return devm_led_classdev_register_ext(kb->dev, &kb->backlight, &init_data);
++ }
++ 
+++/*
+++ * The LEDs on the mute keys, for whoever mutes the sound: they do not follow the
+++ * keys. The LED core keeps the brightness, so a keyboard that is attached later
+++ * gets it from plug_work.
+++ */
+++static void pogo_mute_led_set(struct led_classdev *cdev, enum led_brightness value)
+++{
+++	struct pogo_kbd *kb = container_of(cdev, struct pogo_kbd, mute_led);
+++
+++	schedule_work(&kb->led_work);
+++}
+++
+++static void pogo_micmute_led_set(struct led_classdev *cdev, enum led_brightness value)
+++{
+++	struct pogo_kbd *kb = container_of(cdev, struct pogo_kbd, micmute_led);
+++
+++	schedule_work(&kb->led_work);
+++}
+++
+++static int pogo_register_mute_leds(struct pogo_kbd *kb)
+++{
+++	int ret;
+++
+++	kb->mute_led.name = "pogo-keyboard::" LED_FUNCTION_MUTE;
+++	kb->mute_led.max_brightness = 1;
+++	kb->mute_led.brightness_set = pogo_mute_led_set;
+++	ret = devm_led_classdev_register(kb->dev, &kb->mute_led);
+++	if (ret)
+++		return ret;
+++
+++	kb->micmute_led.name = "pogo-keyboard::" LED_FUNCTION_MICMUTE;
+++	kb->micmute_led.max_brightness = 1;
+++	kb->micmute_led.brightness_set = pogo_micmute_led_set;
+++	return devm_led_classdev_register(kb->dev, &kb->micmute_led);
+++}
+++
++ static void pogo_led_work(struct work_struct *work)
++ {
++ 	struct pogo_kbd *kb = container_of(work, struct pogo_kbd, led_work);
++@@ -1715,6 +1773,14 @@
++ 			goto err_shutdown;
++ 		}
++ 	}
+++
+++	if (kb->hw->features & POGO_FEAT_MUTE_LEDS) {
+++		ret = pogo_register_mute_leds(kb);
+++		if (ret) {
+++			ret = dev_err_probe(dev, ret, "failed to register mute LEDs\n");
+++			goto err_shutdown;
+++		}
+++	}
++ 
++ 	ret = devm_request_irq(dev, kb->wake_irq, pogo_wake_isr,
++ 			       (gpiod_is_active_low(kb->wake_gpio) ?
+diff --git a/kernel/tb375fc/patches/series b/kernel/tb375fc/patches/series
+index 5ad6bc54..e2cba16e 100644
+--- a/kernel/tb375fc/patches/series
++++ b/kernel/tb375fc/patches/series
+@@ -499,3 +499,5 @@
+ 0443-media-mediatek-mt6897-vdec-decode-10-bit-streams-to-P010.patch
+ # 0444: a monitor that comes on while the panel is off stayed black and stopped the desktop for 32 s: its overlay gave no interrupt. The register write is tested on the tablet, the patch not yet
+ 0444-soc-mediatek-mmsys-let-the-DisplayPort-path-of-MT6897-start-alone.patch
++# 0445: the lights on the speaker and microphone mute keys of the keyboard cover, as LED class devices. Needs 0034. Tested on the tablet
++0445-Input-oneplus-pogo-kbd-the-LEDs-on-the-mute-keys.patch
+-- 
+2.53.0
+

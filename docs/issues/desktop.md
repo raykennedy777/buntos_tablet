@@ -1051,3 +1051,28 @@ hardware bring-up and sleep are done:
 - **Fix:** each window gets the scale of the screen that shows the most of it, also when it moves to another one. Bars and the lock screen get the scale of their own screen.
 - **Limit:** a window across two screens is sharp on one of them only.
 - **To check on the tablet:** with the dock, text on both screens; drag a window from one to the other and back; a menu on each screen; take the dock out.
+
+## The special keys and the mute lights of the keyboard cover do nothing
+
+- **State:** driver installed and in use on 2027-01-01, desktop part installed, runs from the next login. Patches `to-apply/0015` (kernel patch 0445) and `0016`. The user saw both lights work. The keys are not yet tried on the real screen. Undo: [tablet-state.md](../tablet-state.md).
+- **Cause:** the driver had no lights for the two mute keys, the compositor did not know most keys, and four keys of this cover send the code of another key.
+- **Keys, from left to right, with the code of Linux:**
+
+| Key | Code | What it does |
+|---|---|---|
+| Mute, volume down, volume up | 113, 114, 115 | As before. The light of the mute key follows the speaker |
+| Microphone | 248 | Mutes the microphone, with its light and a note on the screen |
+| Brightness down, up | 224, 225 | As before |
+| Touchpad | 530 | Nothing, on purpose: after a press by accident a person does not find the way back |
+| Snipping tool | 99 | As ⇧⌘4 |
+| Full screen | 372 | As Maximize (⌃⌘↑) |
+| Side by side | 634 | As ⌃⌘↓: the nearer half, left from the middle or from maximized. If only one half is free, that one. From a half to the other half |
+| External display | 148 | Parked. The compositor already gets it as `XF86Display` |
+| Lock | 152 | Locks the screen |
+| APP 1, APP 2 | 149, 202 | The default browser and the terminal. Settings › Keyboard › App Keys changes it. A running app comes to the front |
+
+- **For other keyboards:** keys with the right code work everywhere (`special_key()` in `comp/src/shortcuts.rs`). A cover with wrong codes needs one line in its udev rule: `BUNTOS_KEYBOARD_KEYS="634:side-by-side 149:app-1"`. The names are in `KeyMap` in `comp/src/keyboard_kind.rs`. The lights work on each keyboard whose driver names them `<device>::mute` and `<device>::micmute` (`shell/src/key_leds.rs`).
+- **Lights:** the keyboard takes them as parameters 0x28 (mute) and 0x29 (microphone), next to 0x27 (Caps Lock). `logind` writes them for the session, without root.
+- **Tested:** 485 tests of `bunt-comp`, 204 of `bunt-shell`, 119 of `bunt-settings`, 22 of `bunt-sound`. `frames_read_from_the_scene_…` failed once and then passed twice, as `build.md` says. The real shell and Settings in a screenless `sway` with a stand-in for the sound: the note of the microphone key, both real lights on and off, also when another program mutes, both app keys, a removed app (`~/buntos-build/folio-keys/rig/run.sh`).
+- **Trap:** the Back key of the cover is Escape in T3 Code and stops the agent. Record keys with a logger in `systemd-run --user`.
+- **Check by hand after the login:** each key in the table; both lights after a sleep and after the cover was off and on again; the side-by-side key with two windows and on the monitor.

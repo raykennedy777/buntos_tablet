@@ -1,0 +1,1932 @@
+From 38e53b20f02ef7846c9d7af6897ec1eac85887c7 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 14:27:55 +1100
+Subject: [PATCH 16/16] feat: the special keys and the mute lights of a
+ keyboard work
+
+On each keyboard that has them:
+
+- The microphone key mutes the microphone and shows it. The lights
+  <device>::mute and <device>::micmute follow the sound, no matter who muted
+  it. A light with a kernel trigger stays with the kernel.
+- The snipping key and Print are as Shift-Command-4, the full screen key is as
+  Maximize, the lock key locks.
+- The side-by-side key (also Control-Command-Down) puts the window on the
+  nearer half, or on the free one if only one is free, and from a half on the
+  other one.
+- The program keys 1 and 2 open an app or bring it to the front. System
+  Settings > Keyboard has the choice: the default browser and the terminal at
+  first. Each can move to another key.
+
+A cover can send the wrong code for a key. The udev property
+BUNTOS_KEYBOARD_KEYS names such keys for that keyboard only. The TB375FC has a
+line for four of its keys. The touchpad key does nothing on purpose.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ .../rules.d/70-buntos-tb375fc-keyboard.rules  |   8 +-
+ comp/src/input.rs                             |  16 +-
+ comp/src/keyboard_kind.rs                     | 129 ++++++++++--
+ comp/src/overview.rs                          |   1 +
+ comp/src/session_lock.rs                      |   1 +
+ comp/src/shortcuts.rs                         |  88 ++++++++
+ comp/src/udev.rs                              |  16 +-
+ comp/src/windows.rs                           |  90 ++++++++
+ docs/design/DESIGN-SPEC.md                    |  17 +-
+ i18n/en/bunt-settings-shortcuts.ftl           |   3 +
+ i18n/en/bunt-settings.ftl                     |   7 +
+ i18n/en/bunt-shell.ftl                        |   3 +
+ i18n/ko/bunt-settings-shortcuts.ftl           |   3 +
+ i18n/ko/bunt-settings.ftl                     |   7 +
+ i18n/ko/bunt-shell.ftl                        |   3 +
+ i18n/zh-Hans/bunt-settings-shortcuts.ftl      |   3 +
+ i18n/zh-Hans/bunt-settings.ftl                |   7 +
+ i18n/zh-Hans/bunt-shell.ftl                   |   3 +
+ settings/src/pages/keyboard.rs                |   5 +-
+ settings/src/pages/keyboard/accelerator.rs    |  29 ++-
+ settings/src/pages/keyboard/app_keys.rs       | 111 ++++++++++
+ shell/data/org.buntos.shell.gschema.xml       |   9 +
+ shell/data/style.css                          |   4 +
+ shell/src/app_keys.rs                         |  65 ++++++
+ shell/src/compositor.rs                       |  14 +-
+ shell/src/key_leds.rs                         | 196 ++++++++++++++++++
+ shell/src/main.rs                             |   5 +
+ shell/src/sound.rs                            |  30 ++-
+ shell/src/volume_hud.rs                       |  76 ++++++-
+ sound/src/changes.rs                          | 101 ++++++---
+ sound/src/run.rs                              |   8 +-
+ 31 files changed, 990 insertions(+), 68 deletions(-)
+ create mode 100644 settings/src/pages/keyboard/app_keys.rs
+ create mode 100644 shell/src/app_keys.rs
+ create mode 100644 shell/src/key_leds.rs
+
+diff --git a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-keyboard.rules b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-keyboard.rules
+index bd963451..ea43afe2 100644
+--- a/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-keyboard.rules
++++ b/bsp/lenovo-tb375fc/mkosi.extra/usr/lib/udev/rules.d/70-buntos-tb375fc-keyboard.rules
+@@ -13,4 +13,10 @@
+ # - 터치패드는 이름이 "Lenovo Keyboard Pack Touchpad"이고 키보드가 아니라서(ID_INPUT_KEYBOARD가 없다) 걸리지 않는다.
+ # - ID_INPUT_KEYBOARD는 60-input-id.rules가 단다. 이 파일은 그 뒤에 돈다.
+ # - 컴포지터는 키보드가 붙을 때 속성을 읽는다. 이 규칙을 나중에 넣은 기기에서는 다시 로그인해야 쓰인다.
+-ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ATTRS{name}=="Lenovo Keyboard Pack", ATTRS{id/vendor}=="17ef", ATTRS{id/product}=="6175", ENV{BUNTOS_KEYBOARD_KIND}="globe"
++#
++# Keys with the wrong code: the driver has one table for the covers of several makers, and four keys of this cover have
++# another meaning than it says. Seen on the tablet on 2027-01-01, from left to right: mute, volume down and up, microphone,
++# brightness down and up, touchpad, snipping tool (99), full screen (372), side by side (634), external display (148), lock
++# (152), APP 1 (149), APP 2 (202), delete. The names are in comp/src/keyboard_kind.rs (KeyMap). A cover of another tablet
++# needs only such a line in its own BSP.
++ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_INPUT_KEYBOARD}=="1", ATTRS{name}=="Lenovo Keyboard Pack", ATTRS{id/vendor}=="17ef", ATTRS{id/product}=="6175", ENV{BUNTOS_KEYBOARD_KIND}="globe", ENV{BUNTOS_KEYBOARD_KEYS}="634:side-by-side 148:external-display 149:app-1 202:app-2"
+diff --git a/comp/src/input.rs b/comp/src/input.rs
+index f11f2550..f672cf40 100644
+--- a/comp/src/input.rs
++++ b/comp/src/input.rs
+@@ -30,7 +30,7 @@ use smithay::{
+ use crate::{
+     caps_lock::{self, Step},
+     dbus::Command,
+-    keyboard_kind::EVDEV_OFFSET,
++    keyboard_kind::{EVDEV_OFFSET, KEY_SIDE_BY_SIDE},
+     media::MediaKey,
+     pen::{BTN_TOUCH, Step as PenStep},
+     prefs::KeyRepeat,
+@@ -476,6 +476,10 @@ impl BuntState {
+                 (sym.raw() - first_vt + 1) as i32,
+             )));
+         }
++        // This key has no symbol, and an app must not see its code (keyboard_kind.rs)
++        if handle.raw_code().raw() == KEY_SIDE_BY_SIDE + EVDEV_OFFSET {
++            return Some(Hit::Run(Builtin::SideBySide));
++        }
+         // 가상 터미널 전환만 빼고, 단축키를 막은 앱(키를 받아 적는 시스템 설정 등)에는 그대로 보낸다
+         if self.shortcuts_inhibited() {
+             return None;
+@@ -493,6 +497,9 @@ impl BuntState {
+         if let Some(key) = BrightnessKey::of(sym) {
+             return Some(Hit::Run(Builtin::Brightness(key)));
+         }
++        if sym == Keysym::XF86_AudioMicMute {
++            return Some(Hit::Run(Builtin::MicMute));
++        }
+         if let Some(key) = MediaKey::of(sym)
+             && self.media.has_player()
+         {
+@@ -507,7 +514,9 @@ impl BuntState {
+             mods: Mods::of(modifiers),
+             key,
+         };
+-        self.shortcuts.lookup(pressed, self.key_place())
++        self.shortcuts
++            .lookup(pressed, self.key_place())
++            .or_else(|| shortcuts::special_key(pressed).map(Hit::Run))
+     }
+ 
+     /// 앱 전환 창이 떠 있고 ⌘를 누른 채 그 창의 키를 눌렀으면 그 키
+@@ -598,6 +607,7 @@ impl BuntState {
+             Builtin::HideOthers => self.hide_other_apps(),
+             Builtin::ToggleFullscreen => self.toggle_fullscreen(),
+             Builtin::Snap(side) => self.snap_active(side),
++            Builtin::SideBySide => self.side_by_side(),
+             Builtin::ToggleMaximized => self.toggle_maximized(),
+             Builtin::SwitchWorkspace(to) => self.switch_workspace(to),
+             Builtin::MoveToWorkspace(to) => self.move_to_workspace(to),
+@@ -638,6 +648,8 @@ impl BuntState {
+             Builtin::LogOut { confirm: false } => self.log_out(),
+             Builtin::Volume(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
+             Builtin::Brightness(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
++            Builtin::MicMute => self.dbus.send(Command::ShortcutActivated("sound.mic-mute")),
++            Builtin::OpenApp(key) => self.dbus.send(Command::ShortcutActivated(key.id())),
+             Builtin::Media(key) => self.media.control(key),
+             Builtin::ForceQuit => self
+                 .dbus
+diff --git a/comp/src/keyboard_kind.rs b/comp/src/keyboard_kind.rs
+index ec60f0ef..4d2f4faa 100644
+--- a/comp/src/keyboard_kind.rs
++++ b/comp/src/keyboard_kind.rs
+@@ -16,11 +16,18 @@
+ //! Such a keyboard can also have a Back key in the place of Escape, and no Escape. System Settings has a switch that
+ //! makes the Back key of every keyboard an Escape ([`KeyboardKinds::set_back_is_escape`], off at first).
+ //!
++//! A keyboard can also have keys with the wrong code: many tablet cards and covers send a vendor code, and the driver picks a
++//! Linux code that comes close. The udev property [`KEYS_PROPERTY`] names what is printed on such a key, for that keyboard
++//! only ([`KeyMap`]). Keys with the right code need nothing here: shortcuts.rs knows them on every keyboard.
++//!
+ //! 이 파일은 그 규칙만 가진다. 장치가 붙고 떨어지는 것은 udev.rs가, 키를 바꾸는 것은 input.rs가 부른다.
+ 
+ /// 키보드의 종류를 알리는 udev 속성. 값은 [`KeyboardKind::from_property`]가 읽는다
+ pub const PROPERTY: &str = "BUNTOS_KEYBOARD_KIND";
+ 
++/// The udev property that names the keys with the wrong code: `634:side-by-side 149:app-1`. [`KeyMap::from_property`] reads it
++pub const KEYS_PROPERTY: &str = "BUNTOS_KEYBOARD_KEYS";
++
+ /// 키보드 상태(xkb)의 키 코드는 evdev 키 코드에 이만큼을 더한 값이다
+ pub const EVDEV_OFFSET: u32 = 8;
+ 
+@@ -29,6 +36,16 @@ const KEY_ESC: u32 = 1;
+ const KEY_LEFTMETA: u32 = 125;
+ const KEY_BACK: u32 = 158;
+ const KEY_KBD_LAYOUT_NEXT: u32 = 584;
++const KEY_PROG1: u32 = 148;
++const KEY_PROG2: u32 = 149;
++const KEY_COFFEE: u32 = 152;
++const KEY_SYSRQ: u32 = 99;
++const KEY_SWITCHVIDEOMODE: u32 = 227;
++const KEY_MICMUTE: u32 = 248;
++const KEY_FULL_SCREEN: u32 = 372;
++/// Linux has no code for a key that puts windows side by side. This one is above all codes of Linux (KEY_MAX is 0x2ff) and
++/// has no symbol, so input.rs asks for the code. It never reaches an app
++pub const KEY_SIDE_BY_SIDE: u32 = 0x300;
+ 
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub enum KeyboardKind {
+@@ -57,10 +74,51 @@ impl KeyboardKind {
+     }
+ }
+ 
++/// The keys of one keyboard that send the wrong code: (the code that comes, the code that it means)
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct KeyMap(Vec<(u32, u32)>);
++
++impl KeyMap {
++    /// Pairs of a code and a name, with spaces between them. An entry that is not understood is left out
++    pub fn from_property(value: Option<&str>) -> Self {
++        Self(
++            value
++                .unwrap_or_default()
++                .split_whitespace()
++                .filter_map(|entry| {
++                    let (code, name) = entry.split_once(':')?;
++                    Some((code.parse().ok()?, Self::code_of(name)?))
++                })
++                .collect(),
++        )
++    }
++
++    fn code_of(name: &str) -> Option<u32> {
++        Some(match name {
++            "side-by-side" => KEY_SIDE_BY_SIDE,
++            "maximize" => KEY_FULL_SCREEN,
++            "screenshot" => KEY_SYSRQ,
++            "external-display" => KEY_SWITCHVIDEOMODE,
++            "lock-screen" => KEY_COFFEE,
++            "microphone-mute" => KEY_MICMUTE,
++            "app-1" => KEY_PROG1,
++            "app-2" => KEY_PROG2,
++            _ => return None,
++        })
++    }
++
++    fn get(&self, code: u32) -> Option<u32> {
++        self.0
++            .iter()
++            .find(|(from, _)| *from == code)
++            .map(|(_, to)| *to)
++    }
++}
++
+ /// 붙어 있는 키보드 가운데 보통 키보드가 아닌 것. 장치는 libinput의 이름(`event7`)으로 가린다
+ #[derive(Debug, Default)]
+ pub struct KeyboardKinds {
+-    known: Vec<(String, KeyboardKind)>,
++    known: Vec<(String, KeyboardKind, KeyMap)>,
+     back_is_escape: bool,
+     /// The Back keys that are down: (keyboard, the key that the press became). The release must become the same key,
+     /// also if the switch changed in between. Otherwise that key stays down for the apps
+@@ -69,15 +127,15 @@ pub struct KeyboardKinds {
+ 
+ impl KeyboardKinds {
+     /// 키보드가 붙었다. 같은 이름으로 다시 붙으면 새 종류를 따른다
+-    pub fn added(&mut self, id: String, kind: KeyboardKind) {
++    pub fn added(&mut self, id: String, kind: KeyboardKind, keys: KeyMap) {
+         self.removed(&id);
+-        if kind != KeyboardKind::Standard {
+-            self.known.push((id, kind));
++        if kind != KeyboardKind::Standard || keys != KeyMap::default() {
++            self.known.push((id, kind, keys));
+         }
+     }
+ 
+     pub fn removed(&mut self, id: &str) {
+-        self.known.retain(|(known, _)| known != id);
++        self.known.retain(|(known, ..)| known != id);
+         self.back_held.retain(|(held, _)| held != id);
+     }
+ 
+@@ -97,8 +155,10 @@ impl KeyboardKinds {
+         let id = id();
+         self.known
+             .iter()
+-            .find(|(known, _)| *known == id)
+-            .map_or(code, |(_, kind)| kind.remap(code))
++            .find(|(known, ..)| *known == id)
++            .map_or(code, |(_, kind, keys)| {
++                keys.get(code).unwrap_or_else(|| kind.remap(code))
++            })
+     }
+ 
+     fn remap_back(&mut self, id: String, pressed: bool) -> u32 {
+@@ -163,13 +223,17 @@ mod tests {
+             kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+-        kinds.added("event3".to_owned(), KeyboardKind::Standard);
++        kinds.added(
++            "event3".to_owned(),
++            KeyboardKind::Standard,
++            KeyMap::default(),
++        );
+         assert_eq!(
+             kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+ 
+-        kinds.added("event7".to_owned(), KeyboardKind::Globe);
++        kinds.added("event7".to_owned(), KeyboardKind::Globe, KeyMap::default());
+         assert_eq!(
+             kinds.remap(|| "event7".to_owned(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_LEFTMETA
+@@ -180,13 +244,17 @@ mod tests {
+         );
+ 
+         // 같은 이름으로 다시 붙은 보통 키보드는 바꾸지 않는다
+-        kinds.added("event7".to_owned(), KeyboardKind::Standard);
++        kinds.added(
++            "event7".to_owned(),
++            KeyboardKind::Standard,
++            KeyMap::default(),
++        );
+         assert_eq!(
+             kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+             KEY_KBD_LAYOUT_NEXT
+         );
+ 
+-        kinds.added("event7".to_owned(), KeyboardKind::Globe);
++        kinds.added("event7".to_owned(), KeyboardKind::Globe, KeyMap::default());
+         kinds.removed("event7");
+         assert_eq!(
+             kinds.remap(|| unreachable!(), KEY_KBD_LAYOUT_NEXT, true),
+@@ -194,12 +262,49 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn a_keyboard_can_name_its_keys() {
++        let keys = KeyMap::from_property(Some(
++            "634:side-by-side 148:external-display 149:app-1  202:app-2",
++        ));
++        // What the property does not understand is left out, the rest counts
++        assert_eq!(
++            KeyMap::from_property(Some("x:app-1 149 149:what 634:side-by-side")),
++            KeyMap(vec![(634, KEY_SIDE_BY_SIDE)])
++        );
++        assert_eq!(KeyMap::from_property(None), KeyMap::default());
++
++        let cover = || "event8".to_owned();
++        let other = || "event9".to_owned();
++        let mut kinds = KeyboardKinds::default();
++        kinds.added(cover(), KeyboardKind::Globe, keys.clone());
++        for pressed in [true, false] {
++            // One key after the other: 149 becomes 148, and that is not mapped again
++            for (code, means) in [
++                (634, KEY_SIDE_BY_SIDE),
++                (148, KEY_SWITCHVIDEOMODE),
++                (149, KEY_PROG1),
++                (202, KEY_PROG2),
++                (KEY_KBD_LAYOUT_NEXT, KEY_LEFTMETA),
++                (30, 30),
++            ] {
++                assert_eq!(kinds.remap(cover, code, pressed), means);
++            }
++            // The same codes of another keyboard are right
++            assert_eq!(kinds.remap(other, 634, pressed), 634);
++            assert_eq!(kinds.remap(other, 149, pressed), 149);
++        }
++        // A keyboard with normal modifiers can have such keys too
++        kinds.added(other(), KeyboardKind::Standard, keys);
++        assert_eq!(kinds.remap(other, 149, true), KEY_PROG1);
++    }
++
+     #[test]
+     fn the_back_key_is_escape_only_while_the_switch_is_on() {
+         let id = || "event8".to_owned();
+         for kind in [KeyboardKind::Standard, KeyboardKind::Globe] {
+             let mut kinds = KeyboardKinds::default();
+-            kinds.added(id(), kind);
++            kinds.added(id(), kind, KeyMap::default());
+             for (on, becomes) in [
+                 (None, KEY_BACK),
+                 (Some(true), KEY_ESC),
+diff --git a/comp/src/overview.rs b/comp/src/overview.rs
+index 1d3fe799..e47cb61c 100644
+--- a/comp/src/overview.rs
++++ b/comp/src/overview.rs
+@@ -405,6 +405,7 @@ fn keeps_open(builtin: Builtin) -> bool {
+             | Builtin::SwitchInputSource
+             | Builtin::Volume(_)
+             | Builtin::Brightness(_)
++            | Builtin::MicMute
+             | Builtin::Media(_)
+             | Builtin::LockScreen
+             | Builtin::SwitchVt(_)
+diff --git a/comp/src/session_lock.rs b/comp/src/session_lock.rs
+index 27dc2cd4..a3230c41 100644
+--- a/comp/src/session_lock.rs
++++ b/comp/src/session_lock.rs
+@@ -292,6 +292,7 @@ pub fn runs_while_locked(builtin: Builtin) -> bool {
+             | Builtin::Quit
+             | Builtin::Volume(_)
+             | Builtin::Brightness(_)
++            | Builtin::MicMute
+             | Builtin::Media(_)
+     )
+ }
+diff --git a/comp/src/shortcuts.rs b/comp/src/shortcuts.rs
+index 1e74c8d3..977edee0 100644
+--- a/comp/src/shortcuts.rs
++++ b/comp/src/shortcuts.rs
+@@ -186,6 +186,8 @@ pub enum Builtin {
+     ToggleFullscreen,
+     /// Puts the window on the left or right half of the screen. Again puts it back (windows.rs)
+     Snap(Side),
++    /// Puts the window on the half that suits it, and on the other one when it is on a half (windows.rs)
++    SideBySide,
+     /// Maximizes the window, or puts a maximized window back
+     ToggleMaximized,
+     /// Escape in the overview of all windows. Not in the list of shortcuts (overview.rs)
+@@ -225,6 +227,10 @@ pub enum Builtin {
+     Volume(VolumeKey),
+     /// Brightness keys (fixed, not in the table). The shell moves the built-in screen and shows the bar
+     Brightness(BrightnessKey),
++    /// The microphone key (fixed, not in the table). The shell mutes the microphone and shows it
++    MicMute,
++    /// Opens the app of an app key, or brings it to the front. The person chooses the apps in System Settings. The shell does it
++    OpenApp(AppKey),
+     /// Media keys of a keyboard or a headset, while there is a media player (media.rs)
+     Media(crate::media::MediaKey),
+     /// AI 제어를 멈추거나 다시 한다 (agent_guard.rs). 에이전트의 키는 단축키를 거치지 않으므로 사람만 누른다
+@@ -289,6 +295,42 @@ impl BrightnessKey {
+     }
+ }
+ 
++/// The keys that open an app
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum AppKey {
++    First,
++    Second,
++}
++
++impl AppKey {
++    /// The name for the shell (ShortcutActivated)
++    pub fn id(self) -> &'static str {
++        match self {
++            Self::First => "launcher.app-1",
++            Self::Second => "launcher.app-2",
++        }
++    }
++}
++
++/// What a special key does, on each keyboard that has it. They are pressed alone, and the table comes first: a person can
++/// give the key to another shortcut. A key with no symbol of its own is in keyboard_kind.rs
++pub fn special_key(pressed: Accel) -> Option<Builtin> {
++    if pressed.mods != NONE {
++        return None;
++    }
++    match pressed.key {
++        // As ⇧⌘4. Print is also the snipping key of most keyboards
++        Keysym::Print | Keysym::XF86_SelectiveScreenshot => Some(Builtin::Screenshot {
++            area: true,
++            clipboard: false,
++        }),
++        Keysym::XF86_FullScreen => Some(Builtin::ToggleMaximized),
++        Keysym::XF86_SplitScreen => Some(Builtin::SideBySide),
++        Keysym::XF86_ScreenSaver => Some(Builtin::LockScreen),
++        _ => None,
++    }
++}
++
+ /// 앱 전환 창의 키 (macOS와 같다)
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum SwitcherKey {
+@@ -483,6 +525,19 @@ pub const DEFS: &[Def] = &[
+         "<Alt><Super>d",
+         Builtin::ToggleDockAutohide,
+     ),
++    // The keys that Linux calls program 1 and 2. A keyboard without them can use any other key
++    run(
++        "launcher.app-1",
++        Category::Launcher,
++        "XF86Launch1",
++        Builtin::OpenApp(AppKey::First),
++    ),
++    run(
++        "launcher.app-2",
++        Category::Launcher,
++        "XF86Launch2",
++        Builtin::OpenApp(AppKey::Second),
++    ),
+     run(
+         "windows.next-app",
+         Category::Windows,
+@@ -551,6 +606,12 @@ pub const DEFS: &[Def] = &[
+         "<Control><Super>Right",
+         Builtin::Snap(Side::Right),
+     ),
++    run(
++        "windows.side-by-side",
++        Category::Windows,
++        "<Control><Super>Down",
++        Builtin::SideBySide,
++    ),
+     run(
+         "windows.maximize",
+         Category::Windows,
+@@ -1366,6 +1427,30 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn special_keys_work_alone_and_after_the_table() {
++        let area = Builtin::Screenshot {
++            area: true,
++            clipboard: false,
++        };
++        for (key, builtin) in [
++            ("Print", area),
++            ("XF86SelectiveScreenshot", area),
++            ("XF86FullScreen", Builtin::ToggleMaximized),
++            ("XF86SplitScreen", Builtin::SideBySide),
++            ("XF86ScreenSaver", Builtin::LockScreen),
++        ] {
++            assert_eq!(special_key(accel(key)), Some(builtin), "{key}");
++            assert_eq!(special_key(accel(&format!("<Alt>{key}"))), None, "{key}");
++            // Nothing in the table takes them at first
++            let shortcuts = Shortcuts::new(&BTreeMap::new(), 1);
++            assert_eq!(shortcuts.lookup(accel(key), APP), None, "{key}");
++        }
++        assert_eq!(special_key(accel("a")), None);
++        // The touchpad key does nothing: a person who turns the touchpad off by accident does not find the way back
++        assert_eq!(special_key(accel("XF86TouchpadToggle")), None);
++    }
++
+     #[test]
+     fn every_default_parses_and_no_two_share_a_key() {
+         let mut seen = Vec::new();
+@@ -1562,6 +1647,9 @@ mod tests {
+             for (key, builtin) in [
+                 ("<Control><Super>Left", Builtin::Snap(Side::Left)),
+                 ("<Control><Super>Right", Builtin::Snap(Side::Right)),
++                ("<Control><Super>Down", Builtin::SideBySide),
++                ("XF86Launch1", Builtin::OpenApp(AppKey::First)),
++                ("XF86Launch2", Builtin::OpenApp(AppKey::Second)),
+                 ("<Control><Super>Up", Builtin::ToggleMaximized),
+             ] {
+                 assert_eq!(
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 81fdc6b8..5cc70a31 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -106,7 +106,7 @@ use crate::{
+     frame_floor::{GpuFloor, IDLE_RELEASE, INTERACTIVE_FOR},
+     gpu::{GSK_RENDERER, Rendering, renderer_name},
+     handover::{self, Wanted},
+-    keyboard_kind::{self, KeyboardKind},
++    keyboard_kind::{self, KeyMap, KeyboardKind},
+     layout, lid,
+     mirror::{self, Capture},
+     pointer_list::{self, BTN_LEFT, PointerNode},
+@@ -3481,16 +3481,18 @@ impl BuntState {
+         }
+         // 키보드의 종류는 기기의 BSP가 udev 속성으로 알린다 (keyboard_kind.rs)
+         // 안전: udev 장치는 libinput 장치(device)가 사는 동안 쓴다
+-        let kind = unsafe { device.udev_device() }.and_then(|udev| {
+-            udev.property_value(keyboard_kind::PROPERTY)
+-                .map(|kind| kind.to_string_lossy().into_owned())
+-        });
+-        let kind = KeyboardKind::from_property(kind.as_deref());
++        let udev = unsafe { device.udev_device() };
++        let property = |name: &str| {
++            let value = udev.as_ref()?.property_value(name)?;
++            Some(value.to_string_lossy().into_owned())
++        };
++        let kind = KeyboardKind::from_property(property(keyboard_kind::PROPERTY).as_deref());
++        let keys = KeyMap::from_property(property(keyboard_kind::KEYS_PROPERTY).as_deref());
+         if kind != KeyboardKind::Standard {
+             tracing::info!("keyboard device: {} ({kind:?})", device.name());
+         }
+         self.keyboard_kinds
+-            .added(smithay::backend::input::Device::id(&device), kind);
++            .added(smithay::backend::input::Device::id(&device), kind, keys);
+         self.backend.keyboard_devices.push(device);
+     }
+ 
+diff --git a/comp/src/windows.rs b/comp/src/windows.rs
+index 78bfe88a..9ac5d67c 100644
+--- a/comp/src/windows.rs
++++ b/comp/src/windows.rs
+@@ -31,6 +31,7 @@ use smithay::{
+ use crate::{
+     dbus::{Command, MinimizedInfo},
+     grabs::{self, MoveSurfaceGrab, ResizeSurfaceGrab},
++    panels::Fill,
+     screenshot::Image,
+     shortcuts::SwitcherKey,
+     state::{BuntState, RestoreGeometry},
+@@ -154,6 +155,26 @@ impl Side {
+     }
+ }
+ 
++/// The half for the side-by-side key. `window` and `area` are the left edge and the width, `taken` are the halves that other
++/// windows are on. From a half the window goes to the other one. Else it goes to the nearer half, or to the free one if
++/// only one is free. A window in the middle, and a maximized one (`now` None, as wide as the area), goes to the left
++pub fn side_for(now: Option<Side>, window: (i32, i32), area: (i32, i32), taken: [bool; 2]) -> Side {
++    match now {
++        Some(Side::Left) => return Side::Right,
++        Some(Side::Right) => return Side::Left,
++        None => {}
++    }
++    // Twice the middle, so that nothing is rounded
++    let middle = |(start, width): (i32, i32)| 2 * i64::from(start) + i64::from(width);
++    let right_is_nearer = middle(window) > middle(area);
++    match (right_is_nearer, taken) {
++        (_, [true, false]) => Side::Right,
++        (_, [false, true]) => Side::Left,
++        (true, _) => Side::Right,
++        (false, _) => Side::Left,
++    }
++}
++
+ /// Whether the window has a place of its own: not maximized, full screen or on a half of the screen
+ pub fn is_free(states: &ToplevelStateSet) -> bool {
+     !states.contains(xdg_toplevel::State::Maximized)
+@@ -575,6 +596,48 @@ impl BuntState {
+         }
+     }
+ 
++    /// ⌃⌘↓ and the side-by-side key
++    pub fn side_by_side(&mut self) {
++        let Some(toplevel) = self.placeable_window() else {
++            return;
++        };
++        let Some(window) = self.window_for_surface(toplevel.wl_surface()) else {
++            return;
++        };
++        let (Some(output), Some(frame)) =
++            (self.window_screen(&window), self.window_geometry(&window))
++        else {
++            return;
++        };
++        let Some(area) = self.window_area_on(&output, Fill::Normal) else {
++            return;
++        };
++        // The windows that the person sees here: not minimized, and on this workspace
++        let taken = [Side::Left, Side::Right].map(|side| {
++            self.space.elements().any(|other| {
++                *other != window
++                    && self.window_screen(other).as_ref() == Some(&output)
++                    && other
++                        .toplevel()
++                        .is_some_and(|toplevel| Side::of(toplevel) == Some(side))
++            })
++        });
++        // The place of a maximized window can still be the old one while the app draws the new size
++        let maximized = Self::has_state(&toplevel, xdg_toplevel::State::Maximized);
++        let place = if maximized { area } else { frame };
++        let side = side_for(
++            Side::of(&toplevel),
++            (place.loc.x, place.size.w),
++            (area.loc.x, area.size.w),
++            taken,
++        );
++        self.change_placement(&toplevel, |states| {
++            Side::unset(states);
++            states.unset(xdg_toplevel::State::Maximized);
++            side.set(states);
++        });
++    }
++
+     /// ⌃⌘↑
+     pub fn toggle_maximized(&mut self) {
+         if let Some(toplevel) = self.placeable_window() {
+@@ -847,6 +910,33 @@ mod tests {
+         (min.into(), max.into())
+     }
+ 
++    #[test]
++    fn the_side_by_side_key_takes_the_half_that_suits() {
++        // A second monitor: its area does not start at 0
++        let area = (1308, 1000);
++        let free = [false, false];
++        let side = |now, x, width, taken| side_for(now, (x, width), area, taken);
++        // The nearer half. In the middle: left
++        assert_eq!(side(None, 1400, 400, free), Side::Left);
++        assert_eq!(side(None, 1800, 400, free), Side::Right);
++        assert_eq!(side(None, 1608, 400, free), Side::Left);
++        assert_eq!(side(None, 1609, 400, free), Side::Right);
++        // Maximized: as wide as the area
++        assert_eq!(side(None, 1308, 1000, free), Side::Left);
++        // One half has a window: the free one, also if the other is nearer
++        assert_eq!(side(None, 1400, 400, [true, false]), Side::Right);
++        assert_eq!(side(None, 1308, 1000, [true, false]), Side::Right);
++        assert_eq!(side(None, 1800, 400, [false, true]), Side::Left);
++        // Both have one: the nearer half again
++        assert_eq!(side(None, 1400, 400, [true, true]), Side::Left);
++        assert_eq!(side(None, 1800, 400, [true, true]), Side::Right);
++        // A second press goes to the other half, free or not
++        for taken in [free, [true, false], [false, true], [true, true]] {
++            assert_eq!(side(Some(Side::Left), 1308, 500, taken), Side::Right);
++            assert_eq!(side(Some(Side::Right), 1808, 500, taken), Side::Left);
++        }
++    }
++
+     #[test]
+     fn halves_fill_the_area_between_the_bars() {
+         let free = limits((0, 0), (0, 0));
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index cb4de6dc..ee57c8fc 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -70,6 +70,7 @@
+   - v0.6.59 (2027-01-01): A finger for administrator questions (section 18): in the window of section 8, and a panel for sudo and su
+   - v0.6.60 (2027-01-01): The login screen starts with the user who logged in last, and asks for one more touch if the finger belongs to another user than the shown one (section 8)
+   - v0.6.61 (2027-01-01): The workspaces are in the menu bar only when they are in use, for everybody and as dots or as numbers; a switch shows them always (section 4, 9). The number that a person chose does not count as use
++  - v0.6.62 (2027-01-01): The special keys of keyboards: microphone, snipping tool, full screen, side by side, lock screen, app keys (section 11), the lights on the mute keys and the glass of the microphone key (section 6), the app keys in System Settings (section 9)
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -466,6 +467,10 @@ macOS 26의 제어 항목 편집을 따른다. 제어 센터 아래의 단추나
+ - The darkest level is 1 %. While the built-in screen is off or dark, the keys do nothing. An external monitor stays as it is.
+ - On the lock screen the keys work, but no bar shows. On the login screen they do nothing.
+ 
++**Microphone key.** It mutes the default microphone, and the next press turns it on again. The same glass shows a microphone symbol and "Microphone On" or "Microphone Off". It works on the lock screen too, without the glass. Without a microphone it does nothing.
++
++**Lights on the mute keys.** Each keyboard whose lights the kernel names `…::mute` or `…::micmute` gets them: lit while the output or the microphone is muted, no matter who muted it (`shell/src/key_leds.rs`). A light that the kernel drives by itself (a trigger, on some laptops) stays with the kernel.
++
+ ## 7. 모든 앱
+ 
+ macOS 26의 응용 프로그램 창을 따른다.
+@@ -908,6 +913,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ **키보드 페이지.** macOS 26의 키보드를 따른다.
+ - "키 반복" 묶음(키 반복 속도, 반복 지연 시간, 시험 칸), "뒤로 키를 Esc 키로 사용" 스위치(제목 없는 묶음), "입력 소스" 묶음(목록, 추가·빼기), "단축키" 묶음.
+   - 이 스위치는 macOS에 없다. 안드로이드 태블릿용 키보드에는 Esc 키가 없고 그 자리에 뒤로 키가 있다. 기본은 끔이고, 바꾸면 바로 쓰이며 다음 로그인에도 남는다. 옛 컴포지터에서는 보이지 않는다.
++  - "App Keys" after it: what App 1 and App 2 open. Default Web Browser and Terminal at first, or any app, or nothing. The key brings the app to the front if it runs, as its icon in the Dock.
+ - 입력 소스 추가 시트는 입력기(두벌식, 병음)와 키보드 배치를 제목으로 나누고 입력기를 먼저 보인다. "중국어" 키보드 배치는 라틴 글자만 넣어, 섞여 있으면 병음으로 잘못 고른다. 그 안에서는 표시 언어, 영어, 나머지 차례다. 중국어 입력기의 언어는 간체와 번체를 나눠 적는다.
+   - 기본값은 반복 지연 0.4초, 초당 25번이다(`comp.toml`, 로그인 화면도 같다). 반복 지연의 눈금은 1.2초에서 0.2초까지 여덟 칸이다. 전의 기본값 0.2초(가장 짧은 칸)에서는 ⌃V를 평소처럼 눌러도 여러 번 붙고, ⌃C에서 ⌃를 먼저 떼면 C가 글자로 되풀이됐다.
+   - 바꾼 값은 앱과 입력기에 바로 쓰인다(글 칸에 치는 키는 입력기가 되풀이한다).
+@@ -1106,8 +1112,8 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ 
+   | 분류 | 단축키 |
+   |---|---|
+-  | 모든 앱 및 Dock | ⌘스페이스 모든 앱 보기(검색 칸에 포커스), ⌥⌘D Dock 가리기 켜기/끄기(끄면 "전체 화면일 때") |
+-  | 앱 및 윈도우 | ⌘⇥·⇧⌘⇥ 다음·이전 앱, ⌘\`·⇧⌘\` 같은 앱의 다음·이전 윈도우, ⌘Q 앱 종료, ⌘M 윈도우 최소화, ⌘H 앱 가리기, ⌥⌘H 기타 가리기, ⌃⌘F 전체 화면 전환, ⌃⌘←·⌃⌘→ 화면 왼쪽·오른쪽 절반으로 이동, ⌃⌘↑ 최대화 또는 복원, ⌥F4 윈도우 닫기, ⌥↩ 터미널 열기, ⌥⌘⎋ 응용 프로그램 강제 종료 |
++  | 모든 앱 및 Dock | ⌘스페이스 모든 앱 보기(검색 칸에 포커스), ⌥⌘D Dock 가리기 켜기/끄기(끄면 "전체 화면일 때"), App 1 and App 2 open their app |
++  | 앱 및 윈도우 | ⌘⇥·⇧⌘⇥ 다음·이전 앱, ⌘\`·⇧⌘\` 같은 앱의 다음·이전 윈도우, ⌘Q 앱 종료, ⌘M 윈도우 최소화, ⌘H 앱 가리기, ⌥⌘H 기타 가리기, ⌃⌘F 전체 화면 전환, ⌃⌘←·⌃⌘→ 화면 왼쪽·오른쪽 절반으로 이동, ⌃⌘↓ side by side, ⌃⌘↑ 최대화 또는 복원, ⌥F4 윈도우 닫기, ⌥↩ 터미널 열기, ⌥⌘⎋ 응용 프로그램 강제 종료 |
+   | 화면 잠금 및 로그아웃 | ⌃⌘Q 화면 잠금, ⇧⌘Q 로그아웃(확인 창), ⌥⇧⌘Q 확인 없이 로그아웃 |
+   | AI 에이전트 | ⌃⌥⌘. AI 제어 멈추기 또는 다시 허용(`agent.pause`). 에이전트의 키는 컴포지터 단축키를 거치지 않으므로 AI는 이 단축키를 누르지 못한다. 잠긴 동안에는 듣지 않는다 |
+   | 입력 소스 | ⌃스페이스 입력 소스 전환(⇧스페이스나 ⌃⇧처럼 조합 키만으로도 정할 수 있다). Caps Lock 키로 입력 소스 전환(켜고 끄기만 한다. 기본은 켬). 한/영 키는 바꿀 수 없다 |
+@@ -1118,6 +1124,13 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - 화면 절반(⌃⌘←, ⌃⌘→): 창이 있는 화면에서 메뉴 막대와 Dock을 뺀 영역의 왼쪽·오른쪽 반을 채운다. 같은 키를 다시 누르면 원래 자리와 크기로 돌아간다. 왼쪽에서 오른쪽으로 옮기거나 최대화해도 원래 자리는 그대로 기억한다.
+   - 제목 막대를 끌면 원래 크기로 돌아가고, 가장자리를 끌면 그 크기의 보통 창이 된다. 막대나 화면이 바뀌면 새 영역의 반을 채운다.
+   - 최소 크기가 반보다 큰 창은 그쪽 가장자리에 붙고 반을 넘는다. 크기가 정해진 창과 전체 화면 창에서는 이 키들이 아무것도 하지 않는다.
++- Side by side (⌃⌘↓, and the key for it on a keyboard): one key for both halves.
++  - It takes the half that is nearer to the middle of the window. A window exactly in the middle and a maximized window go to the left.
++  - If another window on this screen and workspace is on one half, and the other half is free, it takes the free one.
++  - On a half, it goes to the other half, free or not. ⌃⌘↑, a drag, or ⌃⌘← and ⌃⌘→ take it out again, to its place from before.
++- Special keys do the same on each keyboard that has them (`special_key` in `comp/src/shortcuts.rs`), pressed alone: Print and the snipping key as ⇧⌘4, the full screen key as ⌃⌘↑, the lock key as ⌃⌘Q. A person can give them to another shortcut in the sheet, and the table comes first. App 1 and App 2 are in the table, so that a keyboard without them can use other keys.
++  - The touchpad key does nothing on purpose: turned off by accident, the way back is hard to find. The key for an external display does nothing yet.
++  - A keyboard that sends the wrong code for a key gets the udev property `BUNTOS_KEYBOARD_KEYS` in the BSP of its device, with pairs of a code and a name (`comp/src/keyboard_kind.rs`). Other keyboards are not touched by it.
+ - 표에 없는 고정 키: 한/영 키(입력 소스), Ctrl+Alt+F1~F12(가상 터미널), Ctrl+Alt+Backspace(세션 끝내기).
+ - Caps Lock 키 (macOS의 "Caps Lock 키로 ABC 입력 소스 전환". 코드는 `comp/src/caps_lock.rs`):
+   - 짧게 눌렀다 떼면 입력 소스를 바꾼다. Caps Lock은 켜지지 않는다. 뗄 때 바꾼다.
+diff --git a/i18n/en/bunt-settings-shortcuts.ftl b/i18n/en/bunt-settings-shortcuts.ftl
+index 469ed71a..43aaf53e 100644
+--- a/i18n/en/bunt-settings-shortcuts.ftl
++++ b/i18n/en/bunt-settings-shortcuts.ftl
+@@ -48,6 +48,8 @@ shortcuts-note-app = Sent to the app in front as its Ctrl shortcut. Terminals ge
+ # Shortcuts. Message IDs are the compositor’s shortcut IDs with . replaced by - (app.copy → shortcut-app-copy)
+ shortcut-launcher-show = Show Apps
+ shortcut-launcher-dock-autohide = Turn Dock hiding on/off
++shortcut-launcher-app-1 = Open App 1
++shortcut-launcher-app-2 = Open App 2
+ shortcut-windows-next-app = Switch to next app
+ shortcut-windows-previous-app = Switch to previous app
+ shortcut-windows-next-window = Move focus to next window
+@@ -59,6 +61,7 @@ shortcut-windows-hide-others = Hide others
+ shortcut-windows-fullscreen = Toggle full screen
+ shortcut-windows-left-half = Move window to left half of screen
+ shortcut-windows-right-half = Move window to right half of screen
++shortcut-windows-side-by-side = Put window on left or right half
+ shortcut-windows-maximize = Maximize or restore window
+ shortcut-windows-close = Close window
+ shortcut-windows-terminal = Open Terminal
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 8e29537e..4e759445 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -479,6 +479,13 @@ keyboard-repeat-error = Could not change key repeat: { $error }
+ keyboard-back-is-escape = Use Back Key as Escape
+ keyboard-back-is-escape-description = For keyboards with a Back key in the place of Escape.
+ keyboard-back-is-escape-error = Could not change the Back key: { $error }
++keyboard-app-keys = App Keys
++keyboard-app-keys-description = For keyboards with app keys. On other keyboards, choose keys for Open App 1 and 2 in Keyboard Shortcuts.
++keyboard-app-key-1 = App 1
++keyboard-app-key-2 = App 2
++keyboard-app-key-browser = Default Web Browser
++keyboard-app-key-terminal = Terminal
++keyboard-app-key-nothing = Nothing
+ keyboard-sources = Input Sources
+ keyboard-sources-description = The top input source is the default. Switch with the menu bar or a shortcut.
+ keyboard-sources-unavailable = The input method (fcitx5) is not running
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index 580b3c64..ceee0b6d 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -135,6 +135,9 @@ sound-title = Sound
+ sound-output = Output
+ sound-volume = Volume
+ sound-mute = Mute
++# The microphone key
++sound-microphone-on = Microphone On
++sound-microphone-off = Microphone Off
+ bluetooth-title = Bluetooth
+ bluetooth-devices = Devices
+ bluetooth-no-devices = No Paired Devices
+diff --git a/i18n/ko/bunt-settings-shortcuts.ftl b/i18n/ko/bunt-settings-shortcuts.ftl
+index fe4eba30..64e3aad3 100644
+--- a/i18n/ko/bunt-settings-shortcuts.ftl
++++ b/i18n/ko/bunt-settings-shortcuts.ftl
+@@ -48,6 +48,8 @@ shortcuts-note-app = 앞에 있는 앱에 그 앱의 Ctrl 단축키로 보냅니
+ # 단축키. 메시지 ID는 컴포지터의 단축키 ID에서 .을 -로 바꾼 것이다 (app.copy → shortcut-app-copy)
+ shortcut-launcher-show = 모든 앱 보기
+ shortcut-launcher-dock-autohide = Dock 가리기 켜기/끄기
++shortcut-launcher-app-1 = 앱 1 열기
++shortcut-launcher-app-2 = 앱 2 열기
+ shortcut-windows-next-app = 다음 앱으로 전환
+ shortcut-windows-previous-app = 이전 앱으로 전환
+ shortcut-windows-next-window = 다음 윈도우 활성화
+@@ -59,6 +61,7 @@ shortcut-windows-hide-others = 기타 가리기
+ shortcut-windows-fullscreen = 전체 화면 전환
+ shortcut-windows-left-half = 윈도우를 화면 왼쪽 절반으로 이동
+ shortcut-windows-right-half = 윈도우를 화면 오른쪽 절반으로 이동
++shortcut-windows-side-by-side = 윈도우를 화면 왼쪽이나 오른쪽 반으로 이동
+ shortcut-windows-maximize = 윈도우 최대화 또는 복원
+ shortcut-windows-close = 윈도우 닫기
+ shortcut-windows-terminal = 터미널 열기
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 64e2b937..30616182 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -493,6 +493,13 @@ keyboard-repeat-error = 키 반복을 바꾸지 못했습니다: { $error }
+ keyboard-back-is-escape = 뒤로 키를 Esc 키로 사용
+ keyboard-back-is-escape-description = Esc 키 자리에 뒤로 키가 있는 키보드에 씁니다.
+ keyboard-back-is-escape-error = 뒤로 키를 바꾸지 못했습니다: { $error }
++keyboard-app-keys = 앱 키
++keyboard-app-keys-description = 앱 키가 있는 키보드에 씁니다. 다른 키보드에서는 키보드 단축키에서 앱 1 열기와 앱 2 열기의 키를 정합니다.
++keyboard-app-key-1 = 앱 1
++keyboard-app-key-2 = 앱 2
++keyboard-app-key-browser = 기본 웹 브라우저
++keyboard-app-key-terminal = 터미널
++keyboard-app-key-nothing = 없음
+ keyboard-sources = 입력 소스
+ keyboard-sources-description = 맨 위 입력 소스가 기본입니다. 메뉴 막대나 단축키로 바꿉니다.
+ keyboard-sources-unavailable = 입력기(fcitx5)가 실행 중이 아닙니다
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 42c9f1f2..8a0816b8 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -135,6 +135,9 @@ sound-title = 사운드
+ sound-output = 출력
+ sound-volume = 음량
+ sound-mute = 소리 끔
++# The microphone key
++sound-microphone-on = 마이크 켬
++sound-microphone-off = 마이크 끔
+ bluetooth-title = Bluetooth
+ bluetooth-devices = 기기
+ bluetooth-no-devices = 연결한 기기 없음
+diff --git a/i18n/zh-Hans/bunt-settings-shortcuts.ftl b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+index c171558a..56aae871 100644
+--- a/i18n/zh-Hans/bunt-settings-shortcuts.ftl
++++ b/i18n/zh-Hans/bunt-settings-shortcuts.ftl
+@@ -48,6 +48,8 @@ shortcuts-note-app = 作为 Ctrl 快捷键发送给最前面的应用。终端
+ # 快捷键。消息 ID 是把合成器快捷键 ID 中的 . 换成 - 后的结果（app.copy → shortcut-app-copy）
+ shortcut-launcher-show = 显示应用
+ shortcut-launcher-dock-autohide = 打开/关闭程序坞隐藏
++shortcut-launcher-app-1 = 打开 App 1
++shortcut-launcher-app-2 = 打开 App 2
+ shortcut-windows-next-app = 切换到下一个应用
+ shortcut-windows-previous-app = 切换到上一个应用
+ shortcut-windows-next-window = 将焦点移到下一个窗口
+@@ -59,6 +61,7 @@ shortcut-windows-hide-others = 隐藏其他
+ shortcut-windows-fullscreen = 切换全屏
+ shortcut-windows-left-half = 将窗口移到屏幕左半边
+ shortcut-windows-right-half = 将窗口移到屏幕右半边
++shortcut-windows-side-by-side = 将窗口放到屏幕左半或右半
+ shortcut-windows-maximize = 最大化或还原窗口
+ shortcut-windows-close = 关闭窗口
+ shortcut-windows-terminal = 打开终端
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index dfc01e09..e17415af 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -469,6 +469,13 @@ keyboard-repeat-error = 无法更改按键重复：{ $error }
+ keyboard-back-is-escape = 将返回键用作 Esc 键
+ keyboard-back-is-escape-description = 适用于 Esc 键位置为返回键的键盘。
+ keyboard-back-is-escape-error = 无法更改返回键：{ $error }
++keyboard-app-keys = App 键
++keyboard-app-keys-description = 适用于带有 App 键的键盘。对于其他键盘，可在键盘快捷键中为“打开 App 1”和“打开 App 2”选择按键。
++keyboard-app-key-1 = App 1
++keyboard-app-key-2 = App 2
++keyboard-app-key-browser = 默认网页浏览器
++keyboard-app-key-terminal = 终端
++keyboard-app-key-nothing = 无
+ keyboard-sources = 输入法
+ keyboard-sources-description = 最上方的输入法为默认输入法。可通过菜单栏或快捷键切换。
+ keyboard-sources-unavailable = 输入法框架（fcitx5）未运行
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index b83338a0..5fd2710c 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -135,6 +135,9 @@ sound-title = 声音
+ sound-output = 输出
+ sound-volume = 音量
+ sound-mute = 静音
++# The microphone key
++sound-microphone-on = 麦克风已打开
++sound-microphone-off = 麦克风已静音
+ bluetooth-title = 蓝牙
+ bluetooth-devices = 设备
+ bluetooth-no-devices = 没有已配对的设备
+diff --git a/settings/src/pages/keyboard.rs b/settings/src/pages/keyboard.rs
+index ba4c4e50..d70ad67b 100644
+--- a/settings/src/pages/keyboard.rs
++++ b/settings/src/pages/keyboard.rs
+@@ -2,9 +2,10 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ //! 키보드: 키 반복 속도와 지연 시간, 뒤로 키를 Esc 키로 사용(컴포지터 API), 입력 소스 목록·추가·지우기(fcitx5 D-Bus),
+-//! 입력 소스 전환 단축키 안내, 메뉴 막대의 입력 메뉴, 키보드 단축키 시트(컴포지터 API)
++//! 입력 소스 전환 단축키 안내, 메뉴 막대의 입력 메뉴, 키보드 단축키 시트(컴포지터 API), the apps of the app keys
+ 
+ mod accelerator;
++mod app_keys;
+ mod shortcuts;
+ 
+ use std::{
+@@ -201,6 +202,8 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+     back_list.append(&back_row);
+     widgets::set_group_visible(&back_list, false);
+ 
++    app_keys::add(tr, &column);
++
+     let sources = widgets::group(
+         &column,
+         Some(&tr.get("keyboard-sources")),
+diff --git a/settings/src/pages/keyboard/accelerator.rs b/settings/src/pages/keyboard/accelerator.rs
+index 216b5f35..ab808d7b 100644
+--- a/settings/src/pages/keyboard/accelerator.rs
++++ b/settings/src/pages/keyboard/accelerator.rs
+@@ -162,6 +162,8 @@ fn key_symbol<'a>(key: &'a str, names: &'a KeyNames) -> Cow<'a, str> {
+         "Page_Down" | "Next" => "⇟",
+         "space" => names.space.as_str(),
+         "Hangul" => names.hangul.as_str(),
++        "XF86Launch1" => "App 1",
++        "XF86Launch2" => "App 2",
+         "grave" => "`",
+         "bracketleft" => "[",
+         "bracketright" => "]",
+@@ -196,6 +198,15 @@ fn is_function_key(key: &str) -> bool {
+         .is_some_and(|number| (1..=35).contains(&number))
+ }
+ 
++/// Print and the special keys of a keyboard (app keys, side by side and so on). They type nothing, so they can be a shortcut
++/// alone. Not the volume, media and brightness keys: the compositor takes those before it looks at the shortcuts
++fn is_special_key(key: &str) -> bool {
++    key == "Print"
++        || key
++            .strip_prefix("XF86")
++            .is_some_and(|name| !name.starts_with("Audio") && !name.starts_with("MonBrightness"))
++}
++
+ /// 단축키를 기록할 때 누른 조합을 어떻게 할지
+ #[derive(Debug, PartialEq, Eq)]
+ pub enum Recorded {
+@@ -221,7 +232,11 @@ pub fn record(modifiers: Modifiers, key: &str, allow_shift: bool, input: bool) -
+         Recorded::Cancel
+     } else if bare && key == "BackSpace" {
+         Recorded::Clear
+-    } else if !modifiers.has_non_shift() && !is_function_key(key) && !shift_alone {
++    } else if !modifiers.has_non_shift()
++        && !is_function_key(key)
++        && !is_special_key(key)
++        && !shift_alone
++    {
+         Recorded::NeedsModifier
+     } else if modifiers.shift && !allow_shift {
+         Recorded::ShiftNotAllowed
+@@ -283,6 +298,18 @@ mod tests {
+         command: false,
+     };
+ 
++    #[test]
++    fn special_keys_can_be_used_alone() {
++        let record = |key| record(Modifiers::default(), key, true, false);
++        for key in ["Print", "XF86Launch1", "XF86TouchpadToggle", "F4"] {
++            assert!(matches!(record(key), Recorded::Set(_)), "{key}");
++        }
++        for key in ["a", "XF86AudioMute", "XF86MonBrightnessUp"] {
++            assert_eq!(record(key), Recorded::NeedsModifier, "{key}");
++        }
++        assert_eq!(symbols("XF86Launch1"), "App 1");
++    }
++
+     #[test]
+     fn parses_compositor_accelerators() {
+         let accelerator = Accelerator::parse("<Shift><Super>3").unwrap();
+diff --git a/settings/src/pages/keyboard/app_keys.rs b/settings/src/pages/keyboard/app_keys.rs
+new file mode 100644
+index 00000000..c7f53db3
+--- /dev/null
++++ b/settings/src/pages/keyboard/app_keys.rs
+@@ -0,0 +1,111 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The apps that the two app keys of a keyboard open (APP 1 and APP 2 of a tablet cover, the program keys of others).
++//! The shell reads the choice at each press (shell/src/app_keys.rs).
++
++use bunt_i18n::Translations;
++use gtk4::{self as gtk, gio, prelude::*};
++
++use crate::{
++    pages::{has_key, shell_settings},
++    widgets,
++};
++
++/// The title of each row and its key in the settings of the shell
++const KEYS: [(&str, &str); 2] = [
++    ("keyboard-app-key-1", "app-key-1"),
++    ("keyboard-app-key-2", "app-key-2"),
++];
++
++/// The choices: (what the settings hold, the name). The ones that follow other settings come first, then the apps by name.
++/// An app that is gone stays in the list under its ID, so that the row shows what the key has
++fn choices(
++    fixed: [(&str, String); 3],
++    mut apps: Vec<(String, String)>,
++    current: &str,
++) -> Vec<(String, String)> {
++    apps.sort_by_key(|(_, name)| name.to_lowercase());
++    let mut list: Vec<(String, String)> = fixed
++        .into_iter()
++        .map(|(id, name)| (id.to_owned(), name))
++        .chain(apps)
++        .collect();
++    if !list.iter().any(|(id, _)| id == current) {
++        list.push((current.to_owned(), current.to_owned()));
++    }
++    list
++}
++
++fn apps() -> Vec<(String, String)> {
++    gio::AppInfo::all()
++        .into_iter()
++        .filter(|app| app.should_show())
++        .filter_map(|app| Some((app.id()?.to_string(), app.name().to_string())))
++        .collect()
++}
++
++pub fn add(tr: &Translations, column: &gtk::Box) {
++    let Some(settings) = shell_settings() else {
++        return;
++    };
++    if !KEYS.iter().all(|(_, key)| has_key(&settings, key)) {
++        return;
++    }
++    let list = widgets::group(
++        column,
++        Some(&tr.get("keyboard-app-keys")),
++        Some(&tr.get("keyboard-app-keys-description")),
++    );
++    let apps = apps();
++    for (title, key) in KEYS {
++        let fixed = [
++            ("browser", tr.get("keyboard-app-key-browser")),
++            ("terminal", tr.get("keyboard-app-key-terminal")),
++            ("", tr.get("keyboard-app-key-nothing")),
++        ];
++        let current = settings.string(key);
++        let choices = choices(fixed, apps.clone(), &current);
++        let names: Vec<&str> = choices.iter().map(|(_, name)| name.as_str()).collect();
++        let menu = gtk::DropDown::from_strings(&names);
++        let selected = choices.iter().position(|(id, _)| *id == current.as_str());
++        menu.set_selected(selected.unwrap_or(0) as u32);
++        menu.set_valign(gtk::Align::Center);
++        let settings = settings.clone();
++        menu.connect_selected_notify(move |menu| {
++            if let Some((id, _)) = choices.get(menu.selected() as usize)
++                && let Err(err) = settings.set_string(key, id)
++            {
++                eprintln!("bunt-settings: {key}: {err}");
++            }
++        });
++        list.append(&widgets::row(&tr.get(title), &menu));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn apps_come_by_name_after_the_fixed_choices() {
++        let pair = |id: &str, name: &str| (id.to_owned(), name.to_owned());
++        let list = |current| {
++            let fixed = [
++                ("browser", "Browser".to_owned()),
++                ("terminal", "Terminal".to_owned()),
++                ("", "Nothing".to_owned()),
++            ];
++            let apps = vec![pair("z.desktop", "zebra"), pair("f.desktop", "Files")];
++            choices(fixed, apps, current)
++                .into_iter()
++                .map(|(id, _)| id)
++                .collect::<Vec<_>>()
++        };
++        let usual = ["browser", "terminal", "", "f.desktop", "z.desktop"];
++        assert_eq!(list("f.desktop"), usual);
++        assert_eq!(list(""), usual);
++        // An app that is not installed any more
++        assert_eq!(list("gone.desktop").last().unwrap(), "gone.desktop");
++    }
++}
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 891d14cf..49fc563d 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -190,6 +190,15 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <default>true</default>
+       <summary>스크린샷을 저장하면 화면 오른쪽 아래에 미리 보기를 띄운다 (플로팅 썸네일 보기)</summary>
+     </key>
++    <key name="app-key-1" type="s">
++      <default>'browser'</default>
++      <summary>The app of the first app key (APP 1 of a keyboard cover, program key 1)</summary>
++      <description>The ID of a desktop file, "browser" for the default web browser, "terminal" for the terminal, or empty for nothing. System Settings writes it on the Keyboard page</description>
++    </key>
++    <key name="app-key-2" type="s">
++      <default>'terminal'</default>
++      <summary>The app of the second app key. As app-key-1</summary>
++    </key>
+     <key name="alert-sound" type="s">
+       <default>'message-new-instant'</default>
+       <summary>경고음 (XDG 사운드 테마의 소리 이름). 빈 값이면 소리 없음</summary>
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 16aa2f3a..5ae89819 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -908,6 +908,10 @@ popover.menu scrollbar.vertical slider {
+   margin: 0 10px 0 5px;
+ }
+ 
++.volume-hud > .microphone-row {
++  min-height: 22px;
++}
++
+ .extra-value {
+   font-weight: 400;
+   color: var(--label-secondary);
+diff --git a/shell/src/app_keys.rs b/shell/src/app_keys.rs
+new file mode 100644
+index 00000000..c7da4726
+--- /dev/null
++++ b/shell/src/app_keys.rs
+@@ -0,0 +1,65 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The keys that open an app: APP 1 and APP 2 of a keyboard cover, or any key that the person gave the shortcuts
++//! "launcher.app-1" and "launcher.app-2". System Settings › Keyboard writes the choice. The key brings the app to the front if
++//! it runs, as its icon in the Dock.
++
++use gtk4::{gio, prelude::*};
++
++use crate::{dock, toplevels::Toplevels, volume_hud::VolumeHud};
++
++/// The settings keys, for the first and the second key
++const SETTINGS: [&str; 2] = ["app-key-1", "app-key-2"];
++/// The choices that are not one app: what the person uses now as browser and terminal
++const BROWSER: &str = "browser";
++const TERMINAL: &str = "terminal";
++/// The terminal of buntOS
++const FOOT: &str = "foot.desktop";
++
++/// `index` is 0 or 1
++pub fn open(
++    index: usize,
++    settings: Option<&gio::Settings>,
++    toplevels: Option<&Toplevels>,
++    hud: &VolumeHud,
++) {
++    let Some(settings) = settings else {
++        return;
++    };
++    // GLib ends the program for a key that the installed schema does not have
++    let known = settings
++        .settings_schema()
++        .is_some_and(|schema| schema.has_key(SETTINGS[index]));
++    if !known {
++        return;
++    }
++    let choice = settings.string(SETTINGS[index]);
++    if choice.is_empty() {
++        return;
++    }
++    match app(&choice) {
++        Some(info) => dock::activate_or_launch(&info, toplevels, hud.window()),
++        None => eprintln!("bunt-shell: {}: no app for {choice:?}", SETTINGS[index]),
++    }
++}
++
++fn app(choice: &str) -> Option<gio::AppInfo> {
++    match choice {
++        BROWSER => gio::AppInfo::default_for_uri_scheme("https"),
++        TERMINAL => desktop_app(FOOT).or_else(|| {
++            gio::AppInfo::all().into_iter().find(|info| {
++                info.should_show()
++                    && info
++                        .downcast_ref::<gio_unix::DesktopAppInfo>()
++                        .and_then(|info| info.categories())
++                        .is_some_and(|list| list.split(';').any(|one| one == "TerminalEmulator"))
++            })
++        }),
++        id => desktop_app(id),
++    }
++}
++
++fn desktop_app(id: &str) -> Option<gio::AppInfo> {
++    gio_unix::DesktopAppInfo::new(id).map(|info| info.upcast())
++}
+diff --git a/shell/src/compositor.rs b/shell/src/compositor.rs
+index bb6bbee9..ad9b7126 100644
+--- a/shell/src/compositor.rs
++++ b/shell/src/compositor.rs
+@@ -9,7 +9,10 @@
+ 
+ use gtk4::{gio, prelude::*};
+ 
+-use crate::{dbus, launcher::Launcher, screenshot, session::Session, volume_hud::VolumeHud};
++use crate::{
++    app_keys, dbus, launcher::Launcher, screenshot, session::Session, toplevels::Toplevels,
++    volume_hud::VolumeHud,
++};
+ 
+ const NAME: &str = "org.buntos.Compositor";
+ const PATH: &str = "/org/buntos/Compositor";
+@@ -60,7 +63,9 @@ pub fn follow_shortcuts(
+     settings: Option<gio::Settings>,
+     screenshot_toolbar: &screenshot::Toolbar,
+     volume_hud: &VolumeHud,
++    toplevels: Option<&Toplevels>,
+ ) {
++    let toplevels = toplevels.cloned();
+     let (launcher, screenshot_toolbar) = (launcher.clone(), screenshot_toolbar.clone());
+     let volume_hud = volume_hud.clone();
+     let session = session.clone();
+@@ -97,6 +102,13 @@ pub fn follow_shortcuts(
+                         "display.brightness-up" => volume_hud.step_brightness(true),
+                         "display.brightness-down" => volume_hud.step_brightness(false),
+                         "sound.mute" => volume_hud.toggle_mute(),
++                        "sound.mic-mute" => volume_hud.toggle_microphone(),
++                        "launcher.app-1" | "launcher.app-2" => app_keys::open(
++                            usize::from(id == "launcher.app-2"),
++                            settings.as_ref(),
++                            toplevels.as_ref(),
++                            &volume_hud,
++                        ),
+                         "launcher.dock-autohide" => {
+                             if let Some(settings) = &settings {
+                                 let next = match settings.string(KEYS[1]).as_str() {
+diff --git a/shell/src/key_leds.rs b/shell/src/key_leds.rs
+new file mode 100644
+index 00000000..82d9fde4
+--- /dev/null
++++ b/shell/src/key_leds.rs
+@@ -0,0 +1,196 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! The lights on the mute keys: lit while the output or the microphone is muted, no matter who muted it.
++//!
++//! The kernel names such a light `<device>::mute` or `<device>::micmute`, for laptops, USB keyboards and tablet covers alike.
++//! So nothing here knows a keyboard. logind writes the light for the session, as for the brightness of the screen.
++//! Some laptops let the kernel drive the light (a trigger). Those stay with the kernel.
++
++use std::{
++    path::{Path, PathBuf},
++    rc::Rc,
++    time::Duration,
++};
++
++use gtk4::{gio, glib, prelude::*};
++
++use crate::sound::Sound;
++
++const LEDS: &str = "/sys/class/leds";
++/// A new keyboard gets its files here. The kernel tells nobody about new files in /sys
++const INPUT_DEVICES: &str = "/dev/input";
++/// The lights of a new keyboard come a moment after its first file
++const SETTLE: Duration = Duration::from_millis(700);
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum Key {
++    Mute,
++    MicMute,
++}
++
++/// The key that a light with this name is on
++fn key_of(name: &str) -> Option<Key> {
++    // The function is the last part: "input12::mute", "platform::micmute", "pogo-keyboard:white:mute"
++    match name.rsplit_once(':')?.1 {
++        "mute" => Some(Key::Mute),
++        "micmute" => Some(Key::MicMute),
++        _ => None,
++    }
++}
++
++/// Whether the kernel drives the light: the trigger in brackets is another one than "none"
++fn has_trigger(text: &str) -> bool {
++    text.split_whitespace()
++        .find_map(|trigger| trigger.strip_prefix('[')?.strip_suffix(']'))
++        .is_some_and(|trigger| trigger != "none")
++}
++
++/// The lights that do not show the state yet: (name, the level to write)
++fn wrong(dir: &Path, output_muted: bool, microphone_muted: bool) -> Vec<(String, u32)> {
++    let read = |path: PathBuf| std::fs::read_to_string(path).unwrap_or_default();
++    let number = |path| read(path).trim().parse::<u32>().ok();
++    std::fs::read_dir(dir)
++        .into_iter()
++        .flatten()
++        .flatten()
++        .filter_map(|entry| {
++            let name = entry.file_name().into_string().ok()?;
++            let on = match key_of(&name)? {
++                Key::Mute => output_muted,
++                Key::MicMute => microphone_muted,
++            };
++            let light = entry.path();
++            if has_trigger(&read(light.join("trigger"))) {
++                return None;
++            }
++            let level = if on {
++                number(light.join("max_brightness"))?
++            } else {
++                0
++            };
++            (number(light.join("brightness"))? != level).then_some((name, level))
++        })
++        .collect()
++}
++
++fn write(name: &str, level: u32) {
++    let Ok(bus) = gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE) else {
++        return;
++    };
++    bus.call(
++        Some("org.freedesktop.login1"),
++        "/org/freedesktop/login1/session/auto",
++        "org.freedesktop.login1.Session",
++        "SetBrightness",
++        Some(&("leds", name, level).to_variant()),
++        None,
++        gio::DBusCallFlags::NONE,
++        -1,
++        gio::Cancellable::NONE,
++        |result| {
++            if let Err(err) = result {
++                eprintln!("bunt-shell: key light: {err}");
++            }
++        },
++    );
++}
++
++fn show(sound: &Sound) {
++    // Without a device nothing is muted
++    let output_muted = sound.volume().is_some_and(|(_, muted)| muted);
++    let microphone_muted = sound.microphone_muted().unwrap_or(false);
++    for (name, level) in wrong(Path::new(LEDS), output_muted, microphone_muted) {
++        write(&name, level);
++    }
++}
++
++pub fn start(sound: &Sound) {
++    sound.subscribe(show);
++    // A keyboard that is attached later starts with its lights off
++    let monitor = gio::File::for_path(INPUT_DEVICES)
++        .monitor_directory(gio::FileMonitorFlags::NONE, gio::Cancellable::NONE);
++    let monitor = match monitor {
++        Ok(monitor) => monitor,
++        Err(err) => {
++            eprintln!("bunt-shell: {INPUT_DEVICES}: {err}");
++            return;
++        }
++    };
++    let sound = sound.clone();
++    let waiting = Rc::new(std::cell::Cell::new(false));
++    monitor.connect_changed(move |_, _, _, event| {
++        if event != gio::FileMonitorEvent::Created || waiting.replace(true) {
++            return;
++        }
++        let (sound, waiting) = (sound.clone(), waiting.clone());
++        glib::timeout_add_local_once(SETTLE, move || {
++            waiting.set(false);
++            show(&sound);
++        });
++    });
++    // As long as the shell runs
++    std::mem::forget(monitor);
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_name_tells_the_key() {
++        for (name, key) in [
++            ("input12::mute", Some(Key::Mute)),
++            ("platform::micmute", Some(Key::MicMute)),
++            ("pogo-keyboard::micmute", Some(Key::MicMute)),
++            ("hda:white:mute", Some(Key::Mute)),
++            ("input12::capslock", None),
++            ("pogo-keyboard::kbd_backlight", None),
++            ("mute", None),
++        ] {
++            assert_eq!(key_of(name), key, "{name}");
++        }
++    }
++
++    #[test]
++    fn a_light_with_a_trigger_belongs_to_the_kernel() {
++        assert!(!has_trigger("[none] timer audio-mute\n"));
++        assert!(has_trigger("none timer [audio-mute]\n"));
++        assert!(!has_trigger(""));
++    }
++
++    #[test]
++    fn only_wrong_lights_are_written() {
++        let dir = std::env::temp_dir().join(format!("bunt-shell-leds-{}", std::process::id()));
++        for (name, level, max, trigger) in [
++            ("a::mute", 0, 1, "[none]"),
++            ("a::micmute", 1, 1, "[none]"),
++            ("b::mute", 0, 255, "[none]"),
++            ("c::mute", 0, 1, "none [audio-mute]"),
++            ("a::capslock", 0, 1, "[none]"),
++        ] {
++            let light = dir.join(name);
++            std::fs::create_dir_all(&light).unwrap();
++            std::fs::write(light.join("brightness"), format!("{level}\n")).unwrap();
++            std::fs::write(light.join("max_brightness"), format!("{max}\n")).unwrap();
++            std::fs::write(light.join("trigger"), trigger).unwrap();
++        }
++        let sorted = |output, microphone| {
++            let mut list = wrong(&dir, output, microphone);
++            list.sort();
++            list
++        };
++        let owned = |list: &[(&str, u32)]| -> Vec<(String, u32)> {
++            list.iter()
++                .map(|(name, level)| ((*name).to_owned(), *level))
++                .collect()
++        };
++        assert_eq!(
++            sorted(true, true),
++            owned(&[("a::mute", 1), ("b::mute", 255)])
++        );
++        assert_eq!(sorted(false, false), owned(&[("a::micmute", 0)]));
++        assert_eq!(sorted(false, true), []);
++        let _ = std::fs::remove_dir_all(dir);
++    }
++}
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index 29bae9f2..ac21246c 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -6,6 +6,7 @@
+ mod agent_access;
+ // 메뉴 막대의 AI 표시와 사람만 누르는 AI 제어 창 (AI가 제어하는 동안 보이고, 멈추고 다시 허용한다)
+ mod agent_control;
++mod app_keys;
+ mod appmenu;
+ // 창의 앱 ID로 설치된 앱(.desktop)을 찾는다
+ mod apps;
+@@ -44,6 +45,7 @@ mod face;
+ /// A finger for sudo, su and the polkit window
+ mod fingerprint;
+ mod input_source;
++mod key_leds;
+ mod launcher;
+ // Location for apps: the question while it is off, the sign in the menu bar with the apps and tabs that use it
+ mod location;
+@@ -217,7 +219,10 @@ fn main() -> glib::ExitCode {
+             shell_settings(),
+             &screenshot_toolbar,
+             &volume_hud,
++            toplevels.as_ref(),
+         );
++        // The lights on the mute keys
++        key_leds::start(&services.sound);
+         // ⌘⇥ 앱 전환 창. 키는 컴포지터가 받고 이 창은 보이기만 한다
+         let switcher = switcher::Switcher::start(app);
+         // The names in the overview of all windows
+diff --git a/shell/src/sound.rs b/shell/src/sound.rs
+index a8a90ff1..dd19b319 100644
+--- a/shell/src/sound.rs
++++ b/shell/src/sound.rs
+@@ -16,7 +16,7 @@ use std::{
+ use bunt_i18n::Translations;
+ use bunt_sound::{
+     mixer, run,
+-    wpctl::{DEFAULT_SINK, Node, Section},
++    wpctl::{DEFAULT_SINK, DEFAULT_SOURCE, Node, Section},
+ };
+ use gtk4::{self as gtk, glib, prelude::*};
+ 
+@@ -69,6 +69,8 @@ pub struct Sound(Rc<Inner>);
+ struct Inner {
+     /// (음량, 음소거). 출력 장치가 없으면 None
+     volume: Cell<Option<(f64, bool)>>,
++    /// Whether the microphone is muted. None without one
++    microphone: Cell<Option<bool>>,
+     /// 마지막으로 읽은 채널 음량. 균형을 둔 장치의 음량을 바꿀 때 채널 사이의 비를 둔다
+     mixer: RefCell<Option<mixer::Volume>>,
+     pending: Cell<Option<f64>>,
+@@ -87,6 +89,7 @@ impl Sound {
+     pub fn start() -> Self {
+         let sound = Self(Rc::new(Inner {
+             volume: Cell::new(None),
++            microphone: Cell::new(None),
+             mixer: RefCell::default(),
+             pending: Cell::new(None),
+             applying: Cell::new(false),
+@@ -155,11 +158,12 @@ impl Sound {
+             loop {
+                 // wpctl get-volume은 첫 채널의 음량을 준다. 균형을 둔 장치에서도 가장 큰 채널을 보이려고 채널 음량을 읽는다
+                 let mixer = run::volume(DEFAULT_SINK).await;
++                let microphone = run::muted(DEFAULT_SOURCE).await;
+                 let Some(inner) = weak.upgrade() else {
+                     return;
+                 };
+                 let sound = Sound(inner);
+-                sound.show(mixer);
++                sound.show(mixer, microphone);
+                 if !sound.0.read_again.take() {
+                     sound.0.reading.set(false);
+                     return;
+@@ -169,14 +173,18 @@ impl Sound {
+     }
+ 
+     /// 읽은 음량을 알린다
+-    fn show(&self, mixer: Option<mixer::Volume>) {
++    fn show(&self, mixer: Option<mixer::Volume>, microphone: Option<bool>) {
++        let other_microphone = self.0.microphone.replace(microphone) != microphone;
+         // 바꾸는 중이면 그 값이 먼저다. 읽은 값은 이미 지난 값일 수 있다
+         if self.changing() {
++            if other_microphone {
++                self.notify();
++            }
+             return;
+         }
+         let volume = mixer.as_ref().map(|mixer| (mixer.level(), mixer.muted));
+         self.0.mixer.replace(mixer);
+-        if self.0.volume.replace(volume) != volume {
++        if self.0.volume.replace(volume) != volume || other_microphone {
+             self.notify();
+         }
+     }
+@@ -267,6 +275,20 @@ impl Sound {
+         });
+     }
+ 
++    pub fn microphone_muted(&self) -> Option<bool> {
++        self.0.microphone.get()
++    }
++
++    /// The microphone key. Gives the new state, or None without a microphone
++    pub async fn toggle_microphone(&self) -> Option<bool> {
++        run::toggle_mute(DEFAULT_SOURCE).await;
++        let muted = run::muted(DEFAULT_SOURCE).await;
++        if self.0.microphone.replace(muted) != muted {
++            self.notify();
++        }
++        muted
++    }
++
+     pub async fn sinks() -> Vec<Node> {
+         run::nodes(Section::Sinks).await
+     }
+diff --git a/shell/src/volume_hud.rs b/shell/src/volume_hud.rs
+index e40e6fbf..673a0573 100644
+--- a/shell/src/volume_hud.rs
++++ b/shell/src/volume_hud.rs
+@@ -5,7 +5,8 @@
+ //! 잠깐 띄운다. 키는 컴포지터가 받아 ShortcutActivated로 알린다. 막대를 끌어도
+ //! 음량이 바뀌고, 포인터가 위에 있는 동안은 닫지 않는다. 출력 장치가 없으면 뜨지 않는다.
+ //!
+-//! The brightness keys use the same panel with the brightness bar: only one bar shows at a time.
++//! The brightness keys use the same panel with the brightness bar, and the microphone key with a line of text: only one
++//! of them shows at a time.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -29,6 +30,54 @@ const SHOWN: Duration = Duration::from_millis(1500);
+ const FADE: Duration = Duration::from_millis(200);
+ const WIDTH: i32 = 240;
+ 
++/// What the microphone key shows
++struct Microphone {
++    row: gtk::Box,
++    icon: gtk::Image,
++    label: gtk::Label,
++    on: String,
++    off: String,
++}
++
++impl Microphone {
++    fn new(tr: &Translations) -> Self {
++        let icon = gtk::Image::new();
++        let label = gtk::Label::builder().xalign(0.0).hexpand(true).build();
++        let row = gtk::Box::builder()
++            .spacing(6)
++            .visible(false)
++            .css_classes(["slider-row", "microphone-row"])
++            .build();
++        row.append(&icon);
++        row.append(&label);
++        Self {
++            row,
++            icon,
++            label,
++            on: tr.get("sound-microphone-on"),
++            off: tr.get("sound-microphone-off"),
++        }
++    }
++
++    fn set(&self, muted: bool) {
++        let (icon, text) = if muted {
++            ("microphone-sensitivity-muted-symbolic", &self.off)
++        } else {
++            ("audio-input-microphone-symbolic", &self.on)
++        };
++        self.icon.set_icon_name(Some(icon));
++        self.label.set_label(text);
++    }
++}
++
++/// The part of the panel that shows
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Part {
++    Volume,
++    Brightness,
++    Microphone,
++}
++
+ /// 복제해도 같은 표시를 가리킨다
+ #[derive(Clone)]
+ pub struct VolumeHud(Rc<Inner>);
+@@ -40,6 +89,7 @@ struct Inner {
+     volume_bar: gtk::Box,
+     /// None without a built-in screen
+     brightness: Option<Bar>,
++    microphone: Microphone,
+     timer: RefCell<Option<glib::SourceId>>,
+     hovered: Cell<bool>,
+ }
+@@ -63,6 +113,8 @@ impl VolumeHud {
+             bar.row().set_visible(false);
+             panel.append(bar.row());
+         }
++        let microphone = Microphone::new(tr);
++        panel.append(&microphone.row);
+         window.set_child(Some(&panel));
+         let hud = Self(Rc::new(Inner {
+             window,
+@@ -70,6 +122,7 @@ impl VolumeHud {
+             sound: sound.clone(),
+             volume_bar,
+             brightness,
++            microphone,
+             timer: RefCell::default(),
+             hovered: Cell::new(false),
+         }));
+@@ -105,20 +158,31 @@ impl VolumeHud {
+         if let Some(bar) = &self.0.brightness
+             && bar.step(up)
+         {
+-            self.show(true);
++            self.show(Part::Brightness);
+         }
+     }
+ 
+     fn show_volume(&self) {
+         if self.0.sound.volume().is_some() {
+-            self.show(false);
++            self.show(Part::Volume);
+         }
+     }
+ 
+-    fn show(&self, brightness: bool) {
+-        self.0.volume_bar.set_visible(!brightness);
++    pub fn toggle_microphone(&self) {
++        let hud = self.clone();
++        glib::spawn_future_local(async move {
++            if let Some(muted) = hud.0.sound.toggle_microphone().await {
++                hud.0.microphone.set(muted);
++                hud.show(Part::Microphone);
++            }
++        });
++    }
++
++    fn show(&self, part: Part) {
++        self.0.volume_bar.set_visible(part == Part::Volume);
++        self.0.microphone.row.set_visible(part == Part::Microphone);
+         if let Some(bar) = &self.0.brightness {
+-            bar.row().set_visible(brightness);
++            bar.row().set_visible(part == Part::Brightness);
+         }
+         // 떠 있는 창을 다시 띄우면 그때마다 배치를 새로 해서 막대가 끊긴다
+         if !self.0.window.is_visible() {
+diff --git a/sound/src/changes.rs b/sound/src/changes.rs
+index 9ffef47a..d7547ffd 100644
+--- a/sound/src/changes.rs
++++ b/sound/src/changes.rs
+@@ -1,7 +1,7 @@
+ // SPDX-FileCopyrightText: 2026 buntOS contributors
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+-//! Finds the changes that matter for the output volume in the output of `pw-dump --monitor`.
++//! Finds the changes that matter for the output volume, and for a muted microphone, in the output of `pw-dump --monitor`.
+ //!
+ //! The first dump has every object. After that, each change is one more JSON array with the objects that changed.
+ //! Most of them do not matter: an app that starts to play, the volume of one app, and each client that connects.
+@@ -15,6 +15,8 @@ use serde_json::{Value, json};
+ 
+ /// The key of the default output device in the `default` metadata of WirePlumber
+ const DEFAULT_SINK_KEY: &str = "default.audio.sink";
++/// The same for the input
++const DEFAULT_SOURCE_KEY: &str = "default.audio.source";
+ 
+ #[derive(Default)]
+ pub struct Changes {
+@@ -22,13 +24,16 @@ pub struct Changes {
+     dump: Vec<u8>,
+     /// The first dump came in
+     started: bool,
+-    /// Object id → the part of the object that the output volume depends on
++    /// Object id → the part of the object that the result depends on
+     seen: HashMap<u64, Value>,
++    /// The default devices of the metadata: output, input
++    defaults: [Option<Value>; 2],
+ }
+ 
+ impl Changes {
+     /// Takes the next bytes. True if the volume, the mute state or the default device of the outputs may be
+-    /// different now. The first complete dump is always a change
++    /// different now, or the mute state or the default device of the inputs. Not the volume of an input: browsers change
++    /// it all the time in a call. The first complete dump is always a change
+     pub fn feed(&mut self, bytes: &[u8]) -> bool {
+         let mut changed = false;
+         for line in bytes.split_inclusive(|byte| *byte == b'\n') {
+@@ -58,7 +63,7 @@ impl Changes {
+             return false;
+         };
+         let state = match object["type"].as_str() {
+-            Some("PipeWire:Interface:Node") => sink_state(&object["info"]),
++            Some("PipeWire:Interface:Node") => node_state(&object["info"]),
+             Some("PipeWire:Interface:Device") => card_state(&object["info"]),
+             Some("PipeWire:Interface:Metadata") => {
+                 if object["props"]["metadata.name"] != "default" {
+@@ -69,11 +74,19 @@ impl Changes {
+                 if entries.is_none_or(Vec::is_empty) {
+                     return true;
+                 }
+-                entries
+-                    .into_iter()
+-                    .flatten()
+-                    .find(|entry| entry["key"] == DEFAULT_SINK_KEY)
+-                    .map(|entry| entry["value"].clone())
++                let mut changed = false;
++                for entry in entries.into_iter().flatten() {
++                    for (key, default) in [DEFAULT_SINK_KEY, DEFAULT_SOURCE_KEY]
++                        .into_iter()
++                        .zip(&mut self.defaults)
++                    {
++                        if entry["key"] == key && default.as_ref() != Some(&entry["value"]) {
++                            *default = Some(entry["value"].clone());
++                            changed = true;
++                        }
++                    }
++                }
++                return changed;
+             }
+             Some(_) => None,
+             // An object that is gone has only an id
+@@ -89,32 +102,49 @@ impl Changes {
+     }
+ }
+ 
+-/// The volume of an output device. None for other nodes (microphones, the streams of apps)
+-fn sink_state(info: &Value) -> Option<Value> {
++/// The volume of an output device, or whether an input device is muted. None for other nodes (the streams of apps)
++fn node_state(info: &Value) -> Option<Value> {
+     let class = info["props"]["media.class"].as_str()?;
+-    (class.starts_with("Audio/Sink") || class == "Audio/Duplex").then(|| {
++    let part = if class.starts_with("Audio/Sink") || class == "Audio/Duplex" {
++        volume
++    } else if class.starts_with("Audio/Source") {
++        mute
++    } else {
++        return None;
++    };
++    Some(
+         info["params"]["Props"]
+             .as_array()
+             .into_iter()
+             .flatten()
+-            .map(volume)
+-            .collect()
+-    })
++            .map(part)
++            .collect(),
++    )
+ }
+ 
+-/// The volumes of the output routes of a sound card. None for other devices (cameras)
++/// The volumes of the output routes of a sound card, and whether the input routes are muted. None for other devices (cameras)
+ fn card_state(info: &Value) -> Option<Value> {
+     (info["props"]["media.class"] == "Audio/Device").then(|| {
+         info["params"]["Route"]
+             .as_array()
+             .into_iter()
+             .flatten()
+-            .filter(|route| route["direction"] != "Input")
+-            .map(|route| json!([route["index"], route["device"], volume(&route["props"])]))
++            .map(|route| {
++                let part = if route["direction"] == "Input" {
++                    mute
++                } else {
++                    volume
++                };
++                json!([route["index"], route["device"], part(&route["props"])])
++            })
+             .collect()
+     })
+ }
+ 
++fn mute(props: &Value) -> Value {
++    props["mute"].clone()
++}
++
+ fn volume(props: &Value) -> Value {
+     json!([props["mute"], props["channelVolumes"]])
+ }
+@@ -212,10 +242,16 @@ mod tests {
+                 node(43, "Audio/Sink", state, false, 1.0)
+             ));
+         }
+-        assert!(!feed(
+-            &mut changes,
+-            node(57, "Audio/Source", "running", true, 0.1)
+-        ));
++    }
++
++    #[test]
++    fn a_muted_microphone_is_a_change_but_not_its_volume() {
++        let mut changes = started();
++        let mic = |mute, volume| node(57, "Audio/Source", "running", mute, volume);
++        assert!(feed(&mut changes, mic(false, 1.0)));
++        assert!(!feed(&mut changes, mic(false, 0.1)));
++        assert!(feed(&mut changes, mic(true, 0.1)));
++        assert!(feed(&mut changes, mic(false, 0.1)));
+     }
+ 
+     #[test]
+@@ -242,15 +278,19 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn only_the_default_sink_of_the_metadata_is_a_change() {
++    fn only_the_default_devices_of_the_metadata_are_a_change() {
+         let mut changes = started();
+         let entry = |key: &str, name: &str| json!([{ "subject": 0, "key": key, "value": { "name": name } }]);
+         let sink = metadata("default", entry("default.audio.sink", "b"));
+         assert!(feed(&mut changes, sink.clone()));
+         assert!(!feed(&mut changes, sink));
++        let source = metadata("default", entry("default.audio.source", "mic"));
++        assert!(feed(&mut changes, source.clone()));
++        assert!(!feed(&mut changes, source));
++        // The input did not replace the output
+         assert!(!feed(
+             &mut changes,
+-            metadata("default", entry("default.audio.source", "mic"))
++            metadata("default", entry("default.audio.sink", "b"))
+         ));
+         assert!(!feed(
+             &mut changes,
+@@ -261,21 +301,22 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn output_routes_of_a_card_are_changes() {
+-        let card = |output: f64, input: f64| {
++    fn routes_of_a_card_are_changes() {
++        let card = |output: f64, input: f64, muted: bool| {
+             json!({ "id": 45, "type": "PipeWire:Interface:Device", "info": {
+                 "props": { "media.class": "Audio/Device" },
+                 "params": { "Route": [
+                     { "index": 1, "direction": "Input", "device": 3,
+-                      "props": { "mute": false, "channelVolumes": [input] } },
++                      "props": { "mute": muted, "channelVolumes": [input] } },
+                     { "index": 4, "direction": "Output", "device": 4,
+                       "props": { "mute": false, "channelVolumes": [output] } }
+                 ] }
+             } })
+         };
+         let mut changes = started();
+-        assert!(feed(&mut changes, card(1.0, 1.0)));
+-        assert!(!feed(&mut changes, card(1.0, 0.2)));
+-        assert!(feed(&mut changes, card(0.5, 0.2)));
++        assert!(feed(&mut changes, card(1.0, 1.0, false)));
++        assert!(!feed(&mut changes, card(1.0, 0.2, false)));
++        assert!(feed(&mut changes, card(0.5, 0.2, false)));
++        assert!(feed(&mut changes, card(0.5, 0.2, true)));
+     }
+ }
+diff --git a/sound/src/run.rs b/sound/src/run.rs
+index 3d80d992..894a5109 100644
+--- a/sound/src/run.rs
++++ b/sound/src/run.rs
+@@ -129,6 +129,12 @@ async fn set_channels(volume: &Volume, linear: &[f64]) -> bool {
+     run(&argv).await
+ }
+ 
++/// Whether the device is muted. None without a device
++pub async fn muted(target: &str) -> Option<bool> {
++    let text = output(&["wpctl", "get-volume", target]).await?;
++    wpctl::parse_volume(&text).map(|(_, muted)| muted)
++}
++
+ pub async fn set_mute(target: &str, muted: bool) -> bool {
+     run(&["wpctl", "set-mute", target, if muted { "1" } else { "0" }]).await
+ }
+@@ -208,7 +214,7 @@ impl Drop for Meter {
+     }
+ }
+ 
+-/// Follows changes of the output volume and the default device with a long-lived `pw-dump --monitor`
++/// Follows changes of the output volume, a muted microphone and the default devices with a long-lived `pw-dump --monitor`
+ pub struct Monitor {
+     process: gio::Subprocess,
+     input: gio::InputStream,
+-- 
+2.53.0
+
