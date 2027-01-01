@@ -80,6 +80,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Wrong finger in the panel:** refused 12:28:21, the panel stayed open, a stored finger opened it 12:28:23. **Lock screen:** works (12:21:57).
 - **Not a fault:** "couldn't initialize slot with master password" from `gnome-keyring-daemon` at a login a few seconds after a logout. The daemon of the
   login before still runs. A private daemon gives the same line with the right password and "ok", and "denied" with a wrong one.
+- **The login screen shows another user:** the finger logs in its owner, but the keyring stays closed (one prompt may come). Ways out: choose the own name first (now);
+  a second touch with a number of its own, lifted in between ([`hold.py`](../../fingerprint/keyring/README.md#a-finger-that-stays): one long touch is not enough); or a key with a window
+  of 10 s (weaker). None is built. Recommended: leave it.
 - **Left, by hand:** a new finger in Settings with an old one as the proof; the next login of the owner with a finger (the keyring must open).
 - **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 

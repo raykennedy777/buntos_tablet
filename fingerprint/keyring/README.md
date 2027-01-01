@@ -121,7 +121,7 @@ sees the difference from the authenticator ID in the token.
 | `fpkey.h` | The requests on the socket |
 | `kmd.c` | Drives the stock KeyMint. `unwrap` is only in the build for `fpkeyd` |
 | `../user/fphal.c`, `../host/fpd` | `auth N` and `link`. Without `fpkeyd` they work as before |
-| `check.py`, `probe.py`, `window.py`, `attended.sh`, `window.sh`, `prepare.sh` | Tests with the owner on the tablet |
+| `check.py`, `probe.py`, `window.py`, `hold.py`, `attended.sh`, `window.sh`, `prepare.sh` | Tests with the owner on the tablet |
 | `mock_tee.py`, `simulator.py`, `test*` | Tests without a tablet |
 
 ## Tests without a tablet
@@ -212,6 +212,13 @@ O=$HOME/buntos-build/out/keyring        # from "make all login"
 
 A yes to question 2 is not a decision to use it: such a key opens for each token of the last 10 seconds, so a program
 of root could use one touch several times. Root can already read the memory of `fpkeyd`.
+
+## A finger that stays
+
+- **Question:** can one long touch give two matches, each with a number of its own? The first would find the user, the second would open the keyring of that user.
+- **Answer (2027-01-01 12:38, `hold.py`, three rounds of about 4 s): no, 0 of 3.** The first match came each time. The second check gave nothing until the
+  finger was lifted, then one "acquired" and no match. So a second match needs a lift and a new touch.
+- **Not tried:** a cancel and a new scan while the finger stays.
 
 ## Install
 
