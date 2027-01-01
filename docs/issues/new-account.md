@@ -4,7 +4,7 @@ What the first user has and a new account did not get, with a decision for each 
 home folders. The rule: a value that belongs to everyone has a place in the system or a default in the source. A home
 folder gets a file only where a program has no other place.
 
-- **State:** **installed** on 2027-01-01 at 09:46, after a yes from the user. In use since the login at 12:54. Patch 0013 (everybody gets the quiet menu bar) is built and tested, **not installed**.
+- **State:** **installed** on 2027-01-01 at 09:46, after a yes from the user. In use since the login at 12:54. Patch 0013 (the workspace dots hide for everybody) is installed and in use since 13:43; the user: "perfect, working as expected".
 - **Patches** in `patches/to-apply/`: "Helium and Chromium start with the window buttons", "automatic brightness is on for a new account", "start values that suit a new account", "a new account has three workspaces", "the automatic workspace dots stay for 3 seconds", "the workspaces are in the menu bar only while they are in use" (0013).
 - **Install and undo:** `scripts/all-accounts/install.sh` (root), see [tablet-state.md](../tablet-state.md).
 
@@ -71,7 +71,7 @@ those who know it.
 - **Trap:** the tests of `bunt-settings` hang now and then (1 of 6 runs): `a_point_is_chosen_by_what_it_undoes` and `a_replaced_accounts_file_is_seen_once_each_time` wait for each other if they start at the same moment. Run them again.
 - The session script with an empty home: the switch of the automatic brightness is written one time, and "off" stays off.
 - `install.sh system` two times and `undo-system` in a copy of the present files: all files are as before.
-- **Not tested:** the buttons of Firefox with a real pointer and in a background window; the compositor part on the screen.
+- **Not tested:** the buttons of Firefox with a real pointer and in a background window; the first login of a new account on the real screen.
 
 ## Branch `up105b` (the installed desktop)
 
