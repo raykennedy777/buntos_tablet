@@ -1,0 +1,45 @@
+From bbb28cb17376ece77d7f2788367d9dbc9c83c352 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:48:48 +1100
+Subject: [PATCH] feat(comp): the swipe for the overview hides the agent
+ terminal first
+
+The terminal is over the windows. Until now one swipe closed it and opened
+the overview together. Now the first swipe only hides the terminal, and the
+next one opens the overview.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/gestures.rs       | 2 ++
+ docs/design/DESIGN-SPEC.md | 1 +
+ 2 files changed, 3 insertions(+)
+
+diff --git a/comp/src/gestures.rs b/comp/src/gestures.rs
+index 47078387..7ff4d96b 100644
+--- a/comp/src/gestures.rs
++++ b/comp/src/gestures.rs
+@@ -264,6 +264,8 @@ impl BuntState {
+             VerticalAction::Maximize => self.run(Builtin::ToggleMaximized),
+             VerticalAction::Minimize => self.run(Builtin::Minimize),
+             VerticalAction::AgentTerminal => self.toggle_agent_terminal(),
++            // The agent terminal is over the windows, so it goes first. The next swipe opens the overview
++            VerticalAction::Overview if self.agent_terminal_shown() => self.hide_agent_terminal(),
+             VerticalAction::Overview => self.gestures.lifting = self.lift_overview(down),
+             VerticalAction::Off => {}
+         }
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index b5bca4c6..c0651ad9 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1064,6 +1064,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - Place: under the menu bar, in the middle, 762 × 545px on each screen and in portrait, so the text does not wrap again after a rotation. It stays above the on-screen keyboard and gets shorter where that needs the room (landscape on the TB375FC: 454px). Over a full screen window it starts at the top of the screen.
+ - It slides in and out in 0.2 s, as the bars do. The windows behind it get 40% darker; the bars do not.
+ - A press outside hides it, and that press does nothing else. A swipe up from the handle at the lower edge, a click on the handle, ⌘M, ⌘H, and another window that gets the keyboard hide it too. Escape does not: agents use it.
++- The swipe for the overview hides it too, and does nothing else. The next one opens the overview.
+ - The first opening after the login starts the agent. After that it runs until it ends by itself, also while the window is hidden. The next opening then starts a new one. A command that fails at once leaves a shell, so that the message stays readable.
+ - The window has no title bar, is not in the Dock and not in ⌘⇥, and cannot be moved, resized or maximized. Its app menus are not in the menu bar.
+ 
+-- 
+2.53.0
+
