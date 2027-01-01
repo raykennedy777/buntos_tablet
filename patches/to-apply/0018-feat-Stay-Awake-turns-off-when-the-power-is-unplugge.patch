@@ -1,4 +1,4 @@
-From 7665884d79e80b95bc5ad2bf501e13121b53db54 Mon Sep 17 00:00:00 2001
+From d74d10b35f61e2e7d7879cff026527db6e2d3e56 Mon Sep 17 00:00:00 2001
 From: raykennedy777 <raykennedy777@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 16:53:34 +1100
 Subject: [PATCH] feat: Stay Awake turns off when the power is unplugged
@@ -27,11 +27,13 @@ Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
  i18n/zh-Hans/bunt-settings.ftl |  2 +
  i18n/zh-Hans/bunt-shell.ftl    |  1 +
  settings/src/pages/battery.rs  | 67 ++++++++++++++++++++++++++
+ shell/data/style.css           |  4 ++
  shell/src/control_center.rs    |  2 +
+ shell/src/extras.rs            | 10 ++++
  shell/src/main.rs              |  1 +
  shell/src/menubar.rs           |  2 +-
- shell/src/stay_awake.rs        | 14 ++++--
- 16 files changed, 244 insertions(+), 4 deletions(-)
+ shell/src/stay_awake.rs        | 16 +++++--
+ 18 files changed, 260 insertions(+), 4 deletions(-)
 
 diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
 index e16e2175..5b74a45a 100644
@@ -485,6 +487,21 @@ index c95c1a07..15f09a2b 100644
  /// 화면이 꺼진 뒤 잠그기까지: 바로, 1분, 5분, 15분, 잠그지 않음(u32::MAX, 잠들 때도)
  const LOCK_CHOICES: [u32; 5] = [0, 60, 300, 900, u32::MAX];
  
+diff --git a/shell/data/style.css b/shell/data/style.css
+index 5ae89819..e9e1304c 100644
+--- a/shell/data/style.css
++++ b/shell/data/style.css
+@@ -903,6 +903,10 @@ popover.menu scrollbar.vertical slider {
+   font-weight: 700;
+ }
+ 
++.extra-title.choice {
++  font-weight: 400;
++}
++
+ /* The volume bar of the sound menu keeps the 10px of the title and the separators. The icon has 5px of its own */
+ .extra-menu > .slider-row {
+   margin: 0 10px 0 5px;
 diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
 index f32c12f3..80314f80 100644
 --- a/shell/src/control_center.rs
@@ -498,6 +515,28 @@ index f32c12f3..80314f80 100644
      /// The built-in screen turns with the device. No state without an accelerometer
      pub auto_rotate: CompositorSwitch,
      /// Warmer colours in the evening. The switch works against the schedule until that changes
+diff --git a/shell/src/extras.rs b/shell/src/extras.rs
+index eaf837d9..74563938 100644
+--- a/shell/src/extras.rs
++++ b/shell/src/extras.rs
+@@ -134,7 +134,17 @@ impl Menu {
+ 
+     /// 제목과 켜고 끄는 스위치 (Wi-Fi, Bluetooth)
+     pub fn title_switch(&self, text: &str, active: bool, toggled: impl Fn(bool) + 'static) {
++        self.add_switch(&self.title(text), active, toggled);
++    }
++
++    /// A choice that belongs to the title above it, also with a switch
++    pub fn switch(&self, text: &str, active: bool, toggled: impl Fn(bool) + 'static) {
+         let row = self.title(text);
++        row.add_css_class("choice");
++        self.add_switch(&row, active, toggled);
++    }
++
++    fn add_switch(&self, row: &gtk::Box, active: bool, toggled: impl Fn(bool) + 'static) {
+         let switch = gtk::Switch::builder()
+             .active(active)
+             .valign(gtk::Align::Center)
 diff --git a/shell/src/main.rs b/shell/src/main.rs
 index bd994bf3..3e799764 100644
 --- a/shell/src/main.rs
@@ -524,7 +563,7 @@ index 53df9631..14f76aee 100644
          input_source::extra(tr, input_sources).upcast(),
          bluetooth::extra(tr, &services.bluetooth).upcast(),
 diff --git a/shell/src/stay_awake.rs b/shell/src/stay_awake.rs
-index 3e83ba1e..5e3652b6 100644
+index 3e83ba1e..9056c2c2 100644
 --- a/shell/src/stay_awake.rs
 +++ b/shell/src/stay_awake.rs
 @@ -11,7 +11,7 @@ use bunt_i18n::Translations;
@@ -557,14 +596,16 @@ index 3e83ba1e..5e3652b6 100644
      menu.on_show(move |menu| {
          let setter = stay_awake.clone();
          menu.title_switch(
-@@ -39,6 +42,11 @@ pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuB
+@@ -39,6 +42,13 @@ pub fn extra(tr: &Rc<Translations>, stay_awake: &CompositorSwitch) -> gtk::MenuB
              stay_awake.current() == Some(true),
              move |on| setter.set(on),
          );
 +        // An older compositor does not have it
 +        if let Some(on) = unplugged.current() {
 +            let setter = unplugged.clone();
-+            menu.check(&tr.get("stay-awake-unplugged"), on, move || setter.set(!on));
++            menu.switch(&tr.get("stay-awake-unplugged"), on, move |on| {
++                setter.set(on)
++            });
 +        }
          menu.separator();
          menu.action(&tr.get("power-settings"), || open_settings(Some("battery")));

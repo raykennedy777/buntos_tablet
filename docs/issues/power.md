@@ -909,7 +909,7 @@ If a step fails: `journalctl -b -k | grep -i "dp-tx\|PM: suspend"` and `/var/log
   stays on until a charger came and went. Left on from the last login, it turns off 10 s after a start on battery.
 - **It looks at power, not at the monitor:** a monitor or dock that gives no power changes nothing.
 - **Choice, on by default:** Settings › Battery, and the menu of the cup in the menu bar. Both follow each other. `stay_awake_ends_unplugged` in `comp-state.toml`; D-Bus `GetStayAwakeEndsUnplugged`.
-- **Picture and click test without the real screen:** `X1=1082 Y2=68 ~/buntos-build/stay-awake/rig/run-menu.sh`, with a stand-in for the compositor.
+- **Picture and click test without the real screen:** `X1=1082 Y2=75 ~/buntos-build/stay-awake/rig/run-menu.sh`, with a stand-in for the compositor.
 - **Hand test, left:** turn on Stay Awake at the charger, pull the charger. **Good:** after about 10 s the cup is gone from the menu bar, and the log of `bunt-comp` has `stay awake: the power was unplugged`.
   Then turn it on while on battery: the cup stays.
 
