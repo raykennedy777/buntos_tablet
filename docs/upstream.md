@@ -20,7 +20,8 @@ on the tablet: the maintainer asked for that in issue 64.
 - **22 apply as they are**, and 12 more when their lines are added to list files (`series`, translations, design document).
 - **30 stop.** Most of them touch lines next to lines of another slice and need a small adaptation. Real needs are in the column "After".
 - **Kernel patches:** each slice was also put on the 7.2.12 source with only the upstream patches. The ones that need another slice say so below.
-- **Compiled alone, with their tests, not run:** in progress. Good so far: `deep-sleep`, `frame-pacing`.
+- **Compiled alone, with their tests, not run:** 20 of the slices that apply change Rust code, and 17 of them compile. Three do not, although their text applies:
+  `sharp-apps` calls a helper of `gestures` (with `self.space.element_geometry(window)` in its place it compiles), `rotation` calls `end_pen` of `pen`, and a test of `glass-blur` uses test code of `cursor`.
 
 "Applies" says nothing about behaviour. No slice has run alone on the tablet: the tablet always had all of them together.
 
@@ -40,15 +41,16 @@ Good first pull requests. Each stands alone.
 | `restart-asks` | Restart and Shut Down close apps without a question | A | |
 | `volume-news` | The shell reads the volume every 3 s: 3.6 % of a CPU core with no sound | A | |
 | `window-buttons` | Chromium, Electron and Foot have other window buttons | A | |
+| `foot-icon` | The icon of the terminal is smaller than the other app icons in the Dock | L | |
 | `atspi-off` | The accessibility bus stays on after the last AI client is turned off, which slows browsers | A | |
 | `app-drawer` | The app drawer opens late and keeps its old state | A | |
 | `fast-login` | The login screen stays 450 ms after the password | A | |
 | `speakers` | The speakers are quiet at 100 %: 18 dB below the level of the tuning file | A | |
 | `maps-flicker` | Google Maps flickers in Chromium (Mesa) | A | Offer it to Mesa too |
-| `sharp-apps` | Apps are blurry on the tablet next to a monitor | A | New, 2027-01-01 |
+| `sharp-apps` | Apps are blurry on the tablet next to a monitor | S | New, 2027-01-01. Replace one call, see above |
 | `initramfs-fast` | The start looks for the root too slowly | A | Overlaps upstream pull request 84 |
 | `frame-pacing` | Chromium and Electron draw at 60 Hz on a 120 Hz screen: a scroll goes from 62 to 109 frames per second | A | |
-| `fences`, `shm-diff`, `glass-blur` | The compositor waits for the GPU, or draws too much, in each frame | A, `fences` S | One pull request each, with its own measurement |
+| `fences`, `shm-diff`, `glass-blur` | The compositor waits for the GPU, or draws too much, in each frame | `shm-diff` A, others S | One pull request each, with its own measurement. `glass-blur` after `cursor`, or with its own test code |
 
 ## Wave 2: what the maintainer asked for
 
@@ -79,7 +81,7 @@ Ask the maintainer about each one before the work of a pull request: these are c
 | `users-fingerprints` | Fingerprints and Add User in Settings | A | `fingerprint-login` to be useful | |
 | `finger-first` | A finger for `sudo`, `su` and administrator windows | M | both above | Security: wants its own review |
 | `auto-brightness` | Brightness that is calm and learns | L | | |
-| `rotation` | The screen turns with the device | L | | |
+| `rotation` | The screen turns with the device | S | `pen`, or without its one call | |
 | `vrr` | 30 to 120 Hz, about 170 mA less | S | | Drop 0370, adapt 0380, offer it only for the BOE panel |
 | `one-flip` | The screen shows each picture one time; the black screen after off and on | M | | The test under heavy load |
 | `touch-mode-cover` | A cover folded behind the screen gives touch mode | S | `rotation` | |
@@ -107,8 +109,8 @@ Ask the maintainer about each one before the work of a pull request: these are c
 |---|---|
 | `compressed-pictures`, `wifi-packet-sleep`, `dock-data-role` | Off by default, never ran on the tablet |
 | `new-account` | Start values are our taste. Offer single ones if the maintainer likes them |
-| `foot-icon` | Taste |
-| `cpu-build`, `launcher-command` | Only for our own build and setup. Offer them if asked |
+| `cpu-build` | A build of Mesa and the desktop for this CPU. Measured on 2026-12-23: no clear gain, and the tablet does not use it |
+| `launcher-command` | `⌘+Space` can start another program than the app drawer. Only our search window `bunt-spotlight` uses it |
 
 ## Left for all slices
 
