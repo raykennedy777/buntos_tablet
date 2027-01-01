@@ -53,7 +53,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## A finger first, the password as the fallback
 
-- **State (2027-01-01):** written, tested without the real sensor, **not installed**. The installation and each test with a finger need a yes of the user.
+- **State (2027-01-01 11:30):** installed, and the PAM files stay. The password works on the tablet in `sudo`, `sudo -i`, `su` and `su -l`. **No prompt has
+  taken a real finger yet:** the scan starts only when the new desktop shows the prompt, and that desktop starts at the next login. Until then each prompt asks for the
+  password, as before (`fpd` says "away").
 - **Wish of the user:** a person types the password to set up the first finger, and after that only as the fallback.
 - **Design, list of all prompts, choices of the user, limits:** [research](../research/fingerprint-first.md).
 - **Code:** `fpd` ("approve"), `pam_tb375fc_fp.so`, `fpkeyd`; the desktop part is `patches/to-apply/0008` to `0011`.
@@ -67,8 +69,12 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   first finger after each login. They are fixed with tests, or written down as a limit.
 - **Second review:** no way in without the finger or the password. 2 medium points (the check of dark screens did not work on this tablet; a program of a
   user who logged out held up the next user) and 3 low ones. All are fixed, with tests.
-- **Left:** the installation; `sudo`, a polkit window, login, lock screen and the card of the first login by hand; the test of
-  [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches.
+- **Hardware test passed (2027-01-01 10:57, [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches):** the sensor tells the right ID
+  without a touch, and one touch opens two keys with a window of 10 s in 0.1 s. No touch, a false token and an old touch open nothing. Not used yet: the use for
+  the keyring of each user is a decision of the user.
+- **Left:** after the next login, by hand: `sudo` in a terminal (right finger, wrong finger, password), `sudo` of an agent, a polkit window, login, lock screen, and the
+  card of the first login with a new account.
+- **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 
 ## Five rejected scans at the login screen
 

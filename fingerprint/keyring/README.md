@@ -191,7 +191,7 @@ a thief can do the same, and this design gives no protection.
 
 ## One touch for each keyring
 
-- **State:** not run on the tablet. Each run needs a yes of the owner, who must be there.
+- **State:** passed on the tablet on 2027-01-01 at 10:57, yes to both questions. Each run needs a yes of the owner, who must be there.
 - **Question 1:** does the sensor tell the ID of the stored fingers without a touch, and is it the right one?
   `fpkeyd` needs that ID to seal a password again after a new finger.
 - **Question 2:** can one touch open two keys? A scan carries the number of one KeyMint operation, so today it opens

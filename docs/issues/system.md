@@ -93,6 +93,12 @@ Measured on 2026-12-25, kernel `-14`. Times from the log are the same in 38 star
 - **Fix:** `patches/0010` adds that option. After a start with that kernel:
   `sudo tailscale set --netfilter-mode=on`, then check `tailscale status` for a warning.
 
+## The finger is gone from `sudo` or `su` after an upgrade
+
+- **Cause:** an upgrade of `sudo`, `util-linux` or `polkitd` can bring a new `/etc/pam.d` file. `apt` asks; the changed file is the one to keep.
+- **Check:** `grep -c tb375fc_fp /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1}` says 2 for each.
+- **Fix:** `sudo /usr/local/libexec/tb375fc-fp/pam-lines add /etc/pam.d/{sudo,sudo-i,su,su-l,polkit-1}`. Without the lines, the password works as before.
+
 ## `sudo` hangs after its command has ended
 
 - **Seen:** one time, 2026-12-24 at 07:28, with kernel `-7`. `sudo true` accepted the password and `true` ended (`<defunct>`), but `sudo` waited in
