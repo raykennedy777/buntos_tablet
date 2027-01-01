@@ -16,7 +16,7 @@ Start here after a break. Details are in the linked files.
 | Battery level on the screen for 5 s when a charger is plugged in during a sleep | Works, since 2026-12-27 ([power.md](issues/power.md#battery-level-on-the-screen-when-a-charger-is-plugged-in)) |
 | Wi-Fi, Bluetooth, speakers, microphone, touch, rotation | Work. Wi-Fi no longer stops (`-18`) |
 | Fingerprints, also for several users, and face unlock with the front camera | Work |
-| A finger first for `sudo`, `su` and administrator windows, the password as the fallback | Installed on 2027-01-01, starts with the next login; the password is tested, the finger not yet ([fingerprint.md](issues/fingerprint.md#a-finger-first-the-password-as-the-fallback)) |
+| A finger first for `sudo`, `su` and administrator windows, the password as the fallback | Work since 2027-01-01: terminal, agent, `pkexec`. Some tests by hand are left ([fingerprint.md](issues/fingerprint.md#a-finger-first-the-password-as-the-fallback)) |
 | Video decode in Firefox, Chromium and Helium | Works in hardware, since kernel `-22` also AV1 as in YouTube Shorts ([kernel.md](issues/kernel.md#av1-pictures-are-cut-into-shifted-bands-at-some-widths)) |
 | Settings › Location, and the menu of the location icon with each app and Firefox tab | Work, since 2026-12-29, confirmed by the user. Helium and Chromium get no location ([location-service.md](research/location-service.md#browsers)) |
 | Automatic brightness, variable refresh rate (30 to 120 Hz) | On |

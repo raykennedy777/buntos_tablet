@@ -53,9 +53,9 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 
 ## A finger first, the password as the fallback
 
-- **State (2027-01-01 11:30):** installed, and the PAM files stay. The password works on the tablet in `sudo`, `sudo -i`, `su` and `su -l`. **No prompt has
-  taken a real finger yet:** the scan starts only when the new desktop shows the prompt, and that desktop starts at the next login. Until then each prompt asks for the
-  password, as before (`fpd` says "away").
+- **State (2027-01-01 11:50):** installed and running since the login at 11:35. Works with the real reader: `sudo` in a terminal (11:47:04), `sudo` of an agent without a
+  terminal through the panel (11:48:02), a polkit window (`pkexec`, 11:48:08), the login. A plain touch does not count as a press of the power button. The password works in
+  `sudo`, `sudo -i`, `su` and `su -l`.
 - **Wish of the user:** a person types the password to set up the first finger, and after that only as the fallback.
 - **Design, list of all prompts, choices of the user, limits:** [research](../research/fingerprint-first.md).
 - **Code:** `fpd` ("approve"), `pam_tb375fc_fp.so`, `fpkeyd`; the desktop part is `patches/to-apply/0008` to `0011`.
@@ -72,8 +72,10 @@ The sensor is a Goodix GF3956 in the power button. The code is in
 - **Hardware test passed (2027-01-01 10:57, [`window.py`](../../fingerprint/keyring/README.md#one-touch-for-each-keyring), three touches):** the sensor tells the right ID
   without a touch, and one touch opens two keys with a window of 10 s in 0.1 s. No touch, a false token and an old touch open nothing. Not used yet: the use for
   the keyring of each user is a decision of the user.
-- **Left:** after the next login, by hand: `sudo` in a terminal (right finger, wrong finger, password), `sudo` of an agent, a polkit window, login, lock screen, and the
-  card of the first login with a new account.
+- **Keyring link is off since 2027-01-01 08:36:14, not by this installation:** a finger was added with the old service, and that ended the link. Since then a login with the
+  finger does not open the keyring. The new service keeps the link after a new finger. The owner must switch it on once in Settings.
+- **Left, by hand:** the keyring switch and a login after it; a wrong finger and "Use Password…" in the panel; the lock screen; a new finger with an old one as the proof;
+  the card of the first login with a new account.
 - **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 
 ## Five rejected scans at the login screen
