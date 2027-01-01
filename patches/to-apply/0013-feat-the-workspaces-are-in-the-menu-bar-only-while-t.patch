@@ -1,0 +1,466 @@
+From b4eac5e9cc04083d7af9311c61a0c8be504c66b5 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 13:34:48 +1100
+Subject: [PATCH] feat: the workspaces are in the menu bar only while they are
+ in use
+
+"Show in Menu Bar" mixed two questions: how they look and when they show. So
+"Dots" kept them for ever, and "Numbers" could not go away. The number of
+workspaces that a person chose counted as use as well, so "When in Use" never
+hid them for that person.
+
+- Dots (default) or numbers is only the look.
+- Everybody sees them while another workspace than the first is shown or has a
+  window, and 3 seconds longer. This holds for accounts that chose dots,
+  numbers or a number of workspaces before.
+- The new switch "Always Show in Menu Bar" keeps them. It is off by default.
+
+A stored "automatic" is not a choice any more, so GSettings takes dots for it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/state.rs                       |   2 -
+ comp/src/workspaces.rs                  |   9 +--
+ docs/design/DESIGN-SPEC.md              |   7 +-
+ i18n/en/bunt-settings.ftl               |   5 +-
+ i18n/ko/bunt-settings.ftl               |   5 +-
+ i18n/zh-Hans/bunt-settings.ftl          |   5 +-
+ settings/src/pages/desktop_dock.rs      |  32 +++++---
+ shell/data/org.buntos.shell.gschema.xml |  10 ++-
+ shell/src/workspaces.rs                 | 101 +++++++++++++++---------
+ 9 files changed, 110 insertions(+), 66 deletions(-)
+
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index f2ba3910..5450d3b3 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -374,8 +374,6 @@ impl BuntState {
+             snapshot.gestures = prefs.gestures.unwrap_or_default();
+             snapshot.agent_terminal = prefs.agent_terminal.clone().unwrap_or_default();
+             snapshot.workspaces = (workspaces.count, workspaces.current + 1);
+-            // As BuntState::workspaces_in_use with no window yet
+-            snapshot.workspaces_in_use = prefs.workspaces.is_some();
+             snapshot.shortcuts = shortcuts.info();
+         });
+         let (input_method_exited, exited_channel) = channel::channel();
+diff --git a/comp/src/workspaces.rs b/comp/src/workspaces.rs
+index e5da1718..a5f0849a 100644
+--- a/comp/src/workspaces.rs
++++ b/comp/src/workspaces.rs
+@@ -322,12 +322,11 @@ impl BuntState {
+         self.publish_workspaces_in_use();
+     }
+ 
+-    /// Whether the person has to know that there is more than one: another one than the first is shown, a window is on
+-    /// one that is not shown, or the person chose the number. A minimized window comes back on the one that is shown,
+-    /// so it is on none
++    /// Whether the person has to know that there is more than one: another one than the first is shown, or a window is on
++    /// one that is not shown. A minimized window comes back on the one that is shown, so it is on none. The number that
++    /// the person chose says nothing about it
+     pub(crate) fn workspaces_in_use(&self) -> bool {
+-        self.prefs.workspaces.is_some()
+-            || self.workspaces.current != 0
++        self.workspaces.current != 0
+             || self.hidden.iter().any(|hidden| {
+                 matches!(hidden.kind, Hidden::Workspace | Hidden::App)
+                     && hidden.workspace != self.workspaces.current
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index b6a8282c..b5bca4c6 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -1,4 +1,4 @@
+-# buntOS 디자인 스펙 v0.6.60
++# buntOS 디자인 스펙 v0.6.61
+ 
+ - 상태: 초안 (Draft)
+ - 작성일: 2026-10-28
+@@ -65,6 +65,7 @@
+   - v0.6.58 (2027-01-01): Start values of a new account: three workspaces that the menu bar shows only when in use (section 4, 11), the swipes with three fingers, a plain terminal in the agent terminal (section 9), screen off after 2 minutes and sleep on battery after 5 (section 9), automatic brightness on
+   - v0.6.59 (2027-01-01): A finger for administrator questions (section 18): in the window of section 8, and a panel for sudo and su
+   - v0.6.60 (2027-01-01): The login screen starts with the user who logged in last, and asks for one more touch if the finger belongs to another user than the shown one (section 8)
++  - v0.6.61 (2027-01-01): The workspaces are in the menu bar only when they are in use, for everybody and as dots or as numbers; a switch shows them always (section 4, 9). The number that a person chose does not count as use
+ - 범위: buntOS가 직접 만든 화면(네이티브 UI). 지금은 `bunt-shell`(메뉴 막대, Dock, 모든 앱, 알림, 제어 센터, 배경화면, 데스크탑 항목, 화면 키보드, 인증 창, 얼굴 인식 확인 판, Wi-Fi 암호 창, Bluetooth 페어링 창, 로그아웃 확인 창, 강제 종료 창), `bunt-settings`(시스템 설정), `bunt-packages`(패키지 매니저), `bunt-greeter`(로그인 화면), `bunt-lock`(잠금 화면)이다. GNOME 앱처럼 가져온 앱은 이 스펙을 따르지 않는다.
+ - 관련 문서: [설계안 5장 UI/UX](ARCHITECTURE.md#5-uiux-제2-목표)
+ - 목적
+@@ -299,7 +300,7 @@ macOS의 "더 큰 텍스트 ↔ 더 많은 공간"과 같다. 화면에 보내
+ - **날짜·시간.** 누르면 알림 센터가 열린다. 형식은 시스템 설정의 12/24시간제를 따른다.
+ 
+ **Workspaces.** Dots or numbers at the left of the items on the right, one for each workspace (section 11). A click goes to that workspace. With one workspace there is nothing.
+-- "When in Use" (the default) shows the dots, one for each workspace, also an empty one, only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces. A new account so looks as if it had one, and a person who swipes to an empty one sees where they are and how to go back. Back on the first one, the dots stay for 3 seconds: the bright one moves there first.
++- Dots are the default. Both looks show only while another workspace than the first is shown or has a window, and then one mark for each workspace, also an empty one. An account so looks as if it had one, and a person who swipes to an empty one sees where they are and how to go back. Back on the first one, they stay for 3 seconds: the bright one moves there first. "Always Show in Menu Bar" (off by default) keeps them.
+ - Each takes 20px and the whole height of the bar. A dot is 8px. The one that is shown has the full colour of the text, the others 42%. A number is 12px, 600, on a 20×18px capsule; the one that is shown has the background of a hover, the others 70%.
+ - They are on the menu bar of each screen. The Window menu has then "Move to Workspace n" for each; the one that is shown is grey.
+ 
+@@ -893,7 +894,7 @@ macOS 26 시스템 설정을 따른다. 코드는 `settings/src/window.rs`(틀),
+ - "Dock" 묶음: 크기(작게 ↔ 크게), 투명도(불투명 ↔ 투명), 최소화된 윈도우 애니메이션(지니 효과, 크기 조절 효과), 자동으로 Dock 가리기(항상, 전체 화면일 때, 안 함. 전체 화면일 때는 최대화한 창도 포함한다), 열린 응용 프로그램에 대한 표시기 보기.
+ - 투명도는 macOS에 없고 buntOS에서 더했다. 슬라이더를 끄는 동안 Dock이 바로 따라 바뀐다.
+ - "데스크탑" 묶음: 항목 보기(☑ 데스크탑에서). macOS의 "데스크탑 및 스테이지 매니저" 묶음에서 스테이지 매니저를 뺐다.
+-- "Workspaces": the number (1 to 3, default 3) and "Show in Menu Bar" (When in Use, Dots, Numbers. Default When in Use), grey while the number is 1 (sections 4, 11).
++- "Workspaces": the number (1 to 3, default 3) and "Show in Menu Bar As" (Dots, Numbers. Default Dots) and the switch "Always Show in Menu Bar" (off by default), both grey while the number is 1 (sections 4, 11).
+ - "Windows": "Drag windows to screen edges" (a switch, on at first), with one line that says what each edge does (section 11).
+ - 그 아래 "기본 웹 브라우저" 행과, 기본 앱 페이지로 가는 "기본 앱…" 단추.
+ 
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 2e221af8..8e29537e 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -301,10 +301,11 @@ desktop-dock-on-desktop = On Desktop
+ workspaces = Workspaces
+ workspaces-description = With more than one workspace, windows stay on theirs, and the menu bar shows which one you are on. All screens show the same one. Swipe left or right with three fingers to change workspaces. You can change the swipe in Trackpad and turn on shortcuts in Keyboard.
+ workspaces-number = Number of Workspaces
+-workspaces-in-menu-bar = Show in Menu Bar
+-workspaces-in-menu-bar-automatic = When in Use
++workspaces-in-menu-bar = Show in Menu Bar As
+ workspaces-in-menu-bar-dots = Dots
+ workspaces-in-menu-bar-numbers = Numbers
++workspaces-always = Always Show in Menu Bar
++workspaces-always-description = When this is off, the menu bar shows them only while you use more than the first workspace.
+ workspaces-error = Couldn’t change the workspaces: { $error }
+ desktop-dock-windows = Windows
+ desktop-dock-drag-to-edges = Drag windows to screen edges
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 56397164..64e2b937 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -295,10 +295,11 @@ desktop-dock-on-desktop = 데스크탑에서
+ workspaces = 작업공간
+ workspaces-description = 작업공간이 둘 이상이면 윈도우는 자기 작업공간에 남고, 메뉴 막대에 지금 작업공간이 보입니다. 모든 화면이 같은 작업공간을 보여 줍니다. 세 손가락으로 왼쪽이나 오른쪽으로 쓸어넘겨 오갑니다. 이 동작은 트랙패드에서 바꾸고, 단축키는 키보드에서 켤 수 있습니다.
+ workspaces-number = 작업공간 수
+-workspaces-in-menu-bar = 메뉴 막대에서 보기
+-workspaces-in-menu-bar-automatic = 사용 중일 때
++workspaces-in-menu-bar = 메뉴 막대 표시 방식
+ workspaces-in-menu-bar-dots = 점
+ workspaces-in-menu-bar-numbers = 숫자
++workspaces-always = 메뉴 막대에서 항상 보기
++workspaces-always-description = 끄면 첫 번째가 아닌 작업공간을 사용하는 동안에만 메뉴 막대에 보입니다.
+ workspaces-error = 작업공간을 바꾸지 못했습니다: { $error }
+ desktop-dock-windows = 윈도우
+ desktop-dock-drag-to-edges = 윈도우를 화면 가장자리로 드래그
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 9379d525..dfc01e09 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -295,10 +295,11 @@ desktop-dock-on-desktop = 在桌面上
+ workspaces = 工作区
+ workspaces-description = 有多个工作区时，窗口会留在各自的工作区，菜单栏会显示当前所在的工作区。所有屏幕显示同一个工作区。用三指向左或向右轻扫即可切换。可在“触控板”中更改此手势，快捷键可在“键盘”中打开。
+ workspaces-number = 工作区数量
+-workspaces-in-menu-bar = 在菜单栏中显示
+-workspaces-in-menu-bar-automatic = 使用时
++workspaces-in-menu-bar = 菜单栏显示样式
+ workspaces-in-menu-bar-dots = 圆点
+ workspaces-in-menu-bar-numbers = 数字
++workspaces-always = 始终在菜单栏中显示
++workspaces-always-description = 关闭后，仅在使用第一个以外的工作区时才会在菜单栏中显示。
+ workspaces-error = 无法更改工作区：{ $error }
+ desktop-dock-windows = 窗口
+ desktop-dock-drag-to-edges = 将窗口拖到屏幕边缘
+diff --git a/settings/src/pages/desktop_dock.rs b/settings/src/pages/desktop_dock.rs
+index 4c312820..16905a1c 100644
+--- a/settings/src/pages/desktop_dock.rs
++++ b/settings/src/pages/desktop_dock.rs
+@@ -50,9 +50,8 @@ const MINIMIZE_LABELS: [&str; 2] = ["desktop-dock-minimize-genie", "desktop-dock
+ /// The numbers of workspaces in the order of the menu (FEWEST and MOST in comp/src/workspaces.rs)
+ const WORKSPACE_COUNTS: [u32; 3] = [1, 2, 3];
+ /// The values of menu-bar-workspaces in the order of the menu (shell/src/workspaces.rs)
+-const WORKSPACES_IN_BAR: [&str; 3] = ["automatic", "dots", "numbers"];
+-const WORKSPACES_IN_BAR_LABELS: [&str; 3] = [
+-    "workspaces-in-menu-bar-automatic",
++const WORKSPACES_IN_BAR: [&str; 2] = ["dots", "numbers"];
++const WORKSPACES_IN_BAR_LABELS: [&str; 2] = [
+     "workspaces-in-menu-bar-dots",
+     "workspaces-in-menu-bar-numbers",
+ ];
+@@ -157,8 +156,8 @@ struct WorkspaceCount {
+     context: Rc<Context>,
+     compositor: RefCell<Option<Remote>>,
+     menu: gtk::DropDown,
+-    /// The row with dots or numbers: grey while there is only one
+-    look: gtk::ListBoxRow,
++    /// The rows about the menu bar: grey while there is only one
++    in_menu_bar: [gtk::ListBoxRow; 2],
+     /// While the number of the compositor goes into the menu, it is not sent back
+     loading: Cell<bool>,
+ }
+@@ -188,20 +187,27 @@ fn workspaces(
+     look.set_valign(gtk::Align::Center);
+     bind_choice(settings, "menu-bar-workspaces", &look, &WORKSPACES_IN_BAR);
+     let look = widgets::row(&tr.get("workspaces-in-menu-bar"), &look);
+-    look.set_sensitive(false);
+-    group.append(&look);
++    let (always, switch) = widgets::switch_row(
++        &tr.get("workspaces-always"),
++        Some(&tr.get("workspaces-always-description")),
++    );
++    bind_switch(settings, "menu-bar-workspaces-always", &switch);
++    for row in [&look, &always] {
++        row.set_sensitive(false);
++        group.append(row);
++    }
+ 
+     let count = Rc::new(WorkspaceCount {
+         context: context.clone(),
+         compositor: RefCell::new(None),
+         menu: menu.clone(),
+-        look,
++        in_menu_bar: [look, always],
+         loading: Cell::new(false),
+     });
+     let weak = Rc::downgrade(&count);
+     menu.connect_selected_notify(move |_| {
+         if let Some(count) = weak.upgrade() {
+-            count.look.set_sensitive(count.menu.selected() > 0);
++            count.show_in_menu_bar(count.menu.selected() > 0);
+             count.apply();
+         }
+     });
+@@ -219,6 +225,12 @@ fn workspaces(
+ }
+ 
+ impl WorkspaceCount {
++    fn show_in_menu_bar(&self, more_than_one: bool) {
++        for row in &self.in_menu_bar {
++            row.set_sensitive(more_than_one);
++        }
++    }
++
+     async fn refresh(&self) {
+         let Ok(bus) = dbus::session().await else {
+             return;
+@@ -238,7 +250,7 @@ impl WorkspaceCount {
+         self.compositor.replace(Some(compositor));
+         self.loading.set(true);
+         self.menu.set_selected(index as u32);
+-        self.look.set_sensitive(index > 0);
++        self.show_in_menu_bar(index > 0);
+         self.loading.set(false);
+     }
+ 
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index f67b58a2..22214c01 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -60,13 +60,17 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+     </key>
+     <key name="menu-bar-workspaces" type="s">
+       <choices>
+-        <choice value="automatic"/>
+         <choice value="dots"/>
+         <choice value="numbers"/>
+       </choices>
+-      <default>'automatic'</default>
++      <default>'dots'</default>
+       <summary>How the menu bar shows the workspaces</summary>
+-      <description>At the left of the items on the right. A click on a dot or a number goes to that workspace. With one workspace the menu bar shows nothing. automatic: dots, but only when another workspace than the first is shown or has a window, or when the person chose the number of workspaces</description>
++      <description>At the left of the items on the right. A click on a dot or a number goes to that workspace. With one workspace the menu bar shows nothing. menu-bar-workspaces-always says when they show</description>
++    </key>
++    <key name="menu-bar-workspaces-always" type="b">
++      <default>false</default>
++      <summary>Show the workspaces in the menu bar also when they are not in use</summary>
++      <description>false: only when another workspace than the first is shown or has a window</description>
+     </key>
+     <key name="menu-bar-swipe-middle" type="s">
+       <choices>
+diff --git a/shell/src/workspaces.rs b/shell/src/workspaces.rs
+index bf281f0e..dcfbb326 100644
+--- a/shell/src/workspaces.rs
++++ b/shell/src/workspaces.rs
+@@ -2,12 +2,13 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ 
+ //! The workspaces in the menu bar: one dot or one number for each, and the one that is shown is brighter. A click goes
+-//! there. System Settings > Desktop & Dock picks dots or numbers, or automatic (the default): dots, but only when more than
+-//! the first workspace is in use, so a person who never leaves it is not asked to understand them. The Window menu of the
+-//! app in front (appmenu.rs) moves a window to a workspace too. With one workspace there is nothing of this.
++//! there. They show only when more than the first workspace is in use, so a person who never leaves it is not asked to
++//! understand them. System Settings > Desktop & Dock picks dots (the default) or numbers, and can show them always. The
++//! Window menu of the app in front (appmenu.rs) moves a window to a workspace too. With one workspace there is nothing of
++//! this.
+ //!
+ //! The compositor has the workspaces (comp/src/workspaces.rs): GetWorkspaces, SwitchWorkspace, MoveWindowToWorkspace and
+-//! the signal WorkspacesChanged. They count from 1. GetWorkspacesInUse and WorkspacesInUseChanged are for the automatic look.
++//! the signal WorkspacesChanged. They count from 1. GetWorkspacesInUse and WorkspacesInUseChanged say if they are in use.
+ 
+ use std::{
+     cell::{Cell, RefCell},
+@@ -24,36 +25,29 @@ const NAME: &str = "org.buntos.Compositor";
+ const PATH: &str = "/org/buntos/Compositor";
+ const INTERFACE: &str = "org.buntos.Compositor1";
+ const KEY: &str = "menu-bar-workspaces";
++const KEY_ALWAYS: &str = "menu-bar-workspaces-always";
+ /// The most that the compositor offers (MOST in comp/src/workspaces.rs)
+ pub const MOST: u32 = 3;
+ 
+-/// The automatic dots stay this long after the person is back on the first workspace. They see the bright dot move there
++/// The dots or numbers stay this long after the person is back on the first workspace. They see the bright dot move there
+ const COOLDOWN: Duration = Duration::from_secs(3);
+ 
+ /// How the menu bar shows them
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ enum Look {
+-    /// Dots while more than the first workspace is in use
+     #[default]
+-    Automatic,
+     Dots,
+     Numbers,
+ }
+ 
+ impl Look {
+-    /// The look with this name in the settings. A name of a later version is automatic
++    /// The look with this name in the settings. A name of another version is dots
+     fn named(name: &str) -> Self {
+         match name {
+-            "dots" => Self::Dots,
+             "numbers" => Self::Numbers,
+-            _ => Self::Automatic,
++            _ => Self::Dots,
+         }
+     }
+-
+-    /// Whether the menu bar shows `count` workspaces
+-    fn shows(self, count: u32, in_use: bool) -> bool {
+-        count > 1 && (self != Self::Automatic || in_use)
+-    }
+ }
+ 
+ /// The state of the workspaces. A clone is the same state
+@@ -68,6 +62,8 @@ struct Inner {
+     /// The dots go away when it ends
+     cooldown: RefCell<Option<glib::SourceId>>,
+     look: Cell<Look>,
++    /// The person wants to see them also when they are not in use
++    always: Cell<bool>,
+     proxy: RefCell<Option<gio::DBusProxy>>,
+     subscriptions: RefCell<Vec<gio::SignalSubscription>>,
+     listeners: Listeners<Workspaces>,
+@@ -80,6 +76,7 @@ impl Workspaces {
+             in_use: Cell::new(true),
+             cooldown: RefCell::default(),
+             look: Cell::default(),
++            always: Cell::default(),
+             proxy: RefCell::default(),
+             subscriptions: RefCell::default(),
+             listeners: Listeners::default(),
+@@ -88,16 +85,18 @@ impl Workspaces {
+         if let Some(settings) = settings.filter(|settings| {
+             settings
+                 .settings_schema()
+-                .is_some_and(|schema| schema.has_key(KEY))
++                .is_some_and(|schema| schema.has_key(KEY) && schema.has_key(KEY_ALWAYS))
+         }) {
+-            this.0.look.set(Look::named(&settings.string(KEY)));
+-            // The handler keeps the settings until the shell ends
+-            let (keep_alive, state) = (settings.clone(), this.clone());
+-            settings.connect_changed(Some(KEY), move |settings, _| {
+-                let _ = &keep_alive;
+-                state.0.look.set(Look::named(&settings.string(KEY)));
+-                state.notify();
+-            });
++            this.read_settings(&settings);
++            for key in [KEY, KEY_ALWAYS] {
++                // The handler keeps the settings until the shell ends
++                let (keep_alive, state) = (settings.clone(), this.clone());
++                settings.connect_changed(Some(key), move |settings, _| {
++                    let _ = &keep_alive;
++                    state.read_settings(settings);
++                    state.notify();
++                });
++            }
+         }
+         let state = this.clone();
+         gio::DBusProxy::for_bus(
+@@ -117,16 +116,20 @@ impl Workspaces {
+         this
+     }
+ 
++    fn read_settings(&self, settings: &gio::Settings) {
++        self.0.look.set(Look::named(&settings.string(KEY)));
++        self.0.always.set(settings.boolean(KEY_ALWAYS));
++    }
++
+     /// How many there are, and the one that is shown. None if there is only one
+     pub fn visible(&self) -> Option<(u32, u32)> {
+         self.0.state.get().filter(|(count, _)| *count > 1)
+     }
+ 
+-    /// The same for the menu bar. None also while the automatic look has nothing to say
++    /// The same for the menu bar. None also while they are not in use, unless the person wants to see them always
+     fn in_menu_bar(&self) -> Option<(u32, u32)> {
+-        let (look, in_use) = (self.0.look.get(), self.0.in_use.get());
+         self.visible()
+-            .filter(|(count, _)| look.shows(*count, in_use))
++            .filter(|_| self.0.always.get() || self.0.in_use.get())
+     }
+ 
+     pub fn show(&self, number: u32) {
+@@ -355,19 +358,42 @@ mod tests {
+     use super::*;
+ 
+     #[test]
+-    fn a_name_that_is_not_known_is_automatic() {
++    fn a_name_that_is_not_known_is_dots() {
+         assert_eq!(Look::named("dots"), Look::Dots);
+         assert_eq!(Look::named("numbers"), Look::Numbers);
+-        assert_eq!(Look::named("names"), Look::Automatic);
++        assert_eq!(Look::named("automatic"), Look::Dots);
+     }
+ 
+     #[test]
+-    fn the_automatic_look_waits_until_workspaces_are_in_use() {
+-        assert!(!Look::Automatic.shows(2, false));
+-        assert!(Look::Automatic.shows(2, true));
+-        assert!(Look::Dots.shows(2, false));
+-        assert!(Look::Numbers.shows(3, false));
+-        assert!(!Look::Dots.shows(1, true));
++    fn they_show_in_use_or_always_but_never_with_one_workspace() {
++        let workspaces = Workspaces(Rc::new(Inner {
++            state: Cell::new(Some((3, 1))),
++            in_use: Cell::new(false),
++            cooldown: RefCell::default(),
++            look: Cell::default(),
++            always: Cell::default(),
++            proxy: RefCell::default(),
++            subscriptions: RefCell::default(),
++            listeners: Listeners::default(),
++        }));
++        for look in [Look::Dots, Look::Numbers] {
++            workspaces.0.look.set(look);
++            for (count, always, in_use, shown) in [
++                (3, false, false, false),
++                (3, false, true, true),
++                (3, true, false, true),
++                (1, true, true, false),
++            ] {
++                workspaces.0.state.set(Some((count, 1)));
++                workspaces.0.always.set(always);
++                workspaces.0.in_use.set(in_use);
++                assert_eq!(
++                    workspaces.in_menu_bar().is_some(),
++                    shown,
++                    "{count} {always} {in_use}"
++                );
++            }
++        }
+     }
+ 
+     #[test]
+@@ -378,13 +404,14 @@ mod tests {
+             .and_then(|(_, rest)| rest.split_once("</key>"))
+             .map(|(key, _)| key)
+             .expect("the key is in the schema");
+-        for name in ["automatic", "dots", "numbers"] {
++        for name in ["dots", "numbers"] {
+             assert!(
+                 key.contains(&format!("<choice value=\"{name}\"/>")),
+                 "{name}"
+             );
+         }
+-        assert!(key.contains("<default>'automatic'</default>"));
++        assert!(key.contains("<default>'dots'</default>"));
++        assert!(schema.contains(&format!("<key name=\"{KEY_ALWAYS}\" type=\"b\">")));
+     }
+ 
+     #[test]
+-- 
+2.53.0
+

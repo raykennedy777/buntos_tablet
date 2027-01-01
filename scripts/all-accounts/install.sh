@@ -5,9 +5,12 @@
 #     files-ready.service, Files stays loaded, saver-rate, videos open in mpv, window buttons of Firefox, hardware video
 #     in Helium (run this again after an update of Helium), the camera of a standard account, and the session script with the
 #     window buttons of Helium and Chromium and the automatic brightness
-#   install.sh programs <folder>        bunt-comp, bunt-shell, bunt-settings and org.buntos.shell.gschema.xml, from the next login
+#   install.sh programs <folder>        bunt-comp, bunt-shell, bunt-settings and org.buntos.shell.gschema.xml, from the next login.
+#     BASE in the folder has the checksums of the installed programs that they were built on. With other ones it stops,
+#     because it would drop the work of somebody else
 #   install.sh undo-system | undo-programs
-# The files from before are in /var/lib/all-accounts-old. ROOT=<folder> works in a copy, for a test.
+# The files from before are in /var/lib/all-accounts-old, for the programs in last/ there: undo-programs goes back one install.
+# ROOT=<folder> works in a copy, for a test.
 set -euo pipefail
 H=$(dirname "$(readlink -f "$0")"); G=$H/../..; R=${ROOT:-}; O=$R/var/lib/all-accounts-old
 S=usr/share/glib-2.0/schemas; X=org.buntos.shell.gschema.xml
@@ -57,6 +60,8 @@ undo-system)
 	rules; echo "the old files are back" ;;
 programs)
 	for p in comp shell settings; do [ -x "$2/bunt-$p" ] || { echo "missing: bunt-$p"; exit 1; }; if ldd "$2/bunt-$p" | grep "not found"; then exit 1; fi; done
+	(cd "$R/" && sha256sum --quiet -c "$(readlink -f "$2/BASE")") || { echo "Other programs are installed. Build on those."; exit 1; }
+	n=before-$(sha256sum "$2/bunt-shell" | cut -c1-8); mkdir -p "$O/$n"; ln -sfn "$n" "$O/last"; O=$O/$n
 	T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cp "$R/$S"/*.xml "$T/"; cp "$R/$S"/*.override "$T/" 2>/dev/null || true; cp "$2/$X" "$T/"
 	glib-compile-schemas --strict "$T"
 	# The schema first: old programs work with it
@@ -64,6 +69,6 @@ programs)
 	for p in shell settings; do put programs "$2/bunt-$p" usr/bin/bunt-$p 755; done
 	sh "$G/speed/install.sh" comp "$2/bunt-comp"
 	(cd "$R/usr/bin" && sha256sum bunt-comp bunt-shell bunt-settings) ;;
-undo-programs) back programs; glib-compile-schemas "$R/$S"; sh "$G/speed/install.sh" undo-comp ;;
-*) sed -n 2,10p "$0"; exit 2 ;;
+undo-programs) O=$O/last; back programs; glib-compile-schemas "$R/$S"; sh "$G/speed/install.sh" undo-comp ;;
+*) sed -n 2,14p "$0"; exit 2 ;;
 esac
