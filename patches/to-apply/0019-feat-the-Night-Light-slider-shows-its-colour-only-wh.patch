@@ -1,0 +1,329 @@
+From 559ec5b8d53dbd8e6fc3bde71259d9b9935798b0 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 20:00:04 +1100
+Subject: [PATCH] feat: the Night Light slider shows its colour only while it
+ is held
+
+While Night Light is off, the slider showed its colour for 3 seconds after the
+last move. That looked as if it set the colour of the screens at all times. Now
+the preview ends when the slider is let go, and a line under "Color" says that
+it is a preview. A tap shows the colour for 1 second. Keys and a wheel have no
+release, so those keep the 3 seconds.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/dbus.rs                  | 10 +++++
+ comp/src/night_light.rs           | 28 ++++++++++++-
+ comp/src/state.rs                 |  1 +
+ i18n/en/bunt-settings.ftl         |  1 +
+ i18n/ko/bunt-settings.ftl         |  1 +
+ i18n/zh-Hans/bunt-settings.ftl    |  1 +
+ settings/src/pages/night_light.rs | 70 ++++++++++++++++++++++++++++++-
+ settings/src/widgets.rs           | 15 ++++++-
+ 8 files changed, 123 insertions(+), 4 deletions(-)
+
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 5b74a45a..a0f550a9 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -706,6 +706,7 @@ pub enum Request {
+     },
+     /// In kelvin
+     NightLightTemperature(u32),
++    NightLightPreview(bool),
+     /// 시스템 설정의 화면 끄기와 자동 잠자기 시간 (idle.rs). 초, 0이면 하지 않는다
+     Idle {
+         blank: u32,
+@@ -1435,6 +1436,11 @@ impl Api {
+         self.request(Request::NightLightTemperature(kelvin))
+     }
+ 
++    /// Show the colour while the slider is held, also while Night Light is off. False ends it at once
++    fn set_night_light_preview(&self, on: bool) -> fdo::Result<()> {
++        self.request(Request::NightLightPreview(on))
++    }
++
+     /// 쓰지 않을 때 (화면을 끄기까지의 초, 배터리일 때 잠들기까지의 초). 0이면 하지 않는다 (idle.rs)
+     fn get_idle(&self) -> (u32, u32) {
+         self.snapshot.lock().unwrap().idle
+@@ -3595,6 +3601,10 @@ mod tests {
+         temperature(3000).unwrap();
+         assert!(matches!(next(), Request::NightLightTemperature(3000)));
+         assert!(temperature(1000).is_err() && temperature(9000).is_err());
++        proxy
++            .call::<_, _, ()>("SetNightLightPreview", &(false,))
++            .unwrap();
++        assert!(matches!(next(), Request::NightLightPreview(false)));
+     }
+ 
+     /// 이 시험만 다른 프로세스에서 다시 돌린다. 그 안의 세션 버스 주소는 시험의 빈 디렉터리 안 소켓이고 버스는 시험이
+diff --git a/comp/src/night_light.rs b/comp/src/night_light.rs
+index 5fe7655a..d4a3edbf 100644
+--- a/comp/src/night_light.rs
++++ b/comp/src/night_light.rs
+@@ -50,6 +50,8 @@ const FADE: Duration = Duration::from_millis(500);
+ const AFTER_FADE: Duration = Duration::from_millis(100);
+ /// The colour shows this long while somebody moves its slider, also by day
+ const PREVIEW: Duration = Duration::from_secs(3);
++/// The same while a finger or a button is on the slider. An end, in case the release never comes
++const HELD_PREVIEW: Duration = Duration::from_secs(20);
+ /// The time zone and the clock can change at any time
+ const PLAN_AGAIN: i64 = 60;
+ 
+@@ -441,6 +443,11 @@ impl NightLight {
+         (self.color != [1.0; 3]).then_some(self.color)
+     }
+ 
++    /// Shows the colour for a time, or longer if it already does
++    fn preview(&mut self, length: Duration, clock: Instant) {
++        self.preview_until = self.preview_until.max(Some(clock + length));
++    }
++
+     fn on(&self) -> bool {
+         match (self.prefs.manual, self.phase) {
+             (Some(manual), _) => manual.on,
+@@ -552,11 +559,21 @@ impl BuntState {
+ 
+     pub fn set_night_light_temperature(&mut self, kelvin: u32) {
+         self.night_light.prefs.temperature = kelvin.clamp(TEMPERATURES.0, TEMPERATURES.1);
+-        self.night_light.preview_until = Some(Instant::now() + PREVIEW);
++        self.night_light.preview(PREVIEW, Instant::now());
+         self.save_night_light();
+         self.night_light_tick();
+     }
+ 
++    /// The slider is held or let go
++    pub fn set_night_light_preview(&mut self, on: bool) {
++        if on {
++            self.night_light.preview(HELD_PREVIEW, Instant::now());
++        } else {
++            self.night_light.preview_until = None;
++        }
++        self.night_light_tick();
++    }
++
+     fn save_night_light(&mut self) {
+         let prefs = self.night_light.prefs;
+         self.prefs.night_light = (prefs != NightLightPrefs::default()).then_some(prefs);
+@@ -867,11 +884,18 @@ mod tests {
+     fn the_slider_shows_the_colour_by_day() {
+         let mut light = light(Schedule::Off);
+         let clock = Instant::now();
+-        light.preview_until = Some(clock + PREVIEW);
++        light.preview(PREVIEW, clock);
+         light.plan(0, clock);
+         assert_eq!((light.target, light.on()), (1.0, false));
+         light.plan(0, clock + PREVIEW);
+         assert_eq!(light.target, 0.0);
++        // A value from a held slider does not make the preview shorter
++        light.preview(HELD_PREVIEW, clock);
++        light.preview(PREVIEW, clock);
++        light.plan(0, clock + PREVIEW);
++        assert_eq!(light.target, 1.0);
++        light.plan(0, clock + HELD_PREVIEW);
++        assert_eq!(light.target, 0.0);
+     }
+ 
+     /// Each pixel is multiplied one time, also where only a part is drawn again, and all goes back after it
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index ec776c11..d2a0f254 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -2829,6 +2829,7 @@ impl BuntState {
+                 self.set_night_light_schedule(schedule, from, to)
+             }
+             Request::NightLightTemperature(kelvin) => self.set_night_light_temperature(kelvin),
++            Request::NightLightPreview(on) => self.set_night_light_preview(on),
+             Request::Idle { blank, sleep } => self.set_idle_times(blank, sleep),
+             Request::StayAwake(on) => self.set_stay_awake(on),
+             Request::StayAwakeEndsUnplugged(on) => self.set_stay_awake_ends_unplugged(on),
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 960bd7aa..ea5979b2 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -480,6 +480,7 @@ night-light-schedule-sunset = Sunset to Sunrise
+ night-light-from = Turn On
+ night-light-to = Turn Off
+ night-light-temperature = Color
++night-light-preview = Preview while you move the slider.
+ night-light-less-warm = Less Warm
+ night-light-more-warm = More Warm
+ display-size = Display Size
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 89d7155a..34a86354 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -494,6 +494,7 @@ night-light-schedule-sunset = 일몰부터 일출까지
+ night-light-from = 켜는 시간
+ night-light-to = 끄는 시간
+ night-light-temperature = 색
++night-light-preview = 슬라이더를 움직이는 동안 미리 보여 줍니다.
+ night-light-less-warm = 덜 따뜻하게
+ night-light-more-warm = 더 따뜻하게
+ display-size = 화면 크기
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index 918e8a06..70f109b8 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -470,6 +470,7 @@ night-light-schedule-sunset = 日落到日出
+ night-light-from = 开启时间
+ night-light-to = 关闭时间
+ night-light-temperature = 颜色
++night-light-preview = 拖动滑块时预览效果。
+ night-light-less-warm = 较冷
+ night-light-more-warm = 较暖
+ display-size = 显示大小
+diff --git a/settings/src/pages/night_light.rs b/settings/src/pages/night_light.rs
+index 3beba731..34436bf6 100644
+--- a/settings/src/pages/night_light.rs
++++ b/settings/src/pages/night_light.rs
+@@ -34,6 +34,10 @@ const SEND_DELAY: Duration = Duration::from_millis(60);
+ const TIME_DELAY: Duration = Duration::from_millis(600);
+ /// Longer than both
+ const HOLD: Duration = Duration::from_secs(1);
++/// A tap on the slider shows the colour for this long
++const SHORTEST_PREVIEW: Duration = Duration::from_secs(1);
++/// After the last value, so that the value cannot start the preview again
++const PREVIEW_END: Duration = Duration::from_millis(120);
+ 
+ /// GetNightLightSettings
+ #[derive(Clone, Debug, PartialEq)]
+@@ -120,6 +124,10 @@ struct NightLight {
+     from: TimeField,
+     to: TimeField,
+     temperature: gtk::Scale,
++    /// Shows while Night Light is off: the slider then changes the screens for a moment only
++    preview_note: gtk::Label,
++    /// Since when a finger or a button is on the slider
++    held: Cell<Option<Instant>>,
+     compositor: RefCell<Option<Remote>>,
+     subscription: RefCell<Option<gio::SignalSubscription>>,
+     /// The code sets the controls to what the compositor has: that is no wish of the person
+@@ -174,8 +182,10 @@ pub fn add(context: &Rc<Context>, column: &gtk::Box, scroller: &gtk::ScrolledWin
+         100.0,
+     );
+     temperature.set_draw_value(false);
+-    list.append(&widgets::slider_row(
++    let preview_note = widgets::subtitle_label(&tr.get("night-light-preview"));
++    list.append(&widgets::slider_row_with(
+         &tr.get("night-light-temperature"),
++        Some(preview_note.upcast_ref()),
+         &temperature,
+         &tr.get("night-light-less-warm"),
+         &tr.get("night-light-more-warm"),
+@@ -191,6 +201,8 @@ pub fn add(context: &Rc<Context>, column: &gtk::Box, scroller: &gtk::ScrolledWin
+         from,
+         to,
+         temperature,
++        preview_note,
++        held: Cell::new(None),
+         compositor: RefCell::default(),
+         subscription: RefCell::default(),
+         updating: Cell::new(false),
+@@ -273,6 +285,61 @@ impl NightLight {
+                 });
+             }
+         });
++        // The gestures of the scale take the press for themselves, so this reads the events
++        let events = gtk::EventControllerLegacy::new();
++        events.set_propagation_phase(gtk::PropagationPhase::Capture);
++        let weak = Rc::downgrade(self);
++        events.connect_event(move |_, event| {
++            use gtk::gdk::EventType;
++            if let Some(group) = weak.upgrade() {
++                match event.event_type() {
++                    EventType::ButtonPress | EventType::TouchBegin => group.hold(),
++                    EventType::ButtonRelease | EventType::TouchEnd | EventType::TouchCancel => {
++                        group.let_go();
++                    }
++                    _ => {}
++                }
++            }
++            glib::Propagation::Proceed
++        });
++        self.temperature.add_controller(events);
++    }
++
++    fn hold(&self) {
++        self.held.set(Some(Instant::now()));
++        self.preview(true);
++    }
++
++    fn let_go(self: &Rc<Self>) {
++        let Some(since) = self.held.take() else {
++            return;
++        };
++        let weak = Rc::downgrade(self);
++        let wait = SHORTEST_PREVIEW
++            .saturating_sub(since.elapsed())
++            .max(PREVIEW_END);
++        glib::timeout_add_local_once(wait, move || {
++            // The slider can be held again
++            if let Some(group) = weak.upgrade().filter(|group| group.held.get().is_none()) {
++                group.preview(false);
++            }
++        });
++    }
++
++    /// An older compositor does not know this and ends the preview after 3 seconds, so an error is no news
++    fn preview(&self, on: bool) {
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        glib::spawn_future_local(async move {
++            let _ = compositor
++                .call(
++                    COMPOSITOR_INTERFACE,
++                    "SetNightLightPreview",
++                    Some((on,).to_variant()),
++                )
++                .await;
++        });
+     }
+ 
+     fn later(self: &Rc<Self>, debounce: &Debounce, delay: Duration, send: fn(&Rc<Self>)) {
+@@ -346,6 +413,7 @@ impl NightLight {
+         for row in &self.times {
+             row.set_visible(settings.schedule == "custom");
+         }
++        self.preview_note.set_visible(!settings.on);
+         self.status.set_label(&self.status_text(settings));
+         self.updating.set(false);
+     }
+diff --git a/settings/src/widgets.rs b/settings/src/widgets.rs
+index cea586cf..cf85808d 100644
+--- a/settings/src/widgets.rs
++++ b/settings/src/widgets.rs
+@@ -314,6 +314,17 @@ const SLIDER_WIDTH: i32 = 260;
+ 
+ /// 슬라이더 아래 양 끝 이름이 붙은 행 (macOS의 "작게 … 크게"). 슬라이더는 행 오른쪽 끝에 붙는다
+ pub fn slider_row(title: &str, scale: &gtk::Scale, low: &str, high: &str) -> gtk::ListBoxRow {
++    slider_row_with(title, None, scale, low, high)
++}
++
++/// The same with a widget under the title
++pub fn slider_row_with(
++    title: &str,
++    below: Option<&gtk::Widget>,
++    scale: &gtk::Scale,
++    low: &str,
++    high: &str,
++) -> gtk::ListBoxRow {
+     let ends = gtk::Box::builder().css_classes(["slider-ends"]).build();
+     ends.append(
+         &gtk::Label::builder()
+@@ -341,7 +352,9 @@ pub fn slider_row(title: &str, scale: &gtk::Scale, low: &str, high: &str) -> gtk
+     control.append(scale);
+     control.append(&ends);
+     label_control(scale.upcast_ref(), title);
+-    row(title, &control)
++    let (row, accessories) = row_parts(None, title, below);
++    accessories.append(&control);
++    row
+ }
+ 
+ /// 스위치 행
+-- 
+2.53.0
+

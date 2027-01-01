@@ -61,7 +61,7 @@ undo-system)
 programs)
 	for p in comp shell settings; do [ -x "$2/bunt-$p" ] || { echo "missing: bunt-$p"; exit 1; }; if ldd "$2/bunt-$p" | grep "not found"; then exit 1; fi; done
 	(cd "$R/" && sha256sum --quiet -c "$(readlink -f "$2/BASE")") || { echo "Other programs are installed. Build on those."; exit 1; }
-	n=before-$(sha256sum "$2/bunt-shell" | cut -c1-8); mkdir -p "$O/$n"; ln -sfn "$n" "$O/last"; O=$O/$n
+	n=before-$(cat "$2"/bunt-{comp,shell,settings} "$2/$X" | sha256sum | cut -c1-8); mkdir -p "$O/$n"; ln -sfn "$n" "$O/last"; O=$O/$n
 	T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cp "$R/$S"/*.xml "$T/"; cp "$R/$S"/*.override "$T/" 2>/dev/null || true; cp "$2/$X" "$T/"
 	glib-compile-schemas --strict "$T"
 	# The schema first: old programs work with it
