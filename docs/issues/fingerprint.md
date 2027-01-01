@@ -74,9 +74,13 @@ The sensor is a Goodix GF3956 in the power button. The code is in
   the keyring of each user is a decision of the user.
 - **Panel, "Use Password…":** works without a terminal (11:53:21, the log says "password for", not "match for").
 - **Keyring link:** it was off since 08:36:14, because a finger was added with the old service. The owner switched it on in Settings at 11:50:40 (password, two touches).
-- **Left, by hand:** a login with the finger that opens the keyring; a wrong finger in the panel; the lock screen; a new finger with an old one as the proof; the
-  first login with a new test account, made in Settings. The user said yes to this account, and to deleting it and its finger after the test. Its finger ends the
-  keyring link of the other users until each logs in once with the password (limit, see the head of `fpd`).
+- **First login of a new account (2027-01-01, test account made in Settings, approved with a finger):** login with the password 12:22:30, which made and opened the
+  keyring; a finger set up 12:23:07 without the password again; login with that finger 12:23:20, keyring open. `userdel -r` took the finger and the sealed password away.
+- **The link of the other user** went to "log in with the password once" with that new finger, and the password login at 12:24:27 sealed it again.
+- **Wrong finger in the panel:** refused 12:28:21, the panel stayed open, a stored finger opened it 12:28:23. **Lock screen:** works (12:21:57).
+- **Not a fault:** "couldn't initialize slot with master password" from `gnome-keyring-daemon` at a login a few seconds after a logout. The daemon of the
+  login before still runs. A private daemon gives the same line with the right password and "ok", and "denied" with a wrong one.
+- **Left, by hand:** a new finger in Settings with an old one as the proof; the next login of the owner with a finger (the keyring must open).
 - **Test with a person:** ask for it after the login, and after `keep`. An answer can come later than the 15 minutes of the undo timer, and then the finger is gone.
 
 ## Five rejected scans at the login screen

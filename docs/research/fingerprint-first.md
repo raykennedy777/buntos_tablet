@@ -1,6 +1,6 @@
 # Fingerprint first, password as the fallback
 
-State: **all parts are written and tested without the real sensor, nothing is installed** (2027-01-01). An independent review comes next.
+State: **installed on 2027-01-01 and tested by hand with the real reader**, after two independent reviews. The tables below are the design; "Asks now" is the state before it.
 The parts that exist: [`fingerprint/README.md`](../../fingerprint/README.md), [`docs/issues/fingerprint.md`](../issues/fingerprint.md).
 
 "Finger" below means a finger of the account that the prompt asks about.
