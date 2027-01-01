@@ -1054,7 +1054,7 @@ hardware bring-up and sleep are done:
 
 ## The special keys and the mute lights of the keyboard cover do nothing
 
-- **State:** driver installed and in use on 2027-01-01, desktop part installed, runs from the next login. Patches `to-apply/0015` (kernel patch 0445) and `0016`. The user saw both lights work. The keys are not yet tried on the real screen. Undo: [tablet-state.md](../tablet-state.md).
+- **State:** driver installed and in use on 2027-01-01, desktop part in use since the login after that. The user confirms: "all looks to be working". Patches `to-apply/0015` (kernel patch 0445) and `0016`. Undo: [tablet-state.md](../tablet-state.md).
 - **Cause:** the driver had no lights for the two mute keys, the compositor did not know most keys, and four keys of this cover send the code of another key.
 - **Keys, from left to right, with the code of Linux:**
 
@@ -1075,4 +1075,4 @@ hardware bring-up and sleep are done:
 - **Lights:** the keyboard takes them as parameters 0x28 (mute) and 0x29 (microphone), next to 0x27 (Caps Lock). `logind` writes them for the session, without root.
 - **Tested:** 485 tests of `bunt-comp`, 204 of `bunt-shell`, 119 of `bunt-settings`, 22 of `bunt-sound`. `frames_read_from_the_scene_…` failed once and then passed twice, as `build.md` says. The real shell and Settings in a screenless `sway` with a stand-in for the sound: the note of the microphone key, both real lights on and off, also when another program mutes, both app keys, a removed app (`~/buntos-build/folio-keys/rig/run.sh`).
 - **Trap:** the Back key of the cover is Escape in T3 Code and stops the agent. Record keys with a logger in `systemd-run --user`.
-- **Check by hand after the login:** each key in the table; both lights after a sleep and after the cover was off and on again; the side-by-side key with two windows and on the monitor.
+- **Left to check:** both lights after a sleep and after the cover was off and on again; the side-by-side key with two windows and on the monitor.
