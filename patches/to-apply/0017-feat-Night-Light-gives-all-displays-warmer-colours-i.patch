@@ -1,0 +1,2595 @@
+From 47706a4ac4a0997ab0477fba59a2900daa87d0a3 Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 17:02:27 +1100
+Subject: [PATCH] feat: Night Light gives all displays warmer colours in the
+ evening
+
+System Settings > Displays has the switch, the schedule (off, sunset to
+sunrise, or two times of your choice) and the colour. The Control Center has
+the switch. A switch against the schedule holds until the schedule changes
+again. The place for the sun comes from the time zone, so it needs no location.
+
+The compositor multiplies the finished picture of each screen by the colour,
+because not every display driver has a colour table. Screenshots, recordings and
+shared screens keep the true colours. While it is on, a full-screen app goes
+through the GPU and not straight to the screen.
+
+The formulas for the sun and the colour come from wlsunset 0.3.0 (MIT), with
+two repairs that the file names.
+
+In the Control Center "Automatic Brightness" is now "Auto Brightness", next to
+"Auto Rotate".
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ comp/src/blur.rs                        |  34 +-
+ comp/src/cursor.rs                      |  56 +-
+ comp/src/dbus.rs                        | 116 +++
+ comp/src/main.rs                        |   1 +
+ comp/src/night_light.rs                 | 946 ++++++++++++++++++++++++
+ comp/src/night_light/color_math.rs      | 172 +++++
+ comp/src/prefs.rs                       |  25 +
+ comp/src/render.rs                      |   3 +
+ comp/src/state.rs                       |   8 +
+ comp/src/udev.rs                        |  46 +-
+ docs/design/DESIGN-SPEC.md              |   5 +-
+ i18n/en/bunt-settings.ftl               |  19 +-
+ i18n/en/bunt-shell.ftl                  |   3 +-
+ i18n/ko/bunt-settings.ftl               |  19 +-
+ i18n/ko/bunt-shell.ftl                  |   1 +
+ i18n/zh-Hans/bunt-settings.ftl          |  19 +-
+ i18n/zh-Hans/bunt-shell.ftl             |   1 +
+ settings/src/pages/datetime.rs          |   2 +-
+ settings/src/pages/display.rs           |  18 +-
+ settings/src/pages/mod.rs               |   2 +
+ settings/src/pages/night_light.rs       | 392 ++++++++++
+ shell/data/org.buntos.shell.gschema.xml |   2 +-
+ shell/src/control_center.rs             |   2 +
+ shell/src/controls.rs                   |  23 +-
+ shell/src/main.rs                       |   1 +
+ 25 files changed, 1883 insertions(+), 33 deletions(-)
+ create mode 100644 comp/src/night_light.rs
+ create mode 100644 comp/src/night_light/color_math.rs
+ create mode 100644 settings/src/pages/night_light.rs
+
+diff --git a/comp/src/blur.rs b/comp/src/blur.rs
+index eb72b37d..8882d95b 100644
+--- a/comp/src/blur.rs
++++ b/comp/src/blur.rs
+@@ -2484,7 +2484,7 @@ mod tests {
+     /// Random changes of a scene with two glass surfaces: after each, the screen that keeps its blur is the same to
+     /// the pixel as one that is drawn from nothing. The screen has three buffers in turn, and a second one (a
+     /// recording) draws some of the frames with the same blur
+-    fn random_changes(scale: f64, mut seed: u32, steps: usize) {
++    fn random_changes(scale: f64, mut seed: u32, steps: usize, color: Option<[f32; 3]>) {
+         let _gl = gl_lock();
+         let Some((mut server, mut client, shm, surfaces)) = glass_setup(scale) else {
+             eprintln!("skipped: no software EGL device");
+@@ -2561,7 +2561,7 @@ mod tests {
+                 }
+             }
+             let output = frames.output.clone();
+-            let elements = scene(
++            let mut elements = scene(
+                 &mut server,
+                 &mut blur,
+                 &output,
+@@ -2571,11 +2571,29 @@ mod tests {
+             );
+             let recorded =
+                 (random(&mut seed, 4) == 0).then(|| recording.render(server.renderer(), &elements));
++            if let Some(color) = color {
++                let tint = crate::night_light::NightLight::with_color(color)
++                    .tint(server.renderer(), SCREEN.into())
++                    .expect("the shader");
++                elements.insert(0, OutputRenderElements::Tint(tint));
++            }
+             let shown = frames.render(server.renderer(), &elements);
+ 
+             let expected = from_nothing(&mut server, &mut reference, &items, &region, scale);
+             let changes = format!("step {step} {log:?}");
+-            assert_same(&shown, &expected, &changes);
++            match color {
++                None => assert_same(&shown, &expected, &changes),
++                Some([r, g, b]) => {
++                    let pixels = shown.chunks_exact(4).zip(expected.chunks_exact(4));
++                    for (at, (shown, expected)) in pixels.enumerate() {
++                        for (index, factor) in [r, g, b].into_iter().enumerate() {
++                            let wanted = f32::from(expected[index]) * factor;
++                            let off = (f32::from(shown[index]) - wanted).abs();
++                            assert!(off <= 1.0, "{changes}: pixel {at} {shown:?} {expected:?}");
++                        }
++                    }
++                }
++            }
+             if let Some(recorded) = recorded {
+                 assert_same(&recorded, &expected, &format!("recording, {changes}"));
+             }
+@@ -2586,11 +2604,17 @@ mod tests {
+ 
+     #[test]
+     fn random_changes_look_the_same_as_a_new_blur() {
+-        random_changes(1.0, 1, 400);
++        random_changes(1.0, 1, 400, None);
+     }
+ 
+     #[test]
+     fn random_changes_look_the_same_at_a_fractional_scale() {
+-        random_changes(2.25, 2, 400);
++        random_changes(2.25, 2, 400, None);
++    }
++
++    /// Night Light multiplies the finished picture. Blur that read a pixel of the last frame would show it twice
++    #[test]
++    fn random_changes_look_the_same_under_night_light() {
++        random_changes(2.25, 3, 400, Some([1.0, 0.5, 0.25]));
+     }
+ }
+diff --git a/comp/src/cursor.rs b/comp/src/cursor.rs
+index 1e4af96c..7429f3af 100644
+--- a/comp/src/cursor.rs
++++ b/comp/src/cursor.rs
+@@ -62,6 +62,8 @@ pub struct Cursor {
+     /// Finished images by shape and size in screen pixels. A shape that comes back (arrow, text, arrow) keeps
+     /// its buffer and its texture
+     shapes: RefCell<HashMap<(CursorIcon, u32), Shape>>,
++    /// The factors that the images are multiplied with (set_color)
++    color: Option<[f32; 3]>,
+ }
+ 
+ impl Cursor {
+@@ -77,6 +79,7 @@ impl Cursor {
+             images: RefCell::default(),
+             default: Rc::new(default),
+             shapes: RefCell::default(),
++            color: None,
+         }
+     }
+ 
+@@ -85,6 +88,15 @@ impl Cursor {
+         self.shapes.borrow_mut().clear();
+     }
+ 
++    /// Night Light (night_light.rs): the pointer is on its own plane over the tint of the screen, so its image gets the
++    /// colour
++    pub fn set_color(&mut self, color: Option<[f32; 3]>) {
++        if self.color != color {
++            self.color = color;
++            self.shapes.borrow_mut().clear();
++        }
++    }
++
+     fn images(&self, icon: CursorIcon) -> Rc<Vec<Image>> {
+         if icon == CursorIcon::Default {
+             return self.default.clone();
+@@ -117,11 +129,12 @@ impl Cursor {
+                 let images = self.images(icon);
+                 let image = nearest(&images, wanted);
+                 let factor = f64::from(wanted) / f64::from(image.size.max(1));
+-                let (pixels, width, height) = if image.size == wanted {
++                let (mut pixels, width, height) = if image.size == wanted {
+                     (image.pixels_rgba.clone(), image.width, image.height)
+                 } else {
+                     resample_image(image, factor)
+                 };
++                multiply(&mut pixels, self.color);
+                 // xcursor의 pixels_rgba는 파일의 바이트 그대로(리틀 엔디언 ARGB, 곧 B, G, R, A 순서)다.
+                 // 커서 평면과 같은 Argb8888이어야 DRM이 커서를 화면 합성 없이 커서 평면에 올린다
+                 let buffer = MemoryRenderBuffer::from_slice(
+@@ -175,11 +188,12 @@ pub fn surface_element(
+     scale: f64,
+     location: Point<i32, Physical>,
+     plane: Size<u32, Buffer>,
++    color: Option<[f32; 3]>,
+ ) -> Option<CursorElement> {
+     if !get_children(surface).is_empty() {
+         return None;
+     }
+-    let (buffer, size) = with_states(surface, |states| surface_image(states, scale, plane))?;
++    let (buffer, size) = with_states(surface, |states| surface_image(states, scale, plane, color))?;
+     CursorElement::new(renderer, &buffer, Rectangle::new(location, size))
+         .inspect_err(|err| tracing::warn!("failed to draw the cursor of an app: {err}"))
+         .ok()
+@@ -226,17 +240,20 @@ struct Source {
+     buffer_size: Size<i32, Logical>,
+     buffer_scale: i32,
+     transform: Transform,
++    /// Night Light (Cursor::set_color)
++    color: Option<[f32; 3]>,
+ }
+ 
+ impl Source {
+     /// None if the surface has no buffer
+-    fn of(state: &RendererSurfaceState) -> Option<Self> {
++    fn of(state: &RendererSurfaceState, color: Option<[f32; 3]>) -> Option<Self> {
+         Some(Self {
+             commit: state.current_commit(),
+             view: state.view()?,
+             buffer_size: state.buffer_size()?,
+             buffer_scale: state.buffer_scale(),
+             transform: state.buffer_transform(),
++            color,
+         })
+     }
+ 
+@@ -313,10 +330,11 @@ fn surface_image(
+     states: &SurfaceData,
+     scale: f64,
+     plane: Size<u32, Buffer>,
++    color: Option<[f32; 3]>,
+ ) -> Option<(MemoryRenderBuffer, Size<i32, Physical>)> {
+     let state = states.data_map.get::<RendererSurfaceStateUserData>()?;
+     let state = state.lock().unwrap();
+-    let source = Source::of(&state)?;
++    let source = Source::of(&state, color)?;
+     let size = source.size(scale);
+     if size.w as u32 > plane.w || size.h as u32 > plane.h {
+         return None;
+@@ -334,12 +352,14 @@ fn surface_image(
+             Transform::Normal,
+             &source.view.src.size,
+         );
+-        Some(resample(
++        let mut pixels = resample(
+             &pixels,
+             buffer_size,
+             part,
+             (size.w as usize, size.h as usize),
+-        ))
++        );
++        multiply(&mut pixels, color);
++        Some(pixels)
+     })
+ }
+ 
+@@ -413,6 +433,18 @@ fn upright((pixels, (width, height)): Pixels, transform: Transform) -> Pixels {
+     (result, (size.w as usize, size.h as usize))
+ }
+ 
++/// Multiplies the colours of Argb8888 pixels with factors for red, green and blue
++fn multiply(pixels: &mut [u8], color: Option<[f32; 3]>) {
++    let Some([r, g, b]) = color else {
++        return;
++    };
++    for pixel in pixels.as_chunks_mut::<4>().0 {
++        for (value, factor) in pixel.iter_mut().zip([b, g, r]) {
++            *value = (f32::from(*value) * factor).round() as u8;
++        }
++    }
++}
++
+ /// The size of a cursor in screen pixels
+ fn pixel_size(size: u32, scale: f64) -> u32 {
+     (f64::from(size) * scale).round().max(1.0) as u32
+@@ -844,6 +876,7 @@ mod tests {
+             buffer_size: (width, 24).into(),
+             buffer_scale: 1,
+             transform: Transform::Normal,
++            color: None,
+         }
+     }
+ 
+@@ -879,20 +912,24 @@ mod tests {
+         let next = get(2.25, source(2, 24));
+         assert_eq!((made.get(), id(&first)), (2, id(&next)));
+         // Only the viewport changed
++        let mut warm = source(2, 24);
++        warm.color = Some([1.0, 0.8, 0.6]);
++        get(2.25, warm);
++        assert_eq!(made.get(), 3);
+         let mut cropped = source(2, 24);
+         cropped.view.src.loc.x = 1.0;
+         get(2.25, cropped);
+-        assert_eq!(made.get(), 3);
++        assert_eq!(made.get(), 4);
+         // The same number of bytes in another shape needs another buffer
+         let mut turned = source(3, 48);
+         turned.view.dst = (48, 12).into();
+         assert_ne!(id(&first), id(&get(2.25, turned)));
+-        assert_eq!(made.get(), 4);
++        assert_eq!(made.get(), 5);
+         // Another screen does not push this one out
+         get(1.0, turned);
+         get(2.25, turned);
+         get(1.0, turned);
+-        assert_eq!(made.get(), 5);
++        assert_eq!(made.get(), 6);
+         for scale in 0..20 {
+             get(3.0 + f64::from(scale), turned);
+         }
+@@ -960,6 +997,7 @@ mod tests {
+                 scale,
+                 (3, 5).into(),
+                 (512, 512).into(),
++                None,
+             )
+         }
+ 
+diff --git a/comp/src/dbus.rs b/comp/src/dbus.rs
+index 90062549..e16e2175 100644
+--- a/comp/src/dbus.rs
++++ b/comp/src/dbus.rs
+@@ -32,6 +32,7 @@ use smithay::{
+ use crate::{
+     cursor,
+     minimize::{self, Effect},
++    night_light::{self, NightLightState},
+     panels::{Autohide, Panels},
+     prefs::{
+         AgentTerminalPrefs, GesturePrefs, PointerPrefs, SecondaryClick, SidewaysAction,
+@@ -230,6 +231,8 @@ pub struct Snapshot {
+     pub clamshell: Clamshell,
+     /// The automatic rotation (auto_rotate.rs)
+     pub auto_rotate: AutoRotate,
++    /// Night Light (night_light.rs)
++    pub night_light: NightLightState,
+     /// 화면을 끄기까지와 배터리일 때 잠들기까지의 초. 0이면 하지 않는다 (idle.rs)
+     pub idle: (u32, u32),
+     /// 깨어 있기 (idle.rs)
+@@ -691,6 +694,16 @@ pub enum Request {
+     Clamshell(bool),
+     /// The switch for the automatic rotation in System Settings and the control center (auto_rotate.rs)
+     AutoRotate(bool),
++    /// The switch for Night Light in System Settings and the control center (night_light.rs)
++    NightLight(bool),
++    /// Minutes after midnight
++    NightLightSchedule {
++        schedule: night_light::Schedule,
++        from: u32,
++        to: u32,
++    },
++    /// In kelvin
++    NightLightTemperature(u32),
+     /// 시스템 설정의 화면 끄기와 자동 잠자기 시간 (idle.rs). 초, 0이면 하지 않는다
+     Idle {
+         blank: u32,
+@@ -719,6 +732,8 @@ pub enum Command {
+     ClamshellChanged,
+     /// Send the signal AutoRotateChanged
+     AutoRotateChanged(AutoRotate),
++    /// Send the signal NightLightChanged
++    NightLightChanged(bool),
+     /// StayAwakeChanged 신호를 보낸다
+     StayAwakeChanged(bool),
+     /// PointerDevicesChanged 신호를 보낸다
+@@ -880,6 +895,7 @@ fn run(api: Api, commands: mpsc::Receiver<Command>) {
+                 "AutoRotateChanged",
+                 &(state.enabled, state.available),
+             ),
++            Command::NightLightChanged(on) => emit(&connection, "NightLightChanged", &(on,)),
+             Command::StayAwakeChanged(on) => emit(&connection, "StayAwakeChanged", &(on,)),
+             Command::PointerDevicesChanged => emit(&connection, "PointerDevicesChanged", &()),
+             Command::ToggleInputMethod => {
+@@ -1362,6 +1378,54 @@ impl Api {
+         self.request(Request::AutoRotate(enabled))
+     }
+ 
++    /// Whether Night Light is on now, by the schedule or by the switch
++    fn get_night_light(&self) -> bool {
++        self.snapshot.lock().unwrap().night_light.on
++    }
++
++    /// Turn Night Light on or off. With a schedule it holds until the schedule changes it the next time
++    fn set_night_light(&self, on: bool) -> fdo::Result<()> {
++        self.request(Request::NightLight(on))
++    }
++
++    /// Night Light: (on, the schedule "off", "sunset" or "custom", from and to in minutes after midnight, the colour in
++    /// kelvin, when it changes by itself in seconds since 1970 or 0). NightLightChanged tells a change
++    fn get_night_light_settings(&self) -> (bool, String, u32, u32, u32, i64) {
++        let state = self.snapshot.lock().unwrap().night_light;
++        (
++            state.on,
++            state.schedule.name().into(),
++            state.from,
++            state.to,
++            state.temperature,
++            state.next,
++        )
++    }
++
++    /// The schedule as GetNightLightSettings has it. `from` and `to` count for "custom" only, but stay saved
++    fn set_night_light_schedule(&self, schedule: &str, from: u32, to: u32) -> fdo::Result<()> {
++        let schedule = night_light::Schedule::from_name(schedule).ok_or_else(|| {
++            fdo::Error::InvalidArgs("the schedule must be off, sunset or custom".into())
++        })?;
++        if from.max(to) >= night_light::MINUTES_A_DAY {
++            return Err(fdo::Error::InvalidArgs(
++                "a time must be less than 1440 minutes".into(),
++            ));
++        }
++        self.request(Request::NightLightSchedule { schedule, from, to })
++    }
++
++    /// The colour in kelvin. It shows for 3 seconds, also while Night Light is off
++    fn set_night_light_temperature(&self, kelvin: u32) -> fdo::Result<()> {
++        let (warm, cold) = night_light::TEMPERATURES;
++        if !(warm..=cold).contains(&kelvin) {
++            return Err(fdo::Error::InvalidArgs(format!(
++                "the colour must be from {warm} to {cold} kelvin"
++            )));
++        }
++        self.request(Request::NightLightTemperature(kelvin))
++    }
++
+     /// 쓰지 않을 때 (화면을 끄기까지의 초, 배터리일 때 잠들기까지의 초). 0이면 하지 않는다 (idle.rs)
+     fn get_idle(&self) -> (u32, u32) {
+         self.snapshot.lock().unwrap().idle
+@@ -2706,6 +2770,10 @@ impl Api {
+         available: bool,
+     ) -> zbus::Result<()>;
+ 
++    /// Night Light went on or off, or its settings changed (GetNightLightSettings)
++    #[zbus(signal)]
++    async fn night_light_changed(emitter: &SignalEmitter<'_>, on: bool) -> zbus::Result<()>;
++
+     /// 포인터 장치를 연결하거나 뺀 뒤 보낸다
+     #[zbus(signal)]
+     async fn pointer_devices_changed(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+@@ -3453,6 +3521,54 @@ mod tests {
+         assert_eq!(auto_rotate().unwrap(), (true, true));
+         proxy.call::<_, _, ()>("SetAutoRotate", &(false,)).unwrap();
+         assert!(matches!(next(), Request::AutoRotate(false)));
++
++        // Night Light: the copy, the signal, the switch, and values that do not exist
++        let state = NightLightState {
++            on: true,
++            schedule: night_light::Schedule::Sunset,
++            from: 1320,
++            to: 420,
++            temperature: 4000,
++            next: 1_798_800_000,
++        };
++        let mut signals = proxy.receive_signal("NightLightChanged").unwrap();
++        service.update(|snapshot| snapshot.night_light = state);
++        service.send(Command::NightLightChanged(true));
++        assert!(
++            signals
++                .next()
++                .unwrap()
++                .body()
++                .deserialize::<bool>()
++                .unwrap()
++        );
++        assert!(proxy.call::<_, _, bool>("GetNightLight", &()).unwrap());
++        type Settings = (bool, String, u32, u32, u32, i64);
++        let settings: Settings = proxy.call("GetNightLightSettings", &()).unwrap();
++        assert_eq!(
++            settings,
++            (true, "sunset".into(), 1320, 420, 4000, 1_798_800_000)
++        );
++        proxy.call::<_, _, ()>("SetNightLight", &(false,)).unwrap();
++        assert!(matches!(next(), Request::NightLight(false)));
++        let schedule = |name: &str, from: u32, to: u32| {
++            proxy.call::<_, _, ()>("SetNightLightSchedule", &(name, from, to))
++        };
++        schedule("custom", 1300, 400).unwrap();
++        assert!(matches!(
++            next(),
++            Request::NightLightSchedule {
++                schedule: night_light::Schedule::Custom,
++                from: 1300,
++                to: 400
++            }
++        ));
++        assert!(schedule("moon", 0, 0).is_err() && schedule("custom", 1440, 0).is_err());
++        let temperature =
++            |kelvin: u32| proxy.call::<_, _, ()>("SetNightLightTemperature", &(kelvin,));
++        temperature(3000).unwrap();
++        assert!(matches!(next(), Request::NightLightTemperature(3000)));
++        assert!(temperature(1000).is_err() && temperature(9000).is_err());
+     }
+ 
+     /// 이 시험만 다른 프로세스에서 다시 돌린다. 그 안의 세션 버스 주소는 시험의 빈 디렉터리 안 소켓이고 버스는 시험이
+diff --git a/comp/src/main.rs b/comp/src/main.rs
+index 8229fd39..fa0305e3 100644
+--- a/comp/src/main.rs
++++ b/comp/src/main.rs
+@@ -77,6 +77,7 @@ mod touch;
+ // 입력 장치로 정하는 포인터 모드와 터치 모드
+ mod input_mode;
+ // 셸의 화면 키보드: 셸에만 알리는 글 입력 상태, 셸이 누른 키, 키보드 위까지의 창 자리
++mod night_light;
+ mod osk;
+ // The overview of all windows, and how it looks
+ mod overview;
+diff --git a/comp/src/night_light.rs b/comp/src/night_light.rs
+new file mode 100644
+index 00000000..5fe7655a
+--- /dev/null
++++ b/comp/src/night_light.rs
+@@ -0,0 +1,946 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Night Light: warmer colours on all screens in the evening, as Night Shift of macOS and Night light of Windows.
++//!
++//! - The schedule is off, from sunset to sunrise, or between two times. The sun is calculated for the main city of the
++//!   time zone (zone.tab), so this needs no position and no network. A time zone without a place (UTC) gets 18:00 to
++//!   6:00.
++//! - The switch works at any time. Against the schedule it holds until the next change of the schedule, without a
++//!   schedule until somebody presses it again. Both survive a new login.
++//! - The sun brings the colour in 30 minutes, a set time in one, the switch in half a second.
++//!
++//! The display driver of the TB375FC has neither GAMMA_LUT nor CTM, so the GPU does it: the last thing that is drawn on
++//! a screen multiplies what is there ([`Tint`]). Screenshots, recordings and the picture for a mirror are taken before
++//! it. The pointer is on its own plane over that, so its image is made warmer itself (cursor.rs).
++//!
++//! The formulas for the sun and the colour come from wlsunset (color_math.rs).
++
++mod color_math;
++
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use serde::{Deserialize, Serialize};
++use smithay::{
++    backend::renderer::{
++        element::{Element, Id, Kind, RenderElement, UnderlyingStorage},
++        gles::{
++            GlesError, GlesFrame, GlesPixelProgram, GlesRenderer, Uniform, UniformName,
++            UniformType, ffi,
++        },
++        utils::CommitCounter,
++    },
++    utils::{Buffer, Physical, Rectangle, Scale, Size, Transform},
++};
++
++use crate::state::BuntState;
++use color_math::Sun;
++
++/// The warmest and the least warm colour that somebody can pick, in kelvin
++pub const TEMPERATURES: (u32, u32) = (2700, 6000);
++pub const MINUTES_A_DAY: u32 = 24 * 60;
++
++/// How long the schedule takes to bring or take the colour
++const SUN_RAMP: i64 = 30 * 60;
++const TIMES_RAMP: i64 = 60;
++/// A larger change than this fades. Smaller ones are the steps of the schedule
++const JUMP: f64 = 0.05;
++const FADE: Duration = Duration::from_millis(500);
++/// Every screen must draw the last step of a fade, so the screens go on for a moment
++const AFTER_FADE: Duration = Duration::from_millis(100);
++/// The colour shows this long while somebody moves its slider, also by day
++const PREVIEW: Duration = Duration::from_secs(3);
++/// The time zone and the clock can change at any time
++const PLAN_AGAIN: i64 = 60;
++
++const LOCALTIME: &str = "/etc/localtime";
++const ZONEINFO: &str = "/usr/share/zoneinfo";
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum Schedule {
++    /// From sunset to sunrise
++    Sunset,
++    /// Between two times of the day
++    Custom,
++    #[default]
++    #[serde(other)]
++    Off,
++}
++
++impl Schedule {
++    pub fn name(self) -> &'static str {
++        match self {
++            Self::Off => "off",
++            Self::Sunset => "sunset",
++            Self::Custom => "custom",
++        }
++    }
++
++    pub fn from_name(name: &str) -> Option<Self> {
++        [Self::Off, Self::Sunset, Self::Custom]
++            .into_iter()
++            .find(|schedule| schedule.name() == name)
++    }
++}
++
++/// Somebody pressed the switch against the schedule
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++pub struct Manual {
++    pub on: bool,
++    /// Seconds since 1970. The schedule goes on then. None: until somebody presses the switch again
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub until: Option<i64>,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(default)]
++pub struct NightLightPrefs {
++    pub schedule: Schedule,
++    /// Minutes after midnight, for [`Schedule::Custom`]
++    pub from: u32,
++    pub to: u32,
++    /// The colour of white, in kelvin
++    pub temperature: u32,
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub manual: Option<Manual>,
++}
++
++impl Default for NightLightPrefs {
++    fn default() -> Self {
++        Self {
++            schedule: Schedule::Off,
++            from: 22 * 60,
++            to: 7 * 60,
++            temperature: 4000,
++            manual: None,
++        }
++    }
++}
++
++/// What System Settings and the control center show (dbus.rs, GetNightLightSettings)
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct NightLightState {
++    pub on: bool,
++    pub schedule: Schedule,
++    pub from: u32,
++    pub to: u32,
++    pub temperature: u32,
++    /// When `on` changes by itself, in seconds since 1970. 0: never
++    pub next: i64,
++}
++
++/// The part of the schedule that a moment is in
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct Phase {
++    night: bool,
++    since: i64,
++    until: Option<i64>,
++}
++
++/// `changes` are the moments when the night begins (true) or ends. `otherwise` is for a time without any
++fn phase(now: i64, mut changes: Vec<(i64, bool)>, otherwise: bool) -> Phase {
++    changes.sort_unstable();
++    let last = changes.iter().rev().find(|(at, _)| *at <= now);
++    let next = changes.iter().find(|(at, _)| *at > now);
++    let night = match (last, next) {
++        (Some((_, night)), _) => *night,
++        (None, Some((_, night))) => !night,
++        (None, None) => otherwise,
++    };
++    Phase {
++        night,
++        since: last.map_or(i64::MIN / 2, |(at, _)| *at),
++        // Near the pole a sunset can come after another one
++        until: changes
++            .iter()
++            .find(|(at, kind)| *at > now && *kind != night)
++            .map(|(at, _)| *at),
++    }
++}
++
++fn sun_phase(now: i64, (latitude, longitude): (f64, f64)) -> Phase {
++    let today = (now + (longitude * 240.0) as i64).div_euclid(86_400);
++    let mut changes = Vec::new();
++    for day in today - 1..=today + 2 {
++        if let Sun::Times(rise, set) = color_math::sun(day, latitude, longitude) {
++            changes.extend([(rise, false), (set, true)]);
++        }
++    }
++    let down = color_math::sun(today, latitude, longitude) == Sun::Down;
++    phase(now, changes, down)
++}
++
++/// `at(day, minute)` is the moment of that minute, `day` days from today
++fn times_phase(now: i64, from: u32, to: u32, at: impl Fn(i32, u32) -> i64) -> Phase {
++    if from == to {
++        return phase(now, Vec::new(), true);
++    }
++    let changes = (-1..=2)
++        .flat_map(|day| [(at(day, from), true), (at(day, to), false)])
++        .collect();
++    phase(now, changes, false)
++}
++
++/// The moment in the local time zone. mktime also reads /etc/localtime again if it changed
++fn local_moment(now: i64, day: i32, minute: u32) -> i64 {
++    // SAFETY: all pointers are to local variables, and a zeroed tm is valid
++    unsafe {
++        let mut tm: libc::tm = std::mem::zeroed();
++        let now = now as libc::time_t;
++        libc::localtime_r(&now, &mut tm);
++        tm.tm_mday += day;
++        tm.tm_hour = (minute / 60) as i32;
++        tm.tm_min = (minute % 60) as i32;
++        tm.tm_sec = 0;
++        tm.tm_isdst = -1;
++        libc::mktime(&mut tm) as i64
++    }
++}
++
++/// The name of the time zone, from the link that timedated makes
++fn zone_name() -> Option<String> {
++    let target = std::fs::read_link(LOCALTIME).ok()?;
++    let target = target.to_str()?;
++    Some(target.split_once("zoneinfo/")?.1.to_owned())
++}
++
++fn zone_place(name: &str) -> Option<(f64, f64)> {
++    let read = |file: &str| std::fs::read_to_string(format!("{ZONEINFO}/{file}"));
++    let table = read("zone.tab").or_else(|_| read("zone1970.tab")).ok()?;
++    find_place(&table, name).or_else(|| {
++        // An old name (Australia/Tasmania) is a link to a new one
++        let links = read("tzdata.zi").ok()?;
++        find_place(&table, link_target(&links, name)?)
++    })
++}
++
++/// `L <zone> <old name>`
++fn link_target<'a>(links: &'a str, name: &str) -> Option<&'a str> {
++    links.lines().find_map(|line| {
++        let mut words = line.split(' ');
++        (words.next() == Some("L"))
++            .then(|| (words.next(), words.next()))
++            .filter(|(_, old)| *old == Some(name))?
++            .0
++    })
++}
++
++/// The latitude and the longitude in zone.tab: country, place (-4253+14719), zone, comment
++fn find_place(table: &str, name: &str) -> Option<(f64, f64)> {
++    table
++        .lines()
++        .filter(|line| !line.starts_with('#'))
++        .find_map(|line| {
++            let mut columns = line.split('\t').skip(1);
++            let place = columns.next()?;
++            (columns.next()? == name).then_some(place)
++        })
++        .and_then(parse_place)
++}
++
++/// ±DDMM±DDDMM or ±DDMMSS±DDDMMSS
++fn parse_place(text: &str) -> Option<(f64, f64)> {
++    let middle = text.rfind(['+', '-']).filter(|at| *at > 0)?;
++    let angle = |text: &str, degrees: usize| {
++        let (sign, digits) = (text.get(..1)?, text.get(1..)?);
++        let part = |from: usize, to: usize| digits.get(from..to)?.parse::<f64>().ok();
++        let seconds = part(degrees + 2, degrees + 4).unwrap_or(0.0);
++        let value = part(0, degrees)? + part(degrees, degrees + 2)? / 60.0 + seconds / 3600.0;
++        Some(if sign == "-" { -value } else { value })
++    };
++    Some((angle(&text[..middle], 2)?, angle(&text[middle..], 3)?))
++}
++
++#[derive(Clone, Copy)]
++struct Fade {
++    from: f64,
++    to: f64,
++    since: Instant,
++}
++
++pub struct NightLight {
++    prefs: NightLightPrefs,
++    /// The time zone and its place
++    zone: Option<(String, Option<(f64, f64)>)>,
++    /// When the schedule was worked out, and where it is. No phase without a schedule
++    planned_at: Option<i64>,
++    phase: Option<Phase>,
++    /// The phase that began then has its full colour (or none) without the slow change: the switch or a new schedule
++    /// brought it
++    settled: Option<i64>,
++    preview_until: Option<Instant>,
++    /// Where the colour has to go, and where it is: 0 is none, 1 is all of it
++    target: f64,
++    /// None before the first look at the clock. That one does not fade
++    shown: Option<f64>,
++    fade: Option<Fade>,
++    faded_at: Option<Instant>,
++    /// The factors for red, green and blue
++    color: [f32; 3],
++    id: Id,
++    commit: CommitCounter,
++}
++
++impl NightLight {
++    pub fn new(mut prefs: NightLightPrefs) -> Self {
++        // The file can be edited by hand
++        prefs.from %= MINUTES_A_DAY;
++        prefs.to %= MINUTES_A_DAY;
++        prefs.temperature = prefs.temperature.clamp(TEMPERATURES.0, TEMPERATURES.1);
++        Self {
++            prefs,
++            zone: None,
++            planned_at: None,
++            phase: None,
++            settled: None,
++            preview_until: None,
++            target: 0.0,
++            shown: None,
++            fade: None,
++            faded_at: None,
++            color: [1.0; 3],
++            id: Id::new(),
++            commit: CommitCounter::default(),
++        }
++    }
++
++    /// A screen with this colour, for the tests of other files
++    #[cfg(test)]
++    pub fn with_color(color: [f32; 3]) -> Self {
++        Self {
++            color,
++            ..Self::new(NightLightPrefs::default())
++        }
++    }
++
++    /// Look at the clock. True if the saved settings changed: the switch gave way to the schedule
++    fn plan(&mut self, now: i64, clock: Instant) -> bool {
++        let fresh = self.planned_at.is_some_and(|at| {
++            (at..at + PLAN_AGAIN).contains(&now)
++                && !self
++                    .phase
++                    .and_then(|phase| phase.until)
++                    .is_some_and(|until| until <= now)
++        });
++        if !fresh {
++            self.planned_at = Some(now);
++            self.phase = match self.prefs.schedule {
++                Schedule::Off => None,
++                Schedule::Custom => Some(times_phase(
++                    now,
++                    self.prefs.from,
++                    self.prefs.to,
++                    |day, minute| local_moment(now, day, minute),
++                )),
++                Schedule::Sunset => Some(match self.place() {
++                    Some(place) => sun_phase(now, place),
++                    None => times_phase(now, 18 * 60, 6 * 60, |day, minute| {
++                        local_moment(now, day, minute)
++                    }),
++                }),
++            };
++        }
++        let mut given_way = false;
++        if let Some(Manual {
++            on,
++            until: Some(until),
++        }) = self.prefs.manual
++            && until <= now
++        {
++            self.prefs.manual = None;
++            given_way = true;
++            // The schedule now wants what the switch already did
++            if let Some(phase) = self.phase.filter(|phase| phase.night == on) {
++                self.settled = Some(phase.since);
++            }
++        }
++        self.preview_until = self.preview_until.filter(|until| clock < *until);
++        self.target = self.wanted(now);
++        given_way
++    }
++
++    fn place(&mut self) -> Option<(f64, f64)> {
++        let name = zone_name()?;
++        if self.zone.as_ref().is_none_or(|(known, _)| *known != name) {
++            let place = zone_place(&name);
++            tracing::info!("night light: time zone {name}, place {place:?}");
++            self.zone = Some((name, place));
++        }
++        self.zone.as_ref().and_then(|(_, place)| *place)
++    }
++
++    fn wanted(&self, now: i64) -> f64 {
++        if self.preview_until.is_some() {
++            return 1.0;
++        }
++        if let Some(manual) = self.prefs.manual {
++            return if manual.on { 1.0 } else { 0.0 };
++        }
++        let Some(phase) = self.phase else {
++            return 0.0;
++        };
++        let ramp = match self.prefs.schedule {
++            Schedule::Sunset => SUN_RAMP,
++            _ => TIMES_RAMP,
++        };
++        let way = if self.settled == Some(phase.since) {
++            1.0
++        } else {
++            ((now - phase.since) as f64 / ramp as f64).clamp(0.0, 1.0)
++        };
++        if phase.night { way } else { 1.0 - way }
++    }
++
++    /// Take the colour a step on. True if the screens must be drawn again
++    fn step(&mut self, clock: Instant) -> bool {
++        let target = self.target;
++        let shown = self.shown.unwrap_or(target);
++        let goal = self.fade.map_or(shown, |fade| fade.to);
++        if (target - goal).abs() > JUMP {
++            self.fade = Some(Fade {
++                from: shown,
++                to: target,
++                since: clock,
++            });
++        } else if let Some(fade) = &mut self.fade {
++            fade.to = target;
++        }
++        let shown = match self.fade {
++            Some(fade) => {
++                let way =
++                    clock.saturating_duration_since(fade.since).as_secs_f64() / FADE.as_secs_f64();
++                if way >= 1.0 {
++                    self.fade = None;
++                    self.faded_at = Some(clock);
++                }
++                fade.from + (fade.to - fade.from) * way.min(1.0)
++            }
++            None => target,
++        };
++        self.shown = Some(shown);
++        let white = color_math::white_point(self.prefs.temperature);
++        // Steps of a 255th: a smaller one changes no pixel, and each costs a frame on all screens
++        let color =
++            white.map(|white| ((1.0 + (white - 1.0) * shown) * 255.0).round() as f32 / 255.0);
++        if color == self.color {
++            return false;
++        }
++        self.color = color;
++        self.commit.increment();
++        true
++    }
++
++    /// A fade runs, so the screens go on
++    pub fn fades(&self) -> bool {
++        self.fade.is_some() || self.faded_at.is_some_and(|at| at.elapsed() < AFTER_FADE)
++    }
++
++    /// The factors for red, green and blue. None while the colours are as they are
++    pub fn color(&self) -> Option<[f32; 3]> {
++        (self.color != [1.0; 3]).then_some(self.color)
++    }
++
++    fn on(&self) -> bool {
++        match (self.prefs.manual, self.phase) {
++            (Some(manual), _) => manual.on,
++            (None, phase) => phase.is_some_and(|phase| phase.night),
++        }
++    }
++
++    fn switch(&mut self, on: bool) {
++        self.prefs.manual = match self.phase {
++            Some(phase) if phase.night == on => {
++                self.settled = Some(phase.since);
++                None
++            }
++            Some(phase) => Some(Manual {
++                on,
++                until: phase.until,
++            }),
++            None => on.then_some(Manual { on, until: None }),
++        };
++        self.preview_until = None;
++    }
++
++    /// A new schedule holds at once, without the slow change
++    fn set_schedule(&mut self, schedule: Schedule, from: u32, to: u32, now: i64, clock: Instant) {
++        self.prefs.schedule = schedule;
++        self.prefs.from = from % MINUTES_A_DAY;
++        self.prefs.to = to % MINUTES_A_DAY;
++        self.prefs.manual = None;
++        self.planned_at = None;
++        self.plan(now, clock);
++        self.settled = self.phase.map(|phase| phase.since);
++        self.target = self.wanted(now);
++    }
++
++    fn state(&self) -> NightLightState {
++        let next = match (self.prefs.manual, self.phase) {
++            (Some(manual), _) => manual.until,
++            (None, phase) => phase.and_then(|phase| phase.until),
++        };
++        NightLightState {
++            on: self.on(),
++            schedule: self.prefs.schedule,
++            from: self.prefs.from,
++            to: self.prefs.to,
++            temperature: self.prefs.temperature,
++            next: next.unwrap_or(0),
++        }
++    }
++
++    /// The element for a screen of `size` pixels, in the orientation that a person sees. It goes over all others
++    /// but the pointer
++    pub fn tint(&self, renderer: &mut GlesRenderer, size: Size<i32, Physical>) -> Option<Tint> {
++        let color = self.color()?;
++        Some(Tint {
++            program: program(renderer)?,
++            id: self.id.clone(),
++            commit: self.commit,
++            size,
++            color,
++        })
++    }
++}
++
++fn now() -> i64 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .map_or(0, |time| time.as_secs() as i64)
++}
++
++impl BuntState {
++    /// Once a second
++    pub fn night_light_tick(&mut self) {
++        if self.night_light.plan(now(), Instant::now()) {
++            self.save_night_light();
++        }
++        if self.night_light.step(Instant::now()) || self.night_light.fades() {
++            self.queue_redraw_all();
++        }
++        let state = self.night_light.state();
++        if self.dbus.snapshot(|snapshot| snapshot.night_light) != state {
++            self.dbus.update(|snapshot| snapshot.night_light = state);
++            self.dbus
++                .send(crate::dbus::Command::NightLightChanged(state.on));
++        }
++    }
++
++    /// Before each frame
++    pub(crate) fn update_night_light(&mut self) {
++        if self.night_light.fade.is_some() {
++            self.night_light.step(Instant::now());
++        }
++    }
++
++    pub fn set_night_light(&mut self, on: bool) {
++        self.night_light.plan(now(), Instant::now());
++        self.night_light.switch(on);
++        tracing::info!("night light: {}", if on { "on" } else { "off" });
++        self.save_night_light();
++        self.night_light_tick();
++    }
++
++    pub fn set_night_light_schedule(&mut self, schedule: Schedule, from: u32, to: u32) {
++        self.night_light
++            .set_schedule(schedule, from, to, now(), Instant::now());
++        tracing::info!("night light: schedule {}, {from} to {to}", schedule.name());
++        self.save_night_light();
++        self.night_light_tick();
++    }
++
++    pub fn set_night_light_temperature(&mut self, kelvin: u32) {
++        self.night_light.prefs.temperature = kelvin.clamp(TEMPERATURES.0, TEMPERATURES.1);
++        self.night_light.preview_until = Some(Instant::now() + PREVIEW);
++        self.save_night_light();
++        self.night_light_tick();
++    }
++
++    fn save_night_light(&mut self) {
++        let prefs = self.night_light.prefs;
++        self.prefs.night_light = (prefs != NightLightPrefs::default()).then_some(prefs);
++        self.prefs.save();
++    }
++}
++
++const SHADER: &str = r#"
++precision mediump float;
++uniform float alpha;
++uniform vec3 color;
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++
++void main() {
++    gl_FragColor = vec4(color, 1.0);
++}
++"#;
++
++/// The shader in the GL context of the renderer. None if it does not compile
++struct Compiled(Option<GlesPixelProgram>);
++
++fn program(renderer: &mut GlesRenderer) -> Option<GlesPixelProgram> {
++    if let Some(Compiled(program)) = renderer.egl_context().user_data().get::<Compiled>() {
++        return program.clone();
++    }
++    let program = renderer
++        .compile_custom_pixel_shader(SHADER, &[UniformName::new("color", UniformType::_3f)])
++        .inspect_err(|err| tracing::warn!("no night light: {err}"))
++        .ok();
++    renderer
++        .egl_context()
++        .user_data()
++        .insert_if_missing(|| Compiled(program.clone()));
++    program
++}
++
++/// Multiplies all that is under it with a colour. The damage tracker draws the scene again wherever this is drawn, so
++/// no pixel is multiplied twice
++#[derive(Debug)]
++pub struct Tint {
++    program: GlesPixelProgram,
++    id: Id,
++    commit: CommitCounter,
++    size: Size<i32, Physical>,
++    color: [f32; 3],
++}
++
++impl Element for Tint {
++    fn id(&self) -> &Id {
++        &self.id
++    }
++
++    fn current_commit(&self) -> CommitCounter {
++        self.commit
++    }
++
++    fn src(&self) -> Rectangle<f64, Buffer> {
++        Rectangle::from_size((f64::from(self.size.w), f64::from(self.size.h)).into())
++    }
++
++    fn geometry(&self, _scale: Scale<f64>) -> Rectangle<i32, Physical> {
++        Rectangle::from_size(self.size)
++    }
++
++    fn kind(&self) -> Kind {
++        Kind::Unspecified
++    }
++}
++
++impl RenderElement<GlesRenderer> for Tint {
++    fn draw(
++        &self,
++        frame: &mut GlesFrame<'_, '_>,
++        src: Rectangle<f64, Buffer>,
++        dst: Rectangle<i32, Physical>,
++        damage: &[Rectangle<i32, Physical>],
++        _opaque_regions: &[Rectangle<i32, Physical>],
++    ) -> Result<(), GlesError> {
++        // SAFETY: the context of the frame is current. Smithay expects the blending of the last call
++        frame.with_context(|gl| unsafe {
++            gl.Enable(ffi::BLEND);
++            gl.BlendFunc(ffi::DST_COLOR, ffi::ZERO);
++        })?;
++        let drawn = frame.render_pixel_shader_to(
++            &self.program,
++            src,
++            dst,
++            self.size.to_logical(1).to_buffer(1, Transform::Normal),
++            Some(damage),
++            1.0,
++            &[Uniform::new("color", self.color)],
++        );
++        frame.with_context(|gl| unsafe {
++            gl.BlendFunc(ffi::ONE, ffi::ONE_MINUS_SRC_ALPHA);
++        })?;
++        drawn
++    }
++
++    fn underlying_storage(&self, _renderer: &mut GlesRenderer) -> Option<UnderlyingStorage<'_>> {
++        None
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use smithay::backend::{allocator::Fourcc, renderer::element::memory::MemoryRenderBuffer};
++
++    use super::*;
++    use crate::{render::OutputRenderElements, testing};
++
++    const HOUR: i64 = 3600;
++    const HOBART: (f64, f64) = (-42.883, 147.317);
++    /// 2027-01-01 00:00 in Hobart
++    const NEW_YEAR: i64 = 20_819 * 86_400 - 11 * HOUR;
++
++    fn light(schedule: Schedule) -> NightLight {
++        let mut light = NightLight::new(NightLightPrefs {
++            schedule,
++            ..NightLightPrefs::default()
++        });
++        light.zone = zone_name().map(|name| (name, Some(HOBART)));
++        light
++    }
++
++    /// Without the clock of the machine: the tests set the phase
++    fn at(light: &mut NightLight, now: i64, phase: Phase) {
++        light.phase = Some(phase);
++        light.planned_at = Some(now);
++        light.plan(now, Instant::now());
++    }
++
++    #[test]
++    fn places_of_time_zones() {
++        let table = "# comment\nAU\t-4253+14719\tAustralia/Hobart\tTasmania\nUS\t+404251-0740023\tAmerica/New_York\tEastern\n";
++        let (latitude, longitude) = find_place(table, "Australia/Hobart").unwrap();
++        assert!((latitude + 42.883).abs() < 0.001 && (longitude - 147.317).abs() < 0.001);
++        let (latitude, longitude) = find_place(table, "America/New_York").unwrap();
++        assert!((latitude - 40.714).abs() < 0.001 && (longitude + 74.006).abs() < 0.001);
++        assert_eq!(find_place(table, "Etc/UTC"), None);
++        let links = "# version\nL Australia/Hobart Australia/Tasmania\nL Etc/UTC UTC\n";
++        assert_eq!(
++            link_target(links, "Australia/Tasmania"),
++            Some("Australia/Hobart")
++        );
++        assert_eq!(link_target(links, "Australia/Hobart"), None);
++        for bad in ["", "+", "-4253", "x+y", "-42+147", "é-é"] {
++            assert_eq!(parse_place(bad), None, "{bad}");
++        }
++    }
++
++    #[test]
++    fn the_night_is_from_sunset_to_sunrise() {
++        let night = |hour: i64| sun_phase(NEW_YEAR + hour * HOUR, HOBART);
++        assert!(night(3).night && !night(12).night && night(23).night);
++        // At noon the next change is the sunset of the same day, at 23:00 the sunrise of the next
++        assert_eq!((night(12).until.unwrap() - NEW_YEAR) / HOUR, 20);
++        assert_eq!((night(23).until.unwrap() - NEW_YEAR) / HOUR, 24 + 5);
++        assert_eq!(night(23).since, night(12).until.unwrap());
++        // Weeks without a sunrise, and without a sunset
++        let pole = |latitude| sun_phase(NEW_YEAR, (latitude, 0.0));
++        assert!(pole(80.0).night && !pole(-80.0).night);
++        assert_eq!(pole(80.0).until, None);
++    }
++
++    #[test]
++    fn set_times_can_cross_midnight_or_not() {
++        let at = |day: i32, minute: u32| i64::from(day) * 86_400 + i64::from(minute) * 60;
++        let night =
++            |hour: i64, from: u32, to: u32| times_phase(hour * HOUR, from * 60, to * 60, at);
++        assert!(night(23, 22, 7).night && night(3, 22, 7).night && !night(7, 22, 7).night);
++        assert_eq!(night(23, 22, 7).until, Some(31 * HOUR));
++        assert_eq!(night(3, 22, 7).since, -2 * HOUR);
++        assert!(night(14, 13, 15).night && !night(15, 13, 15).night);
++        // The same time twice is the whole day
++        assert!(night(12, 8, 8).night && night(12, 8, 8).until.is_none());
++    }
++
++    #[test]
++    fn the_sun_brings_the_colour_slowly() {
++        let mut light = light(Schedule::Sunset);
++        let evening = Phase {
++            night: true,
++            since: 1000,
++            until: Some(50_000),
++        };
++        at(&mut light, 1000, evening);
++        assert_eq!(light.target, 0.0);
++        at(&mut light, 1000 + SUN_RAMP / 2, evening);
++        assert_eq!(light.target, 0.5);
++        at(&mut light, 1000 + SUN_RAMP, evening);
++        assert_eq!(light.target, 1.0);
++        let morning = Phase {
++            night: false,
++            since: 50_000,
++            until: None,
++        };
++        at(&mut light, 50_000 + SUN_RAMP / 4, morning);
++        assert_eq!(light.target, 0.75);
++        // The steps of the schedule do not fade
++        light.step(Instant::now());
++        at(&mut light, 50_010 + SUN_RAMP / 4, morning);
++        light.step(Instant::now());
++        assert!(!light.fades());
++    }
++
++    #[test]
++    fn the_switch_holds_until_the_schedule_changes() {
++        let evening = Phase {
++            night: true,
++            since: 1000,
++            until: Some(50_000),
++        };
++        let morning = Phase {
++            night: false,
++            since: 50_000,
++            until: Some(90_000),
++        };
++        let mut light = light(Schedule::Sunset);
++        at(&mut light, 10_000, evening);
++        light.switch(false);
++        assert!(!light.on());
++        assert_eq!(light.state().next, 50_000);
++        at(&mut light, 49_999, evening);
++        assert_eq!(light.target, 0.0);
++        // At sunrise the schedule wants it off too: no colour comes back to go away slowly
++        light.phase = Some(morning);
++        light.planned_at = Some(50_000);
++        assert!(light.plan(50_000, Instant::now()));
++        assert_eq!((light.prefs.manual, light.target), (None, 0.0));
++        // On by day, until the sunset, and then it just stays
++        light.switch(true);
++        assert_eq!(light.state().next, 90_000);
++        at(
++            &mut light,
++            90_000,
++            Phase {
++                night: true,
++                since: 90_000,
++                until: None,
++            },
++        );
++        assert_eq!((light.prefs.manual, light.target), (None, 1.0));
++        // Off and on again goes back to the schedule, with all of the colour
++        light.switch(false);
++        light.switch(true);
++        assert_eq!(light.prefs.manual, None);
++        light.plan(90_001, Instant::now());
++        assert_eq!(light.target, 1.0);
++    }
++
++    #[test]
++    fn without_a_schedule_the_switch_stays() {
++        let mut light = light(Schedule::Off);
++        let clock = Instant::now();
++        light.plan(1000, clock);
++        assert!(!light.on());
++        light.switch(true);
++        light.plan(10_000_000, clock);
++        assert_eq!(
++            (light.on(), light.target, light.state().next),
++            (true, 1.0, 0)
++        );
++        light.switch(false);
++        light.plan(10_000_001, clock);
++        assert_eq!(light.prefs, NightLightPrefs::default());
++        assert_eq!(light.target, 0.0);
++    }
++
++    #[test]
++    fn a_new_schedule_holds_at_once() {
++        let mut light = light(Schedule::Off);
++        let clock = Instant::now();
++        // Midnight to midnight is the whole day in each time zone
++        light.set_schedule(Schedule::Custom, 0, 0, 1_798_800_000, clock);
++        assert!(light.on());
++        assert_eq!(light.target, 1.0);
++        light.set_schedule(Schedule::Off, 0, 0, 1_798_800_000, clock);
++        assert_eq!(light.target, 0.0);
++    }
++
++    #[test]
++    fn the_switch_fades_and_the_first_look_does_not() {
++        let mut light = light(Schedule::Off);
++        light.prefs.manual = Some(Manual {
++            on: true,
++            until: None,
++        });
++        let start = Instant::now();
++        light.plan(0, start);
++        assert!(light.step(start));
++        assert!(!light.fades());
++        let warm = light.color().unwrap();
++        light.switch(false);
++        light.plan(0, start);
++        light.step(start);
++        assert!(light.step(start + FADE / 2));
++        let half = light.color().unwrap();
++        assert!(half[2] > warm[2] && half[2] < 1.0);
++        assert!(light.step(start + FADE));
++        assert_eq!(light.color(), None);
++        // Nothing changes, so nothing is drawn
++        assert!(!light.step(start + FADE * 2));
++    }
++
++    #[test]
++    fn the_slider_shows_the_colour_by_day() {
++        let mut light = light(Schedule::Off);
++        let clock = Instant::now();
++        light.preview_until = Some(clock + PREVIEW);
++        light.plan(0, clock);
++        assert_eq!((light.target, light.on()), (1.0, false));
++        light.plan(0, clock + PREVIEW);
++        assert_eq!(light.target, 0.0);
++    }
++
++    /// Each pixel is multiplied one time, also where only a part is drawn again, and all goes back after it
++    #[test]
++    fn the_tint_multiplies_each_pixel_once() {
++        let _gl = testing::gl_lock();
++        let Some(mut renderer) = testing::software_renderer() else {
++            eprintln!("no software EGL device; skipping");
++            return;
++        };
++        let (width, height) = (64, 64);
++        let mut picture = testing::argb(64, 64, [200, 100, 240, 255]);
++        let mut buffer = MemoryRenderBuffer::from_slice(
++            &picture,
++            Fourcc::Argb8888,
++            (width, height),
++            1,
++            Transform::Normal,
++            None,
++        );
++        let mut light = light(Schedule::Off);
++        light.color = [1.0, 0.5, 0.25];
++        let mut frames =
++            testing::Frames::with_buffers(&mut renderer, (width, height).into(), 1.0, 2);
++        let mut draw = |buffer: &MemoryRenderBuffer, light: &NightLight| {
++            let mut elements = vec![testing::background(&mut renderer, buffer)];
++            if let Some(tint) = light.tint(&mut renderer, (width, height).into()) {
++                elements.insert(0, OutputRenderElements::Tint(tint));
++            }
++            frames.render(&mut renderer, &elements)
++        };
++        let near = |pixels: &[u8], x, y, wanted: [u8; 3]| {
++            let pixel = testing::pixel(pixels, 64, x, y);
++            for (is, should) in pixel.iter().zip(wanted) {
++                assert!(is.abs_diff(should) <= 1, "{pixel:?} instead of {wanted:?}");
++            }
++        };
++        for _ in 0..3 {
++            let pixels = draw(&buffer, &light);
++            near(&pixels, 5, 5, [200, 50, 60]);
++        }
++        // The app draws a part of its window again, in each buffer of the screen
++        for round in 0..4u8 {
++            let value = 100 + round * 20;
++            for y in 10..20 {
++                for x in 10..20 {
++                    let at = (y * 64 + x) * 4;
++                    picture[at..at + 4].copy_from_slice(&[value, value, value, 255]);
++                }
++            }
++            buffer
++                .render()
++                .draw(|memory| {
++                    memory.copy_from_slice(&picture);
++                    Ok::<_, ()>(vec![Rectangle::new((10, 10).into(), (10, 10).into())])
++                })
++                .unwrap();
++            let pixels = draw(&buffer, &light);
++            near(&pixels, 15, 15, [value, value / 2, value / 4]);
++            near(&pixels, 5, 5, [200, 50, 60]);
++            near(&pixels, 25, 15, [200, 50, 60]);
++        }
++        // Another colour, and then none
++        light.color = [1.0, 1.0, 0.5];
++        light.commit.increment();
++        let pixels = draw(&buffer, &light);
++        near(&pixels, 5, 5, [200, 100, 120]);
++        light.color = [1.0; 3];
++        let pixels = draw(&buffer, &light);
++        near(&pixels, 5, 5, [200, 100, 240]);
++    }
++}
+diff --git a/comp/src/night_light/color_math.rs b/comp/src/night_light/color_math.rs
+new file mode 100644
+index 00000000..3e2767b3
+--- /dev/null
++++ b/comp/src/night_light/color_math.rs
+@@ -0,0 +1,172 @@
++// SPDX-FileCopyrightText: 2020 Kenny Levinsen
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: MIT
++
++//! Sunrise, sunset and the colour of a white with fewer kelvin. From color_math.c of wlsunset 0.3.0
++//! (https://git.sr.ht/~kennylevinsen/wlsunset), with two repairs:
++//! - The hour angle divides by cos(latitude) * cos(declination), as the formula of NOAA does. wlsunset multiplies by
++//!   the second one.
++//! - Between 2500 and 4000 K the two curves are mixed. In wlsunset a division of whole numbers leaves the second out.
++
++use std::f64::consts::PI;
++
++/// The upper edge of the sun is at the horizon, with the refraction of the air
++const SUNSET: f64 = 90.833;
++const DAY: f64 = 86_400.0;
++
++/// White on a screen. At this temperature nothing changes
++const NEUTRAL: u32 = 6500;
++
++/// The sun on one day at one place
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Sun {
++    /// Sunrise and sunset in seconds since 1970
++    Times(i64, i64),
++    /// It does not go down (summer near the pole)
++    Up,
++    /// It does not come up (winter near the pole)
++    Down,
++}
++
++/// The sun on the day that is `day` days after 1970-01-01, counted at the longitude of the place
++pub fn sun(day: i64, latitude: f64, longitude: f64) -> Sun {
++    // https://gml.noaa.gov/grad/solcalc/solareqns.PDF
++    let orbit = 2.0 * PI * ((day - 10_957) as f64 / 365.2425).rem_euclid(1.0);
++    let minutes = 229.18
++        * (0.000075 + 0.001868 * orbit.cos()
++            - 0.032077 * orbit.sin()
++            - 0.014615 * (2.0 * orbit).cos()
++            - 0.040849 * (2.0 * orbit).sin());
++    let declination = 0.006918 - 0.399912 * orbit.cos() + 0.070257 * orbit.sin()
++        - 0.006758 * (2.0 * orbit).cos()
++        + 0.000907 * (2.0 * orbit).sin()
++        - 0.002697 * (3.0 * orbit).cos()
++        + 0.00148 * (3.0 * orbit).sin();
++    let latitude = latitude.clamp(-89.8, 89.8).to_radians();
++    let angle = SUNSET.to_radians().cos() / (latitude.cos() * declination.cos())
++        - latitude.tan() * declination.tan();
++    if angle >= 1.0 {
++        return Sun::Down;
++    }
++    if angle <= -1.0 {
++        return Sun::Up;
++    }
++    let half = angle.acos().to_degrees() * 240.0;
++    let noon = day as f64 * DAY + DAY / 2.0 - longitude * 240.0 - minutes * 60.0;
++    Sun::Times((noon - half).round() as i64, (noon + half).round() as i64)
++}
++
++/// Daylight. Only right from 4000 K, but usable a bit below
++fn illuminant_d(kelvin: f64) -> (f64, f64) {
++    // https://en.wikipedia.org/wiki/Standard_illuminant#Illuminant_series_D
++    let x = 0.244063 + 0.09911e3 / kelvin + 2.9678e6 / kelvin.powi(2) - 4.6070e9 / kelvin.powi(3);
++    (x, -3.0 * x * x + 2.870 * x - 0.275)
++}
++
++/// A black body that glows, from 2222 to 4000 K
++fn planckian_locus(kelvin: f64) -> (f64, f64) {
++    // https://en.wikipedia.org/wiki/Planckian_locus#Approximation
++    let x = -0.2661239e9 / kelvin.powi(3) - 0.2343589e6 / kelvin.powi(2)
++        + 0.8776956e3 / kelvin
++        + 0.179910;
++    let y = -0.9549476 * x.powi(3) - 1.37418593 * x * x + 2.09137015 * x - 0.16748867;
++    (x, y)
++}
++
++/// What red, green and blue of a pixel are multiplied with, so that white has `kelvin` (2500 or more). The largest is 1
++pub fn white_point(kelvin: u32) -> [f64; 3] {
++    if kelvin >= NEUTRAL {
++        return [1.0; 3];
++    }
++    let kelvin = f64::from(kelvin.max(2500));
++    let (x, y) = if kelvin >= 4000.0 {
++        illuminant_d(kelvin)
++    } else {
++        let (day, glow) = (illuminant_d(kelvin), planckian_locus(kelvin));
++        let share = ((PI * (4000.0 - kelvin) / 1500.0).cos() + 1.0) / 2.0;
++        let mix = |day: f64, glow: f64| day * share + glow * (1.0 - share);
++        (mix(day.0, glow.0), mix(day.1, glow.1))
++    };
++    let z = 1.0 - x - y;
++    let gamma = |value: f64| {
++        let value = value.clamp(0.0, 1.0);
++        if value <= 0.0031308 {
++            12.92 * value
++        } else {
++            (1.055 * value).powf(1.0 / 2.2) - 0.055
++        }
++    };
++    // http://www.brucelindbloom.com/index.html?Eqn_RGB_XYZ_Matrix.html
++    let rgb = [
++        gamma(3.2404542 * x - 1.5371385 * y - 0.4985314 * z),
++        gamma(-0.9692660 * x + 1.8760108 * y + 0.0415560 * z),
++        gamma(0.0556434 * x - 0.2040259 * y + 1.0572252 * z),
++    ];
++    let largest = rgb.iter().copied().fold(f64::MIN, f64::max);
++    rgb.map(|value| (value / largest).clamp(0.0, 1.0))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// Days after 1970-01-01
++    const JAN_1_2027: i64 = 20_819;
++    const JUN_21_2027: i64 = JAN_1_2027 + 171;
++
++    fn minutes(seconds: i64, offset: i64) -> i64 {
++        (seconds + offset * 3600).rem_euclid(86_400) / 60
++    }
++
++    #[test]
++    fn the_sun_is_right_to_a_few_minutes() {
++        let near = |seconds: i64, offset: i64, hour: i64, minute: i64| {
++            let off = (minutes(seconds, offset) - hour * 60 - minute).abs();
++            assert!(
++                off <= 4,
++                "{} instead of {hour}:{minute}",
++                minutes(seconds, offset)
++            );
++        };
++        // Hobart, summer time (+11)
++        let Sun::Times(rise, set) = sun(JAN_1_2027, -42.883, 147.317) else {
++            panic!("no sunset in Hobart")
++        };
++        near(rise, 11, 5, 36);
++        near(set, 11, 20, 52);
++        // The sunrise is on the evening before in UTC, but on this day in Hobart
++        assert_eq!((rise + 11 * 3600) / 86_400, JAN_1_2027);
++        // London in summer (+1)
++        let Sun::Times(rise, set) = sun(JUN_21_2027, 51.508, -0.125) else {
++            panic!("no sunset in London")
++        };
++        near(rise, 1, 4, 43);
++        near(set, 1, 21, 21);
++    }
++
++    #[test]
++    fn near_the_poles_the_sun_stays_up_or_down() {
++        assert_eq!(sun(JUN_21_2027, 69.65, 18.96), Sun::Up);
++        assert_eq!(sun(JAN_1_2027, 69.65, 18.96), Sun::Down);
++        assert_eq!(sun(JAN_1_2027, -90.0, 0.0), Sun::Up);
++    }
++
++    #[test]
++    fn fewer_kelvin_take_blue_then_green_and_never_red() {
++        assert_eq!(white_point(6500), [1.0; 3]);
++        let mut last = [1.0; 3];
++        // Above, green is a hair over red
++        for kelvin in (2500..=6400).rev().step_by(50) {
++            let [r, g, b] = white_point(kelvin);
++            // The white of sRGB has 6504 K
++            assert!(r > 0.999, "{kelvin}: {r}");
++            assert!(b < g && g < r, "{kelvin}: {g} {b}");
++            assert!(g <= last[1] + 1e-9 && b <= last[2] + 1e-9, "{kelvin}");
++            // No step that the eye sees where one formula ends and the next begins
++            if kelvin < 6400 {
++                assert!(last[1] - g < 0.02 && last[2] - b < 0.03, "{kelvin}");
++            }
++            last = [r, g, b];
++        }
++    }
++}
+diff --git a/comp/src/prefs.rs b/comp/src/prefs.rs
+index b61b8cb9..94232248 100644
+--- a/comp/src/prefs.rs
++++ b/comp/src/prefs.rs
+@@ -9,6 +9,8 @@ use std::{collections::BTreeMap, io::ErrorKind, path::PathBuf};
+ 
+ use serde::{Deserialize, Serialize};
+ 
++use crate::night_light::NightLightPrefs;
++
+ const FILE_NAME: &str = "comp-state.toml";
+ 
+ #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
+@@ -59,6 +61,9 @@ pub struct Prefs {
+     pub gestures: Option<GesturePrefs>,
+     #[serde(default, skip_serializing_if = "Option::is_none")]
+     pub agent_terminal: Option<AgentTerminalPrefs>,
++    /// Warmer colours in the evening (night_light.rs)
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub night_light: Option<NightLightPrefs>,
+     #[serde(default, rename = "output", skip_serializing_if = "Vec::is_empty")]
+     pub outputs: Vec<OutputPrefs>,
+     /// 기본값과 다르게 바꾼 단축키 (단축키 ID → 값)
+@@ -572,6 +577,26 @@ mod tests {
+         assert_eq!(VerticalAction::from_name("everything"), None);
+     }
+ 
++    #[test]
++    fn night_light_round_trips_and_an_unknown_schedule_is_off() {
++        use crate::night_light::{Manual, Schedule};
++        assert_eq!(Prefs::default().night_light, None);
++        for until in [None, Some(1_798_800_000)] {
++            let prefs = Prefs {
++                night_light: Some(NightLightPrefs {
++                    schedule: Schedule::Sunset,
++                    manual: Some(Manual { on: true, until }),
++                    ..NightLightPrefs::default()
++                }),
++                ..Prefs::default()
++            };
++            let text = toml::to_string(&prefs).unwrap();
++            assert_eq!(toml::from_str::<Prefs>(&text).unwrap(), prefs, "{text}");
++        }
++        let prefs: Prefs = toml::from_str("[night_light]\nschedule = \"moon\"\n").unwrap();
++        assert_eq!(prefs.night_light, Some(NightLightPrefs::default()));
++    }
++
+     #[test]
+     fn secondary_click_names() {
+         for choice in [SecondaryClick::TwoFingers, SecondaryClick::BottomRight] {
+diff --git a/comp/src/render.rs b/comp/src/render.rs
+index 41eda3c0..20ed8044 100644
+--- a/comp/src/render.rs
++++ b/comp/src/render.rs
+@@ -47,6 +47,8 @@ smithay::backend::renderer::element::render_elements! {
+     Workspace = crate::overview_scene::PictureElement,
+     // 미러 복제본에 그리는 원본 장면 (mirror.rs)
+     Mirror = crate::mirror::MirrorElement,
++    // Night Light, over all but the pointer (night_light.rs)
++    Tint = crate::night_light::Tint,
+ }
+ 
+ impl std::fmt::Debug for OutputRenderElements {
+@@ -64,6 +66,7 @@ impl std::fmt::Debug for OutputRenderElements {
+             Self::Smaller(element) => f.debug_tuple("Smaller").field(element).finish(),
+             Self::Workspace(element) => f.debug_tuple("Workspace").field(element).finish(),
+             Self::Mirror(element) => f.debug_tuple("Mirror").field(element).finish(),
++            Self::Tint(element) => f.debug_tuple("Tint").field(element).finish(),
+             Self::_GenericCatcher(_) => f.write_str("GenericCatcher"),
+         }
+     }
+diff --git a/comp/src/state.rs b/comp/src/state.rs
+index 5450d3b3..4435fe38 100644
+--- a/comp/src/state.rs
++++ b/comp/src/state.rs
+@@ -199,6 +199,8 @@ pub struct BuntState {
+     pub lid: crate::lid::Lid,
+     /// The built-in screen turns with the device (auto_rotate.rs)
+     pub auto_rotate: crate::auto_rotate::AutoRotate,
++    /// Warmer colours in the evening (night_light.rs)
++    pub night_light: crate::night_light::NightLight,
+     /// 쓰지 않을 때 화면 끄기 (idle.rs)
+     pub idle: crate::idle::Idle,
+     /// Media players that keep the device awake (media.rs)
+@@ -453,6 +455,7 @@ impl BuntState {
+             keyboard_kinds,
+             lid: crate::lid::Lid::default(),
+             auto_rotate: crate::auto_rotate::AutoRotate::default(),
++            night_light: crate::night_light::NightLight::new(prefs.night_light.unwrap_or_default()),
+             idle: crate::idle::Idle::with_stay_awake(prefs.stay_awake.unwrap_or(false)),
+             media: crate::media::Media::start(),
+             modifier_chord: None,
+@@ -2821,6 +2824,11 @@ impl BuntState {
+             Request::OutputMirror { name, source } => self.set_output_mirror(&name, &source),
+             Request::Clamshell(enabled) => self.set_clamshell(enabled),
+             Request::AutoRotate(enabled) => self.set_auto_rotate(enabled),
++            Request::NightLight(on) => self.set_night_light(on),
++            Request::NightLightSchedule { schedule, from, to } => {
++                self.set_night_light_schedule(schedule, from, to)
++            }
++            Request::NightLightTemperature(kelvin) => self.set_night_light_temperature(kelvin),
+             Request::Idle { blank, sleep } => self.set_idle_times(blank, sleep),
+             Request::StayAwake(on) => self.set_stay_awake(on),
+             Request::LockAfter(secs) => self.set_lock_after(secs),
+diff --git a/comp/src/udev.rs b/comp/src/udev.rs
+index 5cc70a31..b7b9f3a0 100644
+--- a/comp/src/udev.rs
++++ b/comp/src/udev.rs
+@@ -817,6 +817,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
+         .handle()
+         .insert_source(Timer::from_duration(crate::idle::TICK), |_, _, state| {
+             state.idle_tick();
++            state.night_light_tick();
+             TimeoutAction::ToDuration(crate::idle::TICK)
+         })
+         .map_err(|err| err.error)?;
+@@ -3236,6 +3237,7 @@ impl BuntState {
+     /// 미러 복제본을 그린다: 원본이 그려 둔 텍스처를 비율을 지켜 가운데에 두고 남는 곳은 검게 둔다 (mirror.rs).
+     /// 원본이 아직 그리지 않았으면 앞 화면(앞 세션의 마지막 화면)을 그대로 둔다. 원본이 텍스처를 바꾸면 다시 부른다
+     fn render_replica(&mut self, crtc: CrtcId, source: &str) {
++        self.update_night_light();
+         let UdevData {
+             renderer,
+             outputs,
+@@ -3272,13 +3274,19 @@ impl BuntState {
+         if self.session_lock.needs_frame(&output, locked) {
+             surface.compositor.reset_buffer_ages();
+         }
+-        let elements = [Elements::Mirror(element)];
++        // The picture of the source has no Night Light (night_light.rs)
++        let tint = self.night_light.tint(renderer, screen);
++        let flags = tint_flags(FrameFlags::DEFAULT, tint.is_some(), false);
++        let elements: Vec<Elements> = tint
++            .map(OutputRenderElements::Tint)
++            .into_iter()
++            .chain([Elements::Mirror(element)])
++            .collect();
+         // 원본과 같은 셰이더로 그린다 (texture_shader.rs: Panfrost에서 큰 텍스처 좌표의 정밀도)
+         let elements = texture_shader::precise(renderer, &elements);
+-        let rendered =
+-            surface
+-                .compositor
+-                .render_frame(renderer, &elements, MIRROR_BARS, FrameFlags::DEFAULT);
++        let rendered = surface
++            .compositor
++            .render_frame(renderer, &elements, MIRROR_BARS, flags);
+         // render_output과 같다: 렌더 펜스를 커밋에 실을 수 없는 드라이버에서는 다 그릴 때까지 기다린다
+         if let Ok(frame) = &rendered
+             && frame.needs_sync()
+@@ -3803,6 +3811,7 @@ impl BuntState {
+         self.update_agent_terminal();
+         self.update_workspaces();
+         self.update_overview();
++        self.update_night_light();
+         self.check_recording();
+         let bar_places = match self.backend.outputs.get(&crtc) {
+             Some(surface) => self.bar_places(&surface.output),
+@@ -3879,6 +3888,8 @@ impl BuntState {
+             .unwrap_or_default();
+         // A pen that is near shows the cursor too (pen.rs)
+         let cursor_shown = self.input_devices.cursor_shown() || self.pen.is_near();
++        let color = self.night_light.color();
++        cursor.set_color(color);
+         if cursor_shown && output_geo.to_f64().contains(pointer_pos) {
+             let local = pointer_pos - output_geo.loc.to_f64();
+             match &self.cursor_status {
+@@ -3908,6 +3919,7 @@ impl BuntState {
+                                 scale.x,
+                                 location,
+                                 plane,
++                                color,
+                             )
+                         });
+                     if let Some(element) = image {
+@@ -4147,6 +4159,17 @@ impl BuntState {
+             }
+         }
+ 
++        // Night Light: after the screenshot, the recording and the mirror, and under a pointer whose image has the
++        // colour already (night_light.rs)
++        let size = output
++            .current_transform()
++            .transform_size(WlMode::from(surface.mode).size);
++        let tint = self.night_light.tint(renderer, size);
++        let own_color = matches!(elements.first(), Some(OutputRenderElements::Cursor(_)));
++        let flags = tint_flags(flags, tint.is_some(), own_color);
++        if let Some(tint) = tint {
++            elements.insert(usize::from(own_color), OutputRenderElements::Tint(tint));
++        }
+         let elements = texture_shader::precise(renderer, &elements);
+ 
+         // 한 프레임 간격보다 오래 걸린 프레임은 디버그 기록에 남긴다 (RUST_LOG=bunt_comp=debug)
+@@ -4770,6 +4793,7 @@ impl BuntState {
+             || self.agent_terminal_slides()
+             || self.workspaces_slide()
+             || self.overview_moves()
++            || self.night_light.fades()
+             || self
+                 .recording
+                 .as_ref()
+@@ -4777,6 +4801,18 @@ impl BuntState {
+     }
+ }
+ 
++/// What may go on planes of its own. A picture on another plane would not get the colour of Night Light, so only a
++/// pointer that has it already may
++fn tint_flags(flags: FrameFlags, tinted: bool, own_color: bool) -> FrameFlags {
++    if !tinted {
++        flags
++    } else if own_color {
++        FrameFlags::ALLOW_CURSOR_PLANE_SCANOUT
++    } else {
++        FrameFlags::empty()
++    }
++}
++
+ /// 화면을 그릴지 정한 결과
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ enum Hold {
+diff --git a/docs/design/DESIGN-SPEC.md b/docs/design/DESIGN-SPEC.md
+index ee57c8fc..332685c9 100644
+--- a/docs/design/DESIGN-SPEC.md
++++ b/docs/design/DESIGN-SPEC.md
+@@ -408,7 +408,9 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ (   집 Wi-Fi     ) (   끔           )
+ ( ● Bluetooth    ) ( ● 깨어 있기    )
+ (   켬           ) (   끔           )
+-( 다크 ) ( 저전력 ) ( 스크린샷 ) ( 잠금 )
++( ● 다크 모드    ) ( ● 야간 조명    )
++(   끔           ) (   끔           )
++( ● 저전력 모드  ) ( 스크린샷 ) ( 잠금 )
+ ( ● 자동 밝기    ) ( ● 자동 회전    )  (센서가 있을 때)
+ (   켬           ) (   켬           )
+ ( 디스플레이                         )  (내장 화면이 있을 때)
+@@ -424,6 +426,7 @@ macOS 26의 제어 센터를 따른다. 메뉴 막대의 제어 센터 아이콘
+ | Bluetooth | 연결 | 소·중·대 | 켜고 끈다 |
+ | 다크 모드 | 디스플레이 | 소·중·대 | `org.gnome.desktop.interface color-scheme` |
+ | 자동 밝기 | 디스플레이 | 소·중·대 | 조도 센서와 내장 화면이 있을 때. 시스템 설정 > 디스플레이와 같은 설정. 사람이 막대로 맞춘 밝기는 그 밝기의 빛 근처에서 곡선에 남고, 스위치를 꺼도 잊지 않는다 |
++| Night Light | 디스플레이 | 소·중·대 | `SetNightLight` of the compositor. By hand, also against the schedule: it then holds until the next change of the schedule. The same switch as System Settings > Displays |
+ | 자동 회전 | 디스플레이 | 소·중·대 | 컴포지터의 `SetAutoRotate`. 가속도 센서와 내장 화면이 있을 때만 보인다. 끄면 지금 방향에 머문다. 시스템 설정 > 디스플레이의 스위치와 같다 |
+ | 디스플레이 | 디스플레이 | 막대 | 밝기 막대 (`/sys/class/backlight`, logind `SetBrightness`). 열려 있는 동안 0.1초마다 밝기를 다시 읽어 자동 밝기나 다른 곳에서 바꾼 값을 따라간다(움직인 뒤 0.5초는 손가락을 따른다). 시스템 설정 > 디스플레이의 막대도 같다 |
+ | 사운드 | 사운드 | 막대 | 음량 막대 (WirePlumber) |
+diff --git a/i18n/en/bunt-settings.ftl b/i18n/en/bunt-settings.ftl
+index 4e759445..35819ae4 100644
+--- a/i18n/en/bunt-settings.ftl
++++ b/i18n/en/bunt-settings.ftl
+@@ -30,7 +30,7 @@ page-launcher-keywords = applications apps panel spotlight clipboard copy paste
+ page-wallpaper = Wallpaper
+ page-wallpaper-keywords = desktop background picture photo
+ page-display = Displays
+-page-display-keywords = screen resolution scale size text space refresh rate brightness monitor
++page-display-keywords = screen resolution scale size text space refresh rate brightness monitor night light blue warm sunset
+ page-keyboard = Keyboard
+ page-keyboard-keywords = input sources korean hangul key repeat shortcuts
+ page-language = Language
+@@ -463,6 +463,23 @@ display-clamshell = Clamshell Mode
+ display-clamshell-description = Keep using the external display with the lid closed. Needs an external keyboard or mouse.
+ display-auto-rotate = Auto Rotate
+ display-auto-rotate-description = The picture turns when you turn the device. Off keeps the orientation of this moment. With the keyboard cover in use, the picture has the standard orientation.
++# Night Light: the switch, the line under it, the schedule and the colour slider
++night-light-title = Night Light
++night-light-switch = Use Night Light
++night-light-description = Warmer colors on all displays, easier on the eyes in the evening.
++night-light-on-stays = On. It stays on until you turn it off.
++night-light-on = On
++night-light-on-until = On until { $time }
++night-light-off-until = Turns on at { $time }
++night-light-schedule = Schedule
++night-light-schedule-off = Off
++night-light-schedule-custom = Custom
++night-light-schedule-sunset = Sunset to Sunrise
++night-light-from = Turn On
++night-light-to = Turn Off
++night-light-temperature = Color
++night-light-less-warm = Less Warm
++night-light-more-warm = More Warm
+ display-size = Display Size
+ 
+ keyboard-description = Change key repeat and input sources (Korean, English, and more).
+diff --git a/i18n/en/bunt-shell.ftl b/i18n/en/bunt-shell.ftl
+index ceee0b6d..6f107c3a 100644
+--- a/i18n/en/bunt-shell.ftl
++++ b/i18n/en/bunt-shell.ftl
+@@ -161,8 +161,9 @@ cc-wired = Ethernet
+ cc-unavailable = Unavailable
+ cc-focus = Do Not Disturb
+ cc-dark-mode = Dark Mode
+-cc-auto-brightness = Automatic Brightness
++cc-auto-brightness = Auto Brightness
+ cc-auto-rotate = Auto Rotate
++cc-night-light = Night Light
+ cc-low-power = Low Power Mode
+ cc-stay-awake = Stay Awake
+ cc-display = Display
+diff --git a/i18n/ko/bunt-settings.ftl b/i18n/ko/bunt-settings.ftl
+index 30616182..c41932ab 100644
+--- a/i18n/ko/bunt-settings.ftl
++++ b/i18n/ko/bunt-settings.ftl
+@@ -30,7 +30,7 @@ page-launcher-keywords = 응용 프로그램 앱 패널 스포트라이트 클
+ page-wallpaper = 배경화면
+ page-wallpaper-keywords = 바탕화면 배경 사진 그림 wallpaper background
+ page-display = 디스플레이
+-page-display-keywords = 화면 해상도 배율 크기 텍스트 공간 주사율 밝기 모니터 display resolution scale
++page-display-keywords = 화면 해상도 배율 크기 텍스트 공간 주사율 밝기 모니터 display resolution scale 야간 모드 블루라이트 일몰 night light
+ page-keyboard = 키보드
+ page-keyboard-keywords = 입력 소스 한글 한영 입력기 키 반복 단축키 keyboard input
+ page-language = 언어
+@@ -477,6 +477,23 @@ display-clamshell = 클램쉘 모드
+ display-clamshell-description = 덮개를 닫아도 바깥 디스플레이로 계속 씁니다. 바깥 키보드나 마우스가 있어야 합니다.
+ display-auto-rotate = 자동 회전
+ display-auto-rotate-description = 기기를 돌리면 화면도 돌아갑니다. 끄면 지금 방향을 유지합니다. 키보드 커버를 쓰는 동안에는 표준 방향입니다.
++# Night Light: the switch, the line under it, the schedule and the colour slider
++night-light-title = 야간 조명
++night-light-switch = 야간 조명 사용
++night-light-description = 모든 디스플레이의 색을 따뜻하게 바꿔 저녁에 눈을 편하게 합니다.
++night-light-on-stays = 켜짐. 끌 때까지 유지합니다.
++night-light-on = 켜짐
++night-light-on-until = { $time }까지 켜짐
++night-light-off-until = { $time }에 켜짐
++night-light-schedule = 일정
++night-light-schedule-off = 끔
++night-light-schedule-custom = 사용자 설정
++night-light-schedule-sunset = 일몰부터 일출까지
++night-light-from = 켜는 시간
++night-light-to = 끄는 시간
++night-light-temperature = 색
++night-light-less-warm = 덜 따뜻하게
++night-light-more-warm = 더 따뜻하게
+ display-size = 화면 크기
+ 
+ keyboard-description = 키 반복과 입력 소스(한글, 영문 등)를 바꿉니다.
+diff --git a/i18n/ko/bunt-shell.ftl b/i18n/ko/bunt-shell.ftl
+index 8a0816b8..a0e662b4 100644
+--- a/i18n/ko/bunt-shell.ftl
++++ b/i18n/ko/bunt-shell.ftl
+@@ -163,6 +163,7 @@ cc-focus = 방해 금지
+ cc-dark-mode = 다크 모드
+ cc-auto-brightness = 자동 밝기
+ cc-auto-rotate = 자동 회전
++cc-night-light = 야간 조명
+ cc-low-power = 저전력 모드
+ cc-stay-awake = 깨어 있기
+ cc-display = 디스플레이
+diff --git a/i18n/zh-Hans/bunt-settings.ftl b/i18n/zh-Hans/bunt-settings.ftl
+index e17415af..4caeb298 100644
+--- a/i18n/zh-Hans/bunt-settings.ftl
++++ b/i18n/zh-Hans/bunt-settings.ftl
+@@ -30,7 +30,7 @@ page-launcher-keywords = 应用程序 应用 面板 聚焦 剪贴板 复制 粘
+ page-wallpaper = 墙纸
+ page-wallpaper-keywords = 墙纸 壁纸 桌面 背景 图片 照片 desktop background picture photo
+ page-display = 显示器
+-page-display-keywords = 显示器 屏幕 分辨率 缩放 大小 文字 空间 刷新率 亮度 显示屏 screen resolution scale size text space refresh rate brightness monitor
++page-display-keywords = 显示器 屏幕 分辨率 缩放 大小 文字 空间 刷新率 亮度 显示屏 screen resolution scale size text space refresh rate brightness monitor 夜览 护眼 蓝光 日落 night light
+ page-keyboard = 键盘
+ page-keyboard-keywords = 键盘 输入法 韩语 韩文 按键重复 快捷键 input sources korean hangul key repeat shortcuts
+ page-language = 语言
+@@ -453,6 +453,23 @@ display-clamshell = 合盖模式
+ display-clamshell-description = 合上机盖后继续使用外接显示器。需要外接键盘或鼠标。
+ display-auto-rotate = 自动旋转
+ display-auto-rotate-description = 转动设备时，画面随之旋转。关闭后保持当前方向。使用键盘保护套时为标准方向。
++# Night Light: the switch, the line under it, the schedule and the colour slider
++night-light-title = 夜间色温
++night-light-switch = 使用夜间色温
++night-light-description = 让所有显示器的颜色更暖，晚间看屏幕更舒适。
++night-light-on-stays = 已开启，直到你将其关闭。
++night-light-on = 已开启
++night-light-on-until = 开启至 { $time }
++night-light-off-until = 将于 { $time } 开启
++night-light-schedule = 时间安排
++night-light-schedule-off = 关闭
++night-light-schedule-custom = 自定
++night-light-schedule-sunset = 日落到日出
++night-light-from = 开启时间
++night-light-to = 关闭时间
++night-light-temperature = 颜色
++night-light-less-warm = 较冷
++night-light-more-warm = 较暖
+ display-size = 显示大小
+ 
+ keyboard-description = 更改按键重复和输入法（韩语、英语等）。
+diff --git a/i18n/zh-Hans/bunt-shell.ftl b/i18n/zh-Hans/bunt-shell.ftl
+index 5fd2710c..7b305e94 100644
+--- a/i18n/zh-Hans/bunt-shell.ftl
++++ b/i18n/zh-Hans/bunt-shell.ftl
+@@ -163,6 +163,7 @@ cc-focus = 勿扰模式
+ cc-dark-mode = 深色模式
+ cc-auto-brightness = 自动调节亮度
+ cc-auto-rotate = 自动旋转
++cc-night-light = 夜间色温
+ cc-low-power = 低电量模式
+ cc-stay-awake = 保持唤醒
+ cc-display = 显示器
+diff --git a/settings/src/pages/datetime.rs b/settings/src/pages/datetime.rs
+index 07a23f0c..915ba954 100644
+--- a/settings/src/pages/datetime.rs
++++ b/settings/src/pages/datetime.rs
+@@ -480,7 +480,7 @@ async fn synchronize(automatic: bool) -> Result<Option<SystemTime>, glib::Error>
+ }
+ 
+ /// 두 자리로 보이는 시·분 칸. 끝에서 처음으로 돌아간다
+-fn time_spin(last: i32, value: i32, label: &str) -> gtk::SpinButton {
++pub(super) fn time_spin(last: i32, value: i32, label: &str) -> gtk::SpinButton {
+     let spin = gtk::SpinButton::with_range(0.0, f64::from(last), 1.0);
+     spin.set_wrap(true);
+     spin.set_numeric(true);
+diff --git a/settings/src/pages/display.rs b/settings/src/pages/display.rs
+index 974bb64a..67e9441b 100644
+--- a/settings/src/pages/display.rs
++++ b/settings/src/pages/display.rs
+@@ -452,6 +452,8 @@ fn set_auto_brightness(on: bool) {
+ struct DisplayPage {
+     context: Rc<Context>,
+     content: gtk::Box,
++    /// Advanced, under Night Light
++    advanced: gtk::Box,
+     compositor: RefCell<Option<Remote>>,
+     outputs: RefCell<Vec<Output>>,
+     debounce: Debounce,
+@@ -483,9 +485,17 @@ pub fn build(context: &Rc<Context>) -> gtk::Widget {
+         .spacing(20)
+         .build();
+     column.append(&content);
++    // For all screens, so it is not a part of what follows the chosen one
++    super::night_light::add(context, &column, &scroller);
++    let advanced = gtk::Box::builder()
++        .orientation(gtk::Orientation::Vertical)
++        .spacing(20)
++        .build();
++    column.append(&advanced);
+     let page = Rc::new(DisplayPage {
+         context: context.clone(),
+         content,
++        advanced,
+         compositor: RefCell::new(None),
+         outputs: RefCell::default(),
+         debounce: Debounce::default(),
+@@ -622,8 +632,10 @@ impl DisplayPage {
+     }
+ 
+     fn clear(&self) {
+-        while let Some(child) = self.content.first_child() {
+-            self.content.remove(&child);
++        for part in [&self.content, &self.advanced] {
++            while let Some(child) = part.first_child() {
++                part.remove(&child);
++            }
+         }
+     }
+ 
+@@ -950,7 +962,7 @@ impl DisplayPage {
+             None => tr.get("display-resolution-description"),
+         };
+         let list = widgets::group(
+-            &self.content,
++            &self.advanced,
+             Some(&tr.get("display-advanced")),
+             Some(&description),
+         );
+diff --git a/settings/src/pages/mod.rs b/settings/src/pages/mod.rs
+index 4496f578..d2b8c80e 100644
+--- a/settings/src/pages/mod.rs
++++ b/settings/src/pages/mod.rs
+@@ -30,6 +30,8 @@ mod launcher;
+ mod menu_bar;
+ mod mouse;
+ mod network;
++// Night Light, a group of the display page
++mod night_light;
+ mod users;
+ mod wallpaper;
+ mod wifi;
+diff --git a/settings/src/pages/night_light.rs b/settings/src/pages/night_light.rs
+new file mode 100644
+index 00000000..3beba731
+--- /dev/null
++++ b/settings/src/pages/night_light.rs
+@@ -0,0 +1,392 @@
++// SPDX-FileCopyrightText: 2026 buntOS contributors
++// SPDX-License-Identifier: GPL-3.0-or-later
++
++//! Night Light on the Display page: the switch, the schedule, its two times and the colour. It is for all screens, so
++//! it stands apart from the settings of the chosen one. The compositor holds all of it (GetNightLightSettings in
++//! comp/src/night_light.rs); the control center has the same switch. An older compositor has no Night Light: the group
++//! stays hidden.
++
++use std::{
++    cell::{Cell, RefCell},
++    rc::Rc,
++    time::{Duration, Instant},
++};
++
++use bunt_i18n::FluentArgs;
++use gtk4::{self as gtk, gio, glib, prelude::*};
++
++use super::{Context, datetime::time_spin, interface_settings};
++use crate::{
++    dbus::{self, Debounce, Remote},
++    widgets,
++};
++
++const COMPOSITOR: &str = "org.buntos.Compositor";
++const COMPOSITOR_PATH: &str = "/org/buntos/Compositor";
++const COMPOSITOR_INTERFACE: &str = "org.buntos.Compositor1";
++/// The names of the schedules, in the order of the menu
++const SCHEDULES: [&str; 3] = ["off", "custom", "sunset"];
++/// The colours of the slider in kelvin. TEMPERATURES in comp/src/night_light.rs
++const WARMEST: u32 = 2700;
++const COLDEST: u32 = 6000;
++/// A slider and the arrows of a time send many values
++const SEND_DELAY: Duration = Duration::from_millis(60);
++const TIME_DELAY: Duration = Duration::from_millis(600);
++/// Longer than both
++const HOLD: Duration = Duration::from_secs(1);
++
++/// GetNightLightSettings
++#[derive(Clone, Debug, PartialEq)]
++struct Settings {
++    on: bool,
++    schedule: String,
++    from: u32,
++    to: u32,
++    temperature: u32,
++    /// Seconds since 1970, 0: it does not change by itself
++    next: i64,
++}
++
++impl Settings {
++    fn parse(reply: &glib::Variant) -> Option<Self> {
++        let (on, schedule, from, to, temperature, next) =
++            reply.get::<(bool, String, u32, u32, u32, i64)>()?;
++        Some(Self {
++            on,
++            schedule,
++            from,
++            to,
++            temperature,
++            next,
++        })
++    }
++
++    /// The message for the line under the switch. The times are only for a schedule
++    fn status(&self) -> &'static str {
++        match (self.on, self.next) {
++            (true, 0) if self.schedule == "off" => "night-light-on-stays",
++            (true, 0) => "night-light-on",
++            (false, 0) => "night-light-description",
++            (true, _) => "night-light-on-until",
++            (false, _) => "night-light-off-until",
++        }
++    }
++}
++
++/// The hour and the minute of a time
++struct TimeField {
++    hour: gtk::SpinButton,
++    minute: gtk::SpinButton,
++}
++
++impl TimeField {
++    fn new(hour: &str, minute: &str) -> Self {
++        Self {
++            hour: time_spin(23, 0, hour),
++            minute: time_spin(59, 0, minute),
++        }
++    }
++
++    fn widget(&self) -> gtk::Box {
++        let time = gtk::Box::builder()
++            .spacing(8)
++            .valign(gtk::Align::Center)
++            .build();
++        time.append(&self.hour);
++        time.append(&gtk::Label::new(Some(":")));
++        time.append(&self.minute);
++        time
++    }
++
++    fn minutes(&self) -> u32 {
++        (self.hour.value_as_int() * 60 + self.minute.value_as_int()) as u32
++    }
++
++    fn set(&self, minutes: u32) {
++        if self.minutes() != minutes {
++            self.hour.set_value(f64::from(minutes / 60));
++            self.minute.set_value(f64::from(minutes % 60));
++        }
++    }
++}
++
++struct NightLight {
++    context: Rc<Context>,
++    list: gtk::ListBox,
++    switch: gtk::Switch,
++    status: gtk::Label,
++    schedule: gtk::DropDown,
++    times: [gtk::ListBoxRow; 2],
++    from: TimeField,
++    to: TimeField,
++    temperature: gtk::Scale,
++    compositor: RefCell<Option<Remote>>,
++    subscription: RefCell<Option<gio::SignalSubscription>>,
++    /// The code sets the controls to what the compositor has: that is no wish of the person
++    updating: Cell<bool>,
++    /// When the person moved the slider or a time. An older value from the compositor must not move it back
++    touched: Cell<Option<Instant>>,
++    temperature_delay: Debounce,
++    times_delay: Debounce,
++}
++
++/// Adds the group to the page `column`. `scroller` is the page
++pub fn add(context: &Rc<Context>, column: &gtk::Box, scroller: &gtk::ScrolledWindow) {
++    let tr = &context.tr;
++    let list = widgets::group(column, Some(&tr.get("night-light-title")), None);
++    widgets::set_group_visible(&list, false);
++
++    let status = widgets::subtitle_label("");
++    let switch = gtk::Switch::builder().valign(gtk::Align::Center).build();
++    let (row, accessories) = widgets::row_parts(
++        None,
++        &tr.get("night-light-switch"),
++        Some(status.upcast_ref()),
++    );
++    switch.update_property(&[gtk::accessible::Property::Label(
++        &tr.get("night-light-switch"),
++    )]);
++    accessories.append(&switch);
++    list.append(&row);
++
++    let labels = SCHEDULES.map(|name| tr.get(&format!("night-light-schedule-{name}")));
++    let schedule = gtk::DropDown::from_strings(&labels.each_ref().map(String::as_str));
++    list.append(&widgets::row(&tr.get("night-light-schedule"), &schedule));
++
++    let (hour, minute) = (tr.get("datetime-set-hour"), tr.get("datetime-set-minute"));
++    let (from, to) = (
++        TimeField::new(&hour, &minute),
++        TimeField::new(&hour, &minute),
++    );
++    let times = [
++        widgets::row(&tr.get("night-light-from"), &from.widget()),
++        widgets::row(&tr.get("night-light-to"), &to.widget()),
++    ];
++    for row in &times {
++        list.append(row);
++    }
++
++    // To the right is warmer, so the scale counts down from the coldest colour
++    let temperature = gtk::Scale::with_range(
++        gtk::Orientation::Horizontal,
++        0.0,
++        f64::from(COLDEST - WARMEST),
++        100.0,
++    );
++    temperature.set_draw_value(false);
++    list.append(&widgets::slider_row(
++        &tr.get("night-light-temperature"),
++        &temperature,
++        &tr.get("night-light-less-warm"),
++        &tr.get("night-light-more-warm"),
++    ));
++
++    let group = Rc::new(NightLight {
++        context: context.clone(),
++        list,
++        switch,
++        status,
++        schedule,
++        times,
++        from,
++        to,
++        temperature,
++        compositor: RefCell::default(),
++        subscription: RefCell::default(),
++        updating: Cell::new(false),
++        touched: Cell::new(None),
++        temperature_delay: Debounce::default(),
++        times_delay: Debounce::default(),
++    });
++    group.connect();
++    // The compositor can start later, and the clock can have gone on
++    let weak = Rc::downgrade(&group);
++    widgets::while_mapped(
++        scroller,
++        move || {
++            if let Some(group) = weak.upgrade() {
++                group.refresh();
++            }
++        },
++        || {},
++    );
++    glib::spawn_future_local(group.clone().start());
++    widgets::keep_alive(scroller, group);
++}
++
++impl NightLight {
++    async fn start(self: Rc<Self>) {
++        let Ok(bus) = dbus::session().await else {
++            return;
++        };
++        let weak = Rc::downgrade(&self);
++        let subscription = dbus::subscribe(
++            &bus,
++            Some(COMPOSITOR),
++            Some(COMPOSITOR_INTERFACE),
++            Some("NightLightChanged"),
++            None,
++            move |_| {
++                if let Some(group) = weak.upgrade() {
++                    group.refresh();
++                }
++            },
++        );
++        self.subscription.replace(Some(subscription));
++        self.compositor
++            .replace(Some(Remote::new(&bus, COMPOSITOR, COMPOSITOR_PATH)));
++        self.refresh();
++    }
++
++    fn connect(self: &Rc<Self>) {
++        let weak = Rc::downgrade(self);
++        self.switch.connect_active_notify(move |switch| {
++            if let Some(group) = weak.upgrade().filter(|group| !group.updating.get()) {
++                group.send("SetNightLight", (switch.is_active(),).to_variant());
++            }
++        });
++        let weak = Rc::downgrade(self);
++        self.schedule.connect_selected_notify(move |_| {
++            if let Some(group) = weak.upgrade().filter(|group| !group.updating.get()) {
++                group.send_schedule();
++            }
++        });
++        for spin in [
++            &self.from.hour,
++            &self.from.minute,
++            &self.to.hour,
++            &self.to.minute,
++        ] {
++            let weak = Rc::downgrade(self);
++            spin.connect_value_changed(move |_| {
++                if let Some(group) = weak.upgrade().filter(|group| !group.updating.get()) {
++                    group.later(&group.times_delay, TIME_DELAY, Self::send_schedule);
++                }
++            });
++        }
++        let weak = Rc::downgrade(self);
++        self.temperature.connect_value_changed(move |_| {
++            if let Some(group) = weak.upgrade().filter(|group| !group.updating.get()) {
++                group.later(&group.temperature_delay, SEND_DELAY, |group| {
++                    let kelvin = COLDEST - group.temperature.value().round() as u32;
++                    group.send("SetNightLightTemperature", (kelvin,).to_variant());
++                });
++            }
++        });
++    }
++
++    fn later(self: &Rc<Self>, debounce: &Debounce, delay: Duration, send: fn(&Rc<Self>)) {
++        self.touched.set(Some(Instant::now()));
++        let weak = Rc::downgrade(self);
++        debounce.run(delay, move || {
++            if let Some(group) = weak.upgrade() {
++                send(&group);
++            }
++        });
++    }
++
++    fn send_schedule(self: &Rc<Self>) {
++        let name = SCHEDULES[(self.schedule.selected() as usize).min(SCHEDULES.len() - 1)];
++        let args = (name, self.from.minutes(), self.to.minutes()).to_variant();
++        self.send("SetNightLightSchedule", args);
++    }
++
++    /// The compositor answers with NightLightChanged. After an error the controls go back to what it has
++    fn send(self: &Rc<Self>, method: &'static str, args: glib::Variant) {
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        let group = self.clone();
++        glib::spawn_future_local(async move {
++            if let Err(err) = compositor
++                .call(COMPOSITOR_INTERFACE, method, Some(args))
++                .await
++            {
++                group
++                    .context
++                    .notify_error("display-error", dbus::message(&err));
++                group.touched.set(None);
++                group.refresh();
++            }
++        });
++    }
++
++    fn refresh(self: &Rc<Self>) {
++        let Some(compositor) = self.compositor.borrow().clone() else {
++            return;
++        };
++        let group = self.clone();
++        glib::spawn_future_local(async move {
++            let settings = compositor
++                .call(COMPOSITOR_INTERFACE, "GetNightLightSettings", None)
++                .await
++                .ok()
++                .and_then(|reply| Settings::parse(&reply));
++            widgets::set_group_visible(&group.list, settings.is_some());
++            if let Some(settings) = settings {
++                group.show(&settings);
++            }
++        });
++    }
++
++    fn show(&self, settings: &Settings) {
++        self.updating.set(true);
++        self.switch.set_active(settings.on);
++        if self.touched.get().is_none_or(|at| at.elapsed() > HOLD) {
++            let schedule = SCHEDULES
++                .iter()
++                .position(|name| *name == settings.schedule)
++                .unwrap_or(0);
++            self.schedule.set_selected(schedule as u32);
++            self.from.set(settings.from);
++            self.to.set(settings.to);
++            self.temperature
++                .set_value(f64::from(COLDEST.saturating_sub(settings.temperature)));
++        }
++        for row in &self.times {
++            row.set_visible(settings.schedule == "custom");
++        }
++        self.status.set_label(&self.status_text(settings));
++        self.updating.set(false);
++    }
++
++    fn status_text(&self, settings: &Settings) -> String {
++        let tr = &self.context.tr;
++        let time = glib::DateTime::from_unix_local(settings.next)
++            .ok()
++            .and_then(|time| {
++                let use_24h = interface_settings()
++                    .is_some_and(|settings| settings.string("clock-format") == "24h");
++                time.format(&tr.get(if use_24h {
++                    "update-time-format-24h"
++                } else {
++                    "update-time-format-12h"
++                }))
++                .ok()
++            })
++            .unwrap_or_default();
++        let mut args = FluentArgs::new();
++        args.set("time", time.to_string());
++        tr.get_with(settings.status(), &args)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_status_says_when_it_changes() {
++        let status = |on, schedule: &str, next| {
++            Settings::parse(&(on, schedule, 0u32, 0u32, 4000u32, next).to_variant())
++                .expect("the answer of the compositor")
++                .status()
++        };
++        assert_eq!(status(true, "off", 0i64), "night-light-on-stays");
++        assert_eq!(status(false, "off", 0), "night-light-description");
++        assert_eq!(status(true, "sunset", 9), "night-light-on-until");
++        assert_eq!(status(false, "custom", 9), "night-light-off-until");
++        assert_eq!(status(true, "custom", 0), "night-light-on");
++        assert!(Settings::parse(&(true,).to_variant()).is_none());
++    }
++}
+diff --git a/shell/data/org.buntos.shell.gschema.xml b/shell/data/org.buntos.shell.gschema.xml
+index 49fc563d..402cf1c1 100644
+--- a/shell/data/org.buntos.shell.gschema.xml
++++ b/shell/data/org.buntos.shell.gschema.xml
+@@ -39,7 +39,7 @@ bunt-shell 설정. 시스템 설정의 "메뉴 막대", "데스크탑 및 Dock",
+       <summary>앱이 넣는 메뉴 막대 항목(StatusNotifierItem) 보기</summary>
+     </key>
+     <key name="control-center-layout" type="as">
+-      <default>['wifi:medium', 'focus:medium', 'bluetooth:medium', 'stay-awake:medium', 'dark-mode:small', 'low-power:small', 'screenshot:small', 'lock-screen:small', 'auto-brightness:medium', 'auto-rotate:medium', 'display:wide', 'sound:wide']</default>
++      <default>['wifi:medium', 'focus:medium', 'bluetooth:medium', 'stay-awake:medium', 'dark-mode:medium', 'night-light:medium', 'low-power:medium', 'screenshot:small', 'lock-screen:small', 'auto-brightness:medium', 'auto-rotate:medium', 'display:wide', 'sound:wide']</default>
+       <summary>제어 센터에 놓은 항목과 크기</summary>
+       <description>"이름:크기"를 보이는 차례로 적는다. 이름은 셸의 제어 항목 목록(shell/src/controls.rs)에 있고, 크기는 small, medium, large, wide(디스플레이와 사운드의 막대)다. 이 컴퓨터에 장치가 없는 항목은 적혀 있어도 보이지 않는다</description>
+     </key>
+diff --git a/shell/src/control_center.rs b/shell/src/control_center.rs
+index a099d2ad..f32c12f3 100644
+--- a/shell/src/control_center.rs
++++ b/shell/src/control_center.rs
+@@ -40,6 +40,8 @@ pub struct Services {
+     pub stay_awake: CompositorSwitch,
+     /// The built-in screen turns with the device. No state without an accelerometer
+     pub auto_rotate: CompositorSwitch,
++    /// Warmer colours in the evening. The switch works against the schedule until that changes
++    pub night_light: CompositorSwitch,
+     /// Location for apps. No state without a GPS
+     pub location: crate::location::Location,
+     pub workspaces: crate::workspaces::Workspaces,
+diff --git a/shell/src/controls.rs b/shell/src/controls.rs
+index 586ba563..abbd4558 100644
+--- a/shell/src/controls.rs
++++ b/shell/src/controls.rs
+@@ -20,13 +20,14 @@ use crate::{
+ /// 놓은 항목과 차례, 크기를 적는 셸 설정 키 (data/org.buntos.shell.gschema.xml)
+ const LAYOUT_KEY: &str = "control-center-layout";
+ /// 셸 설정이 없을 때(개발 중 이미지 밖에서 실행)의 배치. 스키마의 기본값과 같다
+-const DEFAULT_LAYOUT: [&str; 12] = [
++const DEFAULT_LAYOUT: [&str; 13] = [
+     "wifi:medium",
+     "focus:medium",
+     "bluetooth:medium",
+     "stay-awake:medium",
+-    "dark-mode:small",
+-    "low-power:small",
++    "dark-mode:medium",
++    "night-light:medium",
++    "low-power:medium",
+     "screenshot:small",
+     "lock-screen:small",
+     "auto-brightness:medium",
+@@ -243,7 +244,7 @@ const CALCULATOR: &str = "org.gnome.Calculator.desktop";
+ const SLEEP_ICON: &str = "org.buntos.Sleep-symbolic";
+ 
+ /// 모든 제어 항목. 분류 안에서 이 차례로 보인다
+-pub static CONTROLS: [Control; 17] = [
++pub static CONTROLS: [Control; 18] = [
+     Control {
+         present: |services| services.network.has_wifi() || services.network.available(),
+         ..switch(
+@@ -283,6 +284,18 @@ pub static CONTROLS: [Control; 17] = [
+         |_, tr| State::switch(tr, dark_mode()),
+         |_, on| set_dark_mode(on),
+     ),
++    Control {
++        tint: Some("orange"),
++        present: |services| services.night_light.current().is_some(),
++        ..switch(
++            "night-light",
++            "cc-night-light",
++            "night-light-symbolic",
++            Group::Display,
++            |services, tr| State::switch(tr, services.night_light.current() == Some(true)),
++            |services, on| services.night_light.set(on),
++        )
++    },
+     Control {
+         present: |_| backlight::auto_available(),
+         ..switch(
+@@ -504,6 +517,8 @@ pub fn subscribe(services: &Services, changed: impl Fn() + Clone + 'static) {
+     services.stay_awake.subscribe(move |_| listener());
+     let listener = changed.clone();
+     services.auto_rotate.subscribe(move |_| listener());
++    let listener = changed.clone();
++    services.night_light.subscribe(move |_| listener());
+     services.location.subscribe(move |_| changed());
+ }
+ 
+diff --git a/shell/src/main.rs b/shell/src/main.rs
+index ac21246c..bd994bf3 100644
+--- a/shell/src/main.rs
++++ b/shell/src/main.rs
+@@ -163,6 +163,7 @@ fn main() -> glib::ExitCode {
+             sound: Sound::start(),
+             stay_awake: CompositorSwitch::start("StayAwake"),
+             auto_rotate: CompositorSwitch::start("AutoRotate"),
++            night_light: CompositorSwitch::start("NightLight"),
+             location: location::start(),
+             workspaces: workspaces::Workspaces::start(shell_settings()),
+             menus: menu_registrar::MenuRegistrar::start(),
+-- 
+2.53.0
+

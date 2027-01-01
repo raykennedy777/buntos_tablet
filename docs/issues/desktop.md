@@ -1076,3 +1076,18 @@ hardware bring-up and sleep are done:
 - **Tested:** 485 tests of `bunt-comp`, 204 of `bunt-shell`, 119 of `bunt-settings`, 22 of `bunt-sound`. `frames_read_from_the_scene_…` failed once and then passed twice, as `build.md` says. The real shell and Settings in a screenless `sway` with a stand-in for the sound: the note of the microphone key, both real lights on and off, also when another program mutes, both app keys, a removed app (`~/buntos-build/folio-keys/rig/run.sh`).
 - **Trap:** the Back key of the cover is Escape in T3 Code and stops the agent. Record keys with a logger in `systemd-run --user`.
 - **Left to check:** both lights after a sleep and after the cover was off and on again; the side-by-side key with two windows and on the monitor.
+
+## Night Light: warmer colours in the evening
+
+- **State:** built and tested without a screen on 2027-01-01, **not installed**. Patch `to-apply/0017`. Source `~/buntos-build/night-light/src`, branch `night-light`.
+- **Where:** Settings › Displays (switch, schedule, colour) and a control in the Control Center. It applies to all displays.
+- **Schedule:** off, sunset to sunrise, or two times. A switch by hand against the schedule holds until the schedule changes the next time. The sun changes the colour in 30 min, set times in 1 min, the switch in 0.5 s.
+- **Place of the sun:** the place of the time zone in `zone.tab`. It asks for no location. A zone without a place (UTC) gets 18:00 to 06:00.
+- **Why not `wlsunset` or `gammastep`:** they need the colour table of the display driver. Ours has none: both CRTCs offer only `VRR_ENABLED`, no `GAMMA_LUT` and no `CTM`. So `bunt-comp` multiplies the finished picture by the colour, and colours the pointer itself.
+- **Borrowed:** the formulas for the sun and for the colour, from `wlsunset` 0.3.0 (MIT). Two faults in them are repaired: the hour angle of the sun, and a division of whole numbers between 2500 and 4000 K.
+- **Not coloured:** screenshots, recordings, shared screens and the login screen.
+- **Cost:** while it is on, a full-screen video goes through the GPU and not straight to the screen. Not measured.
+- **Tested:** 500 tests of `bunt-comp`, 204 of `bunt-shell`, 120 of `bunt-settings`. One of them compares each pixel of 400 random scene changes. The real shell and Settings in a screenless `sway` with a stand-in for the compositor: both switches, and the rows of each schedule (`~/buntos-build/night-light/rig/run.sh shell` or `settings`).
+- **Trap, a test session takes the accessibility bus away:** GTK programs in a second session bus start their own one at `$XDG_RUNTIME_DIR/at-spi/bus`, over the socket of the real session. New programs then have no accessibility until the next login. Give a test rig its own `XDG_RUNTIME_DIR`, as `run.sh` there does.
+- **A stored layout of the Control Center does not get the new control:** add it with Edit Controls.
+- **Left to check on the tablet:** the colour on both screens, the pointer, the change at sunset, video in full screen, and the power.
