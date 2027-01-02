@@ -1097,7 +1097,7 @@ hardware bring-up and sleep are done:
 
 ## Apps that use the microphone or a camera show no sign
 
-- **State:** built on 2027-01-02, **not installed**. Patch `to-apply/0021`, source `~/buntos-build/capture-signs/src`, branch `capture-signs`, 3d808b76 (on top of the installed `night-light-hours`). Install folder: `~/buntos-build/capture-signs/ready/`.
+- **State:** installed on 2027-01-02 13:15, counts from the next login. **Not yet seen on the real desktop.** Patch `to-apply/0021`, source `~/buntos-build/capture-signs/src`, branch `capture-signs`, 3d808b76 (on top of the installed `night-light-hours`). Install folder: `~/buntos-build/capture-signs/ready/`.
 - **What it does:** an orange sign in the menu bar while an app records. Its menu names the app. The green sign of the camera was only for the face recognition, now it also shows for apps. Both stay for 2 s after the use, and nobody can hide them.
 - **Microphone:** from the `pw-dump --monitor` that the shell runs already (`sound/src/capture.rs`). A running stream with a link from a source counts. What a speaker plays, a shared screen and the inside of a filter do not.
 - **Camera:** inotify on `/dev/video*` (`shell/src/camera_devices.rs`). An open device is not a picture, so the power state of the device must say that it runs: the driver of the built-in cameras wakes it only while pictures flow. The video decoder is no camera: udev gives it no `capture`.
