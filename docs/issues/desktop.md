@@ -1097,11 +1097,13 @@ hardware bring-up and sleep are done:
 
 ## Apps that use the microphone or a camera show no sign
 
-- **State:** installed on 2027-01-02 13:15, counts from the next login. **Not yet seen on the real desktop.** Patch `to-apply/0021`, source `~/buntos-build/capture-signs/src`, branch `capture-signs`, 3d808b76 (on top of the installed `night-light-hours`). Install folder: `~/buntos-build/capture-signs/ready/`.
+- **State:** installed on 2027-01-02 13:15, in use since the restart at 13:32. The user saw the green sign with the front camera. Patch `to-apply/0021`, source `~/buntos-build/capture-signs/src`, branch `capture-signs`, 3d808b76 (on top of the installed `night-light-hours`). Install folder: `~/buntos-build/capture-signs/ready/`.
 - **What it does:** an orange sign in the menu bar while an app records. Its menu names the app. The green sign of the camera was only for the face recognition, now it also shows for apps. Both stay for 2 s after the use, and nobody can hide them.
 - **Microphone:** from the `pw-dump --monitor` that the shell runs already (`sound/src/capture.rs`). A running stream with a link from a source counts. What a speaker plays, a shared screen and the inside of a filter do not.
 - **Camera:** inotify on `/dev/video*` (`shell/src/camera_devices.rs`). An open device is not a picture, so the power state of the device must say that it runs: the driver of the built-in cameras wakes it only while pictures flow. The video decoder is no camera: udev gives it no `capture`.
 - **Limits:** a program that reads a sound card past PipeWire has no sign. With two screens the signs are only on the main one.
 - **Tested:** 211 tests of `bunt-shell`, 27 of `bunt-sound`, 11 of `bunt-location`, 9 of `bunt-i18n`, 15 times each. The real shell in a screenless `sway` with its own PipeWire and a made-up microphone (`scripts/capture-signs/run.sh`): 8 cases, among them a use of 0.4 s and a stop of PipeWire.
-- **Left to check:** a real camera in an app, a call in a browser, a Flatpak app, and a camera on a cable.
+- **Left to check:** the microphone sign with a real app, a Flatpak app, and a camera on a cable.
+- **See a camera:** `scripts/camera-view.sh front` or `rear`. The window of `cam --sdl` also works, but it is small and has no title bar.
+- **Normal apps get no picture (expected from the packages, not tried):** PipeWire offers only the raw `camsv` device. The camera support is in our libcamera 0.7.2 (`/opt/libcamera`), and the Debian packages `gnome-snapshot` and `libspa-0.2-libcamera` need `libcamera0.8`. Left: move patches 0001 to 0003 of `bsp/lenovo-tb375fc/libcamera` to 0.8, then test face unlock again.
 - **Trap, a copy of the desktop on the real screen (2027-01-02 10:49):** a search for the newest `bunt_shell-*` in `cargo-build` finds the finished program after a release build, not the tests. It started on the real screen: three menu bars and Docks. It also removed the socket of the accessibility bus (`$XDG_RUNTIME_DIR/at-spi/bus`), so programs that start later have no accessibility until a restart of the tablet. Run tests only with `cargo-gentle.sh test`, which has no screen.
