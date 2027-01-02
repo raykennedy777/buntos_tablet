@@ -3,7 +3,8 @@
 # account has them, also one that is made later. No home folder changes.
 #   install.sh system <source folder>   Counts from the next login, the Firefox part from its next start:
 #     files-ready.service, Files stays loaded, saver-rate, videos open in mpv, window buttons of Firefox, hardware video
-#     in Helium (run this again after an update of Helium), the camera of a standard account, and the session script with the
+#     and the cameras in Helium (run this again after an update of Helium), the cameras in Firefox,
+#     GNOME Camera without shutter sound, the camera of a standard account, and the session script with the
 #     window buttons of Helium and Chromium and the automatic brightness
 #   install.sh programs <folder>        bunt-comp, bunt-shell, bunt-settings and org.buntos.shell.gschema.xml, from the next login.
 #     BASE in the folder has the checksums of the installed programs that they were built on. With other ones it stops,
@@ -48,10 +49,13 @@ system)
 	put system "$H/root/etc/xdg/mimeapps.list" etc/xdg/mimeapps.list 644
 	for f in tb375fc-window-buttons.css tb375fc-location.cfg; do put system "$G/gps/service/files/usr/lib/firefox-esr/$f" usr/lib/firefox-esr/$f 644; done
 	put system "$src/bsp/lenovo-tb375fc/mkosi.extra/$rule" $rule 644
+	put system "$H/root/etc/firefox-esr/tb375fc-camera.js" etc/firefox-esr/tb375fc-camera.js 644
+	# Only with GNOME Camera: the strict check in 'programs' fails on settings of an app that is not there
+	if [ -e "$R/$S/org.gnome.Snapshot.gschema.xml" ]; then put system "$H/root/$S/90_buntos-camera.gschema.override" $S/90_buntos-camera.gschema.override 644; glib-compile-schemas "$R/$S"; fi
 	for f in browser-buttons session; do put system "$src/$mod/$f" usr/libexec/buntos/$f 755; done
 	if [ -e "$R/usr/share/applications/helium.desktop" ]; then
 		T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-		sed 's|^Exec=helium|& --render-node-override=/dev/dri/renderD128|' "$R/usr/share/applications/helium.desktop" >"$T/helium.desktop"
+		sed 's|^Exec=helium|& --render-node-override=/dev/dri/renderD128 --enable-features=WebRtcPipeWireCamera|' "$R/usr/share/applications/helium.desktop" >"$T/helium.desktop"
 		put system "$T/helium.desktop" usr/local/share/applications/helium.desktop 644
 	fi
 	rules; echo "installed" ;;

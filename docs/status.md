@@ -28,7 +28,7 @@ Start here after a break. Details are in the linked files.
 | Control Center follows the finger, menus of Helium and T3 Code in the menu bar, touch mode with a folded cover, Restart asks apps first, and eight smaller repairs | Installed on 2026-12-28 from 12 pull requests, the user is content ([tablet-state.md](tablet-state.md)) |
 | Trackpad scroll speed with a slider, coloured window buttons in Helium, T3 Code and Foot | Installed on 2026-12-27, the user is content ([desktop.md](issues/desktop.md#some-apps-have-grey-window-buttons)) |
 | Pen | Works. The pressure is random, so the line width jumps in apps that use it ([desktop.md](issues/desktop.md)) |
-| Rear camera | Gives frames, very noisy. A version with 6 times less noise is built, not installed ([kernel.md](issues/kernel.md#rear-camera-has-no-driver)). No autofocus and no colour tuning |
+| Rear camera | Gives frames, very noisy. A version with 6 times less noise is installed for apps since 2027-01-02, the user has not seen it yet ([kernel.md](issues/kernel.md#rear-camera-has-no-driver)). No autofocus and no colour tuning |
 
 ## Ready, but off or not installed
 
@@ -57,7 +57,7 @@ Each one needs the user's yes.
 - **Windows go to the screen edge that they are dragged to** (half, maximized, minimized, with a blue pane): installed on 2027-01-01, runs from the next login. Left: the test by hand. [desktop.md](issues/desktop.md#dragging-a-window-to-a-screen-edge-does-nothing)
 - **Special keys and mute lights of the keyboard cover:** work since 2027-01-01, confirmed by the user. Left: the lights after a sleep and after the cover was off. The external display key is parked ([desktop.md](issues/desktop.md#the-special-keys-and-the-mute-lights-of-the-keyboard-cover-do-nothing)).
 - **Night Light** (by hand, at set times, or from sunset to sunrise, on all displays): in use since 2027-01-01 (`patches/to-apply/0017`, `0019`, `0020`). The corrected switch runs from the next login. Left: a test of it by the user, the change at sunset, full-screen video and the power ([desktop.md](issues/desktop.md#night-light-warmer-colours-in-the-evening)).
-- **Cameras in normal apps (GNOME Camera, browsers):** built and tested on 2027-01-02, not installed ([desktop.md](issues/desktop.md#normal-apps-do-not-see-the-cameras)).
+- **Cameras in normal apps (GNOME Camera, browsers):** installed on 2027-01-02, counts from the next login. Left: a look at the picture, a call, face unlock ([desktop.md](issues/desktop.md#normal-apps-do-not-see-the-cameras)).
 - **Signs for the microphone and the camera in the menu bar:** in use since 2027-01-02 (`patches/to-apply/0021`), the user saw both signs ([desktop.md](issues/desktop.md#apps-that-use-the-microphone-or-a-camera-show-no-sign)).
 - **Stay Awake turns off when the power is unplugged**, on by default: installed on 2027-01-01 together with Night Light (`patches/to-apply/0018`). Left: a real unplug ([power.md](issues/power.md#stay-awake-stays-on-after-the-charger-is-unplugged)).
 - **A new account gets the same finished desktop:** installed on 2027-01-01, in use since 12:54. For everybody, the workspace dots hide while only the first one is in use: in use since 13:43 (`patches/to-apply/0013`), confirmed by the user. The list with a decision for each point: [new-account.md](issues/new-account.md). Left: a look at the real screen, best with a new account.

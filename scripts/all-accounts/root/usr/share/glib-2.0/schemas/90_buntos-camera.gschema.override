@@ -1,0 +1,3 @@
+# The player of the shutter sound closes the graphics connection of the window, then the next photo crashes the app
+[org.gnome.Snapshot]
+play-shutter-sound=false

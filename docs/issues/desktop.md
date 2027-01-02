@@ -1110,11 +1110,16 @@ hardware bring-up and sleep are done:
 
 ## Normal apps do not see the cameras
 
-- **State:** built and tested on 2027-01-02, **not installed**. Package `~/buntos-build/camera-apps/debs-out/buntos-libcamera0.8_0.8.0-4+buntos1_arm64.deb` ([camera/](../../camera/README.md)), menu bar `370a774ba9a6` in `~/buntos-build/capture-signs/ready2/` (patch `to-apply/0022`, ab9c4107).
+- **State:** installed on 2027-01-02 15:31, in use from the next login. Package `~/buntos-build/camera-apps/debs-out/buntos-libcamera0.8_0.8.0-4+buntos1_arm64.deb` ([camera/](../../camera/README.md)), menu bar `370a774ba9a6` (patch `to-apply/0022`, ab9c4107).
 - **Cause:** PipeWire offered only the raw device. Its part for libcamera (`libspa-0.2-libcamera`) was not installed and needs libcamera 0.8; ours was 0.7.
 - **Fix:** libcamera 0.8 with our patches, next to 0.7. The face recognition is not touched. A WirePlumber rule hides the raw device and the video decoder.
 - **Tested on the hidden screen with the real cameras:** PipeWire offers the front and the back camera, 30 pictures/s each. GNOME Camera 51 asks for permission and shows the front camera. Firefox (`media.webrtc.camera.allow-pipewire`) and Helium 0.23.4 (`chrome://flags/#enable-webrtc-pipewire-camera`) give a page 1280 × 720 and name both cameras. Without the flag Helium finds no camera.
 - **Next to the face recognition:** its library gets the camera while PipeWire is idle, and the camera is off then. While an app shows a picture it gets "busy".
 - **The menu bar** polled every second once PipeWire held the cameras open. Fixed in 0022.
-- **Install:** `apt-get install --no-install-recommends <package> gnome-snapshot libspa-0.2-libcamera`: 40 new packages, no upgrade, no removal. Then `scripts/all-accounts/install.sh programs` and a new login.
-- **Left to check:** a photo and a video in GNOME Camera, a real call, power with PipeWire idle, face unlock after the install.
+- **Checked after the install, only installed files, `camera/rig/installed.sh`:** GNOME Camera takes photos with both cameras and a video (1920 × 1080, 29 pictures/s, 11 to 19% of a core for the live picture), the gallery plays it. Firefox and Helium: OK, both cameras.
+- **GNOME Camera crashed at the second photo.** The player of its shutter sound calls `eglTerminate` on the graphics connection of the window when it ends. GTK then gets `EGL_BAD_DISPLAY` and crashes. Fix: no shutter sound, `90_buntos-camera.gschema.override`. Turned on again in its settings, the crash comes back. Wrong tracks: `GDK_DISABLE=dmabuf` breaks the live picture, `GSK_RENDERER=cairo` works but needs 140% of a core.
+- **Mesa says `drmPrimeHandleToFD() failed` there.** Harmless: GTK takes a slower way. `camera/mesa-share-texture.patch` makes it go away (tested, not installed).
+- **Helium, a page that asks within 0.1 s after the start of the browser** can get "NotFoundError" (1 of 16 requests). The next request works.
+- **Trap:** remove `90_buntos-camera.gschema.override` together with GNOME Camera, else `install.sh programs` stops at its strict check.
+- **Trap, the rig has no microphone:** GNOME Camera then stops a video with an empty file, and a dummy source hangs it. Turn `enable-audio-recording` off in the rig. The real microphone gives sound through `pipewiresrc` and `voaacenc`.
+- **Left to check:** the cameras after the next login, a video with sound, a real call, power with PipeWire idle, face unlock, the look of the rear picture.

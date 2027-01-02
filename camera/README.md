@@ -9,7 +9,8 @@ recognition keeps its own 0.7 (`buntos-libcamera`, `/opt/libcamera`).
 | `patches/0004` to `0006` | Less noise: expose 1/30 s, use at least half of the sensor, average when scaling down |
 | `build.sh`, `package.sh` | Run in the chroot with `scripts/build-chroot.sh`. They expect the patched source in `~/buntos-build/camera-apps/lc08` |
 | `noise.py`, `n.sh` | Noise as numbers, from two pictures of a scene that stands still. No picture stays |
-| `rig/run.sh <script>` | A hidden screen with its own PipeWire and the real cameras: `list.sh` cameras, `snap.sh` GNOME Camera, `sign.sh` sign in the menu bar, `idle.sh` next to the face recognition, `browser.sh` web page |
+| `rig/run.sh <script>` | A hidden screen with its own PipeWire and the real cameras: `list.sh` cameras, `snap.sh` GNOME Camera, `sign.sh` sign in the menu bar, `idle.sh` next to the face recognition, `browser.sh` web page, `installed.sh` all of it with the installed files |
+| `mesa-share-texture.patch` | For Mesa 26.3.0-rc3, not installed: textures that GTK can share ([desktop.md](../docs/issues/desktop.md#normal-apps-do-not-see-the-cameras)) |
 
 - **Trap:** when Debian moves to libcamera 0.9, PipeWire no longer finds our library, and apps lose the cameras. Build again for 0.9 first.
 - **Trap:** the apps in the rig come unpacked from the Debian packages (`~/buntos-build/camera-apps/apps`). Without `rig/env.sh` the

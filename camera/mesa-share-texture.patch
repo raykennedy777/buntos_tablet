@@ -1,0 +1,25 @@
+--- a/src/gallium/drivers/panfrost/pan_resource.c
++++ b/src/gallium/drivers/panfrost/pan_resource.c
+@@ -517,7 +517,21 @@
+ static void
+ panfrost_flush_resource(struct pipe_context *pctx, struct pipe_resource *prsc)
+ {
+-   /* TODO */
++   struct panfrost_resource *rsrc = pan_resource(prsc);
++
++   /* The frontend calls this while it still has a context, before a texture
++    * becomes an EGLImage that can be exported. A private BO belongs to one VM
++    * and the kernel refuses to export it, so move the texture to a BO that can
++    * be shared. */
++   if (prsc->target != PIPE_TEXTURE_2D || prsc->nr_samples > 1 || prsc->next ||
++       util_format_is_depth_or_stencil(prsc->format) || rsrc->scanout ||
++       rsrc->modifier_constant || !rsrc->bo ||
++       (rsrc->bo->flags & PAN_BO_SHAREABLE))
++      return;
++
++   prsc->bind |= PIPE_BIND_SHARED;
++   pan_resource_modifier_convert(pan_context(pctx), rsrc, rsrc->modifier, true,
++                                 "Making the resource shareable");
+ }
+ 
+ static inline bool
