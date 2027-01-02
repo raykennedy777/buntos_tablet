@@ -1103,7 +1103,18 @@ hardware bring-up and sleep are done:
 - **Camera:** inotify on `/dev/video*` (`shell/src/camera_devices.rs`). An open device is not a picture, so the power state of the device must say that it runs: the driver of the built-in cameras wakes it only while pictures flow. The video decoder is no camera: udev gives it no `capture`.
 - **Limits:** a program that reads a sound card past PipeWire has no sign. With two screens the signs are only on the main one.
 - **Tested:** 211 tests of `bunt-shell`, 27 of `bunt-sound`, 11 of `bunt-location`, 9 of `bunt-i18n`, 15 times each. The real shell in a screenless `sway` with its own PipeWire and a made-up microphone (`scripts/capture-signs/run.sh`): 8 cases, among them a use of 0.4 s and a stop of PipeWire.
-- **Left to check:** the microphone sign with a real app, a Flatpak app, and a camera on a cable.
+- **Left to check:** a Flatpak app, and a camera on a cable. The user saw the microphone sign with `pw-record`.
 - **See a camera:** `scripts/camera-view.sh front` or `rear`. The window of `cam --sdl` also works, but it is small and has no title bar.
-- **Normal apps get no picture (expected from the packages, not tried):** PipeWire offers only the raw `camsv` device. The camera support is in our libcamera 0.7.2 (`/opt/libcamera`), and the Debian packages `gnome-snapshot` and `libspa-0.2-libcamera` need `libcamera0.8`. Left: move patches 0001 to 0003 of `bsp/lenovo-tb375fc/libcamera` to 0.8, then test face unlock again.
+- **Normal apps:** [below](#normal-apps-do-not-see-the-cameras).
 - **Trap, a copy of the desktop on the real screen (2027-01-02 10:49):** a search for the newest `bunt_shell-*` in `cargo-build` finds the finished program after a release build, not the tests. It started on the real screen: three menu bars and Docks. It also removed the socket of the accessibility bus (`$XDG_RUNTIME_DIR/at-spi/bus`), so programs that start later have no accessibility until a restart of the tablet. Run tests only with `cargo-gentle.sh test`, which has no screen.
+
+## Normal apps do not see the cameras
+
+- **State:** built and tested on 2027-01-02, **not installed**. Package `~/buntos-build/camera-apps/debs-out/buntos-libcamera0.8_0.8.0-4+buntos1_arm64.deb` ([camera/](../../camera/README.md)), menu bar `370a774ba9a6` in `~/buntos-build/capture-signs/ready2/` (patch `to-apply/0022`, ab9c4107).
+- **Cause:** PipeWire offered only the raw device. Its part for libcamera (`libspa-0.2-libcamera`) was not installed and needs libcamera 0.8; ours was 0.7.
+- **Fix:** libcamera 0.8 with our patches, next to 0.7. The face recognition is not touched. A WirePlumber rule hides the raw device and the video decoder.
+- **Tested on the hidden screen with the real cameras:** PipeWire offers the front and the back camera, 30 pictures/s each. GNOME Camera 51 asks for permission and shows the front camera. Firefox (`media.webrtc.camera.allow-pipewire`) and Helium 0.23.4 (`chrome://flags/#enable-webrtc-pipewire-camera`) give a page 1280 × 720 and name both cameras. Without the flag Helium finds no camera.
+- **Next to the face recognition:** its library gets the camera while PipeWire is idle, and the camera is off then. While an app shows a picture it gets "busy".
+- **The menu bar** polled every second once PipeWire held the cameras open. Fixed in 0022.
+- **Install:** `apt-get install --no-install-recommends <package> gnome-snapshot libspa-0.2-libcamera`: 40 new packages, no upgrade, no removal. Then `scripts/all-accounts/install.sh programs` and a new login.
+- **Left to check:** a photo and a video in GNOME Camera, a real call, power with PipeWire idle, face unlock after the install.

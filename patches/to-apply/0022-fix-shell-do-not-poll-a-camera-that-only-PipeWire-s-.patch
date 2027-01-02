@@ -1,0 +1,36 @@
+From ab9c4107db2199af8228b76f65bdd3e112c60b5e Mon Sep 17 00:00:00 2001
+From: raykennedy777 <raykennedy777@users.noreply.github.com>
+Date: Sat, 2 Jan 2027 14:03:21 +1100
+Subject: [PATCH] fix(shell): do not poll a camera that only PipeWire's server
+ holds open
+
+WirePlumber keeps the cameras of libcamera open all the time. The menu bar
+then read their power state every second.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Signed-off-by: raykennedy777 <raykennedy777@users.noreply.github.com>
+---
+ shell/src/camera_devices.rs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/shell/src/camera_devices.rs b/shell/src/camera_devices.rs
+index b5e4d565..1c841154 100644
+--- a/shell/src/camera_devices.rs
++++ b/shell/src/camera_devices.rs
+@@ -305,9 +305,11 @@ impl Inner {
+             let opened = self.opened.borrow();
+             let open = opened.values().any(|o| o.name == name && o.times > 0);
+             let hidden = open && all.is_empty();
+-            (hidden || !all.is_empty()).then(|| Held {
++            // The server keeps the cameras open all the time. Alone it is no reason to read the power state again and again
++            let processes: Vec<u32> = all.into_iter().filter(|pid| !is_server(*pid)).collect();
++            (hidden || !processes.is_empty()).then_some(Held {
+                 name,
+-                processes: all.into_iter().filter(|pid| !is_server(*pid)).collect(),
++                processes,
+                 hidden,
+             })
+         });
+-- 
+2.53.0
+

@@ -1,0 +1,77 @@
+From 74f15e574718aeeedeca14862d430e71336b518e Mon Sep 17 00:00:00 2001
+From: buntOS <x@x>
+Date: Sat, 2 Jan 2027 13:58:55 +1100
+Subject: [PATCH 4/6] pipeline: simple: Expose for 1/30 s in the fast sensor
+ modes
+
+Small sensor modes often default to 60 or 120 frames per second. The exposure
+time can't be longer than the frame, so the automatic exposure makes up for it
+with gain. On the OV13B10 of the Lenovo TB375FC this gives 8 ms at a gain of
+15.5 in a room. Lengthen the vertical blanking to 30 frames per second.
+---
+ src/libcamera/pipeline/simple/simple.cpp | 35 ++++++++++++++++++++++++
+ 1 file changed, 35 insertions(+)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 5aa839c..8a2719d 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -288,6 +288,7 @@ public:
+ 	SimplePipelineHandler *pipe();
+ 
+ 	int init();
++	void limitFrameRate(const IPACameraSensorInfo &sensorInfo);
+ 	int setupLinks();
+ 	int setupFormats(V4L2SubdeviceFormat *format,
+ 			 V4L2Subdevice::Whence whence,
+@@ -1047,6 +1048,38 @@ void SimpleCameraData::metadataReady(uint32_t frame, const ControlList &metadata
+ 	tryCompleteRequest(info->request);
+ }
+ 
++/*
++ * Small sensor modes often default to 60 or 120 frames per second. The exposure
++ * time can't be longer than the frame, so the automatic exposure would make up
++ * for it with gain, and with that noise. Lengthen the vertical blanking to have
++ * at least 1/30 s for each frame.
++ */
++void SimpleCameraData::limitFrameRate(const IPACameraSensorInfo &sensorInfo)
++{
++	constexpr unsigned int kMaxFrameRate = 30;
++
++	const ControlInfoMap &controls = sensor_->controls();
++	const auto it = controls.find(V4L2_CID_VBLANK);
++	if (it == controls.end() || !sensorInfo.minLineLength)
++		return;
++
++	const int64_t lines = sensorInfo.pixelRate / sensorInfo.minLineLength / kMaxFrameRate;
++	const int64_t vblank = std::min<int64_t>(lines - sensorInfo.outputSize.height,
++						 it->second.max().get<int32_t>());
++	if (vblank <= it->second.def().get<int32_t>())
++		return;
++
++	ControlList ctrls(controls);
++	ctrls.set(V4L2_CID_VBLANK, static_cast<int32_t>(vblank));
++	if (sensor_->setControls(&ctrls)) {
++		LOG(SimplePipeline, Warning) << "Failed to lengthen the frame";
++		return;
++	}
++
++	/* The limit of the exposure follows the length of the frame. */
++	sensor_->device()->updateControlInfo();
++}
++
+ void SimpleCameraData::setSensorControls(const ControlList &sensorControls)
+ {
+ 	delayedCtrls_->push(sensorControls);
+@@ -1651,6 +1684,8 @@ int SimplePipelineHandler::configure(Camera *camera, CameraConfiguration *c)
+ 	if (data->converter_) {
+ 		return data->converter_->configure(inputCfg, outputCfgs);
+ 	} else {
++		data->limitFrameRate(sensorInfo);
++
+ 		ipa::softisp::IPAConfigInfo configInfo;
+ 		configInfo.sensorControls = data->sensor_->controls();
+ 		return data->swIsp_->configure(inputCfg, outputCfgs, configInfo, &data->controlInfo_);
+-- 
+2.53.0
+

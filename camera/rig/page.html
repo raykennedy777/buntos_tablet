@@ -1,0 +1,7 @@
+<title>start</title><video id=v autoplay muted width=640></video><script>
+(async()=>{ try { document.title='asking'; 
+ const s=await navigator.mediaDevices.getUserMedia({video:{width:1280,height:720}}); const d=(await navigator.mediaDevices.enumerateDevices()).filter(x=>x.kind=='videoinput').map(x=>x.label).join(' + ');
+ v.srcObject=s; await new Promise(r=>setTimeout(r,3000)); const q=v.getVideoPlaybackQuality(), c=document.createElement('canvas'); c.width=64;c.height=36; const x=c.getContext('2d'); x.drawImage(v,0,0,64,36);
+ const p=x.getImageData(0,0,64,36).data; let m=0; for(let i=1;i<p.length;i+=4)m+=p[i]; document.title='OK '+v.videoWidth+'x'+v.videoHeight+' frames '+q.totalVideoFrames+' mean '+Math.round(m/(p.length/4))+' ['+d+']'; s.getTracks().forEach(t=>t.stop());
+} catch(e) { document.title='ERROR '+e.name+': '+e.message+' ['+((await navigator.mediaDevices.enumerateDevices()).map(x=>x.kind+':'+x.label).join(','))+']' } })()
+</script>

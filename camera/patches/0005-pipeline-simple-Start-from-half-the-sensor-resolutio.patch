@@ -1,0 +1,51 @@
+From 7e4cda7cbc5fad5df2e157a0fde4779c9fc87eef Mon Sep 17 00:00:00 2001
+From: buntOS <x@x>
+Date: Sat, 2 Jan 2027 13:58:55 +1100
+Subject: [PATCH 5/6] pipeline: simple: Start from half the sensor resolution
+ at least
+
+Smaller modes skip pixels or crop. The software ISP scales down by itself.
+---
+ src/libcamera/pipeline/simple/simple.cpp | 19 ++++++++++++++++++-
+ 1 file changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/src/libcamera/pipeline/simple/simple.cpp b/src/libcamera/pipeline/simple/simple.cpp
+index 8a2719d..dc4640a 100644
+--- a/src/libcamera/pipeline/simple/simple.cpp
++++ b/src/libcamera/pipeline/simple/simple.cpp
+@@ -1275,6 +1275,21 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
+ 	const SimpleCameraData::Configuration *maxPipeConfig = nullptr;
+ 	pipeConfig_ = nullptr;
+ 
++	/*
++	 * Sensor modes below half the resolution skip pixels or crop. The
++	 * software ISP scales down and averages, which gives less noise, so let
++	 * it start from half the resolution if the sensor has such a mode.
++	 */
++	Size minCaptureSize;
++	if (data_->swIsp_ && maxRawStreamSize.isNull()) {
++		const Size half = sensor->resolution() / 2;
++		for (const SimpleCameraData::Configuration *pipeConfig : *configs) {
++			if (pipeConfig->captureSize.width >= half.width &&
++			    pipeConfig->captureSize.height >= half.height)
++				minCaptureSize = half;
++		}
++	}
++
+ 	for (const SimpleCameraData::Configuration *pipeConfig : *configs) {
+ 		const Size &captureSize = pipeConfig->captureSize;
+ 		const Size &maxOutputSize = pipeConfig->outputSizes.max;
+@@ -1294,7 +1309,9 @@ CameraConfiguration::Status SimpleCameraConfiguration::validate()
+ 		if (maxOutputSize.width >= maxProcessedStreamSize.width &&
+ 		    maxOutputSize.height >= maxProcessedStreamSize.height &&
+ 		    captureSize.width >= maxRawStreamSize.width &&
+-		    captureSize.height >= maxRawStreamSize.height) {
++		    captureSize.height >= maxRawStreamSize.height &&
++		    captureSize.width >= minCaptureSize.width &&
++		    captureSize.height >= minCaptureSize.height) {
+ 			if (!pipeConfig_ || captureSize < pipeConfig_->captureSize ||
+ 			    (captureSize <= pipeConfig_->captureSize && !curCfgPacked && newCfgPacked))
+ 				pipeConfig_ = pipeConfig;
+-- 
+2.53.0
+

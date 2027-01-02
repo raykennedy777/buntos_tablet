@@ -248,7 +248,15 @@ Checked against upstream `buntos-TB375FC` and `mt6897-lenovo-tb375fc.dts` on
 ## Rear camera has no driver
 
 - **State:** works since kernel `-13` (2026-12-24 18:43): OV13B10 at `0x36`, frames at 30 fps, ten changes between the two cameras without an error. Nobody has judged a picture.
-- **Next step:** a first picture with the user, then the focus motor (`TB375FC_REAR_LENS`).
+- **Picture (2027-01-02):** the user calls it extremely noisy and unusable. Cause: for 1280 × 720 the sensor ran at 120 pictures/s, so 8 ms of light at the full gain of 15.5, and the software picture processing read one spot for each output pixel. `camera/patches/0004` to `0006` change both:
+
+  | 1280 × 720, same scene, 2 runs each | Exposure | Mean | Mean / noise |
+  |---|---|---|---|
+  | 0.7, installed | 8 ms | 31 and 32 | 2.6 and 2.7 |
+  | 0.8 with patches | 33 ms | 83 and 83 | 15.9 and 15.7 |
+
+  Only numbers: nobody has looked at the new picture. The graphics chip needs 18 ms for a picture, before 9 ms.
+- **Next step:** the user judges the new picture, then the focus motor (`TB375FC_REAR_LENS`) and the colours.
 - **In the code:** kernel patches 0320 to 0327 and libcamera patch 0003, on branch `job/camera` of `source`.
 - **Front camera:** `seninf` leaves the rear camera out if its driver did not probe, so the front camera and face unlock work without it.
 - **Missing:** autofocus, a tuning file for the colours, the flash light.
